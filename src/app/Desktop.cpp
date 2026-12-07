@@ -78,7 +78,8 @@ class Desktop {
                 this);
             graph_.draw(snapshot_.history, snapshot_.end);
         } else {
-            replay_ = std::make_unique<CpuCapture>(DeviceNames{"replay disk", "replay interface"}, 100);
+            replay_ = std::make_unique<CpuCapture>(DeviceNames{"replay disk", "replay interface"},
+                                                   ReplayCpuReading::ticksPerSecond);
             workloadReplay_ = std::make_unique<WorkloadReplay>();
             static GSourceFuncs callbacks{
                 nullptr, nullptr, [](GSource*, GSourceFunc callback, gpointer data) {
@@ -124,12 +125,14 @@ class Desktop {
     void advanceReplay() {
         const auto due = replaySchedule_.takeDue(Milliseconds{(g_get_monotonic_time() - replayOriginUs_) / 1000});
         if (due.hardware) {
-            replay_->observe(*due.hardware, *due.hardware, replayCpu(*due.hardware), replayHardware(*due.hardware),
-                             samplingInterval_);
+            const auto cpu = replayCpuReading(*due.hardware);
+            replay_->observe(*due.hardware, *due.hardware, cpu.aggregate, replayHardware(*due.hardware),
+                             samplingInterval_, cpu.logical);
             replay_->snapshot().publishTo(snapshot_, visible_);
         }
         if (due.workloads)
-            workloadReplay_->observe(*due.workloads, replayCpu(*due.workloads).busyTicks,
+            workloadReplay_->observe(*due.workloads,
+                                     replayCpu(*due.workloads).busyTicks / (ReplayCpuReading::ticksPerSecond / 100),
                                      replayHardware(*due.workloads));
         armReplayTimer();
         if (due.hardware || due.workloads)

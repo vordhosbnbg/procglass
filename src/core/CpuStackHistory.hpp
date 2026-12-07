@@ -17,7 +17,7 @@ struct CpuStackFrame {
 
 class CpuStackHistory {
   public:
-    static constexpr std::uint8_t full = 250, offline = 255;
+    static constexpr std::uint8_t full = 200, offline = 255;
     static constexpr unsigned maxWidth = 8192;
     static constexpr unsigned maxFrames = 3001;
     explicit CpuStackHistory(unsigned capacity = maxFrames);

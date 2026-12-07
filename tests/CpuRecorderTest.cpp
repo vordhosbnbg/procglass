@@ -83,7 +83,7 @@ bool logicalCapture() {
     capture.snapshot().publishTo(reader, true);
     capture.snapshot().publishTo(tray, false);
     const auto* f = reader.stacks.at(0ms);
-    const std::uint8_t expected[]{250, 255, 0};
+    const std::uint8_t expected[]{CpuStackHistory::full, CpuStackHistory::offline, 0};
     if (!f || f->online != 2 || f->machineFraction() != .5 || !std::ranges::equal(reader.stacks.values(*f), expected) ||
         tray.stacks.at(0ms))
         return false;
@@ -103,8 +103,9 @@ bool logicalCapture() {
     capture.snapshot().publishTo(tray, true);
     const auto* recovered = tray.stacks.at(400ms);
     return !tray.stacks.at(100ms) && tray.stacks.at(200ms) && tray.stacks.at(200ms)->online == 1 &&
-           !tray.stacks.at(300ms) && recovered && recovered->online == 2 && tray.stacks.values(*recovered)[2] == 250 &&
-           !tray.stacks.at(500ms) && !reader.stacks.at(200ms);
+           !tray.stacks.at(300ms) && recovered && recovered->online == 2 &&
+           tray.stacks.values(*recovered)[2] == CpuStackHistory::full && !tray.stacks.at(500ms) &&
+           !reader.stacks.at(200ms);
 }
 int main() {
     if (!variableIntervals() || !independentDeadlines() || !logicalCapture())

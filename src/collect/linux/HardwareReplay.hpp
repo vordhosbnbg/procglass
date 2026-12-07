@@ -5,7 +5,15 @@
 namespace procglass {
 // Deterministic cumulative counters, independent of how often the fixture is sampled.
 [[nodiscard]] HardwareReading replayHardware(Milliseconds elapsed);
-[[nodiscard]] CpuCounters replayCpu(Milliseconds elapsed);
+struct ReplayCpuReading {
+    static constexpr int ticksPerSecond = 1000;
+    CpuCounters aggregate{};
+    std::array<std::optional<CpuCounters>, 4> logical;
+};
+[[nodiscard]] ReplayCpuReading replayCpuReading(Milliseconds elapsed);
+inline CpuCounters replayCpu(Milliseconds elapsed) {
+    return replayCpuReading(elapsed).aggregate;
+}
 inline HardwareReading replayHardware(std::uint64_t second) {
     return replayHardware(std::chrono::seconds(second));
 }

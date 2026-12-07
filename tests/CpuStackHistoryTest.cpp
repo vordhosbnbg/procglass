@@ -7,7 +7,7 @@ int main() {
     constexpr auto off = CpuStackHistory::offline;
     constexpr std::uint8_t full = CpuStackHistory::full;
     CpuStackHistory producer{3}, reader{3};
-    const std::uint8_t oneBusy[]{full, 0, 0, 0}, spread[]{62, 63, 62, 63}, sparse[]{0, off, full};
+    const std::uint8_t oneBusy[]{full, 0, 0, 0}, spread[]{50, 50, 50, 50}, sparse[]{0, off, full};
     if (!producer.append(0ms, 100ms, oneBusy) || !producer.append(100ms, 200ms, spread))
         return 1;
     reader.syncFrom(producer);

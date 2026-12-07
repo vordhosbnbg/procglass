@@ -7,7 +7,26 @@
 using namespace procglass;
 using namespace std::chrono_literals;
 
+bool replayDistributions() {
+    CpuCapture capture({}, ReplayCpuReading::ticksPerSecond);
+    for (int step = 0; step <= 210; ++step) {
+        const auto time = step * 100ms;
+        const auto cpu = replayCpuReading(time);
+        capture.observe(time, time, cpu.aggregate, {}, {}, cpu.logical);
+    }
+    const auto& stacks = capture.snapshot().stacks;
+    const auto* single = stacks.at(8s);
+    const auto* spread = stacks.at(20s);
+    const std::uint8_t oneBusy[]{CpuStackHistory::full, 0, 0, 0}, equal[]{50, 50, 50, 50};
+    return single && spread && std::ranges::equal(stacks.values(*single), oneBusy) &&
+           std::ranges::equal(stacks.values(*spread), equal) && single->machineFraction() == .25 &&
+           spread->machineFraction() == .25 && !stacks.at(15500ms) &&
+           capture.snapshot().hardware.at(8s)->measured[Metric::cores] == 1;
+}
+
 int main() {
+    if (!replayDistributions())
+        return 1;
     // The same disk and network throughput must survive every sampling cadence.
     for (auto elapsed : {100ms, 1000ms, 10000ms}) {
         HardwareReading before;

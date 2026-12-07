@@ -2,27 +2,37 @@
 #include <algorithm>
 namespace procglass {
 using namespace std::chrono_literals;
-CpuCounters replayCpu(Milliseconds elapsed) {
-    // The CPU level repeats every 12 seconds and every sixteenth second has no ticks.
+ReplayCpuReading replayCpuReading(Milliseconds elapsed) {
+    // At 8 s one CPU saturates. At 20 s all four do equal work at the same machine load.
     static constexpr auto prefix = [] {
-        constexpr std::array<unsigned, 12> levels{12, 10, 17, 42, 82, 100, 74, 46, 25, 18, 0, 11};
-        std::array<CpuCounters, 49> totals{};
-        for (size_t s = 0; s < 48; ++s) {
+        constexpr std::array<int, 12> levels{12, 10, 17, 42, 82, 100, 74, 46, 25, 18, 0, 11};
+        std::array<std::array<CpuCounters, 4>, 49> totals{};
+        for (int s = 0; s < 48; ++s) {
             totals[s + 1] = totals[s];
-            if (s % 16 != 15) {
-                totals[s + 1].busyTicks += levels[s % levels.size()];
-                totals[s + 1].idleTicks += 100 - levels[s % levels.size()];
+            if (s % 16 == 15)
+                continue;
+            const auto level = levels[s % levels.size()];
+            for (int id = 0; id < 4; ++id) {
+                const int busy = (s / 12) % 2 ? level : std::clamp(4 * level - 100 * id, 0, 100);
+                totals[s + 1][id].busyTicks += busy * 10;
+                totals[s + 1][id].idleTicks += (100 - busy) * 10;
             }
         }
         return totals;
     }();
     const auto cycles = elapsed / 48s, s = (elapsed % 48s) / 1s;
     const auto part = (elapsed % 1s).count();
-    auto ticks = [&](auto field) {
-        return cycles * (prefix.back().*field) + (prefix[s].*field) +
-               ((prefix[s + 1].*field) - (prefix[s].*field)) * part / 1000;
-    };
-    return {ticks(&CpuCounters::busyTicks), ticks(&CpuCounters::idleTicks)};
+    ReplayCpuReading result;
+    for (unsigned id = 0; id < result.logical.size(); ++id) {
+        auto ticks = [&](auto field) {
+            return cycles * (prefix.back()[id].*field) + (prefix[s][id].*field) +
+                   ((prefix[s + 1][id].*field) - (prefix[s][id].*field)) * part / 1000;
+        };
+        auto& core = result.logical[id].emplace(ticks(&CpuCounters::busyTicks), ticks(&CpuCounters::idleTicks));
+        result.aggregate.busyTicks += core.busyTicks;
+        result.aggregate.idleTicks += core.idleTicks;
+    }
+    return result;
 }
 HardwareReading replayHardware(Milliseconds elapsed) {
     constexpr std::uint64_t mib = 1024 * 1024;
