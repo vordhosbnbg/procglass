@@ -47,4 +47,10 @@ For diagnostics, launch the same mode with `PROCGLASS_TRACE_FRAMES=1` and count 
 
 Keep the readiness-driven tray transport. R-002 compared its main-thread switches directly against a polling transport. Across all pre-window threads the steady live tray used six voluntary switches per second. On this host the initial cold-tray budgets are 2 CPU ms/s, 12 MiB RSS, eight voluntary switches/s, and zero frame submissions or GPU contexts. Evaluate these over repeated idle runs. The sampler-only reference is 0.25 CPU ms/s and one timer wake per second. Use the same build workload and report the spread when comparing future collectors.
 
-The first hide retained the Vulkan renderer and its framebuffer allocation. The hidden-window lifetime experiment measures how much can be reclaimed while preserving the selection and native window.
+### Releasing the renderer on close
+
+The 0.2.2 desktop keeps the native window and capture selection, and destroys its ImGui context and Vulkan resources on close-to-tray. It recreates the renderer on the next open. With the same three-run method, hidden RSS fell to 20.68–22.08 MiB (median 20.93), idle CPU was 0.84 ms/s, and voluntary switches fell to 6.0/s. During builds the hidden process used 0.37 CPU ms/s and 4.74 switches/s at the median. Median build duration was 2.53 seconds (2.50–2.65). The separate 4.42-second GPU observation showed zero submissions and the process disappeared from the driver's client list.
+
+Use 24 MiB RSS, 2 CPU ms/s, eight voluntary switches/s, zero submissions, and no active Vulkan device as the reference budgets after close-to-tray. Opening the window again pays the renderer initialization cost. Minimization keeps the visible session's resources available for immediate restoration.
+
+A separate instrumented build pass recorded zero submissions for absent, sampler, cold tray and hidden tray. The visible stationary window submitted three frames during 2.52 seconds, and the scrubbed window submitted 74 during 2.62 seconds. These diagnostic builds are excluded from the timing table.

@@ -7,6 +7,9 @@ namespace procglass {
 class CpuTimeline {
   public:
     void draw(const CpuHistory& history, Milliseconds end);
+    void finishDrag() {
+        dragging_ = false;
+    }
     [[nodiscard]] const TimelineView& view() const {
         return view_;
     }

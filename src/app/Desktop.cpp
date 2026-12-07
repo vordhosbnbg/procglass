@@ -126,17 +126,17 @@ class Desktop {
                 SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
             if (!window_)
                 return reportSdlFailure();
-            renderer_ = std::make_unique<TimelineRenderer>();
-            if (!renderer_->initialize(window_))
-                return reportSdlFailure();
             attachDisplay();
         }
+        if (!prepareRenderer())
+            return false;
         if ((SDL_GetWindowFlags(window_) & SDL_WINDOW_MINIMIZED) && !SDL_RestoreWindow(window_))
             return reportSdlFailure();
         if (!SDL_ShowWindow(window_) || !SDL_RaiseWindow(window_))
             return reportSdlFailure();
         visible_ = true;
-        pumpEvents();
+        releaseRenderer_ = false;
+        pumpEvents(true);
         return !failed_;
     }
 
@@ -182,12 +182,13 @@ class Desktop {
         }
         SDL_HideWindow(window_);
         visible_ = false;
+        releaseRenderer_ = true;
     }
 
     void pumpEvents(bool redraw = false) {
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
-            if (ImGui_ImplSDL3_ProcessEvent(&event))
+            if (renderer_ && ImGui_ImplSDL3_ProcessEvent(&event))
                 redraw = true;
             switch (event.type) {
             case SDL_EVENT_QUIT:
@@ -218,15 +219,33 @@ class Desktop {
                 break;
             }
         }
-        if (redraw && visible_)
+        if (redraw && visible_) {
             paint();
+        } else if (releaseRenderer_ && renderer_) {
+            timeline_.finishDrag();
+            submittedBeforeClose_ += renderer_->submittedFrames();
+            renderer_.reset();
+            releaseRenderer_ = false;
+        }
     }
 
     static bool reportSdlFailure() {
         std::fprintf(stderr, "ProcGlass desktop: %s\n", SDL_GetError());
         return false;
     }
+    bool prepareRenderer() {
+        if (renderer_)
+            return true;
+        renderer_ = std::make_unique<TimelineRenderer>();
+        return renderer_->initialize(window_) || reportSdlFailure();
+    }
+
     void paint() {
+        if (!prepareRenderer()) {
+            failed_ = true;
+            g_main_loop_quit(loop_);
+            return;
+        }
         const auto frame = renderer_->beginFrame();
         if (!frame) {
             std::fprintf(stderr, "ProcGlass desktop: %.*s\n", static_cast<int>(frame.error().size()),
@@ -250,10 +269,13 @@ class Desktop {
 
     void trace(const char* event) const {
         const auto selected = timeline_.view().selection();
-        std::fprintf(
-            stderr, "procglass %s us=%" PRId64 " frames=%" PRIu64 " visible=%d capture_ms=%ld from_ms=%ld to_ms=%ld\n",
-            event, g_get_monotonic_time(), renderer_ ? renderer_->submittedFrames() : std::uint64_t{0}, visible_,
-            snapshot_.end.count(), selected ? selected->begin.count() : -1L, selected ? selected->end.count() : -1L);
+        std::fprintf(stderr,
+                     "procglass %s us=%" PRId64 " frames=%" PRIu64
+                     " visible=%d renderer=%d capture_ms=%ld from_ms=%ld to_ms=%ld\n",
+                     event, g_get_monotonic_time(),
+                     submittedBeforeClose_ + (renderer_ ? renderer_->submittedFrames() : 0), visible_, bool(renderer_),
+                     snapshot_.end.count(), selected ? selected->begin.count() : -1L,
+                     selected ? selected->end.count() : -1L);
     }
 
     DesktopSource source_;
@@ -273,6 +295,8 @@ class Desktop {
     bool visible_{};
     bool failed_{};
     bool traceFrames_{};
+    bool releaseRenderer_{};
+    std::uint64_t submittedBeforeClose_{};
 };
 } // namespace
 

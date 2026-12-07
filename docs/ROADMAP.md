@@ -6,18 +6,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## In progress
 
-### R-005 · Establish the cost of leaving ProcGlass running
-
-**Depends on** R-002 for the initial tray measurement and R-004 for the complete baseline. **Area** Performance and validation.
-
-Use a repeatable Release workload with ProcGlass absent, sampler only, tray only before first open, tray after hiding a rendered window, visible idle, and active scrubbing. Separate timing runs from instrumented diagnostics. Record observation duration, sample cadence, retained history, revision, compiler, host, backend, and repetitions. Include an idle desktop and a parallel build.
-
-**Accept when** results report process CPU time, resident memory, wakeups, frame submissions, GPU activity where measurable, and build duration. Report unavailable counters explicitly. Use measurements to select the tray implementation and set background budgets. Repeat with process attribution and optional collectors as they land. Keep machine-specific performance thresholds out of correctness tests.
-
-**Progress, 2026-12-07.** Three rotated Release runs on Plasma Wayland measured all six modes during idle and a parallel build, followed by separate frame and GPU diagnostics. A cold live tray used 0.76 CPU ms/s and 9.45 MiB RSS at the median. The hidden window submitted zero frames, but retained 8 MiB of GPU framebuffer memory and 163–202 MiB RSS. The renderer lifetime experiment remains open. [Results, reproduction commands and budgets](performance/cpu-baseline.md)
-
-## Pending
-
 ### R-006 · Give the main window a stable hardware overview
 
 **Depends on** R-003, R-004. **Area** Linux telemetry and UI.
@@ -25,6 +13,8 @@ Use a repeatable Release workload with ProcGlass absent, sampler only, tray only
 Place CPU, memory, disk, and network on fixed rows sharing a time axis. Give each a meaningful unit and scale. Retain short peaks when compressing history to display pixels. Distinguish available memory from resident usage, reads from writes, and receive from transmit. Make device/interface selection explicit to avoid counting both a disk and its partitions or virtual and physical interfaces together. Use counter deltas from `/proc/diskstats` and per-interface network statistics. Where Linux supplies `/proc/pressure/{cpu,memory,io}`, show how much interval time tasks spent waiting alongside utilization.
 
 **Accept when** a busy disk with little waiting and a lower-throughput disk with I/O stalls are visually distinguishable. Fixtures cover counter reset, unavailable pressure, and device changes. Hover aligns all rows at the same time. Twenty simultaneous workloads still leave the top-level overview readable.
+
+## Pending
 
 ### R-007 · Explain a selected interval and what persisted
 
@@ -105,6 +95,18 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-005 · Establish the cost of leaving ProcGlass running
+
+**Depends on** R-002 for the initial tray measurement and R-004 for the complete baseline. **Area** Performance and validation.
+
+Use a repeatable Release workload with ProcGlass absent, sampler only, tray only before first open, tray after hiding a rendered window, visible idle, and active scrubbing. Separate timing runs from instrumented diagnostics. Record observation duration, sample cadence, retained history, revision, compiler, host, backend, and repetitions. Include an idle desktop and a parallel build.
+
+**Accept when** results report process CPU time, resident memory, wakeups, frame submissions, GPU activity where measurable, and build duration. Report unavailable counters explicitly. Use measurements to select the tray implementation and set background budgets. Repeat with process attribution and optional collectors as they land. Keep machine-specific performance thresholds out of correctness tests.
+
+**Completed 2026-12-07.** Three rotated Release runs on Plasma Wayland measured all six modes at idle and during a parallel build. The cold tray used 0.76 CPU ms/s, 9.45 MiB RSS and six voluntary context switches/s at the median. Exact scheduler wakeups were unavailable. Releasing the renderer on close reduced median hidden RSS from 163.25 to 20.93 MiB and removed the process from the GPU client list. The readiness-driven tray and numeric background budgets are recorded in the [baseline report](performance/cpu-baseline.md).
+
+**Verification** All seven Debug and Release CTests passed. The native tray check verified continued sampling, zero hidden submissions, and a fresh frame after reopening on Wayland and Xwayland. The 150% Wayland interaction check retained the selected interval across renderer destruction and recreation. A post-implementation review of another desktop's event wait and redraw deadlines confirmed the need to measure visible idle independently from scrubbing. A separate diagnostic build pass counted zero cold/hidden frames, three stationary-window frames and 74 scrubbing frames. Repeat this baseline as attribution and other collectors land.
 
 ### R-004 · Open, scrub, and pin the CPU timeline
 

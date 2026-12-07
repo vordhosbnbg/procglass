@@ -1,6 +1,7 @@
 """Exercise the ProcGlass tray on a running Plasma desktop. Requires Python GObject bindings."""
 
 import argparse
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -26,7 +27,23 @@ def waitFor(readValue):
 
 
 def checkTray(executable, live):
+    with tempfile.TemporaryFile() as trace:
+        try:
+            exerciseTray(executable, live, trace)
+        except Exception as error:
+            error.add_note(os.pread(trace.fileno(), 65536, 0).decode(errors="replace"))
+            raise
+
+
+def exerciseTray(executable, live, trace):
     bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+
+    def lastEvent(event):
+        prefix = f"procglass {event} "
+        for line in reversed(os.pread(trace.fileno(), 65536, 0).decode().splitlines()):
+            if line.startswith(prefix):
+                return dict(field.split("=") for field in line[len(prefix):].split())
+        return {}
 
     def call(service, path, interface, method, signature="", values=()):
         args = GLib.Variant(signature, values) if signature else None
@@ -38,7 +55,8 @@ def checkTray(executable, live):
                     (WATCHER, "RegisteredStatusNotifierItems"))[0]
 
     previous = set(registered())
-    app = subprocess.Popen([executable] if live else [executable, "--tray-replay"])
+    app = subprocess.Popen([executable] if live else [executable, "--tray-replay"],
+                           env={**os.environ, "PROCGLASS_TRACE_FRAMES": "1"}, stderr=trace)
     try:
         def ownItem():
             for item in set(registered()) - previous:
@@ -93,9 +111,16 @@ def checkTray(executable, live):
             finally:
                 call("org.kde.KWin", "/Scripting", interface, "unloadScript", "(s)", (tag,))
         hidden = pixmap()
+        def hiddenSample():
+            state = lastEvent("sample")
+            return state if state.get("visible") == "0" and state.get("renderer") == "0" else None
+        first = waitFor(hiddenSample)
         waitFor(lambda: pixmap() != hidden)
+        waitFor(lambda: lastEvent("sample").get("capture_ms") != first["capture_ms"])
+        assert lastEvent("sample")["frames"] == first["frames"]
         click("Open")
         waitFor(windowInfo)
+        waitFor(lambda: int(lastEvent("frame").get("frames", 0)) > int(first["frames"]))
         click("Quit")
         assert app.wait(5) == 0
         waitFor(lambda: service + path not in registered())
