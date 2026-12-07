@@ -1,0 +1,232 @@
+#include "collect/linux/AttributionCapture.hpp"
+#include <cmath>
+
+namespace procglass {
+namespace {
+double rate(std::optional<std::uint64_t> old, std::optional<std::uint64_t> now, double seconds) {
+    return old && now && *now >= *old && seconds > 0 ? static_cast<double>(*now - *old) / seconds : noReading;
+}
+void ioRates(WorkSample& dst, const std::optional<ProcessIo>& old, const std::optional<ProcessIo>& now,
+             double seconds) {
+    if (old && now) {
+        dst.readRate = rate(old->readBytes, now->readBytes, seconds);
+        dst.writeRate = rate(old->writtenBytes, now->writtenBytes, seconds);
+    }
+}
+} // namespace
+AttributionCapture::AttributionCapture(long cpuTicksPerSecond) : ticks_(cpuTicksPerSecond) {
+    for (auto* v : {&previousProcesses_, &currentProcesses_})
+        v->reserve(ProcessScan::limit);
+    for (auto* v : {&previousGroups_, &currentGroups_})
+        v->reserve(CgroupScan::limit);
+    processNodes_.reserve(ProcessScan::limit);
+    groupNodes_.reserve(CgroupScan::limit);
+}
+
+SubjectSlot AttributionCapture::processIdentity(std::size_t index, unsigned depth) {
+    auto& node = processNodes_[index];
+    if (node.visited || depth >= 64)
+        return node.slot;
+    node.visited = true;
+    const auto& p = *node.observation;
+    const auto command = std::string_view(p.command).substr(0, 63);
+    const auto executable = std::string_view(p.executable).substr(0, 512);
+    const auto arguments = std::string_view(p.arguments).substr(0, 384);
+    const auto cgroup = p.cgroup.size() <= 1024 ? std::string_view(p.cgroup) : std::string_view{};
+    const bool executableClipped = p.executableClipped || executable.size() != p.executable.size();
+    const bool argumentsClipped = p.argumentsClipped || arguments.size() != p.arguments.size();
+    const auto parentNode = std::ranges::lower_bound(processNodes_, p.parent, {},
+                                                     [](const ProcessNode& n) { return n.observation->key.pid; });
+    const bool parentObserved = parentNode != processNodes_.end() && parentNode->observation->key.pid == p.parent;
+    SubjectSlot parent = noSubject;
+    const auto known = knownProcesses_.find(p.key);
+    const bool retained = known != knownProcesses_.end() && history_.contains(known->second);
+    bool reparented = false;
+    LaneBoundary boundary = LaneBoundary::missingParent;
+    if (retained) {
+        const auto& old = history_.metadata(known->second.slot);
+        reparented = old.reparented || old.parentPid != p.parent ||
+                     (old.parent != noSubject && parentObserved &&
+                      history_.metadata(old.parent).process != parentNode->observation->key);
+        if (old.command == command && old.executable == executable && old.arguments == arguments &&
+            old.cgroup == cgroup && old.executableClipped == executableClipped &&
+            old.argumentsClipped == argumentsClipped &&
+            (old.boundary != LaneBoundary::missingParent || !parentObserved || reparented ||
+             parentNode->observation->key.started > p.key.started)) {
+            node.slot = old.ref.slot;
+            if (reparented)
+                history_.markReparented(node.slot);
+            return node.slot;
+        }
+        // Keep the observed invocation ancestry if a surviving child was adopted after launch.
+        if (reparented && old.cgroup == cgroup) {
+            parent = old.parent;
+            boundary = old.boundary;
+        }
+    }
+    if (!reparented || parent == noSubject) {
+        if (parentObserved && parentNode->observation->key.started <= p.key.started && p.parent != p.key.pid) {
+            parent = processIdentity(parentNode - processNodes_.begin(), depth + 1);
+            if (parent != noSubject) {
+                if (p.parent == 1 || p.cgroup != parentNode->observation->cgroup)
+                    boundary = LaneBoundary::unit;
+                else if (p.terminal && p.parent == p.session)
+                    boundary = LaneBoundary::terminalSession;
+                else if (p.group == p.key.pid && p.group != parentNode->observation->group)
+                    boundary = LaneBoundary::processGroup;
+                else
+                    boundary = LaneBoundary::inherited;
+            }
+        } else if (!p.parent)
+            boundary = LaneBoundary::root;
+    }
+    const auto slot = history_.create(SubjectKind::process, parent, boundary);
+    if (slot == noSubject)
+        return slot;
+    auto& info = history_.metadata(slot);
+    info.process = p.key;
+    info.parentPid = p.parent;
+    info.command = command;
+    info.executable = executable;
+    info.arguments = arguments;
+    info.cgroup = cgroup;
+    info.reparented = reparented;
+    info.executableClipped = executableClipped;
+    info.argumentsClipped = argumentsClipped;
+    knownProcesses_.insert_or_assign(p.key, info.ref);
+    node.slot = slot;
+    return slot;
+}
+
+void AttributionCapture::processSamples(const AttributionInput& input, double seconds) {
+    processNodes_.clear();
+    currentProcesses_.clear();
+    if (input.coverage.processScan)
+        for (const auto& p : input.processes.first(std::min<std::size_t>(input.processes.size(), ProcessScan::limit)))
+            processNodes_.push_back({&p});
+    std::ranges::sort(processNodes_, {}, [](const ProcessNode& n) { return n.observation->key; });
+    for (std::size_t i = 0; i < processNodes_.size(); ++i) {
+        const auto slot = processIdentity(i, 0);
+        if (slot == noSubject)
+            continue;
+        const auto& p = *processNodes_[i].observation;
+        const auto ref = history_.metadata(slot).ref;
+        WorkSample sample{slot};
+        const auto prev = std::ranges::lower_bound(previousProcesses_, p.key, {}, &ProcessState::key);
+        if (prev != previousProcesses_.end() && prev->key == p.key && prev->ref == ref && seconds > 0) {
+            if (ticks_ > 0)
+                sample.cpuCores = rate(prev->ticks, p.cpuTicks, seconds) / ticks_;
+            ioRates(sample, prev->io, p.io, seconds);
+            if (prev->resident && p.residentBytes)
+                sample.residentBytes = static_cast<double>(*prev->resident);
+        }
+        history_.record(sample);
+        currentProcesses_.push_back({p.key, ref, p.cpuTicks, p.io, p.residentBytes});
+    }
+    previousProcesses_.swap(currentProcesses_);
+}
+
+SubjectSlot AttributionCapture::groupIdentity(std::size_t i, unsigned depth) {
+    auto& n = groupNodes_[i];
+    if (n.visited || depth >= 64)
+        return n.inclusive.subject;
+    n.visited = true;
+    const auto& g = *n.observation;
+    if (g.path.size() > 1024) {
+        ++history_.coverage().omitted;
+        return noSubject;
+    }
+    const auto it =
+        std::ranges::lower_bound(groupNodes_, g.parent, {}, [](const GroupNode& node) { return node.observation->id; });
+    SubjectSlot parent = noSubject;
+    if (g.parent && it != groupNodes_.end() && it->observation->id == g.parent && g.id != g.parent) {
+        const auto j = it - groupNodes_.begin();
+        parent = groupIdentity(j, depth + 1);
+        if (parent != noSubject)
+            n.parent = static_cast<int>(j);
+    }
+    const auto known = knownGroups_.find(g.id);
+    if (known != knownGroups_.end() && history_.contains(known->second)) {
+        const auto& old = history_.metadata(known->second.slot);
+        if (old.cgroup == g.path && old.parent == parent)
+            return n.inclusive.subject = old.ref.slot;
+    }
+    const auto slot = history_.create(SubjectKind::cgroup, parent, LaneBoundary::unit);
+    if (slot != noSubject) {
+        auto& info = history_.metadata(slot);
+        info.groupId = g.id;
+        info.cgroup = g.path;
+        knownGroups_.insert_or_assign(g.id, info.ref);
+    }
+    return n.inclusive.subject = slot;
+}
+void AttributionCapture::groupSamples(const AttributionInput& input, double seconds) {
+    groupNodes_.clear();
+    currentGroups_.clear();
+    if (input.coverage.groupScan)
+        for (const auto& g : input.groups.first(std::min<std::size_t>(input.groups.size(), CgroupScan::limit)))
+            groupNodes_.push_back({&g, -1, {}, {}, false});
+    std::ranges::sort(groupNodes_, {}, [](const GroupNode& n) { return n.observation->id; });
+    for (std::size_t i = 0; i < groupNodes_.size(); ++i) {
+        auto& n = groupNodes_[i];
+        const auto& g = *n.observation;
+        const auto slot = groupIdentity(i, 0);
+        if (slot == noSubject)
+            continue;
+        const auto ref = history_.metadata(slot).ref;
+        const auto prev = std::ranges::lower_bound(previousGroups_, g.id, {}, &GroupState::id);
+        if (prev != previousGroups_.end() && prev->id == g.id && prev->ref == ref) {
+            n.inclusive.cpuCores = rate(prev->cpu, g.cpuMicros, seconds) / 1e6;
+            if (input.disk && disk_ == input.disk)
+                ioRates(n.inclusive, prev->io, g.deviceIo, seconds);
+        }
+        n.exclusive = n.inclusive;
+        currentGroups_.push_back({g.id, ref, g.cpuMicros, g.deviceIo});
+    }
+    // Subtract a child's inclusive delta once from its nearest measured ancestor for that counter.
+    for (const auto& n : groupNodes_) {
+        for (auto metric : {&WorkSample::cpuCores, &WorkSample::readRate, &WorkSample::writeRate}) {
+            if (!std::isfinite(n.inclusive.*metric))
+                continue;
+            for (int parent = n.parent; parent >= 0; parent = groupNodes_[parent].parent) {
+                auto& ancestor = groupNodes_[parent];
+                if (std::isfinite(ancestor.inclusive.*metric)) {
+                    ancestor.exclusive.*metric -= n.inclusive.*metric;
+                    break;
+                }
+            }
+        }
+    }
+    for (auto& n : groupNodes_) {
+        for (auto metric : {&WorkSample::cpuCores, &WorkSample::readRate, &WorkSample::writeRate})
+            if (n.exclusive.*metric < 0) {
+                n.exclusive.*metric = 0;
+                ++history_.coverage().skew;
+            }
+        history_.record(n.exclusive);
+    }
+    previousGroups_.swap(currentGroups_);
+    disk_ = input.disk;
+}
+void AttributionCapture::observe(Milliseconds boot, Milliseconds awake, const AttributionInput& input) {
+    using namespace std::chrono_literals;
+    if (boot <= boot_ || awake < awake_)
+        return;
+    const auto elapsed = boot - boot_;
+    const bool contiguous =
+        boot_ >= 0ms && elapsed <= 2 * cadence && std::abs((elapsed - (awake - awake_)).count()) <= 2;
+    history_.beginFrame(contiguous ? boot_ : boot, boot);
+    history_.coverage() = input.coverage;
+    if (input.processes.size() > ProcessScan::limit)
+        history_.coverage().omitted += input.processes.size() - ProcessScan::limit;
+    if (input.groups.size() > CgroupScan::limit)
+        history_.coverage().omitted += input.groups.size() - CgroupScan::limit;
+    std::erase_if(knownProcesses_, [&](const auto& p) { return !history_.contains(p.second); });
+    std::erase_if(knownGroups_, [&](const auto& p) { return !history_.contains(p.second); });
+    const double seconds = contiguous ? elapsed.count() / 1000.0 : 0;
+    processSamples(input, seconds);
+    groupSamples(input, seconds);
+    boot_ = boot;
+    awake_ = awake;
+}
+} // namespace procglass

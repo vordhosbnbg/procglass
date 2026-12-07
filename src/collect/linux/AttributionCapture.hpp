@@ -1,0 +1,72 @@
+#pragma once
+#include "collect/linux/CgroupScan.hpp"
+#include "core/WorkloadHistory.hpp"
+#include <unordered_map>
+
+namespace procglass {
+struct DiskStamp {
+    std::uint64_t identity{}, generation{};
+    bool operator==(const DiskStamp&) const = default;
+};
+struct AttributionInput {
+    std::span<const ProcessObservation> processes;
+    std::span<const CgroupObservation> groups;
+    WorkCoverage coverage;
+    std::optional<DiskStamp> disk;
+};
+
+class AttributionCapture {
+  public:
+    static constexpr Milliseconds cadence = std::chrono::seconds(4);
+    explicit AttributionCapture(long cpuTicksPerSecond);
+    void observe(Milliseconds boot, Milliseconds awake, const AttributionInput& input);
+    [[nodiscard]] const WorkloadHistory& history() const {
+        return history_;
+    }
+
+  private:
+    struct ProcessState {
+        ProcessKey key;
+        SubjectRef ref;
+        std::uint64_t ticks;
+        std::optional<ProcessIo> io;
+        std::optional<std::uint64_t> resident;
+    };
+    struct GroupState {
+        std::uint64_t id;
+        SubjectRef ref;
+        std::optional<std::uint64_t> cpu;
+        std::optional<ProcessIo> io;
+    };
+    struct ProcessNode {
+        const ProcessObservation* observation;
+        SubjectSlot slot{noSubject};
+        bool visited{};
+    };
+    struct GroupNode {
+        const CgroupObservation* observation;
+        int parent{-1};
+        WorkSample inclusive, exclusive;
+        bool visited{};
+    };
+    struct KeyHash {
+        std::size_t operator()(ProcessKey k) const {
+            return std::hash<std::uint64_t>{}(k.started ^ (std::uint64_t{k.pid} << 32));
+        }
+    };
+    SubjectSlot processIdentity(std::size_t index, unsigned depth);
+    SubjectSlot groupIdentity(std::size_t index, unsigned depth);
+    void processSamples(const AttributionInput& input, double seconds);
+    void groupSamples(const AttributionInput& input, double seconds);
+    WorkloadHistory history_;
+    std::vector<ProcessNode> processNodes_;
+    std::vector<GroupNode> groupNodes_;
+    std::vector<ProcessState> previousProcesses_, currentProcesses_;
+    std::vector<GroupState> previousGroups_, currentGroups_;
+    std::unordered_map<ProcessKey, SubjectRef, KeyHash> knownProcesses_;
+    std::unordered_map<std::uint64_t, SubjectRef> knownGroups_;
+    std::optional<DiskStamp> disk_;
+    long ticks_;
+    Milliseconds boot_{-1}, awake_{-1};
+};
+} // namespace procglass
