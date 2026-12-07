@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(ProcGlass VERSION 0.2.0 LANGUAGES C CXX)
+project(ProcGlass VERSION 0.2.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 option(PROCGLASS_BUILD_APP "Build the Linux executable and its desktop dependencies" ON)
@@ -49,6 +49,9 @@ if(BUILD_TESTING)
     add_test(NAME core.cpu-history COMMAND procglass_history_test)
 
     if(TARGET procglass_linux)
+        add_executable(procglass_sampler_probe EXCLUDE_FROM_ALL tools/samplerProbe.cpp)
+        target_link_libraries(procglass_sampler_probe PRIVATE procglass_linux)
+        configureProcGlassTarget(procglass_sampler_probe)
         add_executable(procglass_cpu_test tests/SystemCpuTest.cpp)
         target_link_libraries(procglass_cpu_test PRIVATE procglass_linux)
         configureProcGlassTarget(procglass_cpu_test)

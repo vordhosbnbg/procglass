@@ -14,6 +14,8 @@ Use a repeatable Release workload with ProcGlass absent, sampler only, tray only
 
 **Accept when** results report process CPU time, resident memory, wakeups, frame submissions, GPU activity where measurable, and build duration. Report unavailable counters explicitly. Use measurements to select the tray implementation and set background budgets. Repeat with process attribution and optional collectors as they land. Keep machine-specific performance thresholds out of correctness tests.
 
+**Progress, 2026-12-07.** Three rotated Release runs on Plasma Wayland measured all six modes during idle and a parallel build, followed by separate frame and GPU diagnostics. A cold live tray used 0.76 CPU ms/s and 9.45 MiB RSS at the median. The hidden window submitted zero frames, but retained 8 MiB of GPU framebuffer memory and 163–202 MiB RSS. The renderer lifetime experiment remains open. [Results, reproduction commands and budgets](performance/cpu-baseline.md)
+
 ## Pending
 
 ### R-006 · Give the main window a stable hardware overview
