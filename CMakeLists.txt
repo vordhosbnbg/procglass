@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(ProcGlass VERSION 0.8.10 LANGUAGES C CXX)
+project(ProcGlass VERSION 0.8.11 LANGUAGES C CXX)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 option(PROCGLASS_BUILD_APP "Build the Linux executable and its desktop dependencies" ON)
@@ -38,7 +38,7 @@ if(PROCGLASS_BUILD_APP)
     target_link_libraries(procglass_presentation PUBLIC procglass_core)
     configureProcGlassTarget(procglass_presentation)
     add_executable(procglass src/app/main.cpp src/app/Desktop.cpp src/app/DesktopPreferences.cpp src/app/TitleBar.cpp src/app/WindowMove.cpp src/app/WindowIcon.cpp src/app/WaylandEventSource.cpp src/app/PlasmaTray.cpp src/app/TrayMenu.cpp
-        src/app/PresentationTrace.cpp src/app/TimelineRenderer.cpp src/app/Swapchain.cpp src/app/HardwareTimeline.cpp src/app/Staircase.cpp src/app/GraphEditor.cpp src/app/CpuStackView.cpp src/app/IntervalInspector.cpp src/app/WorkloadInspector.cpp src/app/ContributorView.cpp src/app/WorkloadTrackView.cpp src/app/SettingsDialog.cpp src/app/Appearance.cpp)
+        src/app/PresentationTrace.cpp src/app/VulkanCharts.cpp src/app/TimelineRenderer.cpp src/app/Swapchain.cpp src/app/HardwareTimeline.cpp src/app/Staircase.cpp src/app/GraphEditor.cpp src/app/CpuStackView.cpp src/app/IntervalInspector.cpp src/app/WorkloadInspector.cpp src/app/ContributorView.cpp src/app/WorkloadTrackView.cpp src/app/SettingsDialog.cpp src/app/Appearance.cpp)
     find_program(waylandScanner wayland-scanner REQUIRED)
     set(protocolDir "${CMAKE_CURRENT_BINARY_DIR}/generated/protocols")
     set(xdgShell "${PROJECT_SOURCE_DIR}/external/SDL/wayland-protocols/xdg-shell.xml")
@@ -64,6 +64,18 @@ if(PROCGLASS_BUILD_APP)
                 -P "${PROJECT_SOURCE_DIR}/cmake/PackIcon.cmake"
         DEPENDS "${iconMaster}" cmake/PackIcon.cmake VERBATIM)
     target_sources(procglass PRIVATE "${iconDir}/WindowIconData.inc")
+    find_program(glslc glslc REQUIRED)
+    set(shaderDir "${CMAKE_CURRENT_BINARY_DIR}/generated/shaders")
+    foreach(stage vert frag)
+        set(shader "${PROJECT_SOURCE_DIR}/src/app/shaders/staircase.${stage}")
+        set(words "${shaderDir}/staircase.${stage}.inc")
+        add_custom_command(OUTPUT "${words}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${shaderDir}"
+            COMMAND "${glslc}" --target-env=vulkan1.0 -O -mfmt=num -o "${words}" "${shader}"
+            DEPENDS "${shader}" VERBATIM)
+        target_sources(procglass PRIVATE "${words}")
+    endforeach()
+    target_include_directories(procglass PRIVATE "${shaderDir}")
     target_include_directories(procglass PRIVATE "${iconDir}")
     target_link_libraries(procglass PRIVATE procglass_core procglass_linux procglass_fonts procglass_presentation PkgConfig::Plasma)
     target_compile_definitions(procglass PRIVATE PROCGLASS_VERSION="${PROJECT_VERSION}")

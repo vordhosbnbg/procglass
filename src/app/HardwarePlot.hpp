@@ -1,13 +1,10 @@
 #pragma once
+#include "app/ChartSpans.hpp"
 #include "app/RecordedPeaks.hpp"
 #include "core/CpuStackHistory.hpp"
 #include "core/HardwareHistory.hpp"
 
 namespace procglass {
-struct PlotSpan {
-    Milliseconds begin, end;
-    double peak;
-};
 struct StackSpan {
     Milliseconds begin, end;
     CpuStackFrame peak;
@@ -41,6 +38,9 @@ class HardwarePlot {
     [[nodiscard]] PlotParts<PlotSpan> spans(Metric metric) const {
         return series_[static_cast<unsigned>(metric)].spans.view();
     }
+    ChartSpans& chartSpans(Metric metric) {
+        return series_[static_cast<unsigned>(metric)].spans;
+    }
     [[nodiscard]] double peak(Metric metric) const {
         auto maxima = series_[static_cast<unsigned>(metric)].maxima.view();
         return maxima.empty() ? noReading : maxima[0].value;
@@ -52,7 +52,7 @@ class HardwarePlot {
         double value;
     };
     struct Series {
-        PlotDeque<PlotSpan> spans;
+        ChartSpans spans;
         PlotDeque<Maximum> maxima;
         RecordedPeaks peaks;
         PlotSpan openGroup{};

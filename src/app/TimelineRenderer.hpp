@@ -2,6 +2,7 @@
 
 #include "app/PresentationTrace.hpp"
 #include "app/Swapchain.hpp"
+#include "app/VulkanCharts.hpp"
 #include <SDL3/SDL.h>
 #include <cstdint>
 #include <expected>
@@ -19,6 +20,9 @@ class TimelineRenderer {
     bool initialize(SDL_Window* window, bool traceFrames);
     std::expected<bool, std::string_view> beginFrame();
     bool present();
+    ChartPainter& charts() {
+        return charts_;
+    }
     [[nodiscard]] std::uint64_t submittedFrames() const {
         return submittedFrames_;
     }
@@ -34,6 +38,7 @@ class TimelineRenderer {
     VkSurfaceKHR surface_{};
     VkSurfaceFormatKHR format_{};
     Swapchain target_;
+    VulkanCharts charts_;
     std::unique_ptr<PresentationTrace> presentationTrace_;
     bool sdlBackend_{};
     bool gpuBackend_{};

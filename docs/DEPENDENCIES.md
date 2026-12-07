@@ -12,6 +12,8 @@ ProcGlass uses the Git SHA-1 object format. Each ProcGlass commit records the ex
 
 Dear ImGui’s offline font tool compresses both original files into the executable. Opening the desktop initializes the font atlas. Closing to the tray releases it. Distribute the generated `licenses/inter.txt` and `licenses/hack.txt` alongside the executable.
 
+The desktop build compiles the chart shaders with the host `glslc` executable and embeds their Vulkan 1.0 SPIR-V in ProcGlass. The core-only build skips shader compilation.
+
 The Linux desktop links against the host GLib/GIO session-bus API and Wayland/X11 client libraries for native input readiness. CMake discovers these through pkg-config. The optional native Plasma smoke check uses Python GObject bindings (Arch package `python-gobject`).
 
 Use `git clone --recurse-submodules` for a new checkout or `git submodule update --init --recursive` from an existing one. Git fetches the pinned revisions. CMake builds from those local trees and can configure offline. A core-only build with `PROCGLASS_BUILD_APP=OFF` can skip submodule initialization.

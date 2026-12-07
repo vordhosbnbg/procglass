@@ -43,13 +43,16 @@ double axisLimit(const HardwarePlot& plot, const Row& row) {
     return std::isfinite(peak) ? std::exp2(std::ceil(std::log2(std::max(1.0, peak)))) : noReading;
 }
 
-void paintSeries(const HardwarePlot& plot, TimeRange range, Metric metric, double limit, ImVec2 origin, float width,
-                 float height, ImU32 color, bool filled, float opacity = 1.f) {
+void paintSeries(ChartPainter* painter, unsigned slot, HardwarePlot& plot, TimeRange range, Metric metric, double limit,
+                 ImVec2 origin, float width, float height, ImU32 color, bool filled, float opacity = 1.f) {
     auto* draw = ImGui::GetWindowDrawList();
     TraceChartVertices trace(draw->VtxBuffer.Size);
     const auto rgb = color & ~IM_COL32_A_MASK;
     const auto stroke = rgb | (static_cast<ImU32>(255 * opacity) << IM_COL32_A_SHIFT);
     const auto fill = filled ? rgb | (static_cast<ImU32>(64 * opacity) << IM_COL32_A_SHIFT) : 0;
+    if (painter &&
+        painter->queue(slot, plot.chartSpans(metric), range, {origin, {width, height}, limit, stroke, fill}, *draw))
+        return;
     drawStaircase(*draw, plot.spans(metric), range, origin, {width, height}, limit, stroke, fill);
 }
 } // namespace
@@ -69,7 +72,7 @@ HardwareTimeline::InspectorState HardwareTimeline::inspectorState() const {
 }
 void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds captured, const DeviceNames& devices,
                             const WorkloadHistory* workloads, double now, const CpuStackHistory* stacks,
-                            float titleHeight) {
+                            float titleHeight, ChartPainter* painter) {
     const auto initialMode = appearance_.animateTransitions;
     const auto initialInspector = inspectorState();
     const bool settingsWasOpen = settings_.open();
@@ -319,7 +322,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
             const auto& row = rowAt(i);
             const float top = origin.y + i * rowHeight;
             const auto slot = visible[i].slot;
-            const auto& plot = plots_[i];
+            auto& plot = plots_[i];
             const auto limit = axisLimit(plot, row);
             const auto maxLabel = formatValue(limit, row.unit);
             const auto* source = sourceAt(i);
@@ -353,18 +356,18 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
                 draw->AddLine({origin.x, top + rowHeight - 1}, {origin.x + width, top + rowHeight - 1}, colors.divider);
             const bool cpu = row.first == Metric::cpu;
             if (!cpu || stackOpacity < 1)
-                paintSeries(plot, range, row.first, limit, {plotX, plotTop}, plotWidth, plotEnd - band - plotTop,
-                            colors.primary, true, cpu ? 1 - stackOpacity : 1);
+                paintSeries(painter, i * 3, plot, range, row.first, limit, {plotX, plotTop}, plotWidth,
+                            plotEnd - band - plotTop, colors.primary, true, cpu ? 1 - stackOpacity : 1);
             if (cpu && stackOpacity > 0 && stacks)
                 drawCpuStack(stackPlot_, *stacks, range, {plotX, plotTop}, {plotWidth, plotEnd - band - plotTop},
                              colors, stackOpacity, hovered && settings_.stackCpuByCore() ? hover : std::nullopt);
             if (row.second != absent)
-                paintSeries(plot, range, row.second, limit, {plotX, plotTop}, plotWidth, plotEnd - band - plotTop,
-                            colors.secondary, false);
+                paintSeries(painter, i * 3 + 1, plot, range, row.second, limit, {plotX, plotTop}, plotWidth,
+                            plotEnd - band - plotTop, colors.secondary, false);
             if (band) {
                 draw->AddLine({plotX, plotEnd - band}, {plotX + plotWidth, plotEnd - band}, colors.divider);
-                paintSeries(plot, range, row.stall, 1, {plotX, plotEnd - band + 1}, plotWidth, band - 1,
-                            colors.pressure, true);
+                paintSeries(painter, i * 3 + 2, plot, range, row.stall, 1, {plotX, plotEnd - band + 1}, plotWidth,
+                            band - 1, colors.pressure, true);
             }
             draw->PushClipRect({plotX, plotTop}, {plotX + plotWidth, plotEnd}, true);
             if (paintedSelection) {

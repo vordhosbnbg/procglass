@@ -21,6 +21,7 @@ bool checked(VkResult result, const char* operation) {
 TimelineRenderer::~TimelineRenderer() {
     if (device_)
         vkDeviceWaitIdle(device_);
+    charts_.destroy();
     if (gpuBackend_)
         ImGui_ImplVulkan_Shutdown();
     if (sdlBackend_)
@@ -130,6 +131,8 @@ bool TimelineRenderer::initialize(SDL_Window* window, bool traceFrames) {
     backend.ImageCount = target_.frames.size();
     backend.PipelineInfoMain.RenderPass = target_.pass;
     gpuBackend_ = ImGui_ImplVulkan_Init(&backend);
+    if (gpuBackend_ && !charts_.initialize(physical_, device_, target_.pass))
+        std::fputs("ProcGlass could not initialize retained Vulkan charts. Using ImGui chart geometry.\n", stderr);
     return gpuBackend_;
 }
 
@@ -148,6 +151,7 @@ std::expected<bool, std::string_view> TimelineRenderer::beginFrame() {
             return false;
         rebuild_ = false;
     }
+    charts_.beginFrame();
     ImGui_ImplVulkan_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
@@ -188,6 +192,7 @@ bool TimelineRenderer::present() {
     pass.clearValueCount = 1;
     const VkClearValue clear{};
     pass.pClearValues = &clear;
+    charts_.upload(frame.command);
     vkCmdBeginRenderPass(frame.command, &pass, VK_SUBPASS_CONTENTS_INLINE);
     auto* data = ImGui::GetDrawData();
     ImGui_ImplVulkan_RenderDrawData(data, frame.command);

@@ -157,9 +157,45 @@ std::vector<PlotSpan> referenceSpans(const HardwareHistory& history, TimeRange r
     return joined;
 }
 
+// Apply just the published slot changes to a smaller mirror ring. Compare every live
+// instance, including its incoming join, with the independent batch reconstruction.
+struct ChartMirror {
+    std::array<ChartInstance, 64> slots{};
+    bool apply(ChartSpans& spans, std::span<const PlotSpan> expected, std::uint64_t owner) {
+        const auto all = spans.range();
+        const auto parts = spans.view();
+        if (all.end - all.begin != static_cast<ChartSpans::Slot>(expected.size()))
+            return false;
+        for (auto changed : spans.changes(owner)) {
+            if (changed.begin < all.begin || changed.end > all.end || changed.begin > changed.end)
+                return false;
+            for (auto i = changed.begin; i < changed.end; ++i)
+                slots[static_cast<std::size_t>(i) % slots.size()] = chartInstance(parts, i - all.begin);
+        }
+        spans.uploaded(owner);
+        for (std::size_t i = 0; i < expected.size(); ++i) {
+            auto got = slots[(static_cast<std::size_t>(all.begin) + i) % slots.size()];
+            const auto& span = expected[i];
+            const float previous =
+                i && expected[i - 1].end == span.begin ? static_cast<float>(expected[i - 1].peak) : -1.f;
+            if (!i)
+                got.previous = -1.f; // The draw suppresses the leading join after an eviction.
+            if (got != ChartInstance{static_cast<std::uint32_t>(span.begin.count()),
+                                     static_cast<std::uint32_t>(span.end.count()), static_cast<float>(span.peak),
+                                     previous})
+                return false;
+        }
+        for (auto clean : spans.changes(owner))
+            if (clean.begin != clean.end)
+                return false;
+        return true;
+    }
+};
+
 bool slidingScalarSpans() {
     HardwareHistory history(47);
     std::array<HardwarePlot, 4> plots;
+    std::array<std::array<ChartMirror, 4>, 4> mirrors;
     const std::array widths{1, 5, 30, 900};
     const std::array metrics{Metric::cpu, Metric::diskRead, Metric::gpuBusy, Metric::vramUsed};
     std::uint32_t mask = 0;
@@ -194,6 +230,9 @@ bool slidingScalarSpans() {
             plot.prepare(history, range, widths[k], gpu, io, mask);
             for (auto metric : metrics) {
                 auto reference = referenceSpans(history, range, widths[k], metric, gpu, io);
+                const auto m = static_cast<std::size_t>(std::ranges::find(metrics, metric) - metrics.begin());
+                if (i % 9 != 4 && !mirrors[k][m].apply(plot.chartSpans(metric), reference, 1 + i / 73))
+                    return false;
                 auto result = plot.spans(metric);
                 if (result.size() != reference.size())
                     return false;
@@ -243,10 +282,20 @@ bool scalarAppendWork() {
         FrameWork::current = nullptr;
         if (work.scalarReadings != 1 || work.peakReadings != 1 || work.plotScans != (i == 0 ? 2u : 0u))
             return false;
+        auto& spans = plot.chartSpans(Metric::cpu);
+        std::size_t uploaded = 0;
+        for (auto r : spans.changes(1))
+            uploaded += r.end - r.begin;
+        if (uploaded != 1)
+            return false;
+        spans.uploaded(1);
         FrameWork motion;
         FrameWork::current = &motion;
         plot.prepare(history, {end - 3s + 1ms, end + 1ms}, 90, 0, primaryIoDevice, 1, true);
         FrameWork::current = nullptr;
+        for (auto r : spans.changes(1))
+            if (r.begin != r.end)
+                return false;
         if (motion.scalarReadings || motion.peakReadings || motion.plotScans)
             return false;
     }

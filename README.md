@@ -37,7 +37,7 @@ In **Settings → Hardware sampling interval**, choose 0.1–1.0 seconds in tent
 
 ## Build on Linux
 
-Use CMake 3.28 or newer, Ninja, Clang with a C++23 standard library supporting `std::expected`, Vulkan headers and loader, `rsvg-convert` for the application icon, and development packages for the SDL desktop backends. On Arch, the relevant packages include `base-devel`, `clang`, `cmake`, `ninja`, `vulkan-headers`, `vulkan-icd-loader`, `pkgconf`, `librsvg`, `glib2`, `dbus`, `wayland`, `wayland-protocols`, `libxkbcommon`, and `libx11`. SDL reports which desktop backends it detected at configure time. The unit tests and headless commands run without a display. The desktop window requires a working Vulkan driver.
+Use CMake 3.28 or newer, Ninja, Clang with a C++23 standard library supporting `std::expected`, Vulkan headers and loader, the offline GLSL compiler `glslc`, `rsvg-convert` for the application icon, and development packages for the SDL desktop backends. On Arch, the relevant packages include `base-devel`, `clang`, `cmake`, `ninja`, `vulkan-headers`, `vulkan-icd-loader`, `shaderc`, `pkgconf`, `librsvg`, `glib2`, `dbus`, `wayland`, `wayland-protocols`, `libxkbcommon`, and `libx11`. SDL reports which desktop backends it detected at configure time. The unit tests and headless commands run without a display. The desktop window requires a working Vulkan driver.
 
 Clone the repository with its pinned desktop dependencies, then configure, build, and test.
 

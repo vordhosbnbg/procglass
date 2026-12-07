@@ -116,26 +116,26 @@ void HardwarePlot::Series::trimFront(Milliseconds time) {
     while (!spans.empty() && spans.front().end <= time)
         spans.popFront();
     if (!spans.empty())
-        spans.front().begin = std::max(spans.front().begin, time);
+        spans.setBegin(std::max(spans.front().begin, time));
 }
 
 void HardwarePlot::Series::trimBack(Milliseconds time) {
     while (!spans.empty() && spans.back().begin >= time)
         spans.popBack();
     if (!spans.empty())
-        spans.back().end = std::min(spans.back().end, time);
+        spans.setEnd(std::min(spans.back().end, time));
 }
 
 void HardwarePlot::Series::addBack(PlotSpan span, std::size_t limit) {
     if (!spans.empty() && spans.back().end == span.begin && spans.back().peak == span.peak)
-        spans.back().end = span.end;
+        spans.setEnd(span.end);
     else
         spans.pushBack(span, limit);
 }
 
 void HardwarePlot::Series::addFront(PlotSpan span, std::size_t limit) {
     if (!spans.empty() && spans.front().begin == span.end && spans.front().peak == span.peak)
-        spans.front().begin = span.begin;
+        spans.setBegin(span.begin);
     else
         spans.pushFront(span, limit);
 }

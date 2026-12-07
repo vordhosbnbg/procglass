@@ -25,14 +25,16 @@ def summarize(path, start, end):
                 else:
                     discarded += 1
     names = ("sample", "workload", "animation", "pointer", "input", "window")
-    print("cause                     attempts  scans  series  vertices  layouts  upload B   allocs  submits  queued")
+    print("cause                     attempts  scans  series  vertices  layouts   ImGui B  history B   allocs  submits  queued")
     for mask, attempts in sorted(groups.items()):
         cause = "+".join(name for bit, name in enumerate(names) if mask & (1 << bit))
         medians = (median(a[key] for a in attempts)
                    for key in ("plot_scans", "tessellations", "chart_vertices", "layouts", "geometry_bytes"))
+        history = (f"{median(a['history_bytes'] for a in attempts):g}"
+                   if all("history_bytes" in a for a in attempts) else "—")
         totals = (sum(a[key] for a in attempts) for key in ("imgui_allocs", "submissions", "presents_queued"))
         print(f"{cause:<25} {len(attempts):>8}", end="")
-        print(" {:6g} {:7g} {:9g} {:7g} {:9g} {:8d} {:8d} {:7d}".format(*medians, *totals))
+        print(" {:6g} {:7g} {:9g} {:7g} {:9g} {:>10} {:8d} {:8d} {:7d}".format(*medians, history, *totals))
 
     if presentationTimes or discarded:
         presentationTimes.sort()

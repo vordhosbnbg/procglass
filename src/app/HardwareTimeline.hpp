@@ -1,5 +1,6 @@
 #pragma once
 #include "app/Appearance.hpp"
+#include "app/ChartPainter.hpp"
 #include "app/ContributorView.hpp"
 #include "app/GraphEditor.hpp"
 #include "app/HardwarePlot.hpp"
@@ -12,7 +13,7 @@ class HardwareTimeline {
   public:
     void draw(const HardwareHistory& history, Milliseconds end, const DeviceNames& devices,
               const WorkloadHistory* workloads = nullptr, double now = ImGui::GetTime(),
-              const CpuStackHistory* stacks = nullptr, float titleHeight = 0);
+              const CpuStackHistory* stacks = nullptr, float titleHeight = 0, ChartPainter* painter = nullptr);
     Appearance& appearance() {
         return appearance_;
     }

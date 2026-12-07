@@ -52,3 +52,18 @@ Version 0.8.10 reserves geometry for up to 128 spans at once. Each span retains 
 At 1800 × 480 the offscreen GPU fixture found **zero differing RGB pixels** between the batched and original strokes at all five phases, at both 1× and 1.25×. The staircase CTest also compares vertex positions, colors, UVs and resolved triangle indices with the pinned ImGui implementation. It covers fractional and clipped endpoints, gaps spanning two ring segments, zero-height joins, transparent fills, multiple index-buffer segments and the fallback for thin or non-antialiased strokes. Both painters still project and emit each visible span on every frame.
 
 The instrumented virtual 60 Hz native run confirmed all 300 live presentations and zero discards, with a 16.667 ms median interval. The median of its 250 animation-only frames performed zero plot scans, tessellated 13 series into 34,684 chart vertices, ran one layout and copied 925,904 bytes of whole-window geometry. A stationary pin presented 50 times in five seconds, and the closed tray submitted zero frames. The focused staircase test also passed AddressSanitizer and UndefinedBehaviorSanitizer.
+
+## Retained scalar Vulkan geometry
+
+Version 0.8.11 stores one 16-byte record per span. A 4,096-slot ring uses 64 KiB of requested device storage per series, allocated on first use and released with the renderer. The six-row overview with 13 series requests 832 KiB plus one shared 84-byte index pattern. Draws spanning the end of a ring split into two indexed draws. Each draw preserves span order, including translucent fills, and projects the timestamps and heights with the current viewport and axis. The trace reports ImGui geometry and retained history uploads separately.
+
+| Mode, virtual 60 Hz | Batched ImGui CPU | Retained scalar CPU |
+| --- | ---: | ---: |
+| Live | 8.34% | 5.72% |
+| Scrub | 9.77% | 6.76% |
+| Stationary pin | 2.98% | 2.59% |
+| Closed tray | 1.17% | 1.28% |
+
+Each value is one uninstrumented observation of the original six-row live workload, as a percentage of one CPU core. In the diagnostic run, all 50 pinned sample frames uploaded zero history bytes. The median live animation frame performed one layout and copied 84,044 bytes of ImGui vertices and indices. The scalar draws consumed previously uploaded instances with zero CPU chart tessellations.
+
+An isolated KWin Wayland fixture compared the batched ImGui and retained Vulkan paths on the RTX 3080 Ti. It rendered six rows with gaps, alternate translucent fills, an alpha-blended stroke, clipped leading and trailing readings, and capture times crossing the low 32-bit wrap. Each renderer produced distinct images as the viewport moved. At 1× scale and a three-unit span width, 4,242 · 882 · 15,117 · 356 · 4,221 RGB pixels differed at the five quarter-pixel phases in the 1200 × 640 image. The largest channel difference at each phase was **1/255**. At 1.25× with a 3.4375-unit span width, all five 1500 × 800 images matched exactly. The shader uses an axis-aligned unit normal and the CPU reference uses ImGui’s approximate reciprocal square root. Both preserve the independent stroke ends.

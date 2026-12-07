@@ -6,12 +6,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
-### R-040 · Retain chart geometry on the GPU and scroll it in capture time
-
-**Depends on** R-039. Make retained Vulkan geometry the default path for hardware and workload plots. Keep timestamps in geometry local to the retained history. Apply the visible time range, axis and clipping at draw time. Append or replace changed buffer regions on sample updates and protect storage still in use by submitted frames. Preserve arbitrary zoom intervals, fractional motion, line thickness, fills, pressure bands and gaps at the plot edges.
-
-**Accept when** translating a prepared chart between samples performs zero history scans, chart tessellations and history-buffer uploads. Compare pixels against fresh renders at 0, ¼, ½, ¾ and 1 physical pixel, then at arbitrary zoom and fractional display scale. Exercise resizes, device reordering, stack changes and renderer recreation. Verify peaks, clipped steps and empty intervals at both viewport edges.
-
 ### R-041 · Update inspection and window controls independently of chart motion
 
 **Depends on** R-040. Keep chart motion independent of ImGui layout and text formatting. Reuse window chrome, labels and controls until their content or layout changes. Update moving ticks, time readouts, peak annotations and selection overlays where their displayed positions or values change. Pointer movement queries the hovered row and captured interval. A stationary pointer over a moving timeline still inspects the time passing underneath it.
@@ -67,6 +61,16 @@ The Release fixture queried four series over a 30-second window eight times per 
 **Hardware stroke batching, 0.8.10.** Scalar hardware series now emit the original fills and independent antialiased strokes in groups of up to 128 spans. The offscreen RTX 3080 Ti comparison found zero differing RGB pixels at all five physical-pixel phases at 1× and 1.25×. A six-row Release fixture took 145.9 µs per frame with batching and 263.7 µs with the previous painter. Debug and Release passed 25/25, including a direct triangle comparison with ImGui across index-buffer segments. [Fidelity fixture and timing](performance/chart-rendering.md#staircase-corners-and-fill-order).
 
 On the virtual 60 Hz live workload, whole-process CPU with the previous and batched painters was 11.28% and 8.34% of one core while following, 10.96% and 9.77% while scrubbing, 3.14% and 2.98% at a stationary pin and 1.17% for both in the closed tray. Each figure is one uninstrumented observation using live system samples. Both painters still emit geometry for the full visible range. R-039 remains open until a new sample changes only its affected geometry.
+
+**Scalar geometry changes, 0.8.11.** Hardware spans keep stable logical slots as the plot deque grows or wraps. Only changed edges and affected incoming joins require publication. A 650-advance test mirrors those changes into an independent ring and compares every instance with fresh reconstruction across gaps, skipped uploads, device changes, backward navigation, four zoom levels and renderer replacement. In the 100 ms stable-axis fixture each append writes one 16-byte instance. Stacked CPU and workload geometry still require incremental rendering.
+
+### R-040 · Retain chart geometry on the GPU and scroll it in capture time
+
+**Depends on** R-039. Make retained Vulkan geometry the default path for hardware and workload plots. Keep timestamps in geometry local to the retained history. Apply the visible time range, axis and clipping at draw time. Append or replace changed buffer regions on sample updates and protect storage still in use by submitted frames. Preserve arbitrary zoom intervals, fractional motion, line thickness, fills, pressure bands and gaps at the plot edges.
+
+**Accept when** translating a prepared chart between samples performs zero history scans, chart tessellations and history-buffer uploads. Compare pixels against fresh renders at 0, ¼, ½, ¾ and 1 physical pixel, then at arbitrary zoom and fractional display scale. Exercise resizes, device reordering, stack changes and renderer recreation. Verify peaks, clipped steps and empty intervals at both viewport edges.
+
+**Scalar Vulkan renderer, 0.8.11.** The desktop draws scalar hardware series, including the pressure bands, from device-local ring buffers. At 60 Hz the six-row live trace recorded zero chart tessellations and zero history scans on all 302 paint attempts. Of the 252 animation-only attempts, 199 uploaded zero history bytes. The other 53 updated at most 304 bytes as their visible history changed. Median ImGui geometry fell from 925,904 to 84,044 bytes on animation-only frames. Closed-tray frames remained zero. Both Clang presets passed 25/25. Native replay checked per-core hover, workload tooltips and renderer recreation on tray reopen. The captured-image comparison covered fractional motion, clipping and 32-bit timestamp wrap. Remaining work includes preloading capture ahead of the live edge, stacked CPU and workload geometry, and physical display qualification. [Measurements and pixel differences](performance/chart-rendering.md#retained-scalar-vulkan-geometry).
 
 ## Exploration
 

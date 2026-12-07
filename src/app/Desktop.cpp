@@ -417,11 +417,11 @@ class Desktop {
                      "procglass work us=%" PRId64 " duration_us=%" PRId64 " causes=%u moved=%d "
                      "plot_scans=%u tessellations=%u chart_vertices=%u layouts=%u geometry_bytes=%zu "
                      "imgui_allocs=%d submissions=%u presents_queued=%u scalar_readings=%zu peak_readings=%zu "
-                     "workload_readings=%zu\n",
+                     "workload_readings=%zu history_bytes=%zu\n",
                      start, g_get_monotonic_time() - start, causes, timeline_.displayedRange().begin != range.begin,
                      work.plotScans, work.tessellations, work.chartVertices, work.layouts, work.geometryBytes,
                      allocations() - before, work.submissions, work.presents, work.scalarReadings, work.peakReadings,
-                     work.workloadReadings);
+                     work.workloadReadings, work.historyBytes);
     }
 
     void paint() {
@@ -456,7 +456,8 @@ class Desktop {
                     action = input;
             }
             timeline_.draw(snapshot_.hardware, std::max(snapshot_.end, latestWorkload()), snapshot_.devices,
-                           workloadHistory(), now, &snapshot_.stacks, customBar_ ? titleBar_.height() : 0);
+                           workloadHistory(), now, &snapshot_.stacks, customBar_ ? titleBar_.height() : 0,
+                           &renderer_->charts());
             if (pass || (!timeline_.layoutChanged() && !timeline_.appearance().pending()))
                 break;
             ImGui::EndFrame();
