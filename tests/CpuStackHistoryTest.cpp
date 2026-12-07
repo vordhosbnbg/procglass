@@ -44,6 +44,23 @@ int main() {
     reader.syncFrom(producer);
     if (reader.at(825ms))
         return 1;
+    CpuStackHistory replacement{3};
+    if (!replacement.append(0ms, 100ms, oneBusy))
+        return 1;
+    reader.syncFrom(replacement);
+    if (!replacement.append(100ms, 200ms, spread) || !replacement.append(200ms, 300ms, fifth))
+        return 1;
+    reader.syncFrom(replacement);
+    if (!reader.at(100ms) || !std::ranges::equal(reader.values(*reader.at(100ms)), spread) ||
+        !std::ranges::equal(reader.values(*reader.at(200ms)), fifth))
+        return 1;
+    CpuStackHistory sameSerials{3};
+    for (int i = 0; i < 3; ++i)
+        if (!sameSerials.append(i * 100ms, (i + 1) * 100ms, sparse))
+            return 1;
+    reader.syncFrom(sameSerials);
+    if (!std::ranges::equal(reader.values(*reader.at(200ms)), sparse))
+        return 1;
     CpuStackHistory retained;
     for (int i = 0; i < 3600; ++i) {
         auto end = (i + 1) * 100ms;

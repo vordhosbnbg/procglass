@@ -47,22 +47,17 @@ bool CpuStackHistory::append(Milliseconds begin, Milliseconds end, std::span<con
 }
 
 void CpuStackHistory::syncFrom(const CpuStackHistory& source) {
-    if (source.capacity_ != capacity_ || serial_ > source.serial_) {
+    if (this == &source)
+        return;
+    if (!frames_.canUpdateFrom(source.frames_)) {
         *this = source;
         return;
     }
-    const auto parts = source.intervals();
-    // A gap can evict or clip the oldest frame without publishing another row.
-    frames_.discardBefore(parts[0].empty() ? Milliseconds::max() : parts[0].front().begin);
-    for (const auto part : parts) {
-        const auto first =
-            std::partition_point(part.begin(), part.end(), [&](const auto& f) { return f.serial <= serial_; });
-        for (const auto& frame : std::span(first, part.end())) {
-            ensureWidth(frame.width);
-            (void)frames_.append(frame);
+    ensureWidth(source.stride_);
+    for (const auto part : source.intervals())
+        for (const auto& frame : stackFramesAfter(part, serial_))
             std::ranges::copy(source.values(frame), values_.begin() + (frame.serial % capacity_) * stride_);
-        }
-    }
+    frames_ = source.frames_;
     serial_ = source.serial_;
 }
 } // namespace procglass

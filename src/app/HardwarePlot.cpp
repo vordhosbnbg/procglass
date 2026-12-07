@@ -20,37 +20,106 @@ Milliseconds bucketWidth(TimeRange range, int pixels) {
 }
 } // namespace
 
+void CpuStackPlot::append(const CpuStackFrame& frame) {
+    auto next = head_ + count_;
+    if (next >= spans_.size())
+        next -= spans_.size();
+    if (count_) {
+        auto& last = spans_[next ? next - 1 : spans_.size() - 1];
+        if (last.end == frame.begin && frame.end - frame.begin <= bucket_ &&
+            last.begin / bucket_ == frame.begin / bucket_) {
+            last.end = frame.end;
+            if (frame.machineFraction() > last.peak.machineFraction())
+                last.peak = frame;
+            return;
+        }
+    }
+    assert(count_ < spans_.size());
+    spans_[next] = {frame.begin, frame.end, frame};
+    ++count_;
+}
+
+void CpuStackPlot::advanceFront(const CpuStackHistory& history, const CpuStackFrame& first,
+                                const std::array<std::span<const CpuStackFrame>, 2>& visible) {
+    // The first visible serial overlaps the cache, so at least one group survives.
+    while (spans_[head_].end <= first.begin) {
+        if (++head_ == spans_.size())
+            head_ = 0;
+        --count_;
+    }
+    auto& front = spans_[head_];
+    if (front.begin == first.begin)
+        return;
+    // Clipping a long observation can move its beginning into the following group's bucket.
+    // All starts in the old group shared one bucket, so only its final observation can cross.
+    if (first.begin / bucket_ != front.begin / bucket_ && first.end / bucket_ == first.begin / bucket_ && count_ > 1) {
+        assert(front.end == first.end);
+        const auto next = head_ + 1 == spans_.size() ? 0 : head_ + 1;
+        auto& following = spans_[next];
+        if (following.begin == first.end) {
+            const auto* join = history.at(first.end);
+            if (join && join->end - join->begin <= bucket_) {
+                following.begin = first.begin;
+                if (first.machineFraction() >= following.peak.machineFraction())
+                    following.peak = first;
+                head_ = next;
+                --count_;
+                return;
+            }
+        }
+    }
+    front.begin = first.begin;
+    if (front.peak.serial > first.serial)
+        return;
+    const bool departed = front.peak.serial < first.serial;
+    front.peak = first;
+    // Only the leading partial bucket can have lost its representative.
+    if (departed && first.end < front.end) {
+        FrameWork::scan();
+        for (auto part : visible)
+            for (const auto& frame : part) {
+                if (frame.begin >= front.end)
+                    return;
+                if (frame.machineFraction() > front.peak.machineFraction())
+                    front.peak = frame;
+            }
+    }
+}
+
 void CpuStackPlot::prepare(const CpuStackHistory& history, TimeRange range, int pixels) {
-    const auto parts = visibleParts(history, range);
-    const auto& first = parts[0].empty() ? parts[1] : parts[0];
-    const auto& last = parts[1].empty() ? parts[0] : parts[1];
-    if (first.empty()) {
-        spans_.clear();
-        first_ = 0;
+    const auto visible = visibleParts(history, range);
+    const auto& leading = visible[0].empty() ? visible[1] : visible[0];
+    const auto& trailing = visible[1].empty() ? visible[0] : visible[1];
+    if (leading.empty()) {
+        head_ = count_ = 0;
         return;
     }
+    const auto& first = leading.front();
+    const auto& last = trailing.back();
     const auto bucket = bucketWidth(range, pixels);
-    if (first_ == first.front().serial && last_ == last.back().serial && firstBegin_ == first.front().begin &&
-        bucket_ == bucket)
+    const bool sameSource = count_ && source_ == history.identity() && bucket == bucket_;
+    if (sameSource && first.serial == first_ && last.serial == last_ && first.begin == firstBegin_)
         return;
-    first_ = first.front().serial;
-    last_ = last.back().serial;
-    firstBegin_ = first.front().begin;
+
+    const bool reuse = sameSource && first.serial >= first_ && first.serial <= last_ && last.serial >= last_;
+    if (reuse)
+        advanceFront(history, first, visible);
+    else {
+        FrameWork::scan();
+        head_ = count_ = 0;
+        spans_.resize(history.capacity());
+    }
     bucket_ = bucket;
-    spans_.clear();
-    FrameWork::scan();
-    for (auto part : parts)
-        for (const auto& frame : part) {
-            if (spans_.empty() || spans_.back().end != frame.begin || frame.end - frame.begin > bucket ||
-                spans_.back().begin / bucket != frame.begin / bucket) {
-                spans_.push_back({frame.begin, frame.end, frame});
-                continue;
-            }
-            auto& span = spans_.back();
-            span.end = frame.end;
-            if (frame.machineFraction() > span.peak.machineFraction())
-                span.peak = frame;
-        }
+    for (auto part : visible) {
+        if (reuse)
+            part = stackFramesAfter(part, last_);
+        for (const auto& frame : part)
+            append(frame);
+    }
+    source_ = history.identity();
+    first_ = first.serial;
+    last_ = last.serial;
+    firstBegin_ = first.begin;
 }
 
 void HardwarePlot::prepare(const HardwareHistory& history, Milliseconds latest, TimeRange range, int pixels,

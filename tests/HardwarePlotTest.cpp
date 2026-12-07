@@ -1,4 +1,5 @@
 #include "app/HardwarePlot.hpp"
+#include "app/FrameWork.hpp"
 #include <chrono>
 #include <cmath>
 
@@ -12,12 +13,98 @@ bool simultaneousPeaks() {
         return false;
     CpuStackPlot plot;
     plot.prepare(h, {0ms, 1s}, 1);
-    auto spans = plot.spans();
+    auto spans = plot.parts()[0];
     if (spans.size() != 2 || spans[0].end != 200ms || spans[1].begin != 300ms ||
         !std::ranges::equal(h.values(spans[0].peak), a) || !std::ranges::equal(h.values(spans[1].peak), c))
         return false;
     plot.prepare(h, {100ms, 200ms}, 400);
-    return plot.spans().size() == 1 && std::ranges::equal(h.values(plot.spans()[0].peak), b);
+    return plot.parts()[0].size() == 1 && std::ranges::equal(h.values(plot.parts()[0].front().peak), b);
+}
+
+bool slidingStacks() {
+    CpuStackHistory history(37);
+    CpuStackPlot lowDetail, highDetail;
+    Milliseconds time{};
+    const auto matchesRebuild = [&](CpuStackPlot& plot, TimeRange range, int pixels) {
+        CpuStackPlot fresh;
+        fresh.prepare(history, range, pixels);
+        plot.prepare(history, range, pixels);
+        auto expected = fresh.parts()[0]; // A rebuild starts at physical slot zero.
+        for (auto part : plot.parts()) {
+            if (part.size() > expected.size())
+                return false;
+            for (const auto& span : part) {
+                const auto& ref = expected.front();
+                if (span.begin != ref.begin || span.end != ref.end || span.peak.serial != ref.peak.serial ||
+                    span.peak.begin != ref.peak.begin || span.peak.end != ref.peak.end ||
+                    span.peak.totalUnits != ref.peak.totalUnits)
+                    return false;
+                expected = expected.subspan(1);
+            }
+        }
+        return expected.empty();
+    };
+    for (unsigned i = 0; i < 500; ++i) {
+        if (i % 23 == 0)
+            time += 29ms;
+        auto end = time + (i % 17 == 0 ? 53ms : (1 + i % 7) * 3ms);
+        const std::uint8_t row[]{static_cast<std::uint8_t>((i * 13) % 201), static_cast<std::uint8_t>((i * 3) % 29)};
+        if (!history.append(time, end, row))
+            return false;
+        time = end;
+        if (i % 4 == 0)
+            history.discardBefore(time - 312ms);
+        const auto range = TimeRange{time - 315ms, time};
+        if (!matchesRebuild(lowDetail, range, 5) || !matchesRebuild(highDetail, range, 900))
+            return false;
+        if (i % 13 == 0 && !matchesRebuild(lowDetail, {time - 334ms, time - 19ms}, 5))
+            return false;
+    }
+    // Independent histories may have the same serials and capture bounds.
+    CpuStackHistory a(3), b(3);
+    const std::uint8_t quiet[]{1}, busy[]{199};
+    if (!a.append(0ms, 10ms, quiet) || !b.append(0ms, 10ms, busy))
+        return false;
+    highDetail.prepare(a, {0ms, 10ms}, 900);
+    highDetail.prepare(b, {0ms, 10ms}, 900);
+    return highDetail.parts()[0].front().peak.totalUnits == 199;
+}
+
+bool clippedStackJoin() {
+    for (auto secondEnd : {150ms, 250ms}) {
+        CpuStackHistory history(3);
+        const std::uint8_t row[]{100};
+        if (!history.append(0ms, 130ms, row) || !history.append(130ms, secondEnd, row))
+            return false;
+        CpuStackPlot plot;
+        plot.prepare(history, {0ms, 1s}, 10);
+        history.discardBefore(101ms);
+        plot.prepare(history, {0ms, 1s}, 10);
+        const auto parts = plot.parts();
+        const bool joined = secondEnd == 150ms;
+        if (parts[0].size() + parts[1].size() != (joined ? 1u : 2u) || parts[0].front().begin != 101ms ||
+            parts[0].front().end != (joined ? secondEnd : 130ms) || parts[0].front().peak.begin != 101ms)
+            return false;
+    }
+    return true;
+}
+
+bool stackAppendWork() {
+    CpuStackHistory history(64);
+    CpuStackPlot plot;
+    const std::uint8_t row[]{100};
+    for (int i = 0; i < 80; ++i) {
+        const auto end = (i + 1) * 100ms;
+        if (!history.append(end - 100ms, end, row))
+            return false;
+        FrameWork work;
+        FrameWork::current = &work;
+        plot.prepare(history, {end - 3s, end}, 90);
+        FrameWork::current = nullptr;
+        if (work.plotScans != (i == 0 ? 1u : 0u))
+            return false;
+    }
+    return true;
 }
 
 bool separateDevices() {
@@ -71,7 +158,8 @@ bool recordedPeaks() {
     return plot.recordedPeaks(Metric::diskRead).entries().empty();
 }
 int main() {
-    if (!simultaneousPeaks() || !separateDevices() || !recordedPeaks())
+    if (!simultaneousPeaks() || !slidingStacks() || !clippedStackJoin() || !stackAppendWork() || !separateDevices() ||
+        !recordedPeaks())
         return 1;
     HardwareHistory history(300);
     for (int i = 0; i < 80; ++i) {

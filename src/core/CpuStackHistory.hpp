@@ -15,6 +15,15 @@ struct CpuStackFrame {
     [[nodiscard]] double machineFraction() const;
 };
 
+// Accepted observations have consecutive serials, including across capture-time gaps.
+inline std::span<const CpuStackFrame> stackFramesAfter(std::span<const CpuStackFrame> part, std::uint64_t serial) {
+    if (part.empty() || part.back().serial <= serial)
+        return {};
+    if (part.front().serial > serial)
+        return part;
+    return part.subspan(serial - part.front().serial + 1);
+}
+
 class CpuStackHistory {
   public:
     static constexpr std::uint8_t full = 200, offline = 255;
@@ -27,6 +36,12 @@ class CpuStackHistory {
     }
     [[nodiscard]] auto intervals() const {
         return frames_.intervals();
+    }
+    [[nodiscard]] unsigned capacity() const {
+        return capacity_;
+    }
+    [[nodiscard]] std::uint64_t identity() const {
+        return frames_.identity();
     }
     [[nodiscard]] const CpuStackFrame* at(Milliseconds time) const {
         return frames_.at(time);

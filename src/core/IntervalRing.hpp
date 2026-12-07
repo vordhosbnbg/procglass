@@ -24,7 +24,7 @@ template <class Interval> class IntervalRing {
             return *this;
         // A published reader owns its slots. Keep an overlapping suffix in the same physical
         // positions, even when either end wraps or the reader misses several publications.
-        const bool reuse = copiedFrom_ == source.identity_ && slots_.size() == source.slots_.size();
+        const bool reuse = canUpdateFrom(source);
         const auto count = reuse ? std::min<std::uint64_t>(source.count_, source.appended_ - appended_) : source.count_;
         if (!reuse) {
             slots_.resize(source.slots_.size());
@@ -56,6 +56,12 @@ template <class Interval> class IntervalRing {
         std::swap(copiedFrom_, source.copiedFrom_);
         std::swap(appended_, source.appended_);
         return *this;
+    }
+    [[nodiscard]] std::uint64_t identity() const {
+        return identity_;
+    }
+    [[nodiscard]] bool canUpdateFrom(const IntervalRing& source) const {
+        return copiedFrom_ == source.identity_ && slots_.size() == source.slots_.size();
     }
     void ensureCapacity(std::size_t capacity) {
         if (slots_.size() >= capacity)

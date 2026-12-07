@@ -15,14 +15,20 @@ struct StackSpan {
 class CpuStackPlot {
   public:
     void prepare(const CpuStackHistory& history, TimeRange range, int pixels);
-    [[nodiscard]] std::span<const StackSpan> spans() const {
-        return spans_;
+    [[nodiscard]] std::array<std::span<const StackSpan>, 2> parts() const {
+        const std::span<const StackSpan> spans(spans_);
+        const auto tail = std::min(count_, spans.size() - head_);
+        return {spans.subspan(head_, tail), spans.first(count_ - tail)};
     }
 
   private:
+    void append(const CpuStackFrame& frame);
+    void advanceFront(const CpuStackHistory& history, const CpuStackFrame& first,
+                      const std::array<std::span<const CpuStackFrame>, 2>& visible);
     // At most one representative per retained frame. The packed core rows stay in history.
     std::vector<StackSpan> spans_;
-    std::uint64_t first_{}, last_{};
+    std::size_t head_{}, count_{};
+    std::uint64_t source_{}, first_{}, last_{};
     Milliseconds firstBegin_{}, bucket_{};
 };
 class HardwarePlot {

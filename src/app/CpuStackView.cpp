@@ -50,38 +50,39 @@ void drawCpuStack(const CpuStackPlot& plot, const CpuStackHistory& history, Time
     const float mouseY = ImGui::GetIO().MousePos.y;
     const bool inspect = hover && mouseY >= origin.y && mouseY < bottom;
     bool found = false;
-    for (const auto& span : plot.spans()) {
-        const float left = origin.x + scaleX * (std::max(range.begin, span.begin) - range.begin).count();
-        const float right = origin.x + scaleX * (std::min(range.end, span.end) - range.begin).count();
-        const auto values = history.values(span.peak);
-        const float heightPerUnit = (size.y - 1) / (span.peak.online * CpuStackHistory::full);
-        const bool pointed = inspect && *hover >= span.begin && *hover < span.end;
-        std::optional<unsigned> hit;
-        unsigned total = 0;
-        float previousPixels = 0;
-        for (unsigned id = 0; id < values.size(); ++id) {
-            const unsigned v = values[id];
-            if (!v || v == CpuStackHistory::offline)
-                continue;
-            total += v;
-            const float height = total * heightPerUnit;
-            if (pointed && !hit && bottom - mouseY <= height)
-                hit = id;
-            // Many cores can share a physical pixel. Submit only visible boundaries.
-            const float pixels = std::round(height * density);
-            if (pixels > previousPixels) {
-                draw->AddRectFilled({left, bottom - pixels / density}, {right, bottom - previousPixels / density},
-                                    palette[id % palette.size()]);
-                previousPixels = pixels;
+    for (auto part : plot.parts())
+        for (const auto& span : part) {
+            const float left = origin.x + scaleX * (std::max(range.begin, span.begin) - range.begin).count();
+            const float right = origin.x + scaleX * (std::min(range.end, span.end) - range.begin).count();
+            const auto values = history.values(span.peak);
+            const float heightPerUnit = (size.y - 1) / (span.peak.online * CpuStackHistory::full);
+            const bool pointed = inspect && *hover >= span.begin && *hover < span.end;
+            std::optional<unsigned> hit;
+            unsigned total = 0;
+            float previousPixels = 0;
+            for (unsigned id = 0; id < values.size(); ++id) {
+                const unsigned v = values[id];
+                if (!v || v == CpuStackHistory::offline)
+                    continue;
+                total += v;
+                const float height = total * heightPerUnit;
+                if (pointed && !hit && bottom - mouseY <= height)
+                    hit = id;
+                // Many cores can share a physical pixel. Submit only visible boundaries.
+                const float pixels = std::round(height * density);
+                if (pixels > previousPixels) {
+                    draw->AddRectFilled({left, bottom - pixels / density}, {right, bottom - previousPixels / density},
+                                        palette[id % palette.size()]);
+                    previousPixels = pixels;
+                }
+            }
+            const float top = bottom - 1 - total * heightPerUnit;
+            draw->AddLine({left, top}, {right, top}, alpha(colors.primary, .9f));
+            if (pointed) {
+                describeStack(span.peak, values, hit, palette);
+                found = true;
             }
         }
-        const float top = bottom - 1 - total * heightPerUnit;
-        draw->AddLine({left, top}, {right, top}, alpha(colors.primary, .9f));
-        if (pointed) {
-            describeStack(span.peak, values, hit, palette);
-            found = true;
-        }
-    }
     if (inspect && !found)
         ImGui::SetTooltip("No complete CPU observation at %.3f s", hover->count() / 1000.);
 }
