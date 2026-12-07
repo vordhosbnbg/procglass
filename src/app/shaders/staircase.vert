@@ -4,6 +4,8 @@ layout(location = 0) in uvec2 capture;
 layout(location = 1) in vec2 values;
 layout(location = 0) out vec4 ink;
 
+struct Span { uvec2 capture; vec2 values; };
+
 layout(push_constant) uniform View {
     vec2 scale;
     vec2 translation;
@@ -16,6 +18,8 @@ layout(push_constant) uniform View {
     uint stroke;
     uint fill;
     uint firstSlot;
+    uint spanInfo;
+    Span edges[4];
 } view;
 
 float heightAt(float value) {
@@ -23,10 +27,21 @@ float heightAt(float value) {
 }
 
 void main() {
+    Span span = Span(capture, values);
+    if ((view.spanInfo & 0x80000000u) != 0u) {
+        uint count = view.spanInfo & 0x7fffffffu;
+        uint i = (uint(gl_InstanceIndex) - view.firstSlot) & 4095u;
+        if (count <= 4u || i < 2u)
+            span = view.edges[i];
+        else if (i >= count - 2u)
+            span = view.edges[4u - (count - i)];
+        else if (i == 2u)
+            span.values.y = span.capture.x == view.edges[1].capture.y ? view.edges[1].values.x : -1.0;
+    }
     // Subtraction modulo 2^32 keeps a five-minute capture local even after weeks of uptime.
-    ivec2 delta = clamp(ivec2(capture - view.startMs), ivec2(0), ivec2(view.durationMs));
+    ivec2 delta = clamp(ivec2(span.capture - view.startMs), ivec2(0), ivec2(view.durationMs));
     vec2 x = view.origin.x + vec2(delta) * (view.size.x / float(view.durationMs));
-    float y = heightAt(values.x);
+    float y = heightAt(span.values.x);
     int vertex = gl_VertexIndex;
     vec2 pos;
     if (vertex < 4) {
@@ -37,7 +52,7 @@ void main() {
         // collapses its incoming vertical stroke to a degenerate triangle.
         bool horizontal = vertex >= 12;
         int local = (vertex - 4) % 8;
-        float previous = uint(gl_InstanceIndex) != view.firstSlot && values.y >= 0.0 ? heightAt(values.y) : y;
+        float previous = uint(gl_InstanceIndex) != view.firstSlot && span.values.y >= 0.0 ? heightAt(span.values.y) : y;
         float normal = horizontal ? -sign(x.y - x.x) : sign(y - previous);
         pos = vec2(horizontal && local >= 4 ? x.y : x.x, !horizontal && local < 4 ? previous : y) + 0.5;
         int edge = local % 4;

@@ -48,6 +48,11 @@ class HardwareTimeline {
     [[nodiscard]] TimeRange displayedRange() const {
         return displayedRange_;
     }
+    void releaseHardwarePlots() {
+        for (auto& plot : plots_)
+            plot = {};
+        stackPlot_ = {};
+    }
     void resetLiveEdge() {
         liveEdge_ = {};
     }

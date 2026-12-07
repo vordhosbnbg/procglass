@@ -112,28 +112,28 @@ void CpuStackPlot::prepare(const CpuStackHistory& history, TimeRange range, int 
     firstBegin_ = first.begin;
 }
 
-void HardwarePlot::Series::trimFront(Milliseconds time) {
+void HardwarePlot::SpanSeries::trimFront(Milliseconds time) {
     while (!spans.empty() && spans.front().end <= time)
         spans.popFront();
     if (!spans.empty())
         spans.setBegin(std::max(spans.front().begin, time));
 }
 
-void HardwarePlot::Series::trimBack(Milliseconds time) {
+void HardwarePlot::SpanSeries::trimBack(Milliseconds time) {
     while (!spans.empty() && spans.back().begin >= time)
         spans.popBack();
     if (!spans.empty())
         spans.setEnd(std::min(spans.back().end, time));
 }
 
-void HardwarePlot::Series::addBack(PlotSpan span, std::size_t limit) {
+void HardwarePlot::SpanSeries::addBack(PlotSpan span, std::size_t limit) {
     if (!spans.empty() && spans.back().end == span.begin && spans.back().peak == span.peak)
         spans.setEnd(span.end);
     else
         spans.pushBack(span, limit);
 }
 
-void HardwarePlot::Series::addFront(PlotSpan span, std::size_t limit) {
+void HardwarePlot::SpanSeries::addFront(PlotSpan span, std::size_t limit) {
     if (!spans.empty() && spans.front().begin == span.end && spans.front().peak == span.peak)
         spans.setBegin(span.begin);
     else
@@ -141,20 +141,20 @@ void HardwarePlot::Series::addFront(PlotSpan span, std::size_t limit) {
 }
 
 template <class T>
-void HardwarePlot::Series::update(const IntervalRing<T>& input, PlotParts<T> visible, Metric metric,
-                                  std::size_t adapter, Milliseconds width) {
+bool HardwarePlot::SpanSeries::update(const IntervalRing<T>& input, PlotParts<T> visible, Metric metric,
+                                      std::size_t adapter, Milliseconds width, PlotDeque<Maximum>* maxima) {
     const bool same = ring == &input && source == input.identity() && slot == adapter && width == bucket;
-    if (ring != &input || source != input.identity() || slot != adapter)
-        peaks.reset();
     ring = &input;
     source = input.identity();
     slot = adapter;
     bucket = width;
     if (visible.empty()) {
+        const bool changed = !same || first || last;
         spans.clear();
-        maxima.clear();
+        if (maxima)
+            maxima->clear();
         first = last = 0;
-        return;
+        return changed;
     }
 
     const auto count = visible.size();
@@ -162,7 +162,7 @@ void HardwarePlot::Series::update(const IntervalRing<T>& input, PlotParts<T> vis
     const auto start = input.serialOf(leading);
     const auto finish = start + count - 1;
     if (same && first == start && last == finish && firstBegin == leading.begin)
-        return;
+        return false;
     const bool reuse = same && start >= first && start <= last && finish >= last;
     const auto added = reuse ? static_cast<std::size_t>(last - start + 1) : 0;
     const bool leftChanged = reuse && (first != start || firstBegin != leading.begin);
@@ -171,12 +171,13 @@ void HardwarePlot::Series::update(const IntervalRing<T>& input, PlotParts<T> vis
     firstBegin = leading.begin;
     if (reuse) {
         trimFront(leading.begin);
-        while (!maxima.empty() && maxima.front().end <= leading.begin)
-            maxima.popFront();
+        while (maxima && !maxima->empty() && maxima->front().end <= leading.begin)
+            maxima->popFront();
     } else {
         FrameWork::scan();
         spans.clear();
-        maxima.clear();
+        if (maxima)
+            maxima->clear();
     }
 
     // Only the capture-aligned bucket touching the old tail can change when more readings arrive.
@@ -205,10 +206,10 @@ void HardwarePlot::Series::update(const IntervalRing<T>& input, PlotParts<T> vis
         const double value = item.value(metric, adapter);
         if (!std::isfinite(value))
             continue;
-        if (i >= added) {
-            while (!maxima.empty() && maxima.back().value <= value)
-                maxima.popBack();
-            maxima.pushBack({item.end, value}, limit);
+        if (maxima && i >= added) {
+            while (!maxima->empty() && maxima->back().value <= value)
+                maxima->popBack();
+            maxima->pushBack({item.end, value}, limit);
         }
         if (group.begin < group.end && group.end == item.begin && item.end - item.begin <= width &&
             group.begin / width == item.begin / width) {
@@ -259,10 +260,11 @@ void HardwarePlot::Series::update(const IntervalRing<T>& input, PlotParts<T> vis
         if (group.begin < group.end)
             addFront(group, limit);
     }
+    return true;
 }
 
 void HardwarePlot::prepare(const HardwareHistory& history, TimeRange range, int pixels, std::size_t gpuSlot,
-                           std::size_t ioSlot, std::uint32_t metrics, bool markPeaks) {
+                           std::size_t ioSlot, std::uint32_t metrics, bool markPeaks, ChartCapture capture) {
     const auto aggregate = PlotParts{history.intervals(range.begin, range.end)};
     const auto width = bucketWidth(range, pixels);
     for (unsigned m = 0; m < series_.size(); ++m) {
@@ -286,7 +288,17 @@ void HardwarePlot::prepare(const HardwareHistory& history, TimeRange range, int 
                         return PlotParts{ring.intervals(range.begin, range.end)};
                 }();
                 const auto adapter = metric == Metric::gpuBusy ? gpuSlot : 0;
-                series.update(ring, visible, metric, adapter, width);
+                if (series.ring != &ring || series.source != ring.identity() || series.slot != adapter)
+                    series.peaks.reset();
+                const bool changed = series.update(ring, visible, metric, adapter, width, &series.maxima);
+                if (capture != ChartCapture::visible && metric != Metric::ramTotal) {
+                    if (capture == ChartCapture::following || changed || !series.captured) {
+                        if (!series.captured)
+                            series.captured = std::make_unique<SpanSeries>();
+                        series.captured->update(ring, PlotParts{ring.intervals()}, metric, adapter, width, nullptr);
+                    }
+                } else
+                    series.captured.reset();
                 if (markPeaks && metric != Metric::ramTotal && metric != Metric::vramTotal)
                     series.peaks.prepare(ring, range, m, [&](const auto& item) {
                         return std::pair{item.value(metric, adapter), item.endValue(metric, adapter)};

@@ -18,9 +18,10 @@ struct View {
     std::uint32_t startMs;
     std::int32_t durationMs;
     float limit, fringe;
-    std::uint32_t stroke, fill, firstSlot;
+    std::uint32_t stroke, fill, firstSlot, spanInfo;
+    std::array<ChartInstance, 4> edges;
 };
-static_assert(sizeof(ChartInstance) == 16 && sizeof(View) == 60);
+static_assert(sizeof(ChartInstance) == 16 && sizeof(View) == 128 && offsetof(View, edges) == 64);
 // Same winding and paint order as ImGui's rectangle and two independent AA strokes.
 constexpr std::uint16_t indices[]{0, 1,  2,  0,  2,  3,  9,  5,  6,  6,  10, 9,  9,  5,  4,  4,  8,  9,  10, 6,  7,
                                   7, 11, 10, 17, 13, 14, 14, 18, 17, 17, 13, 12, 12, 16, 17, 18, 14, 15, 15, 19, 18};
@@ -158,17 +159,28 @@ void VulkanCharts::destroy() {
     layout_ = {};
     indicesReady_ = false;
 }
-bool VulkanCharts::queue(unsigned slot, ChartSpans& spans, TimeRange range, ChartStyle style, ImDrawList& list) {
-    if (spans.empty() || !(style.limit > 0) || !std::isfinite(style.limit) || range.begin >= range.end)
+bool VulkanCharts::queue(unsigned slot, ChartSpans& captured, ChartSpans& visible, TimeRange range, ChartStyle style,
+                         ImDrawList& list) {
+    if (captured.empty() && visible.empty())
         return true;
-    if (!indices_.handle || slot >= maxDraws || count_ >= maxDraws || spans.view().size() > capacity ||
+    if (!indices_.handle || slot >= maxDraws || count_ >= maxDraws || visible.view().size() > capacity ||
         !(list.Flags & ImDrawListFlags_AntiAliasedLines) || list._FringeScale >= 1.3f)
         return false;
+    auto* source = &captured;
+    auto slice = ChartSlice::select(captured, visible.view(), range);
+    if (!slice || captured.view().size() > capacity) {
+        // A caller can supply a discontinuous or wider stream than the device ring.
+        // Fall back to the exact visible instances if they fit.
+        source = &visible;
+        slice = ChartSlice{visible.range().begin, static_cast<unsigned>(visible.view().size())};
+    }
     auto& buffer = series_[slot];
     if (!buffer.handle && !makeBuffer(buffer, capacity * sizeof(ChartInstance), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT))
         return false;
     auto& item = draws_[count_++];
-    item = {this, &buffer, &spans, style, range, list._FringeScale};
+    item = {this, &buffer, source, style, range, list._FringeScale, *slice};
+    if (!slice->count || !(style.limit > 0) || !std::isfinite(style.limit) || range.begin >= range.end)
+        return true;
     list.AddCallback(draw, &item);
     list.AddCallback(ImGui::GetPlatformIO().DrawCallback_ResetRenderState, nullptr);
     return true;
@@ -245,8 +257,7 @@ void VulkanCharts::draw(const ImDrawList*, const ImDrawCmd* cmd) {
     vkCmdBindIndexBuffer(command, renderer.indices_.handle, 0, VK_INDEX_TYPE_UINT16);
     const VkDeviceSize offset = 0;
     vkCmdBindVertexBuffers(command, 0, 1, &item.buffer->handle, &offset);
-    auto [begin, end] = item.spans->range();
-    const auto first = static_cast<unsigned>(begin) & (capacity - 1);
+    const auto first = static_cast<unsigned>(item.slice.first) & (capacity - 1);
     const auto& s = item.style;
     const ImVec2 screen{2 / data.DisplaySize.x, 2 / data.DisplaySize.y};
     const View view{screen,
@@ -259,10 +270,12 @@ void VulkanCharts::draw(const ImDrawList*, const ImDrawCmd* cmd) {
                     item.fringe,
                     s.stroke,
                     s.fill,
-                    first};
+                    first,
+                    item.slice.count | (item.slice.hasEdges ? 0x80000000u : 0u),
+                    item.slice.edges};
     vkCmdPushConstants(command, renderer.layout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(view), &view);
     const unsigned skip = (s.fill & IM_COL32_A_MASK) ? 0 : 6;
-    auto count = static_cast<unsigned>(end - begin);
+    const auto count = item.slice.count;
     const auto tail = std::min(count, capacity - first);
     vkCmdDrawIndexed(command, std::size(indices) - skip, tail, skip, 0, first);
     if (count > tail)

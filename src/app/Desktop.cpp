@@ -366,6 +366,7 @@ class Desktop {
             timeline_.resetLiveEdge();
             submittedBeforeClose_ += renderer_->submittedFrames();
             renderer_.reset();
+            timeline_.releaseHardwarePlots();
             releaseRenderer_ = false;
         }
         const unsigned delay =

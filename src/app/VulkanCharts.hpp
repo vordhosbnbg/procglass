@@ -1,5 +1,6 @@
 #pragma once
 #include "app/ChartPainter.hpp"
+#include "app/ChartSlice.hpp"
 #include "core/GraphLayout.hpp"
 #include <volk.h>
 
@@ -17,7 +18,8 @@ class VulkanCharts final : public ChartPainter {
     void beginFrame() {
         count_ = 0;
     }
-    bool queue(unsigned slot, ChartSpans& spans, TimeRange range, ChartStyle style, ImDrawList& list) override;
+    bool queue(unsigned slot, ChartSpans& captured, ChartSpans& visible, TimeRange range, ChartStyle style,
+               ImDrawList& list) override;
     void upload(VkCommandBuffer command);
 
   private:
@@ -37,6 +39,7 @@ class VulkanCharts final : public ChartPainter {
         ChartStyle style{};
         TimeRange range{};
         float fringe{};
+        ChartSlice slice;
     };
     bool makeBuffer(Buffer& buffer, VkDeviceSize bytes, VkBufferUsageFlags usage);
     void release(Buffer& buffer);

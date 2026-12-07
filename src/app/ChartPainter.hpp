@@ -12,6 +12,7 @@ struct ChartStyle {
 class ChartPainter {
   public:
     virtual ~ChartPainter() = default;
-    virtual bool queue(unsigned slot, ChartSpans& spans, TimeRange range, ChartStyle style, ImDrawList& list) = 0;
+    virtual bool queue(unsigned slot, ChartSpans& captured, ChartSpans& visible, TimeRange range, ChartStyle style,
+                       ImDrawList& list) = 0;
 };
 } // namespace procglass

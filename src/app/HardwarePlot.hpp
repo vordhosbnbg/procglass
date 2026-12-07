@@ -3,6 +3,7 @@
 #include "app/RecordedPeaks.hpp"
 #include "core/CpuStackHistory.hpp"
 #include "core/HardwareHistory.hpp"
+#include <memory>
 
 namespace procglass {
 struct StackSpan {
@@ -28,10 +29,12 @@ class CpuStackPlot {
     std::uint64_t source_{}, first_{}, last_{};
     Milliseconds firstBegin_{}, bucket_{};
 };
+enum class ChartCapture { visible, following, pinned };
 class HardwarePlot {
   public:
     void prepare(const HardwareHistory& history, TimeRange range, int pixels, std::size_t gpuSlot = 0,
-                 std::size_t ioSlot = primaryIoDevice, std::uint32_t metrics = UINT32_MAX, bool markPeaks = false);
+                 std::size_t ioSlot = primaryIoDevice, std::uint32_t metrics = UINT32_MAX, bool markPeaks = false,
+                 ChartCapture capture = ChartCapture::visible);
     [[nodiscard]] const ChartPeaks& recordedPeaks(Metric metric) const {
         return series_[static_cast<unsigned>(metric)].peaks.labels();
     }
@@ -40,6 +43,10 @@ class HardwarePlot {
     }
     ChartSpans& chartSpans(Metric metric) {
         return series_[static_cast<unsigned>(metric)].spans;
+    }
+    ChartSpans& capturedSpans(Metric metric) {
+        auto& series = series_[static_cast<unsigned>(metric)];
+        return series.captured ? series.captured->spans : series.spans;
     }
     [[nodiscard]] double peak(Metric metric) const {
         auto maxima = series_[static_cast<unsigned>(metric)].maxima.view();
@@ -51,10 +58,8 @@ class HardwarePlot {
         Milliseconds end;
         double value;
     };
-    struct Series {
+    struct SpanSeries {
         ChartSpans spans;
-        PlotDeque<Maximum> maxima;
-        RecordedPeaks peaks;
         PlotSpan openGroup{};
         const void* ring{};
         std::uint64_t source{}, first{}, last{};
@@ -65,8 +70,13 @@ class HardwarePlot {
         void addBack(PlotSpan span, std::size_t limit);
         void addFront(PlotSpan span, std::size_t limit);
         template <class T>
-        void update(const IntervalRing<T>& input, PlotParts<T> visible, Metric metric, std::size_t adapter,
-                    Milliseconds width);
+        bool update(const IntervalRing<T>& input, PlotParts<T> visible, Metric metric, std::size_t adapter,
+                    Milliseconds width, PlotDeque<Maximum>* maxima);
+    };
+    struct Series : SpanSeries {
+        PlotDeque<Maximum> maxima;
+        RecordedPeaks peaks;
+        std::unique_ptr<SpanSeries> captured;
     };
     std::array<Series, static_cast<unsigned>(Metric::count)> series_;
     std::uint32_t metrics_{};
