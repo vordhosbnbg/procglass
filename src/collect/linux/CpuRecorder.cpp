@@ -2,6 +2,7 @@
 #include "collect/linux/CaptureSchedule.hpp"
 
 #include <cerrno>
+#include <cmath>
 #include <cstdlib>
 #include <poll.h>
 #include <sys/eventfd.h>
@@ -82,8 +83,43 @@ CpuRecorder::CpuRecorder(bool workloads) : capture_(sampler_.devices(), sysconf(
         workloads_ = std::make_unique<WorkloadSampler>();
 }
 
+void CpuSnapshot::publishTo(CpuSnapshot& destination, bool includeHardware) const {
+    destination.end = end;
+    destination.history = history;
+    if (includeHardware) {
+        destination.hardware = hardware;
+        destination.devices = devices;
+        destination.stacks.syncFrom(stacks);
+    }
+}
+
+void CpuCapture::appendStack(Milliseconds end, std::span<const std::optional<CpuCounters>> logical) {
+    if (logical.empty() || logical.size() != previousLogical_.size())
+        return;
+    units_.resize(logical.size());
+    for (std::size_t id = 0; id < logical.size(); ++id) {
+        const auto& before = previousLogical_[id];
+        const auto& after = logical[id];
+        // A topology change inside this interval makes its capacity unknown.
+        if (before.has_value() != after.has_value())
+            return;
+        if (!after) {
+            units_[id] = CpuStackHistory::offline;
+            continue;
+        }
+        const auto busy = cpuBusyFraction(*before, *after);
+        if (!busy)
+            return;
+        units_[id] = static_cast<std::uint8_t>(std::lround(*busy * CpuStackHistory::full));
+    }
+    (void)snapshot_.stacks.append(snapshot_.end, end, units_);
+}
+
 void CpuCapture::observe(Milliseconds bootTime, Milliseconds awakeTime, std::optional<CpuCounters> counters,
-                         const HardwareReading& hardware, SamplingInterval interval) {
+                         const HardwareReading& hardware, SamplingInterval interval,
+                         std::span<const std::optional<CpuCounters>> logical) {
+    if (logical.size() > CpuStackHistory::maxWidth)
+        logical = {};
     const auto elapsed = bootTime - snapshot_.end;
     const auto awake = awakeTime - lastAwake_;
     if (elapsed < 0ms || awake < 0ms)
@@ -101,6 +137,7 @@ void CpuCapture::observe(Milliseconds bootTime, Milliseconds awakeTime, std::opt
             if (auto busy = cpuBusyFraction(*previous_, *counters)) {
                 (void)snapshot_.history.append({snapshot_.end, bootTime, *busy});
                 interval.measured[Metric::cpu] = *busy;
+                appendStack(bootTime, logical);
                 if (ticksPerSecond_ > 0 && counters->stealTicks >= previous_->stealTicks) {
                     const auto busyTicks = counters->busyTicks - previous_->busyTicks;
                     const auto stolen = counters->stealTicks - previous_->stealTicks;
@@ -112,6 +149,8 @@ void CpuCapture::observe(Milliseconds bootTime, Milliseconds awakeTime, std::opt
         }
         (void)snapshot_.hardware.append(interval);
     }
+    previousLogical_.assign(logical.begin(), logical.end());
+    snapshot_.stacks.discardBefore(bootTime - CpuSnapshot::retention);
     previousHardware_ = hardware;
     snapshot_.hardware.discardBefore(bootTime - CpuSnapshot::retention);
     snapshot_.end = bootTime;
@@ -155,6 +194,7 @@ void CpuRecorder::collect() {
     const auto bootOrigin = clockTime(CLOCK_BOOTTIME);
     const auto awakeOrigin = clockTime(CLOCK_MONOTONIC);
     CaptureSchedule schedule{bool(workloads_)};
+    LogicalCpuCounters logical;
     do {
         const int step = requestedStep_.load();
         if (step == 0)
@@ -168,7 +208,7 @@ void CpuRecorder::collect() {
         HardwareReading hardware;
         std::optional<CpuCounters> cpu;
         if (due.hardware) {
-            if (const auto value = readSystemCpu())
+            if (const auto value = readSystemCpu(&logical))
                 cpu = *value;
             hardware = sampler_.read();
         }
@@ -186,7 +226,7 @@ void CpuRecorder::collect() {
             if (work)
                 workloads_->capture.observe(workBoot, workAwake, *work);
             if (due.hardware)
-                capture_.observe(boot, awake, cpu, hardware, interval);
+                capture_.observe(boot, awake, cpu, hardware, interval, logical);
         }
         notify(ready_);
     } while (waitForDeadline(timer_, control_, bootOrigin + schedule.nextDeadline()));
@@ -202,13 +242,7 @@ bool CpuRecorder::readLatest(CpuSnapshot& destination, bool includeHardware, Wor
     while (eventfd_read(ready_, &count) < 0 && errno == EINTR) {
     }
     std::lock_guard lock(mutex_);
-    const auto& current = capture_.snapshot();
-    destination.end = current.end;
-    destination.history = current.history;
-    if (includeHardware) {
-        destination.hardware = current.hardware;
-        destination.devices = current.devices;
-    }
+    capture_.snapshot().publishTo(destination, includeHardware);
     if (workloads && workloads_ && workloads->revision() != workloads_->capture.history().revision())
         *workloads = workloads_->capture.history();
     return !failed_;

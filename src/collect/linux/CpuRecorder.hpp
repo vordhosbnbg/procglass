@@ -3,6 +3,7 @@
 #include "collect/linux/HardwareSampler.hpp"
 #include "collect/linux/SystemCpu.hpp"
 #include "core/CpuHistory.hpp"
+#include "core/CpuStackHistory.hpp"
 #include "core/SamplingInterval.hpp"
 
 #include <atomic>
@@ -16,8 +17,10 @@ struct CpuSnapshot {
     static constexpr Milliseconds retention = std::chrono::minutes(5);
     CpuHistory history{1 + retention / SamplingInterval{}.duration()};
     HardwareHistory hardware{1 + retention / SamplingInterval{}.duration()};
+    CpuStackHistory stacks;
     DeviceNames devices;
     Milliseconds end{};
+    void publishTo(CpuSnapshot& destination, bool includeHardware) const;
 };
 
 // All times are elapsed since capture start. Linux boot time includes suspend.
@@ -25,12 +28,16 @@ class CpuCapture {
   public:
     explicit CpuCapture(DeviceNames devices = {}, long ticksPerSecond = 0);
     void observe(Milliseconds bootTime, Milliseconds awakeTime, std::optional<CpuCounters> counters,
-                 const HardwareReading& hardware = {}, SamplingInterval interval = {});
+                 const HardwareReading& hardware = {}, SamplingInterval interval = {},
+                 std::span<const std::optional<CpuCounters>> logical = {});
     [[nodiscard]] const CpuSnapshot& snapshot() const {
         return snapshot_;
     }
 
   private:
+    void appendStack(Milliseconds end, std::span<const std::optional<CpuCounters>> logical);
+    LogicalCpuCounters previousLogical_;
+    std::vector<std::uint8_t> units_;
     CpuSnapshot snapshot_;
     long ticksPerSecond_;
     HardwareReading previousHardware_;

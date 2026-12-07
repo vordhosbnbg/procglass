@@ -126,7 +126,7 @@ class Desktop {
         if (due.hardware) {
             replay_->observe(*due.hardware, *due.hardware, replayCpu(*due.hardware), replayHardware(*due.hardware),
                              samplingInterval_);
-            snapshot_ = replay_->snapshot();
+            replay_->snapshot().publishTo(snapshot_, visible_);
         }
         if (due.workloads)
             workloadReplay_->observe(*due.workloads, replayCpu(*due.workloads).busyTicks,
@@ -157,6 +157,8 @@ class Desktop {
     }
 
     bool openWindow() {
+        if (replay_)
+            replay_->snapshot().publishTo(snapshot_, true);
         if (recorder_ && !recorder_->readLatest(snapshot_, true, workloads_.get()))
             return false;
         if (!window_) {

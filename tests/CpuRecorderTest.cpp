@@ -68,8 +68,46 @@ bool variableIntervals() {
     sample(691s, slow);
     return snapshot.history.summarize(650s, 691s).covered == 20s && !snapshot.hardware.at(680s);
 }
+bool logicalCapture() {
+    CpuCapture capture;
+    CpuSnapshot reader, tray;
+    LogicalCpuCounters logical{CpuCounters{0, 0}, std::nullopt, CpuCounters{0, 0}};
+    auto sample = [&](int step) {
+        capture.observe(step * 100ms, step * 100ms, CpuCounters{unsigned(step * 10), unsigned(step * 10)}, {}, {},
+                        logical);
+    };
+    sample(0);
+    logical[0]->busyTicks = 10;
+    logical[2]->idleTicks = 10;
+    sample(1);
+    capture.snapshot().publishTo(reader, true);
+    capture.snapshot().publishTo(tray, false);
+    const auto* f = reader.stacks.at(0ms);
+    const std::uint8_t expected[]{250, 255, 0};
+    if (!f || f->online != 2 || f->machineFraction() != .5 || !std::ranges::equal(reader.stacks.values(*f), expected) ||
+        tray.stacks.at(0ms))
+        return false;
+    logical[0].reset();
+    logical[2]->idleTicks += 10;
+    sample(2);
+    logical[2]->idleTicks += 10;
+    sample(3);
+    logical[0] = CpuCounters{100, 0};
+    logical[2]->idleTicks += 10;
+    sample(4);
+    logical[0]->idleTicks += 10;
+    logical[2]->busyTicks += 10;
+    sample(5);
+    logical[2]->busyTicks = 0; // Regressing counters must not produce a stack.
+    sample(6);
+    capture.snapshot().publishTo(tray, true);
+    const auto* recovered = tray.stacks.at(400ms);
+    return !tray.stacks.at(100ms) && tray.stacks.at(200ms) && tray.stacks.at(200ms)->online == 1 &&
+           !tray.stacks.at(300ms) && recovered && recovered->online == 2 && tray.stacks.values(*recovered)[2] == 250 &&
+           !tray.stacks.at(500ms) && !reader.stacks.at(200ms);
+}
 int main() {
-    if (!variableIntervals() || !independentDeadlines())
+    if (!variableIntervals() || !independentDeadlines() || !logicalCapture())
         return 1;
     CpuCapture capture;
     auto observe = [&](Milliseconds boot, Milliseconds awake, std::optional<CpuCounters> counters) {
