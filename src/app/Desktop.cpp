@@ -411,8 +411,10 @@ class Desktop {
                 const auto& graphs = timeline_.settings().preferences.graphs;
                 if (recorder_)
                     recorder_->setGraphLayout(graphs);
-                if (replay_)
+                if (replay_) {
                     replayTracking_ = resolveGraphs(graphs, replay_->snapshot().devices).tracking;
+                    replay_->retainSources(replayTracking_);
+                }
             }
             savedPreferences_ = timeline_.settings().preferences;
             if (!savePreferences(settingsPath_, savedPreferences_))

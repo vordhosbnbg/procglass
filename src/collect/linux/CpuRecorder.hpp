@@ -27,6 +27,7 @@ struct CpuSnapshot {
 class CpuCapture {
   public:
     explicit CpuCapture(DeviceNames devices = {}, long ticksPerSecond = 0);
+    void retainSources(const TrackingSources& sources, HardwareReading* inFlight = nullptr);
     void observe(Milliseconds bootTime, Milliseconds awakeTime, std::optional<CpuCounters> counters,
                  const HardwareReading& hardware = {}, SamplingInterval interval = {},
                  std::span<const std::optional<CpuCounters>> logical = {});
@@ -75,6 +76,7 @@ class CpuRecorder {
     std::mutex mutex_;
     HardwareSampler sampler_;
     TrackingSources requestedTracking_;
+    std::optional<TrackingSources> inFlight_;
     CpuCapture capture_;
     std::unique_ptr<WorkloadSampler> workloads_;
     bool failed_{};

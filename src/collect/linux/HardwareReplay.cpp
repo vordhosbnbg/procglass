@@ -80,28 +80,7 @@ HardwareReading replayHardware(Milliseconds elapsed) {
 }
 HardwareReading replayHardware(Milliseconds elapsed, const TrackingSources& sources) {
     auto h = replayHardware(elapsed);
-    for (std::size_t i = 0; i < h.disks.size(); ++i) {
-        if (!sources.disks[i])
-            h.disks[i].reset();
-        if (!sources.interfaces[i])
-            h.interfaces[i].reset();
-    }
-    h.disk = h.disks[0];
-    h.network = h.interfaces[0];
-    for (std::size_t i = 0; i < h.vram.size(); ++i) {
-        if (!sources.gpuBusy[i])
-            h.gpu.percent[i] = GpuPercentages::missing;
-        if (!sources.vram[i])
-            h.vram[i] = {};
-    }
-    if (!sources.ram) {
-        h.memory.reset();
-        h.memoryStall.reset();
-    }
-    if (!sources.cpuDetails)
-        h.cpuStall.reset();
-    if (sources.disks.none())
-        h.ioStall.reset();
+    h.retainSources(sources, 0, 0);
     return h;
 }
 } // namespace procglass

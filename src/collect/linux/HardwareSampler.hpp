@@ -6,6 +6,7 @@
 
 namespace procglass {
 struct HardwareReading {
+    void retainSources(const TrackingSources& sources, unsigned primaryDisk, unsigned primaryInterface);
     GpuPercentages gpu;
     VramReadings vram;
     IoCounters disks, interfaces;

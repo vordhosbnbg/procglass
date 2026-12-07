@@ -125,6 +125,13 @@ void CpuCapture::appendStack(Milliseconds end, std::span<const std::optional<Cpu
     (void)snapshot_.stacks.append(snapshot_.end, end, units_);
 }
 
+void CpuCapture::retainSources(const TrackingSources& sources, HardwareReading* inFlight) {
+    previousHardware_.retainSources(sources, defaultDisk_, defaultInterface_);
+    if (!sources.cpuDetails)
+        previousLogical_.clear();
+    if (inFlight)
+        inFlight->retainSources(sources, defaultDisk_, defaultInterface_);
+}
 void CpuCapture::observe(Milliseconds bootTime, Milliseconds awakeTime, std::optional<CpuCounters> counters,
                          const HardwareReading& hardware, SamplingInterval interval,
                          std::span<const std::optional<CpuCounters>> logical) {
@@ -220,6 +227,11 @@ void CpuRecorder::setSamplingInterval(SamplingInterval interval) {
 void CpuRecorder::setGraphLayout(const GraphLayout& layout) {
     const auto next = resolveGraphs(layout, sampler_.devices()).tracking;
     std::lock_guard lock(mutex_);
+    if (requestedTracking_ == next)
+        return;
+    capture_.retainSources(next);
+    if (inFlight_)
+        inFlight_->intersect(next);
     requestedTracking_ = next;
 }
 
@@ -240,11 +252,11 @@ void CpuRecorder::collect() {
             continue;
         HardwareReading hardware;
         std::optional<CpuCounters> cpu;
+        TrackingSources sources;
         if (due.hardware) {
-            TrackingSources sources;
             {
                 std::lock_guard lock(mutex_);
-                sources = requestedTracking_;
+                inFlight_ = sources = requestedTracking_;
             }
             sampler_.setTracking(sources);
             if (!sources.cpuDetails)
@@ -266,8 +278,15 @@ void CpuRecorder::collect() {
             std::lock_guard lock(mutex_);
             if (work)
                 workloads_->capture.observe(workBoot, workAwake, *work);
-            if (due.hardware)
+            if (due.hardware) {
+                if (*inFlight_ != sources) {
+                    capture_.retainSources(*inFlight_, &hardware);
+                    if (!inFlight_->cpuDetails)
+                        logical.clear();
+                }
+                inFlight_.reset();
                 capture_.observe(boot, awake, cpu, hardware, interval, logical);
+            }
         }
         notify(ready_);
     } while (waitForDeadline(timer_, control_, bootOrigin + schedule.nextDeadline()));

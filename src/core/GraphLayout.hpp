@@ -30,6 +30,14 @@ struct TrackingSources {
     bool cpuDetails{}, ram{};
     std::bitset<DeviceNames::maxIoDevices> disks, interfaces;
     std::bitset<GpuPercentages::capacity> gpuBusy, vram;
+    void intersect(const TrackingSources& other) {
+        cpuDetails &= other.cpuDetails;
+        ram &= other.ram;
+        disks &= other.disks;
+        interfaces &= other.interfaces;
+        gpuBusy &= other.gpuBusy;
+        vram &= other.vram;
+    }
     bool operator==(const TrackingSources&) const = default;
 };
 struct ResolvedGraphs {

@@ -107,6 +107,33 @@ HardwareReading HardwareSampler::read() {
     return reading;
 }
 
+void HardwareReading::retainSources(const TrackingSources& sources, unsigned primaryDisk, unsigned primaryInterface) {
+    for (std::size_t i = 0; i < disks.size(); ++i) {
+        if (!sources.disks[i])
+            disks[i].reset();
+        if (!sources.interfaces[i])
+            interfaces[i].reset();
+    }
+    if (primaryDisk >= disks.size() || !sources.disks[primaryDisk])
+        disk.reset();
+    if (primaryInterface >= interfaces.size() || !sources.interfaces[primaryInterface])
+        network.reset();
+    for (std::size_t i = 0; i < vram.size(); ++i) {
+        if (!sources.gpuBusy[i])
+            gpu.percent[i] = GpuPercentages::missing;
+        if (!sources.vram[i])
+            vram[i] = {};
+    }
+    if (!sources.ram) {
+        memory.reset();
+        memoryStall.reset();
+    }
+    if (!sources.cpuDetails)
+        cpuStall.reset();
+    if (sources.disks.none())
+        ioStall.reset();
+}
+
 HardwareInterval hardwareInterval(Milliseconds begin, Milliseconds end, const HardwareReading& before,
                                   const HardwareReading& after) {
     HardwareInterval interval{begin, end, {}};

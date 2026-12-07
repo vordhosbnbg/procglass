@@ -63,8 +63,31 @@ bool independentDevices() {
            h.valueAt(Metric::receive, 3500ms, 0, 0) == 8 * rate &&
            !std::isfinite(h.valueAt(Metric::diskRead, 3500ms, 0, 2));
 }
+bool removeAndReaddBetweenSamples() {
+    const auto devices = replayDevices();
+    CpuCapture capture(devices);
+    auto sources = resolveGraphs({}, devices).tracking;
+    sources.disks.set(1);
+    auto sample = [&](int step) {
+        auto t = step * 100ms;
+        capture.observe(t, t, {}, replayHardware(t, sources));
+    };
+    sample(0);
+    sample(1);
+    sources.disks.reset(1);
+    capture.retainSources(sources);
+    sources.disks.set(1);
+    capture.retainSources(sources);
+    sample(2);
+    sample(3);
+    const auto& h = capture.snapshot().hardware;
+    return std::isfinite(h.valueAt(Metric::diskRead, 50ms, 0, 1)) &&
+           !std::isfinite(h.valueAt(Metric::diskRead, 150ms, 0, 1)) &&
+           std::isfinite(h.valueAt(Metric::diskRead, 150ms, 0, 0)) &&
+           std::isfinite(h.valueAt(Metric::diskRead, 250ms, 0, 1));
+}
 int main() {
-    if (!replayDistributions() || !replayVram() || !independentDevices())
+    if (!replayDistributions() || !replayVram() || !independentDevices() || !removeAndReaddBetweenSamples())
         return 1;
     // The same disk and network throughput must survive every sampling cadence.
     for (auto elapsed : {100ms, 1000ms, 10000ms}) {
