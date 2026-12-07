@@ -8,10 +8,6 @@
 namespace procglass {
 using namespace std::chrono_literals;
 namespace {
-constexpr auto primary = IM_COL32(133, 220, 207, 255);
-constexpr auto secondary = IM_COL32(156, 179, 250, 255);
-constexpr auto pressure = IM_COL32(246, 184, 107, 255);
-constexpr auto plotBackground = IM_COL32(23, 31, 34, 255);
 constexpr auto absent = Metric::count;
 struct Row {
     const char* name;
@@ -67,6 +63,9 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
     ImGui::Begin("Hardware history", nullptr,
                  (ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse) |
                      ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+    const auto& colors = appearance_.palette();
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_T, ImGuiInputFlags_RouteGlobal))
+        appearance_.choose(appearance_.light() ? ThemeChoice::dark : ThemeChoice::light);
     ImGui::TextUnformatted("Hardware history");
     ImGui::SameLine();
     if (ImGui::RadioButton("30 s", view_.duration() == 30s))
@@ -79,14 +78,36 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
         if (ImGui::SmallButton("Follow live"))
             view_.follow();
     }
+    const float themeWidth = ImGui::GetFontSize() * 6.f;
+    const auto& style = ImGui::GetStyle();
+    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    if (ImGui::GetItemRectMax().x + style.ItemSpacing.x + themeWidth + style.ItemInnerSpacing.x +
+            ImGui::CalcTextSize("Theme").x <=
+        right)
+        ImGui::SameLine();
+    constexpr const char* themes[]{"System", "Light", "Dark"};
+    auto choice = static_cast<int>(appearance_.choice());
+    ImGui::SetNextItemWidth(themeWidth);
+    if (ImGui::Combo("Theme", &choice, themes, 3))
+        appearance_.choose(static_cast<ThemeChoice>(choice));
     const auto origin = ImGui::GetCursorScreenPos();
     const float line = ImGui::GetTextLineHeight();
+    const float width = std::max(1.f, ImGui::GetContentRegionAvail().x);
+    const int legendLines = width < line * 22 ? 3 : (width < line * 37 ? 2 : 1);
     const float inspectorLines = contributors_.detailOpen() && inspection_ == Inspection::contributors ? 28.f : 16.f;
     const float rowHeight = std::max(
-        line * 3.9f,
+        line * (2.9f + legendLines),
         (ImGui::GetContentRegionAvail().y - (view_.selection() ? inspectorLines : 4.5f) * line - 12) / rows.size());
-    const float width = std::max(1.f, ImGui::GetContentRegionAvail().x);
+    const auto plotOffset = [&](unsigned row) {
+        const auto entries = 1 + int(rows[row].second != absent) + int(rows[row].stall != absent);
+        return (1 + std::min(entries, legendLines)) * line + 2;
+    };
     const float bottom = origin.y + rows.size() * rowHeight;
+    if (ImGui::Shortcut(ImGuiKey_F6, ImGuiInputFlags_RouteGlobal) || restorePlotFocus_) {
+        restorePlotFocus_ = false;
+        ImGui::SetKeyboardFocusHere();
+        ImGui::SetNavCursorVisible(true);
+    }
     ImGui::InvisibleButton("Hardware samples", {width, bottom - origin.y}, ImGuiButtonFlags_EnableNav);
     const bool hovered = ImGui::IsItemHovered();
     const auto mouse = ImGui::GetIO().MousePos;
@@ -95,7 +116,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
         ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
     if (hovered && !dragging_ && wheel != 0)
         view_.pan(Milliseconds{static_cast<Milliseconds::rep>(-wheel * view_.duration().count() / 5)}, end, oldest);
-    const auto range = view_.visibleRange(end, oldest);
+    auto range = view_.visibleRange(end, oldest);
     const auto xAt = [&](Milliseconds t) {
         return origin.x + width * (t - range.begin).count() / view_.duration().count();
     };
@@ -106,7 +127,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
     if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         const int row = std::clamp(static_cast<int>((mouse.y - origin.y) / rowHeight), 0, 3);
         focus_ = static_cast<Resource>(row);
-        if (mouse.y >= origin.y + row * rowHeight + line * 2) {
+        if (mouse.y >= origin.y + row * rowHeight + plotOffset(row)) {
             dragging_ = true;
             dragX_ = mouse.x;
             cursor_ = pointerTime;
@@ -121,17 +142,40 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
         }
         dragging_ = ImGui::IsMouseDown(ImGuiMouseButton_Left);
     }
-    if (ImGui::IsItemFocused()) {
-        const int resourceStep =
-            int(ImGui::IsKeyPressed(ImGuiKey_DownArrow)) - int(ImGui::IsKeyPressed(ImGuiKey_UpArrow));
+    plotFocused_ = ImGui::IsItemFocused();
+    if (plotFocused_) {
+        const auto pressed = [](ImGuiKeyChord key) { return ImGui::Shortcut(key, ImGuiInputFlags_Repeat); };
+        const int resourceStep = int(pressed(ImGuiKey_DownArrow)) - int(pressed(ImGuiKey_UpArrow));
         if (resourceStep)
             focus_ = static_cast<Resource>(std::clamp(static_cast<int>(focus_) + resourceStep, 0, 3));
-        const int step = int(ImGui::IsKeyPressed(ImGuiKey_RightArrow)) - int(ImGui::IsKeyPressed(ImGuiKey_LeftArrow));
-        if (step) {
+        if (ImGui::Shortcut(ImGuiKey_Z))
+            view_.setDuration(view_.duration() == 30s ? 5min : 30s);
+        if (ImGui::Shortcut(ImGuiKey_End))
+            view_.follow();
+        const int page = int(pressed(ImGuiKey_PageDown)) - int(pressed(ImGuiKey_PageUp));
+        if (page)
+            view_.pan(page * view_.duration() * 4 / 5, end, oldest);
+        range = view_.visibleRange(end, oldest);
+        if (ImGui::Shortcut(ImGuiKey_Space)) {
+            if (view_.selection())
+                view_.clearSelection();
+            else {
+                cursor_ = std::max(oldest, range.end - 1ms);
+                view_.pin(cursor_, range.end);
+            }
+        }
+        const int move = int(pressed(ImGuiKey_RightArrow)) - int(pressed(ImGuiKey_LeftArrow));
+        const int extend =
+            int(pressed(ImGuiMod_Shift | ImGuiKey_RightArrow)) - int(pressed(ImGuiMod_Shift | ImGuiKey_LeftArrow));
+        if (move || extend) {
             if (!view_.selection())
-                cursor_ = range.end - 1ms;
-            cursor_ = std::clamp(cursor_ + step * 1s, std::max(oldest, range.begin), std::max(oldest, range.end - 1ms));
-            if (ImGui::GetIO().KeyShift && view_.selection())
+                cursor_ = std::max(oldest, range.end - 1ms);
+            cursor_ = std::clamp(cursor_ + (move + extend) * 1s, oldest, std::max(oldest, end - 1ms));
+            if (cursor_ < range.begin || cursor_ >= range.end) {
+                view_.pan(cursor_ < range.begin ? cursor_ - range.begin : cursor_ - range.end + 1ms, end, oldest);
+                range = view_.visibleRange(end, oldest);
+            }
+            if (extend && view_.selection())
                 view_.extend(cursor_);
             else
                 view_.pin(cursor_, range.end);
@@ -168,42 +212,48 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
             draw->AddText({origin.x, top}, textColor, heading);
             draw->PopClipRect();
             draw->AddText({origin.x + width - maxWidth, top}, muted, axis);
-            float legendX = origin.x;
+            float legendX = origin.x, legendY = top + line;
             auto legend = [&](const char* name, Metric m, Unit unit, ImU32 color) {
                 const auto formatted = formatValue(value(m), unit);
                 char text[96];
                 std::snprintf(text, sizeof text, "%s %s", name, formatted.data());
-                draw->AddText({legendX, top + line}, color, text);
-                legendX += ImGui::CalcTextSize(text).x + line;
+                const float length = ImGui::CalcTextSize(text).x;
+                if (legendX > origin.x && legendX + length > origin.x + width) {
+                    legendX = origin.x;
+                    legendY += line;
+                }
+                draw->AddText({legendX, legendY}, color, text);
+                legendX += length + line;
             };
-            legend(row.firstLabel, row.first, row.unit, primary);
+            legend(row.firstLabel, row.first, row.unit, colors.primary);
             if (row.second != absent)
-                legend(row.secondLabel, row.second, row.unit, secondary);
+                legend(row.secondLabel, row.second, row.unit, colors.secondary);
             if (row.stall != absent)
-                legend("System stall", row.stall, Unit::percent, pressure);
-            const float plotTop = top + line * 2 + 2, plotEnd = top + rowHeight - 5;
+                legend("System stall", row.stall, Unit::percent, colors.pressure);
+            const float plotTop = top + plotOffset(i), plotEnd = top + rowHeight - 5;
             const float band = row.stall == absent ? 0 : std::clamp(rowHeight * .15f, 6.f, 14.f);
-            draw->AddRectFilled({origin.x, plotTop}, {origin.x + width, plotEnd}, plotBackground);
+            draw->AddRectFilled({origin.x, plotTop}, {origin.x + width, plotEnd}, colors.background);
             const Milliseconds grid = view_.duration() <= 30s ? 5s : 60s;
             for (auto tick = (range.begin / grid) * grid; tick < range.end; tick += grid) {
                 if (tick >= range.begin)
-                    draw->AddLine({xAt(tick), plotTop}, {xAt(tick), plotEnd}, IM_COL32(57, 67, 68, 165));
+                    draw->AddLine({xAt(tick), plotTop}, {xAt(tick), plotEnd}, colors.grid);
             }
-            paintSeries(plot_, row.first, limit, {origin.x, plotTop}, width, plotEnd - band - plotTop, primary, true);
+            paintSeries(plot_, row.first, limit, {origin.x, plotTop}, width, plotEnd - band - plotTop, colors.primary,
+                        true);
             if (row.second != absent)
-                paintSeries(plot_, row.second, limit, {origin.x, plotTop}, width, plotEnd - band - plotTop, secondary,
-                            false);
+                paintSeries(plot_, row.second, limit, {origin.x, plotTop}, width, plotEnd - band - plotTop,
+                            colors.secondary, false);
             if (band) {
-                draw->AddLine({origin.x, plotEnd - band}, {origin.x + width, plotEnd - band},
-                              IM_COL32(75, 72, 60, 255));
-                paintSeries(plot_, row.stall, 1, {origin.x, plotEnd - band + 1}, width, band - 1, pressure, true);
+                draw->AddLine({origin.x, plotEnd - band}, {origin.x + width, plotEnd - band}, colors.divider);
+                paintSeries(plot_, row.stall, 1, {origin.x, plotEnd - band + 1}, width, band - 1, colors.pressure,
+                            true);
             }
             draw->PushClipRect({origin.x, plotTop}, {origin.x + width, plotEnd}, true);
             if (paintedSelection) {
                 draw->AddRectFilled({xAt(paintedSelection->begin), plotTop}, {xAt(paintedSelection->end), plotEnd},
-                                    IM_COL32(224, 175, 89, 52));
+                                    colors.selectionFill);
                 draw->AddLine({xAt(paintedSelection->begin), plotTop}, {xAt(paintedSelection->begin), plotEnd},
-                              IM_COL32(244, 196, 118, 255));
+                              colors.selectionEdge);
             }
             if (hover)
                 draw->AddLine({xAt(*hover), plotTop}, {xAt(*hover), plotEnd}, textColor);
@@ -247,7 +297,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
                 inspection_ = Inspection::observed;
             if (inspection_ == Inspection::contributors) {
                 if (const auto time = contributors_.draw(*workloads, history, end, *selected, range, cursor_, focus_,
-                                                         dragging_, hover)) {
+                                                         dragging_, hover, colors)) {
                     cursor_ = *time;
                     if (ImGui::GetIO().KeyShift)
                         view_.extend(cursor_);
@@ -262,6 +312,8 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
     } else
         ImGui::TextDisabled("Hover to inspect, drag to select, or scroll over the plots to look back.");
     paintRows(hover.value_or(selected ? cursor_ : range.end - 1ms));
+    if (plotFocused_ && ImGui::GetIO().NavVisible)
+        ImGui::TextWrapped("Arrows inspect   Shift+arrows select time   Space pins   Z zooms   Tab moves focus");
     ImGui::End();
 }
 } // namespace procglass

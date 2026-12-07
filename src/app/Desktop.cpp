@@ -2,6 +2,7 @@
 #include "app/HardwareTimeline.hpp"
 #include "app/PlasmaTray.hpp"
 #include "app/TimelineRenderer.hpp"
+#include "app/WindowIcon.hpp"
 #include "collect/linux/CpuRecorder.hpp"
 #include "collect/linux/HardwareReplay.hpp"
 #include "collect/linux/WorkloadReplay.hpp"
@@ -138,8 +139,11 @@ class Desktop {
                 780, 470, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
             if (!window_)
                 return reportSdlFailure();
+            if (!setWindowIcon(window_) && traceFrames_)
+                std::fprintf(stderr, "procglass window icon unavailable: %s\n", SDL_GetError());
             attachDisplay();
         }
+        refreshAppearance();
         if (!prepareRenderer())
             return false;
         if ((SDL_GetWindowFlags(window_) & SDL_WINDOW_MINIMIZED) && !SDL_RestoreWindow(window_))
@@ -152,6 +156,12 @@ class Desktop {
         return !failed_;
     }
 
+    void refreshAppearance() {
+        const float density = SDL_GetWindowPixelDensity(window_);
+        const float scale = SDL_GetWindowDisplayScale(window_);
+        timeline_.appearance().setDesktop(SDL_GetSystemTheme() == SDL_SYSTEM_THEME_LIGHT,
+                                          density > 0 ? scale / density : 0.f);
+    }
     void attachDisplay() {
         const auto props = SDL_GetWindowProperties(window_);
         int fd = -1;
@@ -210,7 +220,9 @@ class Desktop {
                 closeWindow();
                 break;
             case SDL_EVENT_KEY_DOWN:
-                if (event.key.key == SDLK_ESCAPE)
+                if (event.key.key == SDLK_ESCAPE &&
+                    (!renderer_ ||
+                     (!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) && !ImGui::GetIO().WantTextInput)))
                     closeWindow();
                 if (event.key.key == SDLK_Q && (event.key.mod & SDL_KMOD_CTRL))
                     g_main_loop_quit(loop_);
@@ -224,15 +236,22 @@ class Desktop {
                 visible_ = true;
                 [[fallthrough]];
             case SDL_EVENT_WINDOW_EXPOSED:
+            case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+                refreshAppearance();
+                redraw = true;
+                break;
+            case SDL_EVENT_SYSTEM_THEME_CHANGED:
             case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
             case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
-            case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+                refreshAppearance();
                 redraw = true;
                 break;
             }
         }
         if (redraw && visible_) {
             paint();
+            if (!failed_ && timeline_.appearance().pending())
+                paint();
         } else if (releaseRenderer_ && renderer_) {
             timeline_.finishDrag();
             submittedBeforeClose_ += renderer_->submittedFrames();
@@ -249,7 +268,10 @@ class Desktop {
         if (renderer_)
             return true;
         renderer_ = std::make_unique<TimelineRenderer>();
-        return renderer_->initialize(window_) || reportSdlFailure();
+        if (!renderer_->initialize(window_))
+            return reportSdlFailure();
+        timeline_.appearance().apply(true);
+        return true;
     }
 
     void paint() {
@@ -258,6 +280,7 @@ class Desktop {
             g_main_loop_quit(loop_);
             return;
         }
+        timeline_.appearance().apply();
         const auto frame = renderer_->beginFrame();
         if (!frame) {
             std::fprintf(stderr, "ProcGlass desktop: %.*s\n", static_cast<int>(frame.error().size()),
@@ -282,13 +305,17 @@ class Desktop {
 
     void trace(const char* event) const {
         const auto selected = timeline_.view().selection();
-        std::fprintf(
-            stderr,
-            "procglass %s us=%" PRId64 " frames=%" PRIu64
-            " visible=%d renderer=%d capture_ms=%ld from_ms=%ld to_ms=%ld lane_id=%" PRIu64 " member_id=%" PRIu64 "\n",
-            event, g_get_monotonic_time(), submittedBeforeClose_ + (renderer_ ? renderer_->submittedFrames() : 0),
-            visible_, bool(renderer_), snapshot_.end.count(), selected ? selected->begin.count() : -1L,
-            selected ? selected->end.count() : -1L, timeline_.selectedLane().serial, timeline_.selectedMember().serial);
+        std::fprintf(stderr,
+                     "procglass %s us=%" PRId64 " frames=%" PRIu64
+                     " visible=%d renderer=%d capture_ms=%ld from_ms=%ld to_ms=%ld lane_id=%" PRIu64
+                     " member_id=%" PRIu64 " theme=%d light=%d plot_focus=%d resource=%d zoom_ms=%ld scale_milli=%d\n",
+                     event, g_get_monotonic_time(),
+                     submittedBeforeClose_ + (renderer_ ? renderer_->submittedFrames() : 0), visible_, bool(renderer_),
+                     snapshot_.end.count(), selected ? selected->begin.count() : -1L,
+                     selected ? selected->end.count() : -1L, timeline_.selectedLane().serial,
+                     timeline_.selectedMember().serial, static_cast<int>(timeline_.appearance().choice()),
+                     timeline_.appearance().light(), timeline_.plotFocused(), static_cast<int>(timeline_.focus()),
+                     timeline_.view().duration().count(), static_cast<int>(timeline_.appearance().scale() * 1000));
     }
 
     DesktopSource source_;

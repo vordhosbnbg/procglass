@@ -6,8 +6,6 @@
 
 namespace procglass {
 namespace {
-constexpr auto primary = IM_COL32(133, 220, 207, 255);
-constexpr auto secondary = IM_COL32(156, 179, 250, 255);
 std::array<char, 128> memberLabel(const SubjectInfo& m) {
     std::array<char, 128> label;
     const auto name = m.name();
@@ -20,6 +18,7 @@ std::array<char, 128> memberLabel(const SubjectInfo& m) {
 } // namespace
 
 void WorkloadTrackView::open(SubjectRef lane) {
+    focusMember_ = ImGui::GetIO().NavVisible;
     if (lane_ == lane)
         return;
     lane_ = lane;
@@ -30,6 +29,10 @@ void WorkloadTrackView::chooseMember(const WorkloadHistory& work) {
     const auto whole = work.metadata(lane_.slot).kind == SubjectKind::process ? "Whole job" : "Whole unit";
     const auto name = work.contains(member_) ? memberLabel(work.metadata(member_.slot)) : std::array<char, 128>{};
     ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x, ImGui::GetFontSize() * 28.f));
+    if (focusMember_) {
+        ImGui::SetKeyboardFocusHere();
+        focusMember_ = false;
+    }
     if (!ImGui::BeginCombo("##Workload member", member_.serial ? (name[0] ? name.data() : "Expired identity") : whole))
         return;
     if (ImGui::Selectable(whole, !member_.serial))
@@ -77,7 +80,7 @@ void WorkloadTrackView::chooseMember(const WorkloadHistory& work) {
 }
 std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work, TimeRange viewport,
                                                     TimeRange selection, Milliseconds cursor,
-                                                    std::optional<Milliseconds>& hover) {
+                                                    std::optional<Milliseconds>& hover, const PlotPalette& colors) {
     using namespace std::chrono_literals;
     if (!work.contains(lane_)) {
         ImGui::TextUnformatted("Selected workload has expired.");
@@ -96,8 +99,13 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
     }
     if (member_.serial) {
         const auto& member = work.metadata(member_.slot);
-        ImGui::SameLine();
-        ImGui::TextDisabled("Observed %.1f to %.1f s", member.first.count() / 1000., member.last.count() / 1000.);
+        char observed[80];
+        std::snprintf(observed, sizeof observed, "Observed %.1f to %.1f s", member.first.count() / 1000.,
+                      member.last.count() / 1000.);
+        const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+        if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + ImGui::CalcTextSize(observed).x <= right)
+            ImGui::SameLine();
+        ImGui::TextDisabled("%s", observed);
     }
     const char* ioLabel = process ? (member_.serial ? "Task I/O, all devices" : "Job root I/O, all devices")
                                   : (member_.serial ? "Cgroup residual I/O, selected disk" : "Unit I/O, selected disk");
@@ -107,7 +115,7 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
     const auto origin = ImGui::GetCursorScreenPos();
     const float width = std::max(1.f, ImGui::GetContentRegionAvail().x), line = ImGui::GetTextLineHeight();
     const float rowHeight = line * 3.4f;
-    ImGui::InvisibleButton("Workload history", {width, rows * rowHeight}, ImGuiButtonFlags_EnableNav);
+    ImGui::InvisibleButton("Workload history", {width, rows * rowHeight + line}, ImGuiButtonFlags_EnableNav);
     const bool hovered = ImGui::IsItemHovered();
     const auto duration = (viewport.end - viewport.begin).count();
     auto xAt = [&](Milliseconds t) { return origin.x + width * (t - viewport.begin).count() / duration; };
@@ -123,7 +131,9 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
         const auto m = first[row];
         const bool io = m == WorkMetric::reads;
         const auto unit = m == WorkMetric::cpu ? Unit::cores : (io ? Unit::bytesPerSecond : Unit::bytes);
-        const float y = origin.y + row * rowHeight, top = y + line + 2, bottom = y + rowHeight - 4;
+        const float y = origin.y + row * rowHeight + (row > 1 ? line : 0);
+        const float captionHeight = io ? 2 * line : line;
+        const float top = y + captionHeight + 2, bottom = y + rowHeight + (io ? line : 0) - 4;
         double max = 0;
         for (const auto& span : tracks_.spans())
             if (span.begin < viewport.end && span.end > viewport.begin) {
@@ -138,8 +148,7 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
         };
         char label[256];
         if (io)
-            std::snprintf(label, sizeof label, "%s   Read %s   Write %s", names[row], reading(m).data(),
-                          reading(WorkMetric::writes).data());
+            std::snprintf(label, sizeof label, "%s", names[row]);
         else
             std::snprintf(label, sizeof label, "%s   %s", names[row], reading(m).data());
         auto axis = formatValue(limit, unit);
@@ -148,11 +157,18 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
         draw->AddText({origin.x, y}, ImGui::GetColorU32(ImGuiCol_Text), label);
         draw->PopClipRect();
         draw->AddText({axisX, y}, ImGui::GetColorU32(ImGuiCol_TextDisabled), axis.data());
+        if (io) {
+            char reads[80], writes[80];
+            std::snprintf(reads, sizeof reads, "Read %s", reading(m).data());
+            std::snprintf(writes, sizeof writes, "Write %s", reading(WorkMetric::writes).data());
+            draw->AddText({origin.x, y + line}, colors.primary, reads);
+            draw->AddText({origin.x + ImGui::CalcTextSize(reads).x + line, y + line}, colors.secondary, writes);
+        }
         draw->PushClipRect({origin.x, top}, {origin.x + width, bottom}, true);
-        draw->AddRectFilled({origin.x, top}, {origin.x + width, bottom}, IM_COL32(23, 31, 34, 255));
+        draw->AddRectFilled({origin.x, top}, {origin.x + width, bottom}, colors.background);
         const auto grid = viewport.end - viewport.begin <= 30s ? 5s : 60s;
         for (auto tick = (viewport.begin / grid) * grid; tick < viewport.end; tick += grid)
-            draw->AddLine({xAt(tick), top}, {xAt(tick), bottom}, IM_COL32(57, 67, 68, 165));
+            draw->AddLine({xAt(tick), top}, {xAt(tick), bottom}, colors.grid);
         auto series = [&](WorkMetric metric, ImU32 color, bool fill) {
             for (const auto& span : tracks_.spans()) {
                 const auto& v = span[metric];
@@ -164,14 +180,14 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
                     draw->AddRectFilled({l, valueY}, {r, bottom}, (color & 0xffffff) | (64u << 24));
                 draw->AddLine({l, valueY}, {r, valueY}, color, 1.5f);
                 if (v.reported < v.expected)
-                    draw->AddLine({l, top + 1}, {r, top + 1}, IM_COL32(246, 184, 107, 255));
+                    draw->AddLine({l, top + 1}, {r, top + 1}, colors.pressure);
             }
         };
-        series(m, primary, true);
+        series(m, colors.primary, true);
         if (io)
-            series(WorkMetric::writes, secondary, false);
-        draw->AddRectFilled({xAt(selection.begin), top}, {xAt(selection.end), bottom}, IM_COL32(224, 175, 89, 52));
-        draw->AddLine({xAt(cursor), top}, {xAt(cursor), bottom}, IM_COL32(244, 196, 118, 255));
+            series(WorkMetric::writes, colors.secondary, false);
+        draw->AddRectFilled({xAt(selection.begin), top}, {xAt(selection.end), bottom}, colors.selectionFill);
+        draw->AddLine({xAt(cursor), top}, {xAt(cursor), bottom}, colors.selectionEdge);
         if (hover)
             draw->AddLine({xAt(inspected), top}, {xAt(inspected), bottom}, ImGui::GetColorU32(ImGuiCol_Text));
         draw->PopClipRect();

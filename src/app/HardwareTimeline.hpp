@@ -1,4 +1,5 @@
 #pragma once
+#include "app/Appearance.hpp"
 #include "app/ContributorView.hpp"
 #include "app/HardwarePlot.hpp"
 #include "app/IntervalInspector.hpp"
@@ -9,7 +10,17 @@ class HardwareTimeline {
   public:
     void draw(const HardwareHistory& history, Milliseconds end, const DeviceNames& devices,
               const WorkloadHistory* workloads = nullptr);
+    Appearance& appearance() {
+        return appearance_;
+    }
+    [[nodiscard]] const Appearance& appearance() const {
+        return appearance_;
+    }
+    [[nodiscard]] bool plotFocused() const {
+        return plotFocused_;
+    }
     void finishDrag() {
+        restorePlotFocus_ = plotFocused_ && ImGui::GetIO().NavVisible;
         dragging_ = false;
         workloadInspector_.restoreSelection();
     }
@@ -27,6 +38,8 @@ class HardwareTimeline {
     }
 
   private:
+    Appearance appearance_;
+    bool plotFocused_{}, restorePlotFocus_{};
     TimelineView view_;
     HardwarePlot plot_;
     IntervalInspector inspector_;

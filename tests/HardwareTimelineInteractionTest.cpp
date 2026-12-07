@@ -80,6 +80,56 @@ int main() {
     if (!beforeRelease || !afterRelease || beforeRelease->end != afterRelease->end ||
         startup.view().visibleRange(16s, 0ms).end != 15s)
         return 1;
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    procglass::HardwareTimeline keyboard;
+    auto nextFrame = [&] {
+        ImGui::NewFrame();
+        keyboard.draw(history, 60s, {});
+        ImGui::Render();
+    };
+    nextFrame();
+    auto key = [&](ImGuiKey code) {
+        io.AddKeyEvent(code, true);
+        nextFrame();
+        io.AddKeyEvent(code, false);
+        nextFrame();
+        nextFrame();
+    };
+    key(ImGuiKey_F6);
+    if (!keyboard.plotFocused()) {
+        std::fputs("F6 did not focus the timeline\n", stderr);
+        return 1;
+    }
+    key(ImGuiKey_Space);
+    const auto anchor = keyboard.view().selection();
+    if (!anchor || anchor->begin != 59999ms || anchor->end != anchor->begin)
+        return 1;
+    io.AddKeyEvent(ImGuiMod_Shift, true);
+    nextFrame();
+    key(ImGuiKey_LeftArrow);
+    io.AddKeyEvent(ImGuiMod_Shift, false);
+    nextFrame();
+    auto expanded = keyboard.view().selection();
+    if (!expanded || expanded->begin != anchor->begin - 1s || expanded->end != anchor->end || !keyboard.plotFocused()) {
+        std::fputs("Keyboard range or focus was lost\n", stderr);
+        return 1;
+    }
+    key(ImGuiKey_DownArrow);
+    key(ImGuiKey_Z);
+    if (keyboard.focus() != procglass::Resource::memory || keyboard.view().duration() != 5min ||
+        keyboard.view().selection()->begin != expanded->begin)
+        return 1;
+    io.AddKeyEvent(ImGuiMod_Ctrl, true);
+    nextFrame();
+    key(ImGuiKey_T);
+    io.AddKeyEvent(ImGuiMod_Ctrl, false);
+    nextFrame();
+    if (keyboard.appearance().choice() != procglass::ThemeChoice::light || !keyboard.plotFocused() ||
+        keyboard.view().selection()->end != expanded->end)
+        return 1;
+    key(ImGuiKey_Space);
+    if (keyboard.view().selection())
+        return 1;
     ImGui::DestroyContext();
     return 0;
 }

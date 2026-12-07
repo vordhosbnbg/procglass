@@ -7,14 +7,16 @@ namespace procglass {
 std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, const HardwareHistory& hardware,
                                                   Milliseconds latest, TimeRange selection, TimeRange viewport,
                                                   Milliseconds cursor, Resource resource, bool dragging,
-                                                  std::optional<Milliseconds>& hover) {
+                                                  std::optional<Milliseconds>& hover, const PlotPalette& colors) {
     if (detailResource_ != resource)
         detailOpen_ = false;
     if (detailOpen_) {
-        if (ImGui::SmallButton("Back to contributors"))
+        if (ImGui::SmallButton("Back to contributors") ||
+            (!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) && ImGui::Shortcut(ImGuiKey_Backspace))) {
             detailOpen_ = false;
-        else
-            return details_.draw(work, viewport, selection, cursor, hover);
+            restoreRowFocus_ = ImGui::GetIO().NavVisible;
+        } else
+            return details_.draw(work, viewport, selection, cursor, hover, colors);
     }
     if (resource == Resource::network) {
         ImGui::TextWrapped("Network traffic is measured at the interface. Workload counters are unavailable.");
@@ -55,6 +57,11 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
     if (ImGui::BeginListBox("##Contributors", {-1, height})) {
         ImGuiListClipper clip;
         clip.Begin(static_cast<int>(shown));
+        if (restoreRowFocus_) {
+            const auto found = std::ranges::find(rows.first(shown), selected_, &Contribution::subject);
+            if (found != rows.first(shown).end())
+                clip.IncludeItemByIndex(static_cast<int>(found - rows.begin()));
+        }
         while (clip.Step())
             for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) {
                 const auto& row = rows[i];
@@ -62,6 +69,10 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
                 const auto name = m.name();
                 const auto formatted = formatValue(row.amount, unit);
                 ImGui::PushID(int(row.subject.slot));
+                if (restoreRowFocus_ && selected_ == row.subject) {
+                    ImGui::SetKeyboardFocusHere();
+                    ImGui::SetScrollHereY(.5f);
+                }
                 if (ImGui::Selectable("##lane", selected_ == row.subject)) {
                     selected_ = row.subject;
                     detailOpen_ = true;
@@ -77,6 +88,7 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
                                 name.data());
                 ImGui::PopID();
             }
+        restoreRowFocus_ = false;
         ImGui::EndListBox();
     }
     if (rows.size() > 5) {

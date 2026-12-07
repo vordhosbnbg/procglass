@@ -1,4 +1,5 @@
 #pragma once
+#include "app/Appearance.hpp"
 #include "app/TimelineView.hpp"
 #include "core/WorkloadTracks.hpp"
 
@@ -7,7 +8,8 @@ class WorkloadTrackView {
   public:
     void open(SubjectRef lane);
     [[nodiscard]] std::optional<Milliseconds> draw(const WorkloadHistory& work, TimeRange viewport, TimeRange selection,
-                                                   Milliseconds cursor, std::optional<Milliseconds>& hover);
+                                                   Milliseconds cursor, std::optional<Milliseconds>& hover,
+                                                   const PlotPalette& colors);
     [[nodiscard]] SubjectRef member() const {
         return member_;
     }
@@ -16,5 +18,6 @@ class WorkloadTrackView {
     void chooseMember(const WorkloadHistory& work);
     WorkloadTracks tracks_;
     SubjectRef lane_, member_, expanded_;
+    bool focusMember_{};
 };
 } // namespace procglass

@@ -110,7 +110,7 @@ bool TimelineRenderer::initialize(SDL_Window* window) {
     ImGui::CreateContext();
     ImGui::GetIO().IniFilename = nullptr;
     ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-    ImGui::StyleColorsDark();
+    ImGui::GetIO().Fonts->AddFontDefaultVector();
     if (!(sdlBackend_ = ImGui_ImplSDL3_InitForVulkan(window)))
         return false;
     ImGui_ImplVulkan_InitInfo backend{};

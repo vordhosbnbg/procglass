@@ -8,7 +8,7 @@ class ContributorView {
     [[nodiscard]] std::optional<Milliseconds> draw(const WorkloadHistory& work, const HardwareHistory& hardware,
                                                    Milliseconds latest, TimeRange selection, TimeRange viewport,
                                                    Milliseconds cursor, Resource resource, bool dragging,
-                                                   std::optional<Milliseconds>& hover);
+                                                   std::optional<Milliseconds>& hover, const PlotPalette& colors);
     [[nodiscard]] bool detailOpen() const {
         return detailOpen_;
     }
@@ -26,6 +26,6 @@ class ContributorView {
     WorkloadTrackView details_;
     Resource detailResource_{};
     bool detailOpen_{};
-    bool expanded_{};
+    bool expanded_{}, restoreRowFocus_{};
 };
 } // namespace procglass
