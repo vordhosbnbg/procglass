@@ -21,6 +21,31 @@ std::array<char, 128> memberLabel(const SubjectInfo& m) {
 }
 } // namespace
 
+void paintWorkloadSeries(ImDrawList& draw, ChartPainter* painter, const IntervalRing<WorkSpan>& history,
+                         PlotParts<WorkSpan> visible, WorkMetric metric, TimeRange range, WorkloadStyle style) {
+    if (painter && painter->queueWorkload(history, visible, metric, range, style, draw))
+        return;
+    TraceChartVertices trace(draw.VtxBuffer.Size);
+    FrameWork::scan();
+    const auto xAt = [&](Milliseconds t) {
+        return style.origin.x + style.width * (t - range.begin).count() / (range.end - range.begin).count();
+    };
+    for (auto part : visible.parts)
+        for (const auto& span : part) {
+            const auto& value = span[metric];
+            if (!value.reported)
+                continue;
+            const float left = xAt(span.begin), right = xAt(span.end);
+            const float y =
+                style.bottom - 1 - static_cast<float>(value.sum / style.limit) * (style.bottom - style.origin.y - 2);
+            if (style.fill)
+                draw.AddRectFilled({left, y}, {right, style.bottom}, style.fill);
+            draw.AddLine({left, y}, {right, y}, style.stroke, 1.5f);
+            if (value.reported < value.expected)
+                draw.AddLine({left, style.origin.y + 1}, {right, style.origin.y + 1}, style.partial);
+        }
+}
+
 // Input addresses the plot in the last displayed layout. Consume its bounds once,
 // so a collapsed, expired or scrolled-away track cannot capture a later gesture.
 std::optional<PlotHit> WorkloadTrackView::takePlotHit() {
@@ -94,7 +119,7 @@ void WorkloadTrackView::chooseMember(const WorkloadHistory& work) {
 std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work, TimeRange viewport,
                                                     TimeRange selection, Milliseconds cursor,
                                                     std::optional<Milliseconds>& hover, const PlotPalette& palette,
-                                                    int peakLabels, int hoverContributors) {
+                                                    int peakLabels, int hoverContributors, ChartPainter* painter) {
     const auto tint = [](ImU32 c) { return ImGui::GetColorU32(c); };
     using namespace std::chrono_literals;
     if (!work.contains(lane_)) {
@@ -191,23 +216,10 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
         draw->PushClipRect({plotMin_.x, top}, {plotMax_.x, bottom}, true);
         drawChartGrid(*draw, {plotMin_.x, top}, {plotMax_.x, bottom}, bottom, viewport, tint(palette.background),
                       tint(palette.grid));
-        auto series = [&](WorkMetric metric, ImU32 color, bool fill) {
-            TraceChartVertices trace(draw->VtxBuffer.Size);
-            FrameWork::scan();
-            for (auto part : visible.parts)
-                for (const auto& span : part) {
-                    const auto& v = span[metric];
-                    if (!v.reported)
-                        continue;
-                    const float l = xAt(span.begin), r = xAt(span.end);
-                    const float valueY = bottom - 1 - static_cast<float>(v.sum / limit) * (bottom - top - 2);
-                    if (fill)
-                        draw->AddRectFilled({l, valueY}, {r, bottom},
-                                            (color & 0xffffff) | (((color >> 24) / 4u) << 24));
-                    draw->AddLine({l, valueY}, {r, valueY}, color, 1.5f);
-                    if (v.reported < v.expected)
-                        draw->AddLine({l, top + 1}, {r, top + 1}, tint(palette.pressure));
-                }
+        const auto series = [&](WorkMetric metric, ImU32 color, bool fill) {
+            const auto shade = fill ? (color & 0xffffff) | (((color >> 24) / 4u) << 24) : 0u;
+            paintWorkloadSeries(*draw, painter, tracks_.history(), visible, metric, viewport,
+                                {{plotMin_.x, top}, plotWidth, bottom, limit, color, shade, tint(palette.pressure)});
         };
         series(m, tint(palette.primary), true);
         if (io)

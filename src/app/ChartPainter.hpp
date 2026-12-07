@@ -9,6 +9,14 @@ struct ChartStyle {
     double limit;
     ImU32 stroke, fill;
 };
+struct WorkSpan;
+enum class WorkMetric : unsigned;
+struct WorkloadStyle {
+    ImVec2 origin;
+    float width, bottom;
+    double limit;
+    ImU32 stroke, fill, partial;
+};
 class CpuStackPlot;
 class CpuStackHistory;
 struct StackStyle {
@@ -19,6 +27,10 @@ struct StackStyle {
 class ChartPainter {
   public:
     virtual ~ChartPainter() = default;
+    virtual bool queueWorkload(const IntervalRing<WorkSpan>&, PlotParts<WorkSpan>, WorkMetric, TimeRange, WorkloadStyle,
+                               ImDrawList&) {
+        return false;
+    }
     virtual bool queueStack(const CpuStackPlot&, const CpuStackHistory&, TimeRange, StackStyle, ImDrawList&) {
         return false;
     }

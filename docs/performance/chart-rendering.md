@@ -286,3 +286,35 @@ On the physical 3840 × 2160, 119.88 Hz KWin output with 2× scale, the test act
 | Minimized, two seconds | 1.34% | 11.94% | 0 / 0 | 0 frames |
 
 Live following presented 590 distinct positions at a median spacing of 8.343 ms. Hover presented 352 distinct positions at a median spacing of 8.342 ms. An earlier physical run during the isolated image comparisons recorded 589 distinct live positions and seven discards, with ProcGlass at 10.28% and KWin at 13.93%. All animation-only paints recorded zero plot scans, tessellations and history bytes. A stationary pointer can reuse its core tooltip until the selected simultaneous observation changes. In a gap the tooltip includes the moving capture time. Refreshing either kind of tooltip still takes a layout. Occlusion, workload geometry and the matched compositor comparison remain separate qualification work.
+
+## Retained workload charts
+
+Version 0.8.21 keeps one instance per four-second scan in a device-local vertex buffer. A 28-byte instance contains the two capture times, four values and independent availability and partial-coverage flags for CPU, reads, writes and RSS. The original observation counts still supply the tooltip. The ring uses 128 slots (3,584 bytes) for at most 76 retained observations. The renderer allocates it when a visible workload series first needs it. Four series share the buffer and the existing index pattern for a fill and two strokes. The viewport, scaling, colors and clipped start of the oldest observation are draw parameters.
+
+At steady state each newly retained scan adds 28 bytes. A lane or member change creates a new history identity. The next draw preloads that capture. If the renderer skips several publications, it catches up from at most two runs across the device-ring wrap. A closed tray releases the buffer. ImGui retains the fallback for an unavailable pipeline, incompatible line style or a capture exceeding the buffer capacity.
+
+### Workload scrub on virtual KWin
+
+The 119.85 Hz replay opened a build job from a pinned CPU selection. Its storage and RSS charts shared the CPU timeline. A probe moved the pointer 120 times inside the selected job and then left it stationary. The traced runs included the per-core hardware stack and verified the job's contributor tooltip and tray reopen. The following counts are for the approximately 2.2-second scrub.
+
+| Traced six-row overview with workload details | 0.8.20 | 0.8.21 |
+| --- | ---: | ---: |
+| Submitted frames | 141 | 141 |
+| Plot scans / chart tessellations | 564 / 564 | 0 / 0 |
+| CPU-generated chart vertices | 25,944 | 0 |
+| Full layouts | 141 | 141 |
+| Median paint time on pointer-only frames | 708 µs | 730 µs |
+
+Every pointer-only frame in both runs transferred zero history bytes. During the following two-second pin, one new workload scan in the retained run added 28 bytes beyond the coincident hardware publication. The open contributor inspector still ran layout on the hardware sampling wakes.
+
+Two pairs of separate untraced runs used the scalar hardware overview with the same job open. The first pair ran the old binary first, the second pair the new binary first. Scrub CPU was 8.17% then 7.42% of one core in the first pair and 9.29% then 6.94% in the second. Whole-process CPU therefore showed no consistent improvement across both pairs. Closed-tray CPU in the second pair was 0.68% in 0.8.21 and 0.65% in 0.8.20. Both closed trays averaged 50 voluntary context switches per second over five seconds.
+
+### Fractional motion, coverage and graph reconfiguration
+
+The native Vulkan fixture compared immediate and retained workload series at five quarter-pixel offsets and display scales of 1× and 1.25×. Four selections exercised a noninteger zoom, retention clipping and gaps, an empty viewport and a replacement workload source. The metric patterns included partial coverage, missing values, measured zero, translucent fills and overlapping read and write strokes. The time bounds crossed the low 32-bit timestamp boundary. The 40 image pairs differed by at most one RGB level per channel. The empty selections matched exactly. Repeated draws transferred zero history bytes and produced zero CPU chart vertices.
+
+The first version of the shader shifted one vertical boundary by a physical pixel in the 1.25× test. At one timestamp, the device's division approximation put the boundary on the other side of a rasterization tie. Correcting the quotient using the multiplication residual restored the original coverage. Vulkan validation reported no errors. Both Clang presets passed all 25 tests. The workload plot test also ran with AddressSanitizer and UndefinedBehaviorSanitizer.
+
+A second native fixture reordered hardware graphs, switched between two GPUs and two I/O devices, resized the window and toggled stacked CPU. With the font atlas warmed through the same configuration changes, all four windows matched pixel for pixel with and without rebuilding the hardware plot caches. Separate cold-start comparisons with different atlas warm-up sequences differed at 3–43 pixels per window, concentrated on glyphs.
+
+A frozen scalar capture still exposes a preparation cost during reverse panning. A 900-pixel CPU chart over a 30-second window moved backward 600 times by 8 ms through an unchanged 3,000-sample history. It rebuilt the visible spans on 72 moves and read 21,648 scalar values. Returning forward through the same range performed zero scans and read 48 newly visible values. This leaves an R-040 requirement for bidirectional selection of prepared scalar geometry and its axis.

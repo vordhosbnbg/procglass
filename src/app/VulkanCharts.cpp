@@ -63,6 +63,10 @@ void VulkanCharts::destroy() {
     if (!device_)
         return;
     stack_.destroy(device_);
+    workloadBuffer_.destroy(device_);
+    vkDestroyPipeline(device_, workloadPipeline_, nullptr);
+    workloadPipeline_ = {};
+    workloadGeometry_ = {};
     for (auto& b : series_)
         release(b);
     release(indices_);
@@ -114,11 +118,19 @@ void VulkanCharts::upload(VkCommandBuffer command) {
                              VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &barrier, 0, nullptr, 0, nullptr);
         writing = true;
     };
-    if (count_ && !indicesReady_) {
+    if ((count_ || workloadCount_) && !indicesReady_) {
         startWrites();
         vkCmdUpdateBuffer(command, indices_.handle, 0, sizeof(indices), indices);
         indicesReady_ = true;
     }
+    if (workloadSource_)
+        workloadGeometry_.publish(*workloadSource_, [&](unsigned slot, std::span<const WorkloadInstance> batch) {
+            startWrites();
+            vkCmdUpdateBuffer(command, workloadBuffer_.handle, slot * sizeof(WorkloadInstance), batch.size_bytes(),
+                              batch.data());
+            if (auto* work = FrameWork::current)
+                work->historyBytes += batch.size_bytes();
+        });
     std::array<ChartInstance, 256> staging;
     for (auto& entry : std::span(draws_).first(count_)) {
         auto& spans = *entry.spans;
@@ -180,9 +192,13 @@ void VulkanCharts::draw(const ImDrawList*, const ImDrawCmd* cmd) {
                     item.slice.count | (item.slice.hasEdges ? 0x80000000u : 0u),
                     item.slice.edges};
     vkCmdPushConstants(command, renderer.layout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(view), &view);
-    const unsigned skip = (s.fill & IM_COL32_A_MASK) ? 0 : 6;
-    const auto count = item.slice.count;
-    const auto tail = std::min(count, capacity - first);
+    drawInstances(command, first, item.slice.count, capacity, s.fill);
+}
+
+void VulkanCharts::drawInstances(VkCommandBuffer command, unsigned first, unsigned count, unsigned ringCapacity,
+                                 ImU32 fill) {
+    const unsigned skip = (fill & IM_COL32_A_MASK) ? 0 : 6;
+    const auto tail = std::min(count, ringCapacity - first);
     vkCmdDrawIndexed(command, std::size(indices) - skip, tail, skip, 0, first);
     if (count > tail)
         vkCmdDrawIndexed(command, std::size(indices) - skip, count - tail, skip, 0, 0);

@@ -1,4 +1,5 @@
 #include "app/WorkloadPlot.hpp"
+#include "app/WorkloadGeometry.hpp"
 
 using namespace procglass;
 using namespace std::chrono_literals;
@@ -43,6 +44,74 @@ bool matchesBatch(WorkloadPlot& plot, const IntervalRing<WorkSpan>& history, Tim
     }
     return true;
 }
+bool publishedInstances() {
+    WorkloadGeometry geometry;
+    std::array<WorkloadInstance, WorkloadGeometry::capacity> device{};
+    IntervalRing<WorkSpan> history(WorkloadHistory::frameLimit);
+    const auto epoch = Milliseconds{(1LL << 32) - 100000};
+    auto time = epoch;
+    unsigned sinceUpload = 0;
+    for (unsigned i = 0; i < 600; ++i) {
+        if (i == 350) {
+            // A different member can have exactly the same serials.
+            history.clear();
+            sinceUpload = 0;
+        }
+        if (i % 7 == 0)
+            time += 1400ms;
+        WorkSpan row{time, time + 4s, {}};
+        for (unsigned m = 0; m < row.values.size(); ++m) {
+            if ((i + m) % 4 != 0)
+                row.values[m].add((i * (m + 1)) % 15);
+            if ((i + m) % 6 != 0)
+                row.values[m].add(noReading);
+        }
+        if (!history.append(row))
+            return false;
+        ++sinceUpload;
+        time = row.end;
+        // The renderer misses a complete capture, then closes and reopens midstream.
+        if (i > 120 && i < 221)
+            continue;
+        const PlotParts all{history.intervals()};
+        if (i == 470) {
+            geometry = {};
+            sinceUpload = all.size();
+        }
+        unsigned written{};
+        const auto upload = [&](unsigned slot, std::span<const WorkloadInstance> batch) {
+            if (slot + batch.size() > device.size())
+                return;
+            std::ranges::copy(batch, device.begin() + slot);
+            written += batch.size();
+        };
+        geometry.publish(history, upload);
+        if (written != std::min<std::size_t>(sinceUpload, all.size()))
+            return false;
+        sinceUpload = written = 0;
+        history.discardBefore(all[0].begin + 7ms);
+        geometry.publish(history, upload);
+        if (written)
+            return false;
+        const auto oldest = all[0].begin;
+        for (auto part : all.parts)
+            for (const auto& observed : part) {
+                const auto& item = device[history.serialOf(observed) % device.size()];
+                const auto offset = static_cast<std::int32_t>(item.begin - static_cast<std::uint32_t>(oldest.count()));
+                if (oldest + Milliseconds{std::max(0, offset)} != observed.begin ||
+                    item.end != static_cast<std::uint32_t>(observed.end.count()))
+                    return false;
+                for (unsigned m = 0; m < observed.values.size(); ++m) {
+                    const auto& v = observed.values[m];
+                    const unsigned bit = 1u << m;
+                    if (item.values[m] != v.sum || bool(item.coverage & bit) != bool(v.reported) ||
+                        bool(item.coverage & (bit << 4)) != (v.reported < v.expected))
+                        return false;
+                }
+            }
+    }
+    return true;
+}
 } // namespace
 
 int main() {
@@ -80,5 +149,5 @@ int main() {
         time = end;
     }
     history.clear();
-    return matchesBatch(plot, history, {0ms, time}, true, true) ? 0 : 1;
+    return matchesBatch(plot, history, {0ms, time}, true, true) && publishedInstances() ? 0 : 1;
 }

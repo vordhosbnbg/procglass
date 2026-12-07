@@ -822,7 +822,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
             if (inspection_ == Inspection::contributors) {
                 if (const auto time = contributors_.draw(
                         *workloads, history, captured, *selected, range, cursor_, focus_, dragging_, hover, colors,
-                        settings_.preferences.peakLabels, settings_.preferences.hoverContributors)) {
+                        settings_.preferences.peakLabels, settings_.preferences.hoverContributors, painter)) {
                     cursor_ = *time;
                     if (ImGui::GetIO().KeyShift)
                         view_.extend(cursor_);

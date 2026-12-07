@@ -3,6 +3,7 @@
 #include "app/ChartSlice.hpp"
 #include "app/DeviceBuffer.hpp"
 #include "app/VulkanStack.hpp"
+#include "app/WorkloadGeometry.hpp"
 #include "core/GraphLayout.hpp"
 #include <volk.h>
 
@@ -21,9 +22,13 @@ class VulkanCharts final : public ChartPainter {
         pass_ = pass;
         count_ = 0;
         stack_.beginFrame();
+        workloadCount_ = 0;
+        workloadSource_ = nullptr;
     }
     bool queue(unsigned slot, ChartSpans& captured, ChartSpans& visible, TimeRange range, ChartStyle style,
                ImDrawList& list) override;
+    bool queueWorkload(const IntervalRing<WorkSpan>& history, PlotParts<WorkSpan> visible, WorkMetric metric,
+                       TimeRange range, WorkloadStyle style, ImDrawList& list) override;
     bool queueStack(const CpuStackPlot& plot, const CpuStackHistory& history, TimeRange range, StackStyle style,
                     ImDrawList& list) override {
         return stack_.queue(device_, memory_, pass_, plot, history, range, style, list);
@@ -47,6 +52,16 @@ class VulkanCharts final : public ChartPainter {
         float fringe{};
         ChartSlice slice;
     };
+    struct WorkloadDraw {
+        VulkanCharts* charts{};
+        WorkloadStyle style{};
+        TimeRange range{};
+        unsigned first{}, count{}, oldest{};
+        WorkMetric metric{};
+    };
+    static void drawInstances(VkCommandBuffer command, unsigned first, unsigned count, unsigned capacity, ImU32 fill);
+    bool makeWorkloadPipeline();
+    static void drawWorkload(const ImDrawList*, const ImDrawCmd* cmd);
     bool makeBuffer(Buffer& buffer, VkDeviceSize bytes, VkBufferUsageFlags usage);
     void release(Buffer& buffer);
     static void draw(const ImDrawList*, const ImDrawCmd* cmd);
@@ -56,6 +71,12 @@ class VulkanCharts final : public ChartPainter {
     VkPhysicalDeviceMemoryProperties memory_{};
     VkPipelineLayout layout_{};
     VkPipeline pipeline_{};
+    DeviceBuffer workloadBuffer_;
+    VkPipeline workloadPipeline_{};
+    WorkloadGeometry workloadGeometry_;
+    const IntervalRing<WorkSpan>* workloadSource_{};
+    std::array<WorkloadDraw, static_cast<unsigned>(WorkMetric::count)> workloadDraws_{};
+    unsigned workloadCount_{};
     Buffer indices_;
     bool indicesReady_{};
     std::array<Buffer, maxDraws> series_{};
