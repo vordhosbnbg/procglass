@@ -16,6 +16,10 @@ struct GraphLayout {
 };
 inline constexpr std::array defaultGraphOrder{Resource::cpu,  Resource::memory, Resource::gpu,
                                               Resource::vram, Resource::disk,   Resource::network};
+constexpr const char* resourceLabel(Resource resource) {
+    constexpr std::array labels{"CPU", "RAM", "Disk", "Network", "GPU", "VRAM"};
+    return labels[static_cast<unsigned>(resource)];
+}
 inline constexpr unsigned missingDevice = UINT16_MAX;
 struct GraphRow {
     Resource resource{};

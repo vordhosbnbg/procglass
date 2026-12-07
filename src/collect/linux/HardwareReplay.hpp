@@ -6,6 +6,7 @@ namespace procglass {
 [[nodiscard]] DeviceNames replayDevices();
 // Deterministic cumulative counters, independent of how often the fixture is sampled.
 [[nodiscard]] HardwareReading replayHardware(Milliseconds elapsed);
+[[nodiscard]] HardwareReading replayHardware(Milliseconds elapsed, const TrackingSources& sources);
 struct ReplayCpuReading {
     static constexpr int ticksPerSecond = 1000;
     CpuCounters aggregate{};

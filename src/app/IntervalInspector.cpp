@@ -81,12 +81,13 @@ double result(const MetricSummary& s, Measure::Statistic statistic) {
 } // namespace
 
 void IntervalInspector::prepare(const HardwareHistory& history, TimeRange selection, Milliseconds latest,
-                                Resource resource, std::size_t gpuSlot) {
+                                Resource resource, std::size_t gpuSlot, std::size_t ioSlot) {
     if (latest_ == latest && range_.begin == selection.begin && range_.end == selection.end && resource_ == resource &&
-        preparedComparison_ == comparing_ && gpuSlot_ == gpuSlot)
+        preparedComparison_ == comparing_ && gpuSlot_ == gpuSlot && ioSlot_ == ioSlot)
         return;
     latest_ = latest;
     gpuSlot_ = gpuSlot;
+    ioSlot_ = ioSlot;
     range_ = selection;
     resource_ = resource;
     preparedComparison_ = comparing_;
@@ -96,16 +97,16 @@ void IntervalInspector::prepare(const HardwareHistory& history, TimeRange select
         const auto i = static_cast<unsigned>(measure.metric);
         if (ready[i])
             continue;
-        selected_[i] = summarizeHardware(history, measure.metric, selection.begin, selection.end, gpuSlot);
+        selected_[i] = summarizeHardware(history, measure.metric, selection.begin, selection.end, gpuSlot, ioSlot);
         if (comparing_)
-            previous_[i] =
-                summarizeHardware(history, measure.metric, selection.begin - duration, selection.begin, gpuSlot);
+            previous_[i] = summarizeHardware(history, measure.metric, selection.begin - duration, selection.begin,
+                                             gpuSlot, ioSlot);
         ready[i] = true;
     }
 }
 
 void IntervalInspector::draw(const HardwareHistory& history, TimeRange selection, Milliseconds latest,
-                             Resource resource, std::size_t gpuSlot) {
+                             Resource resource, std::size_t gpuSlot, std::size_t ioSlot) {
     const auto duration = selection.end - selection.begin;
     {
         ValueFont values;
@@ -137,7 +138,7 @@ void IntervalInspector::draw(const HardwareHistory& history, TimeRange selection
         ImGui::TextDisabled("%.3f to %.3f s", (selection.begin - duration).count() / 1000.,
                             selection.begin.count() / 1000.);
     }
-    prepare(history, selection, latest, resource, gpuSlot);
+    prepare(history, selection, latest, resource, gpuSlot, ioSlot);
     if (!ImGui::BeginTable("Interval measurements", comparing_ ? 3 : 2,
                            ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp))
         return;

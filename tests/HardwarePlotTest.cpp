@@ -20,8 +20,27 @@ bool simultaneousPeaks() {
     return plot.spans().size() == 1 && std::ranges::equal(h.values(plot.spans()[0].peak), b);
 }
 
+bool separateDevices() {
+    HardwareHistory history(3);
+    history.setPrimaryIoDevices(0, 0);
+    HardwareInterval sample{0s, 1s, {}};
+    sample.measured[Metric::diskRead] = 12;
+    if (!history.append(sample))
+        return false;
+    history.appendIo(Resource::disk, 1, {0s, 1s, 4096, 128});
+    HardwarePlot plot;
+    const auto mask = 1u << static_cast<unsigned>(Metric::diskRead);
+    plot.prepare(history, 1s, {0s, 1s}, 100, 0, 1, mask);
+    if (plot.peak(Metric::diskRead) != 4096 || !plot.spans(Metric::diskWrite).empty())
+        return false;
+    plot.prepare(history, 1s, {0s, 1s}, 100, 0, 0, mask);
+    if (plot.peak(Metric::diskRead) != 12)
+        return false;
+    plot.prepare(history, 1s, {0s, 1s}, 100, 0, UINT16_MAX, mask);
+    return plot.spans(Metric::diskRead).empty();
+}
 int main() {
-    if (!simultaneousPeaks())
+    if (!simultaneousPeaks() || !separateDevices())
         return 1;
     HardwareHistory history(300);
     for (int i = 0; i < 80; ++i) {

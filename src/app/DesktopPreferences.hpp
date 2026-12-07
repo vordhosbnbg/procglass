@@ -1,10 +1,12 @@
 #pragma once
+#include "core/GraphLayout.hpp"
 #include <filesystem>
 
 namespace procglass {
 struct DesktopPreferences {
     bool minimizeToTrayOnClose{true};
     bool startMinimizedInTray{true};
+    GraphLayout graphs{};
     bool operator==(const DesktopPreferences&) const = default;
 };
 

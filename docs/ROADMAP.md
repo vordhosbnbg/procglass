@@ -38,6 +38,9 @@ Make the tracking choice effective in the recorder, including while the window i
 
 **Recorder verified 2026-12-07 in 0.7.8.** Graph identities now resolve to bounded recorder source sets. The default GPU selector retains all adapters, while separately bound GPU and VRAM rows can request just their own counters. The recorder can skip unselected I/O, RAM, pressure and logical-CPU reads while continuing aggregate CPU capture for the tray. Every extra disk or interface with measurements uses at most 96,032 bytes per five-minute history at 100 ms. Open sysfs device directories and disk generation stamps protect against device replacement. In Release, 2,000 polls took 23.25 µs of CPU time per poll for one disk and 141.61 µs for three disks and two interfaces together, with GPU and RAM sampling off. Both Clang presets passed all 23 tests. Replay tests covered independent device rates, interruptions on one disk, and unchanged source sets after reordering. The desktop still uses the default layout. Wiring saved graph choices to the live and replay windows, the editor, and scoped contributor inspection remains open.
 
+**Saved sources verified 2026-12-07 in 0.7.9.** The desktop reads the saved row order and device identities before starting capture. Each chart prepares its own metrics, units, historical readouts and interval summary. In a native Plasma replay a saved layout displayed two disks with separate read/write bursts, two network interfaces, discrete-GPU utilization and integrated VRAM at the same pin. Focus traversed both rows of each resource without moving the pin. Both Clang presets passed all 23 tests. Additional checks cover an explicitly empty layout, key-file escaping, a missing disk and changing the projected device in a pinned viewport. Workload disk attribution currently covers the startup-selected disk. R-035 adds the controls for changing this layout.
+
+
 
 ## Exploration
 

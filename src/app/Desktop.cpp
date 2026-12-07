@@ -60,7 +60,7 @@ class Desktop {
         if (source_ != DesktopSource::replay) {
             if (source_ == DesktopSource::workloads)
                 workloads_ = std::make_unique<WorkloadHistory>();
-            auto result = CpuRecorder::start(bool(workloads_));
+            auto result = CpuRecorder::start(bool(workloads_), savedPreferences_.graphs);
             if (!result) {
                 std::fprintf(stderr, "ProcGlass recorder: %s\n", result.error().c_str());
                 return 1;
@@ -84,6 +84,7 @@ class Desktop {
             graph_.draw(snapshot_.history, snapshot_.end);
         } else {
             replay_ = std::make_unique<CpuCapture>(replayDevices(), ReplayCpuReading::ticksPerSecond);
+            replayTracking_ = resolveGraphs(savedPreferences_.graphs, replay_->snapshot().devices).tracking;
             workloadReplay_ = std::make_unique<WorkloadReplay>();
             static GSourceFuncs callbacks{
                 nullptr, nullptr, [](GSource*, GSourceFunc callback, gpointer data) {
@@ -131,8 +132,10 @@ class Desktop {
         const auto due = replaySchedule_.takeDue(Milliseconds{(g_get_monotonic_time() - replayOriginUs_) / 1000});
         if (due.hardware) {
             const auto cpu = replayCpuReading(*due.hardware);
-            replay_->observe(*due.hardware, *due.hardware, cpu.aggregate, replayHardware(*due.hardware),
-                             samplingInterval_, cpu.logical);
+            replay_->observe(*due.hardware, *due.hardware, cpu.aggregate,
+                             replayHardware(*due.hardware, replayTracking_), samplingInterval_,
+                             replayTracking_.cpuDetails ? std::span(cpu.logical)
+                                                        : std::span<const std::optional<CpuCounters>>{});
             replay_->snapshot().publishTo(snapshot_, visible_);
         }
         if (due.workloads)
@@ -404,6 +407,13 @@ class Desktop {
             ImGui::EndFrame();
         }
         if (savedPreferences_ != timeline_.settings().preferences) {
+            if (savedPreferences_.graphs != timeline_.settings().preferences.graphs) {
+                const auto& graphs = timeline_.settings().preferences.graphs;
+                if (recorder_)
+                    recorder_->setGraphLayout(graphs);
+                if (replay_)
+                    replayTracking_ = resolveGraphs(graphs, replay_->snapshot().devices).tracking;
+            }
             savedPreferences_ = timeline_.settings().preferences;
             if (!savePreferences(settingsPath_, savedPreferences_))
                 std::fprintf(stderr, "ProcGlass could not save %s\n", settingsPath_.c_str());
@@ -463,6 +473,7 @@ class Desktop {
     std::unique_ptr<WorkloadReplay> workloadReplay_;
     SamplingInterval samplingInterval_;
     CaptureSchedule replaySchedule_{true};
+    TrackingSources replayTracking_;
     GSource* replaySource_{};
     gint64 replayOriginUs_{};
     TrayGraph graph_;

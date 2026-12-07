@@ -78,7 +78,8 @@ class HardwareTimeline {
     LiveEdge liveEdge_;
     unsigned liveFrameMs_{16};
     TimeRange displayedRange_{};
-    HardwarePlot plot_;
+    std::array<HardwarePlot, GraphLayout::limit> plots_;
+    int focusIndex_{};
     CpuStackPlot stackPlot_;
     EasedValue stackMix_;
     IntervalInspector inspector_;

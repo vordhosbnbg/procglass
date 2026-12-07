@@ -31,7 +31,7 @@ class HardwarePlot {
         peaks_.fill(noReading);
     }
     void prepare(const HardwareHistory& history, Milliseconds latest, TimeRange range, int pixels,
-                 std::size_t gpuSlot = 0);
+                 std::size_t gpuSlot = 0, std::size_t ioSlot = primaryIoDevice, std::uint32_t metrics = UINT32_MAX);
     [[nodiscard]] std::span<const PlotSpan> spans(Metric metric) const {
         return series_[static_cast<unsigned>(metric)];
     }
@@ -43,7 +43,8 @@ class HardwarePlot {
     // Each visible observation contributes at most one span per metric.
     std::array<std::vector<PlotSpan>, static_cast<unsigned>(Metric::count)> series_;
     std::array<double, static_cast<unsigned>(Metric::count)> peaks_{};
-    std::size_t gpuSlot_{GpuPercentages::capacity};
+    std::size_t gpuSlot_{GpuPercentages::capacity}, ioSlot_{primaryIoDevice};
+    std::uint32_t metrics_{};
     Milliseconds latest_{-1};
     TimeRange samples_{};
     Milliseconds bucket_{};

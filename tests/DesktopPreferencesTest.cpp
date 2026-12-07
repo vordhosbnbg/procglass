@@ -23,6 +23,14 @@ int main() {
             if (!savePreferences(path, wanted) || loadPreferences(path) != wanted)
                 return 1;
         }
+    DesktopPreferences custom;
+    custom.graphs.rows.emplace(std::initializer_list<GraphSpec>{
+        {Resource::network, "a;b=1"}, {Resource::memory, {}}, {Resource::disk, "disk-a"}});
+    if (!savePreferences(path, custom) || loadPreferences(path) != custom)
+        return 1;
+    custom.graphs.rows->clear();
+    if (!savePreferences(path, custom) || loadPreferences(path) != custom)
+        return 1;
     std::ofstream(path) << "[Desktop]\nMinimizeToTrayOnClose=invalid\nStartMinimizedInTray=false\n";
     return loadPreferences(path) != DesktopPreferences{true, false};
 }

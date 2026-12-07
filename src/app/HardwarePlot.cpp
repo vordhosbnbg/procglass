@@ -52,27 +52,29 @@ void CpuStackPlot::prepare(const CpuStackHistory& history, TimeRange range, int 
 }
 
 void HardwarePlot::prepare(const HardwareHistory& history, Milliseconds latest, TimeRange range, int pixels,
-                           std::size_t gpuSlot) {
+                           std::size_t gpuSlot, std::size_t ioSlot, std::uint32_t metrics) {
     const auto parts = visibleParts(history, range);
     const auto& first = parts[0].empty() ? parts[1] : parts[0];
     const auto& last = parts[1].empty() ? parts[0] : parts[1];
     const TimeRange samples = first.empty() ? TimeRange{} : TimeRange{first.front().begin, last.back().end};
     const auto bucket = bucketWidth(range, pixels);
-    const bool sameRange =
-        latest == latest_ && samples.begin == samples_.begin && samples.end == samples_.end && bucket == bucket_;
+    const bool sameRange = metrics == metrics_ && ioSlot == ioSlot_ && latest == latest_ &&
+                           samples.begin == samples_.begin && samples.end == samples_.end && bucket == bucket_;
     if (sameRange && gpuSlot == gpuSlot_)
         return;
     samples_ = samples;
     latest_ = latest;
     bucket_ = bucket;
     gpuSlot_ = gpuSlot;
+    ioSlot_ = ioSlot;
+    metrics_ = metrics;
     // Switching adapters in a pinned viewport invalidates only the GPU series.
     for (size_t m = sameRange ? static_cast<unsigned>(Metric::gpuBusy) : 0; m < series_.size(); ++m) {
         auto& series = series_[m];
         series.clear();
         peaks_[m] = noReading;
         const auto metric = static_cast<Metric>(m);
-        if (metric >= Metric::gpuBusy && gpuSlot >= GpuPercentages::capacity)
+        if (!(metrics & (1u << m)) || (metric >= Metric::gpuBusy && gpuSlot >= GpuPercentages::capacity))
             continue;
         PlotSpan group{};
         auto flush = [&] {
@@ -103,10 +105,10 @@ void HardwarePlot::prepare(const HardwareHistory& history, Milliseconds latest, 
                 }
             }
         };
-        if (metric < Metric::vramUsed)
+        if (metric < Metric::vramUsed && ioSlot == primaryIoDevice)
             collect(parts);
         else
-            history.forMetric(metric, gpuSlot, [&](const auto& ring) { collect(visibleParts(ring, range)); });
+            history.forMetric(metric, gpuSlot, [&](const auto& ring) { collect(visibleParts(ring, range)); }, ioSlot);
         if (group.begin < group.end)
             flush();
     }

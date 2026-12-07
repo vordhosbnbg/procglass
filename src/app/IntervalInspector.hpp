@@ -9,17 +9,17 @@ class IntervalInspector {
         return comparing_;
     }
     void draw(const HardwareHistory& history, TimeRange selection, Milliseconds latest, Resource resource,
-              std::size_t gpuSlot = 0);
+              std::size_t gpuSlot = 0, std::size_t ioSlot = primaryIoDevice);
 
   private:
     void prepare(const HardwareHistory& history, TimeRange selection, Milliseconds latest, Resource resource,
-                 std::size_t gpuSlot);
+                 std::size_t gpuSlot, std::size_t ioSlot);
     using Summaries = std::array<MetricSummary, static_cast<unsigned>(Metric::count)>;
     Summaries selected_{}, previous_{};
     TimeRange range_{};
     Milliseconds latest_{-1};
     Resource resource_{};
-    std::size_t gpuSlot_{};
+    std::size_t gpuSlot_{}, ioSlot_{primaryIoDevice};
     bool comparing_{};
     bool preparedComparison_{};
 };
