@@ -1,11 +1,13 @@
 #pragma once
 #include "app/Appearance.hpp"
+#include "app/DesktopPreferences.hpp"
 #include "core/SamplingInterval.hpp"
 #include <optional>
 
 namespace procglass {
 class SettingsDialog {
   public:
+    DesktopPreferences preferences;
     static float buttonSize();
     void draw(ImVec2 buttonPosition, Appearance& appearance, double now);
     [[nodiscard]] SamplingInterval samplingInterval() const {

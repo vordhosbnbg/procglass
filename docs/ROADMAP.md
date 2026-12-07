@@ -6,12 +6,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
-### R-033 · Make startup and close-to-tray behavior independently configurable
-
-Add two persistent Settings checkboxes named **Minimize to tray on close** and **Start minimized in tray**. Default both on to preserve the current first-run behavior. The first takes effect on the next window close, including the custom X and the window-manager close action. When enabled, capture continues and the panel can reopen the same view. When disabled, closing quits. The second determines whether a new launch opens the main window. An explicit Quit always exits. If the tray is unavailable, start visibly and allow the window to close normally.
-
-**Accept when** all four combinations work across actual restarts in Plasma. Verify ongoing capture and a preserved pin after closing to the tray, ordinary title-bar minimize, explicit Quit, and launch and close without a tray host. Apply the startup preference before creating the window or Vulkan renderer.
-
 ### R-034 · Identify available devices and track the chosen graph sources
 
 Give each configurable graph a resource identity and, where applicable, a device identity. Discover disks, network interfaces and graphics adapters for the editor in R-035. Support simultaneous histories for selected devices of the same kind. Disk and Network currently capture one startup-selected device each. Preserve their existing defaults and explicit environment overrides for an unconfigured layout. Distinguish whole disks, partitions and virtual devices in the picker. Each device-bound readout, interval summary and contributor query must use the named device.
@@ -83,6 +77,14 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-033 · Make startup and close-to-tray behavior independently configurable
+
+Add two persistent Settings checkboxes named **Minimize to tray on close** and **Start minimized in tray**. Default both on to preserve the current first-run behavior. The first takes effect on the next window close, including the custom X and the window-manager close action. When enabled, capture continues and the panel can reopen the same view. When disabled, closing quits. The second determines whether a new launch opens the main window. An explicit Quit always exits. If the tray is unavailable, start visibly and allow the window to close normally.
+
+**Accept when** all four combinations work across actual restarts in Plasma. Verify ongoing capture and a preserved pin after closing to the tray, ordinary title-bar minimize, explicit Quit, and launch and close without a tray host. Apply the startup preference before creating the window or Vulkan renderer.
+
+**Completed 2026-12-07 in 0.7.6.** Both checkboxes take effect independently and persist in the XDG configuration directory. A native Plasma Wayland replay changed them through Settings and exercised all four combinations across process restarts. A tray-only launch sampled without loading Vulkan. The custom X and the window-manager close request each preserved the pin and allowed capture to advance when hiding was enabled, and exited when it was disabled. Ordinary minimize, tray restore, explicit Quit, and visible startup and exit without a session bus also passed. All 21 CTests passed in Clang Debug and Release, including missing-file and malformed-key defaults.
 
 ### R-032 · Chart used VRAM for the selected GPU
 

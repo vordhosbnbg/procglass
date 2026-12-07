@@ -176,6 +176,9 @@ void SettingsDialog::draw(ImVec2 buttonPosition, Appearance& appearance, double 
         ImGui::SameLine();
         ImGui::Text("%.1f s", samplingInterval_.duration().count() / 1000.);
     }
+    ImGui::Separator();
+    checkbox("Minimize to tray on close", preferences.minimizeToTrayOnClose);
+    checkbox("Start minimized in tray", preferences.startMinimizedInTray);
     if (ImGui::IsWindowFocused() && ImGui::Shortcut(ImGuiKey_Escape)) {
         closing_ = true;
     }

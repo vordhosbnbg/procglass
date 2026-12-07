@@ -21,6 +21,9 @@ class HardwareTimeline {
     [[nodiscard]] bool plotFocused() const {
         return plotFocused_;
     }
+    void setPreferences(const DesktopPreferences& preferences) {
+        settings_.preferences = preferences;
+    }
     [[nodiscard]] const SettingsDialog& settings() const {
         return settings_;
     }

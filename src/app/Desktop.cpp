@@ -50,6 +50,8 @@ class Desktop {
         g_main_loop_unref(loop_);
     }
     int run() {
+        savedPreferences_ = loadPreferences(settingsPath_);
+        timeline_.setPreferences(savedPreferences_);
         const char* trace = g_getenv("PROCGLASS_TRACE_FRAMES");
         traceFrames_ = trace && std::string_view(trace) == "1";
         SDL_SetAppMetadata("ProcGlass", PROCGLASS_VERSION, "org.procglass.ProcGlass");
@@ -107,7 +109,8 @@ class Desktop {
                 std::chrono::duration_cast<std::chrono::microseconds>(samplingInterval_.duration()).count();
             advanceReplay();
         }
-        if (!tray_.start() && !openWindow())
+        const bool trayAvailable = tray_.start();
+        if ((!trayAvailable || !savedPreferences_.startMinimizedInTray) && !openWindow())
             return 1;
         g_main_loop_run(loop_);
         return failed_ ? 1 : 0;
@@ -266,7 +269,7 @@ class Desktop {
     }
 
     void closeWindow() {
-        if (!tray_.available()) {
+        if (!tray_.available() || !timeline_.settings().preferences.minimizeToTrayOnClose) {
             g_main_loop_quit(loop_);
             return;
         }
@@ -404,6 +407,11 @@ class Desktop {
                 break;
             ImGui::EndFrame();
         }
+        if (savedPreferences_ != timeline_.settings().preferences) {
+            savedPreferences_ = timeline_.settings().preferences;
+            if (!savePreferences(settingsPath_, savedPreferences_))
+                std::fprintf(stderr, "ProcGlass could not save %s\n", settingsPath_.c_str());
+        }
         if (samplingInterval_ != timeline_.settings().samplingInterval()) {
             samplingInterval_ = timeline_.settings().samplingInterval();
             if (recorder_)
@@ -448,6 +456,8 @@ class Desktop {
             samplingInterval_.duration().count(), latestWorkload().count(), timeline_.settings().stackCpuByCore());
     }
 
+    const std::filesystem::path settingsPath_{preferencesPath()};
+    DesktopPreferences savedPreferences_;
     DesktopSource source_;
     GMainLoop* loop_;
     CpuSnapshot snapshot_;
