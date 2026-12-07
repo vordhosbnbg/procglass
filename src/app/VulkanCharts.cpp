@@ -89,7 +89,12 @@ bool VulkanCharts::queue(unsigned slot, ChartSpans& captured, ChartView visible,
         !(list.Flags & ImDrawListFlags_AntiAliasedLines) || list._FringeScale >= 1.3f)
         return false;
     auto* source = &captured;
-    auto slice = ChartSlice::select(captured, visible, range);
+    auto& buffer = series_[slot];
+    const auto& previous = draws_[count_];
+    const bool reuse = previousRange_ && count_ < previousCount_ && previous.buffer == &buffer &&
+                       previous.spans == source && previous.range.begin == previousRange_->begin &&
+                       previous.range.end == previousRange_->end && previous.slice.count == visible.size();
+    auto slice = reuse ? std::optional(previous.slice) : ChartSlice::select(captured, visible, range);
     if (!slice || captured.view().size() > capacity) {
         // A caller can supply a discontinuous or wider stream than the device ring.
         // Fall back to the exact visible instances if they fit.
@@ -98,7 +103,6 @@ bool VulkanCharts::queue(unsigned slot, ChartSpans& captured, ChartView visible,
         source = visible.storage;
         slice = ChartSlice{source->range().begin, static_cast<unsigned>(visible.size())};
     }
-    auto& buffer = series_[slot];
     if (!buffer.handle && !makeBuffer(buffer, capacity * sizeof(ChartInstance), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT))
         return false;
     auto& item = draws_[count_++];

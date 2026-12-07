@@ -29,6 +29,8 @@ struct StackStyle {
 class ChartPainter {
   public:
     virtual ~ChartPainter() = default;
+    // The visible readings and chart resolution are identical to the specified preceding pose.
+    virtual void reuseHardwareRange(std::optional<TimeRange>) {}
     virtual ChartOverlay* overlay() {
         return nullptr;
     }

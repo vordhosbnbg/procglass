@@ -603,3 +603,40 @@ ProcGlass records a new drawing command buffer when the viewport, scissor, pipel
 The reusable path covers scalar hardware charts, grids, annotations, normal window text, retained readouts and translated tooltips. Stacked-core draws, expanded workload series, custom ImGui callbacks and texture updates use the existing fresh recorder. Devices without indirect first-instance support or suitable coherent parameter memory also use that recorder. The per-image parameter allocation grows to the next power of two, up to 1,024 entries of 176 bytes. A usual six-chart window needs 64 or 128 entries per active image.
 
 The first alternating six-chart Release comparison measured 362.5 to 240.0 µs per submitted scroll-only frame across 2,197 frames per version. A repeat with the fractional-framebuffer viewport fix measured 340.7 to 243.3 µs across 2,198 and 2,197 frames. Both runs included all numerical readout and caption transitions. In the first trace, 1,092 of 1,099 scroll-only frames reused their drawing commands, 100 crossed a numerical readout and 851 needed no transfer command buffer. The median parameter write was 11,440 bytes. At 1× and 1.25× all 48 overview, workload and navigation screenshots matched 0.9.5 pixel for pixel. The physically wrapped ring test changed window size, crossed the low 32 bits of capture time, and compared fresh and reused Vulkan draws. A separate resize comparison against ImGui geometry stayed within two RGB levels per channel. The validation layer confirmed synchronization, object lifetime and core checks were active.
+
+### Reusing hardware observations between boundaries
+
+During ordinary live following, the renderer also retains the prepared readings and scalar draw ranges while both edges of the viewport stay inside the same observations. It computes the next boundary from the aggregate history and each displayed device’s own history. An independently sampled VRAM or disk reading can end that interval before the next aggregate CPU observation. A new publication, an exact boundary, a gap inside history, hover, selection, zoom or a layout change takes the ordinary preparation path. Time, peak placement, clipping and caption rounding continue to advance at every presented pose.
+
+A headless regression crosses a VRAM boundary 55 ms after the aggregate observation begins, compares readouts and plots with a fresh layout, and checks that a new publication forces preparation. At 1× and 1.25×, all 16 additional native pose comparisons with observation reuse enabled and disabled were pixel-identical. All 48 overview, workload and navigation screenshots matched 0.9.5 exactly.
+
+### Release qualification
+
+The matched comparison used Clang Release on an i7-5820K and RTX 3080 Ti. A private KWin 6.8.4 session ran at 119.85 Hz. Both versions displayed the same six live charts in a 1200 × 820 window with a 30-second viewport, one peak per chart, a stationary pointer and hardware publication every 100 ms. Each process warmed for 31 seconds before the ten-second measurement. With A denoting 0.9.0 and B denoting 0.10.0, the eight timing runs ran in the order ABBA BAAB.
+
+The CPU clock measured the render thread from paint entry through presentation return. Every submitted animation-only frame counted, including crossings that changed a readout or caption. Publication frames were measured separately. Additional runs used the uninstrumented executables for whole-process CPU and the work trace for command reuse and uploads.
+
+| Render-thread CPU | 0.9.0 | 0.10.0 | Saving |
+| --- | ---: | ---: | ---: |
+| Mean per scroll-only frame | 388.2 µs (4,396 frames) | 245.4 µs (4,395 frames) | **142.8 µs (36.8%)** |
+| Mean per hardware publication frame | 437.1 µs (400 frames) | 347.9 µs (400 frames) | 89.2 µs (20.4%) |
+
+Individual scroll-only means were 374.5, 388.3, 386.8 and 403.2 µs on 0.9.0 and 239.4, 250.8, 247.7 and 243.5 µs on 0.10.0. Both four-run blocks exceeded the 100 µs target.
+
+The uninstrumented processes used **8.72% and 6.77% of one core** respectively over ten seconds at 119.85 Hz. Resident memory at the end of those runs was 241.4 and 242.1 MiB respectively.
+
+The separate 0.10.0 trace contained 1,099 scroll-only submissions. Of those, 999 reused the prepared hardware rows and 100 updated numerical readout geometry. The renderer reused the drawing command buffer 1,092 times and recorded it seven times. On 825 frames it submitted without uploading geometry or history. Updating the mapped drawing parameters still cost a median 11,440 bytes written per scroll-only frame.
+
+On the physical 3840 × 2160 display at 119.88 Hz, Wayland presentation feedback paired each submitted live pose with its display timestamp over six seconds. Both versions showed a median of 12 distinct viewport positions between hardware publications.
+
+| Physical KWin measurement | 0.9.0 | 0.10.0 |
+| --- | ---: | ---: |
+| Distinct live poses shown / submitted | 719 / 719 | 720 / 720 |
+| Discarded live frames | 0 | 0 |
+| Live presentation spacing, median / p95 | 8.342 / 8.431 ms | 8.342 / 8.416 ms |
+| Middle-button pan latency, median / p95 (95 inputs) | 13.81 / 18.00 ms | 10.72 / 16.37 ms |
+| First visible change of eased zoom, median / p95 (16 inputs) | 21.12 / 45.16 ms | 27.43 / 34.62 ms |
+
+Interaction latency ran from SDL input injection in the test window to presentation of the first matching changed viewport. All inputs were matched. Zoom had a 6.3 ms higher median and a 10.5 ms lower p95 in this run. The pan had zero discards on both versions. During zoom KWin discarded one frame on 0.9.0 and zero on 0.10.0. Both versions submitted zero frames during the measured pinned, minimized and tray intervals while continuing to collect 30, 31 and 20 hardware samples respectively.
+
+Clang Debug and Release each passed 26/26 CTest cases. The native Vulkan run enabled core, synchronization and object-lifetime validation and reported no warnings or errors across swapchain resizes, wrapped rings, overview, workload, navigation and transitions to fresh recording.

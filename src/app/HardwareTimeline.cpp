@@ -344,10 +344,41 @@ void HardwareTimeline::panGrab(float x, Milliseconds latest, Milliseconds oldest
     grab_->lastX = x;
 }
 
+Milliseconds HardwareTimeline::timeToObservationEdge(const HardwareHistory& history, TimeRange range) const {
+    // All candidate peaks, span changes and readings occur at the input ring's actual boundaries.
+    // Keep an open interval at both ends so exact-boundary inclusion always takes the ordinary path.
+    auto travel = Milliseconds::max();
+    const auto include = [&](const auto& ring) {
+        const PlotParts all{ring.intervals()};
+        if (all.empty())
+            return;
+        for (auto t : {range.begin, range.end}) {
+            if (t < all[0].begin)
+                travel = std::min(travel, all[0].begin - t);
+            else if (t <= all[all.size() - 1].end) {
+                const auto* at = ring.at(t);
+                travel = std::min(travel, at && t > at->begin ? at->end - t : 0ms);
+            }
+        }
+    };
+    include(history);
+    for (const auto& pane : std::span(motion_.rows).first(motion_.count)) {
+        const auto graph = pane.graph;
+        history.forMetric(
+            rows[static_cast<unsigned>(graph.resource)].first, graph.slot,
+            [&](const auto& ring) {
+                if constexpr (!std::is_same_v<std::decay_t<decltype(ring)>, IntervalRing<HardwareInterval>>)
+                    include(ring);
+            },
+            ioSlot(graph));
+    }
+    return travel;
+}
+
 bool HardwareTimeline::drawMotion(const HardwareHistory& history, Milliseconds captured, double now,
                                   ChartPainter& painter, ChartLayer& layer, const WorkloadHistory* workloads,
                                   const CpuStackHistory* stacks, std::optional<ImVec2> pointer,
-                                  const DeviceNames* publishedDevices) {
+                                  const DeviceNames* publishedDevices, bool samePublication) {
     if (!motion_.count || (motion_.stacked && !stacks) || (publishedDevices && *publishedDevices != layoutDevices_))
         return false;
     const auto selection = view_.selection();
@@ -419,27 +450,39 @@ bool HardwareTimeline::drawMotion(const HardwareHistory& history, Milliseconds c
     bool numbersChanged = tracks.retained() && tracks.refresh(range, time, settings_.preferences.peakLabels);
     if (tracks.retained() && !tracks.coverageFits())
         return false; // Adding or removing the coverage line changes the scrollable window height.
-    const auto same = [](double a, double b) { return a == b || (std::isnan(a) && std::isnan(b)); };
-    for (unsigned i = 0; i < motion_.count; ++i) {
-        auto& pane = motion_.rows[i];
-        const auto& row = rows[static_cast<unsigned>(pane.graph.resource)];
-        auto& plot = plots_[i];
-        plot.prepare(history, range, motion_.pixels, pane.graph.slot, ioSlot(pane.graph), metricMask(row),
-                     settings_.preferences.peakLabels > 0,
-                     view_.following() ? ChartCapture::following : ChartCapture::pinned);
-        const auto axis = axisLimit(plot, row);
-        const auto readings = rowReadings(history, sample, time, pane.graph, row);
-        if (!same(axis, pane.axis) || !std::ranges::equal(pane.readings, readings, same)) {
-            numbersChanged = true;
-            pane.axis = axis;
-            pane.readings = readings;
+    const bool liveOverview =
+        view_.following() && !view_.zooming() && !hover && !selection && !motion_.stacked && !tracks.retained();
+    const bool reuse =
+        liveOverview && samePublication && liveObservations_ && liveObservations_->contains(range, captured);
+    if (!reuse) {
+        const auto same = [](double a, double b) { return a == b || (std::isnan(a) && std::isnan(b)); };
+        for (unsigned i = 0; i < motion_.count; ++i) {
+            auto& pane = motion_.rows[i];
+            const auto& row = rows[static_cast<unsigned>(pane.graph.resource)];
+            auto& plot = plots_[i];
+            plot.prepare(history, range, motion_.pixels, pane.graph.slot, ioSlot(pane.graph), metricMask(row),
+                         settings_.preferences.peakLabels > 0,
+                         view_.following() ? ChartCapture::following : ChartCapture::pinned);
+            const auto axis = axisLimit(plot, row);
+            const auto readings = rowReadings(history, sample, time, pane.graph, row);
+            if (!same(axis, pane.axis) || !std::ranges::equal(pane.readings, readings, same)) {
+                numbersChanged = true;
+                pane.axis = axis;
+                pane.readings = readings;
+            }
         }
+        liveObservations_.reset();
+        if (liveOverview)
+            liveObservations_ = LiveObservations{range, captured, timeToObservationEdge(history, range)};
+    } else if (auto* work = FrameWork::current) {
+        work->rowReuses += motion_.count;
     }
     if (hover && !updateTooltip(layer, layoutDevices_, workloads, stacks, *hover, false))
         return false;
     if (numbersChanged)
         drawNumbers(layer);
     const bool captionObserved = tracks.hovered() ? history.at(cursor_) != nullptr : sample != nullptr;
+    painter.reuseHardwareRange(reuse ? std::optional(displayedRange_) : std::nullopt);
     drawLayer(range, painter, layer, label.data(), hover, captionObserved, stacks);
     // ImGui publishes newly allocated atlas textures at EndFrame. A new glyph can grow the
     // atlas while shaping an updated reading. Rebuild the window against that atlas before submission.
@@ -565,6 +608,7 @@ HardwareTimeline::InspectorState HardwareTimeline::inspectorState() const {
 void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds captured, const DeviceNames& devices,
                             const WorkloadHistory* workloads, double now, const CpuStackHistory* stacks,
                             float titleHeight, ChartPainter* painter, ChartLayer* layer) {
+    liveObservations_.reset();
     const auto& context = *ImGui::GetCurrentContext();
     const auto topPopup = [&] {
         return context.OpenPopupStack.empty() ? ImGuiID{} : context.OpenPopupStack.back().PopupId;

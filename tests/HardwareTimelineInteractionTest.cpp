@@ -1156,6 +1156,54 @@ bool retainedPublication() {
     return sawHint && sawGutter;
 }
 
+bool liveObservationCrossing() {
+    using namespace procglass;
+    using namespace std::chrono_literals;
+    HardwareHistory history(64);
+    DeviceNames devices;
+    devices.gpus.push_back({"Fixture GPU", true});
+    for (int i = 0; i < 52; ++i) {
+        HardwareInterval interval{i * 1s, (i + 1) * 1s, {}};
+        interval.measured[Metric::cpu] = i * .01;
+        if (!history.append(interval))
+            return false;
+        const VramReading v{static_cast<std::uint64_t>(1 + i % 3) << 30, 8ull << 30};
+        history.observeVram(0, i * 1s + 55ms, (i + 1) * 1s + 55ms, v, v);
+    }
+    HardwareTimeline timeline;
+    timeline.appearance().apply(true);
+    ChartLayer layer;
+    TestPainter painter;
+    ImGui::GetIO().AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    const auto full = [&](Milliseconds captured, double now) {
+        ImGui::NewFrame();
+        layer.clear();
+        timeline.draw(history, captured, devices, nullptr, now, nullptr, 0, &painter, &layer);
+        ImGui::Render();
+    };
+    for (int i = 0; i < 3; ++i)
+        full(50s, 8.);
+    full(50100ms, 8.1);
+    const auto motion = [&](double now, bool expectReuse, bool samePublication = true) {
+        FrameWork work{};
+        FrameWork::current = &work;
+        bool ok =
+            timeline.drawMotion(history, 50100ms, now, painter, layer, nullptr, nullptr, {}, nullptr, samePublication);
+        FrameWork::current = nullptr;
+        return ok && (work.rowReuses > 0) == expectReuse;
+    };
+    if (!motion(8.13, false) || !motion(8.14, true))
+        return false;
+    const auto original = vertices(layer.numbers);
+    if (!motion(8.155, false) || !motion(8.16, false) || sameVertices(layer.numbers, original) || !motion(8.17, true))
+        return false;
+    if (!motion(8.17, false, false))
+        return false;
+    const auto numbers = vertices(layer.numbers), plots = vertices(layer.plots);
+    full(50100ms, 8.17);
+    return sameVertices(layer.numbers, numbers) && sameVertices(layer.plots, plots);
+}
+
 bool retainedOverview(const procglass::HardwareHistory& history) {
     using namespace procglass;
     using namespace std::chrono_literals;
@@ -1419,7 +1467,7 @@ int main() {
     motionIo.IniFilename = nullptr;
     motionIo.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
     const bool peaksMatch = cachedChartGlyphs() && cachedPeakLabels();
-    const bool retained = retainedOverview(history);
+    const bool retained = retainedOverview(history) && liveObservationCrossing();
     const bool hoverMatches = retainedHover();
     const bool pointerMatches = retainedPointer();
     const bool detailMatches = retainedDetail();

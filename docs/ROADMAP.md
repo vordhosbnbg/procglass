@@ -8,16 +8,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## In progress
 
-### R-046 · Reuse Vulkan drawing commands and qualify smooth 120 Hz scrolling
-
-**Depends on** R-045. The 0.9.0 render thread spent about 75 µs per scroll-only frame recording draws. Reuse the stable drawing commands for each swapchain image. Put the changing time transform and draw parameters in storage safe to update after that image’s fence signals. Refresh commands when geometry bindings, draw order or render targets change. Handle ring wrap, resize and swapchain recreation, and keep the existing fresh-recording path for unsupported draws. Verify repeated submissions and resource lifetimes with Vulkan validation.
-
-**Shared acceptance for R-044 through R-046.** Save at least **100 µs of mean render-thread CPU per scroll-only frame** against a matched 0.9.0 Clang Release run. Time paint entry through presentation return with the thread CPU clock. Include every submitted animation-only frame, including readout crossings. The reference measured 387 µs across 1,319 such frames on private KWin at 119.85 Hz. Repeat with the warmed 1200 × 820 six-chart overview, a 30-second viewport, 100 ms hardware samples, one peak per chart and a stationary pointer. Report the paired means, sample-frame costs and uninstrumented process CPU to expose work shifted to publication or another thread.
-
-On the physical 120 Hz display, use presentation feedback to verify that live following continues to show distinct fractional positions at refresh cadence. Compare frame spacing, discards and input-to-presentation latency with 0.9.0. Exercise sample arrivals, pan and eased zoom, check full-window pixels at matching times, and confirm pinned idle and minimize retain their existing behavior. Record the measured saving and pacing results before closing the group. [Physical comparison method](performance/live-compositor.md)
-
-**Command reuse, 0.9.6.** The six-chart path resubmits per-image command buffers with fenced shader parameters and indirect draws. It retains a fresh path for unsupported draws. Two alternating Release comparisons saved 122.5 µs and 97.4 µs per scroll-only frame. Both included readout crossings. The physical display showed 720 distinct positions in six seconds with zero discards. Debug and Release passed 26/26, and native ring-wrap, resize, image and synchronization checks passed. The group remains open to remove repeated hardware queries between sample boundaries and repeat the CPU qualification. [Drawing commands and controls](performance/chart-rendering.md#reusable-vulkan-drawing-commands)
-
 ## Exploration
 
 ### R-011 · Arm a bounded high-resolution Linux capture
@@ -61,6 +51,18 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-046 · Reuse Vulkan drawing commands and qualify smooth 120 Hz scrolling
+
+**Depends on** R-045. The 0.9.0 render thread spent about 75 µs per scroll-only frame recording draws. Reuse the stable drawing commands for each swapchain image. Put the changing time transform and draw parameters in storage safe to update after that image’s fence signals. Refresh commands when geometry bindings, draw order or render targets change. Handle ring wrap, resize and swapchain recreation, and keep the existing fresh-recording path for unsupported draws. Verify repeated submissions and resource lifetimes with Vulkan validation.
+
+**Shared acceptance for R-044 through R-046.** Save at least **100 µs of mean render-thread CPU per scroll-only frame** against a matched 0.9.0 Clang Release run. Time paint entry through presentation return with the thread CPU clock. Include every submitted animation-only frame, including readout crossings. The reference measured 387 µs across 1,319 such frames on private KWin at 119.85 Hz. Repeat with the warmed 1200 × 820 six-chart overview, a 30-second viewport, 100 ms hardware samples, one peak per chart and a stationary pointer. Report the paired means, sample-frame costs and uninstrumented process CPU to expose work shifted to publication or another thread.
+
+On the physical 120 Hz display, use presentation feedback to verify that live following continues to show distinct fractional positions at refresh cadence. Compare frame spacing, discards and input-to-presentation latency with 0.9.0. Exercise sample arrivals, pan and eased zoom, check full-window pixels at matching times, and confirm pinned idle and minimize retain their existing behavior. Record the measured saving and pacing results before closing the group. [Physical comparison method](performance/live-compositor.md)
+
+**Command reuse, 0.9.6.** The six-chart path resubmits per-image command buffers with fenced shader parameters and indirect draws. It retains a fresh path for unsupported draws. Two alternating Release comparisons saved 122.5 µs and 97.4 µs per scroll-only frame. Both included readout crossings. The physical display showed 720 distinct positions in six seconds with zero discards. Debug and Release passed 26/26, and native ring-wrap, resize, image and synchronization checks passed. The second comparison prompted a further change to skip repeated hardware queries between sample boundaries. [Drawing commands and controls](performance/chart-rendering.md#reusable-vulkan-drawing-commands)
+
+**Completed 2026-12-08 · 0.10.0.** R-044 through R-046 are complete. Across four warmed Clang Release runs per version, mean CPU per submitted scroll-only frame fell from 388.2 to 245.4 µs, a saving of **142.8 µs** including readout crossings. On physical KWin at 119.88 Hz, 0.10.0 displayed 720 distinct live positions in six seconds with zero discards. Pinned, minimized and tray intervals submitted zero frames while sampling continued. Native captures matched at both scales, Vulkan validation was clean and Clang Debug and Release each passed 26/26. The report includes sample-frame and whole-process CPU, frame spacing and measured pan and eased-zoom latency. [Release qualification](performance/chart-rendering.md#release-qualification)
 
 ### R-045 · Retain chart overlays across scroll-only frames
 

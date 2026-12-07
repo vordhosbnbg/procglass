@@ -18,10 +18,11 @@ class HardwareTimeline {
               const WorkloadHistory* workloads = nullptr, double now = ImGui::GetTime(),
               const CpuStackHistory* stacks = nullptr, float titleHeight = 0, ChartPainter* painter = nullptr,
               ChartLayer* layer = nullptr);
+    // samePublication permits reuse only when the caller still owns the preceding paint's unchanged snapshot.
     bool drawMotion(const HardwareHistory& history, Milliseconds captured, double now, ChartPainter& painter,
                     ChartLayer& layer, const WorkloadHistory* workloads = nullptr,
                     const CpuStackHistory* stacks = nullptr, std::optional<ImVec2> pointer = {},
-                    const DeviceNames* publishedDevices = nullptr);
+                    const DeviceNames* publishedDevices = nullptr, bool samePublication = false);
     bool pinUnchanged(const HardwareHistory& history, Milliseconds captured, const DeviceNames& devices,
                       const WorkloadHistory* workloads, const CpuStackHistory* stacks);
     Appearance& appearance() {
@@ -157,6 +158,16 @@ class HardwareTimeline {
         };
         std::optional<Hover> hover;
     } motion_;
+    struct LiveObservations {
+        TimeRange range{};
+        Milliseconds captured{}, travel{};
+        bool contains(TimeRange next, Milliseconds latest) const {
+            const auto delta = next.begin - range.begin;
+            return latest == captured && delta.count() >= 0 && delta < travel && next.end - range.end == delta;
+        }
+    };
+    std::optional<LiveObservations> liveObservations_;
+    Milliseconds timeToObservationEdge(const HardwareHistory& history, TimeRange range) const;
     struct Slice {
         const void* ring{};
         std::uint64_t identity{}, first{}, last{};

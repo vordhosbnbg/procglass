@@ -24,12 +24,17 @@ class VulkanCharts final : public ChartPainter {
     void destroy();
     void beginFrame(VkRenderPass pass) {
         pass_ = pass;
+        previousCount_ = count_;
         count_ = 0;
+        previousRange_.reset();
         stack_.beginFrame();
         grid_.beginFrame();
         marks_.beginFrame();
         workloadCount_ = 0;
         workloadSource_ = nullptr;
+    }
+    void reuseHardwareRange(std::optional<TimeRange> range) override {
+        previousRange_ = range;
     }
     ChartOverlay* overlay() override {
         return &marks_;
@@ -100,6 +105,7 @@ class VulkanCharts final : public ChartPainter {
     bool indicesReady_{};
     std::array<Buffer, maxDraws> series_{};
     std::array<Draw, maxDraws> draws_{};
-    unsigned count_{};
+    unsigned count_{}, previousCount_{};
+    std::optional<TimeRange> previousRange_;
 };
 } // namespace procglass
