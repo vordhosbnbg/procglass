@@ -520,16 +520,34 @@ bool retainedHover() {
     full(50020ms);
     if (!sameVertices(layer.plots, plots) || !sameVertices(layer.numbers, updated))
         return false;
-    // Contributor scan boundaries, hardware gaps and a new catalog publication can all change the tooltip.
-    for (auto end : {50045ms, 50070ms, 50090ms}) {
-        if (motion(end))
+    // A changed contributor scan, gap, or core reading replaces only the popup's local mesh.
+    // Compare with a fresh layout, then confirm the stock tooltip settles to the same position.
+    const auto compareTooltip = [&](Milliseconds end, bool changed) {
+        const auto revision = layer.tooltipRevision;
+        const auto before = ImGui::GetFrameCount();
+        if (!motion(end) || !layer.tooltip || ImGui::GetFrameCount() != before ||
+            (layer.tooltipRevision != revision) != changed)
+            return false;
+        const auto mesh = vertices(layer.inspection);
+        const auto pos = layer.tooltipOffset;
+        if (mesh.empty())
+            return false;
+        full(end);
+        if (!sameVertices(layer.inspection, mesh) || pos.x != layer.tooltipOffset.x || pos.y != layer.tooltipOffset.y)
+            return false;
+        for (int i = 0; i < 3; ++i)
+            full(end, false);
+        const auto* stock = ImGui::GetCurrentContext()->TooltipPreviousWindow;
+        if (!stock || stock->Pos.x != pos.x || stock->Pos.y != pos.y)
             return false;
         settle(end);
-        if (!motion(end + 1ms))
+        return true;
+    };
+    for (auto end : {50045ms, 50070ms, 50090ms})
+        if (!compareTooltip(end, true) || !compareTooltip(end + 1ms, false))
             return false;
-    }
     work.beginFrame(hit + 4s, hit + 8s);
-    if (motion(50092ms))
+    if (!compareTooltip(50092ms, true))
         return false;
     auto preferences = timeline.settings().preferences;
     preferences.hoverContributors = 0;
@@ -553,17 +571,49 @@ bool retainedHover() {
     ImGui::ActivateItemByID(dialog->GetID("×###Close settings"));
     settle(50s);
     const auto before = painter.stacks;
-    if (!timeline.settings().stackCpuByCore() || !motion(50020ms) || painter.stacks != before + 1 || motion(50035ms))
-        return false;
-    settle(50035ms);
-    if (!motion(50045ms) || motion(50065ms))
+    if (!timeline.settings().stackCpuByCore() || !motion(50020ms) || painter.stacks != before + 1 ||
+        !compareTooltip(50035ms, true) || !compareTooltip(50045ms, false) || !compareTooltip(50065ms, true))
         return false;
     // The gap tooltip prints the exact cursor time. Its text changes on the next millisecond.
-    settle(50065ms);
-    if (motion(50066ms) || motion(50090ms))
+    if (!compareTooltip(50066ms, true) || !compareTooltip(50090ms, true) || !compareTooltip(50091ms, false))
         return false;
-    settle(50090ms);
-    return motion(50091ms);
+
+    std::array<std::uint8_t, 16> many;
+    many.fill(CpuStackHistory::full);
+    many[3] = CpuStackHistory::offline;
+    stacks = CpuStackHistory(16);
+    if (!stacks.append(0s, 51s, many))
+        return false;
+    settle(50s);
+    const auto middle = vertices(layer.inspection);
+    const auto revision = layer.tooltipRevision;
+    const auto upper = ImTrunc({x, bounds.Min.y + 2});
+    const auto move = [&](ImVec2 to) {
+        return timeline.drawMotion(history, 50s, 12., painter, layer, &work, &stacks, to);
+    };
+    if (!move(upper) || layer.tooltipRevision != revision + 1 || sameVertices(layer.inspection, middle) ||
+        !move({x + 1, upper.y}) || layer.tooltipRevision != revision + 1)
+        return false;
+    const auto upperBand = vertices(layer.inspection);
+    io.AddMousePosEvent(x + 1, upper.y);
+    full(50s);
+    if (!sameVertices(layer.inspection, upperBand))
+        return false;
+
+    // A tall list of individually named cores still uses ImGui's clipped, auto-sized window.
+    stacks = CpuStackHistory(16);
+    if (!stacks.append(0s, 51s, std::span(many).first(12)))
+        return false;
+    const auto originalSize = io.DisplaySize;
+    io.DisplaySize.y = 208;
+    full(50s, false);
+    const auto shortHit = ImTrunc(plottedRow(timeline, 0).GetCenter());
+    io.AddMousePosEvent(shortHit.x, shortHit.y);
+    settle(50s);
+    const bool native = !layer.tooltip && ImGui::GetCurrentContext()->TooltipPreviousWindow && !motion(50020ms);
+    io.DisplaySize = originalSize;
+    full(50s);
+    return native;
 }
 
 bool retainedPointer() {
@@ -591,7 +641,8 @@ bool retainedPointer() {
     io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
     full(false);
     full(false);
-    auto point = ImTrunc(plottedRow(timeline, 0).GetCenter());
+    const auto cpu = plottedRow(timeline, 0), ram = plottedRow(timeline, 1);
+    auto point = ImTrunc(cpu.GetCenter());
     const auto pan = [&](ImVec2 to) {
         return timeline.drawMotion(history, 60s, 12., painter, layer, nullptr, nullptr, to);
     };
@@ -601,23 +652,24 @@ bool retainedPointer() {
             full();
     };
     settle(point);
-    // Compare each retained cursor and legend against a fresh frame, including the actual ImGui tooltip position.
-    const auto compare = [&](ImVec2 to) {
-        const auto* tooltip = ImGui::GetCurrentContext()->TooltipPreviousWindow;
+    const auto compare = [&](ImVec2 to, bool popup = true) {
         const auto frame = ImGui::GetFrameCount();
-        if (!tooltip || !layer.tooltip || !pan(to) || ImGui::GetFrameCount() != frame)
+        if (!pan(to) || ImGui::GetFrameCount() != frame || bool(layer.tooltip) != popup)
             return false;
-        const auto plotted = vertices(layer.plots), numbers = vertices(layer.numbers);
-        const ImVec2 expected{tooltip->Pos.x + layer.tooltipOffset.x, tooltip->Pos.y + layer.tooltipOffset.y};
+        const auto plotted = vertices(layer.plots), numbers = vertices(layer.numbers),
+                   inspection = vertices(layer.inspection);
         const auto end = timeline.displayedRange().end;
+        const auto pos = layer.tooltipOffset;
         io.AddMousePosEvent(to.x, to.y);
         full();
-        tooltip = ImGui::GetCurrentContext()->TooltipPreviousWindow;
-        return tooltip && tooltip->Pos.x == expected.x && tooltip->Pos.y == expected.y &&
+        return bool(layer.tooltip) == popup &&
+               (!popup || (sameVertices(layer.inspection, inspection) && pos.x == layer.tooltipOffset.x &&
+                           pos.y == layer.tooltipOffset.y)) &&
                sameVertices(layer.plots, plotted) && sameVertices(layer.numbers, numbers) &&
                timeline.displayedRange().end == end;
     };
-    if (!compare({point.x - 25, point.y + 3}) || !compare(point))
+    if (!compare({point.x - 25, point.y + 3}) || !compare(ImTrunc(ram.GetCenter())) ||
+        !compare({point.x, std::ceil(cpu.Max.y)}, false) || !compare(point))
         return false;
     io.AddMouseButtonEvent(ImGuiMouseButton_Middle, true);
     full();

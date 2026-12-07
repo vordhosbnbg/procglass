@@ -10,8 +10,6 @@
 #include "app/SettingsDialog.hpp"
 #include "app/WorkloadInspector.hpp"
 
-struct ImGuiWindow;
-
 namespace procglass {
 class HardwareTimeline {
   public:
@@ -109,10 +107,16 @@ class HardwareTimeline {
     struct TooltipInput {
         const WorkloadHistory* workloads{};
         std::uint64_t scan{}, publication{};
+        std::uint64_t stackSource{}, coreSample{};
+        Milliseconds coreTime{};
+        int row{-1};
+        std::optional<unsigned> core;
         bool reading{};
+
         bool operator==(const TooltipInput&) const = default;
     };
-    static TooltipInput tooltipInput(const WorkloadHistory* workloads, Milliseconds time, bool reading);
+    bool updateTooltip(ChartLayer& layer, const DeviceNames& devices, const WorkloadHistory* workloads,
+                       const CpuStackHistory* stacks, Milliseconds time, bool fullFrame);
     struct PlotLayout {
         std::array<PlotRow, GraphLayout::limit> rows{};
         unsigned count{};
@@ -120,16 +124,17 @@ class HardwareTimeline {
         ImVec2 footer{};
         float tickY{}, line{};
         bool ticks{}, stacked{};
-        ImFont* face{};
+        ImFont *face{}, *body{};
         ImU32 muted{};
         struct Hover {
             float fraction{}, inlineWidth{}, spacing{};
             ImVec2 caption{};
-            int row{}, tooltipRow{-1};
+            int row{-1};
             ImVec2 hitMin{}, hitMax{};
-            ImGuiWindow* tooltipWindow{};
-            TooltipInput tooltip{};
-            std::optional<std::uint64_t> coreSample{};
+            ImVec2 pointer{}, size{}, placedAt{};
+            float coreY{};
+            ImGuiDir direction{ImGuiDir_None};
+            std::optional<TooltipInput> tooltip{};
             bool sameLine{};
         };
         std::optional<Hover> hover;

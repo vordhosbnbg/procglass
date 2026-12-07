@@ -426,3 +426,25 @@ On the physical 3840 × 2160, 119.88 Hz display at 2× scale, the updated replay
 | Minimized | 0.71% → 0.77% | 10.96% → 12.39% |
 
 All eight full-window comparisons matched a fresh layout after publishing new readings, including late VRAM data, at 1× and 1.25×. The interaction test covers a renamed adapter, arrival of a second GPU, numeric changes on publication, and a later sample outside a moving pin. Both Clang presets passed all 25 tests. The native Plasma lifecycle check passed for replay and live Linux capture, including minimize, restore, renderer destruction and recreation on tray reopen, and continued sampling.
+
+## Hardware inspection tooltips
+
+Version 0.8.25 draws the hardware popup in local coordinates and moves it with a Vulkan translation. A workload scan, changed catalog, missing reading or newly hovered core can change its text. A move inside the same core sample and band reuses the glyphs. The popup uses the existing 256 KiB window geometry budget. A tooltip larger than the available viewport uses an ImGui window so its usual clipping applies. Entering the chart from another control, resizing, opening Settings and changing keyboard focus still go through ImGui.
+
+Two Clang Release binaries ran the same 100 ms hardware and four-second workload replay in a 1200 × 820 window. On virtual KWin at 119.85 Hz, the pointer rested over a live plot for 4.5 seconds, then a middle drag pinned the range. The probe sent 216 pointer moves across the six chart rows and across historical workload scans at roughly 17 ms intervals. CPU figures are percentages of one logical core from one traced run per binary.
+
+| Virtual replay measurement | 0.8.24 | 0.8.25 |
+| --- | ---: | ---: |
+| Live hover presentations / full layouts | 540 / 2 | 539 / 0 |
+| Pinned scrub presentations / full layouts | 250 / 250 | 214 / 0 |
+| Pointer-only paints / full layouts | 197 / 197 | 211 / 0 |
+| Median pointer-only paint duration | 667 µs | 479 µs |
+| ProcGlass / KWin CPU during scrub | 8.62% / 9.83% | 6.02% / 9.36% |
+| Presentations in a two-second stationary pin | 2 | 1 |
+| Minimized presentations | 0 | 0 |
+
+Neither binary scanned or uploaded chart history during the pinned scrub. The updated binary presented all 214 scrub submissions. A workload publication can still prompt a stationary popup to check its displayed names and ranks.
+
+On physical 3840 × 2160 KWin at 119.88 Hz and 2× scale, 536 live hover frames reached presentation in 4.5 seconds with five discards. All 495 animation-only paint attempts performed zero layouts, plot scans, tessellations and history uploads. A 3.65-second pinned scrub presented 213 of 215 submissions, with zero layouts and zero history transfers. ProcGlass used 6.93% of one core and whole-desktop KWin used 15.31%. Each resolved pointer move was sent through an app-local input pipe. Across 213 moves with a single matching presented input frame before the next input, the median interval from send to presentation feedback was 17.35 ms and the 95th percentile was 24.64 ms. This measures software input delivery through compositor presentation. The subsequent two-second stationary pin and minimized window each submitted zero frames.
+
+At 1× and 1.25× display scale, 13 full-window comparisons per scale covered all six charts, zero through three contributors, workload scan changes, measured and missing per-core intervals, hits on a 16-core stack, inter-row gaps and near-edge popup placement. The reference used regular ImGui windows and allowed their automatic sizing to settle. The resident and stock-backend paths each passed all 26 comparisons, with at most 268 differing pixels in an image and a maximum of two RGB levels per channel. Both Clang presets passed all 25 tests, including a short viewport whose 12-core tooltip requires native clipping.

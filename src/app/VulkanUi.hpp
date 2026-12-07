@@ -46,13 +46,13 @@ class VulkanUi {
     std::array<Batch, 32> batches_{};
     unsigned count_{};
     int frame_{-1};
-    std::uint64_t numbersAt_{};
+    std::uint64_t numbersAt_{}, tooltipAt_{}, preparedTooltip_{};
     Batch moving_{};
     ImDrawList before_, after_, plotCommands_;
     ImDrawData output_;
     ImVector<ImDrawCmd> tooltipCommands_;
-    ImDrawList *translated_{}, *tooltipPacket_{};
-    int tooltipCommandBase_{}, tooltipFrame_{-1};
-    ImVec2 translation_{}, preparedOffset_{}, collectedOffset_{};
+    ImDrawList* translated_{};
+    bool collectedTooltip_{};
+    ImVec2 translation_{};
 };
 } // namespace procglass

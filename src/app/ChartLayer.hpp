@@ -4,11 +4,12 @@
 #include <imgui.h>
 
 namespace procglass {
-// The hardware window owns controls and labels. Both paint layers share its clip and stacking
-// order. Numeric fields can survive several plot positions between changes of reading.
+// Plots and numeric labels share the hardware window clip. The inspection popup draws above the window.
 class ChartLayer {
   public:
-    ChartLayer() : plots(ImGui::GetDrawListSharedData()), numbers(ImGui::GetDrawListSharedData()) {}
+    ChartLayer()
+        : plots(ImGui::GetDrawListSharedData()), numbers(ImGui::GetDrawListSharedData()),
+          inspection(ImGui::GetDrawListSharedData()) {}
     [[nodiscard]] bool attached() const {
         return owner_ != nullptr;
     }
@@ -47,13 +48,15 @@ class ChartLayer {
             data.AddDrawList(&numbers);
             data.AddDrawList(&plots);
             std::rotate(data.CmdLists.begin() + i + 1, data.CmdLists.begin() + before, data.CmdLists.end());
+            if (tooltip)
+                data.AddDrawList(tooltip);
             return;
         }
     }
     void detachFrom(ImDrawData& data) {
         for (int i = data.CmdListsCount - 1; i >= 0; --i) {
             const auto* list = data.CmdLists[i];
-            if (list != &plots && list != &numbers)
+            if (list != &plots && list != &numbers && list != &inspection)
                 continue;
             data.CmdLists.erase(data.CmdLists.begin() + i);
             --data.CmdListsCount;
@@ -61,10 +64,11 @@ class ChartLayer {
             data.TotalIdxCount -= list->IdxBuffer.Size;
         }
     }
-    // Window geometry stays at its last layout position. The renderer translates a settled tooltip at draw time.
+    // Inspection geometry is local to the popup. Pointer motion only changes its translation.
     ImDrawList* tooltip{};
     ImVec2 tooltipOffset{};
-    ImDrawList plots, numbers;
+    std::uint64_t tooltipRevision{};
+    ImDrawList plots, numbers, inspection;
 
   private:
     std::uint64_t numberRevision_{};
