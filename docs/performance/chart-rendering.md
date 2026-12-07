@@ -75,3 +75,23 @@ Version 0.8.12 retains CPU capture-time geometry at the displayed level of detai
 On the six-row virtual 60 Hz trace, 0 of 254 animation-only paints wrote history bytes, compared with 53 of 252 before preloading. The sample-triggered paints supplied a median of 208 bytes for the 13 series. A moving viewport could read up to 14 newly visible scalar values for the CPU view without scanning the plot. All 50 pinned sample frames performed zero plot scans, tessellations and history-buffer uploads. The tray submitted zero frames. Single untraced observations of live, scrub, pin and tray CPU were 5.52%, 5.64%, 2.06% and 1.23% of one core respectively, compared with 5.72%, 6.76%, 2.59% and 1.28% in the preceding version.
 
 A second native fixture substituted partial first and last bucket values, including a draw with four visible spans, a draw crossing the physical ring boundary and an interior join immediately after an adjusted span. Across the two scales and five physical-pixel phases used above, the largest per-channel difference from fresh ImGui rendering was one at 1× and zero at 1.25×. The differential test also checked every span selected from the full capture against a freshly reduced viewport at four detail levels.
+
+## Display-paced motion
+
+KWin’s virtual 1440 × 900 custom mode advertised a refresh interval of 8,343,623 ns. In 0.8.13 a Wayland frame callback wakes the main loop when the compositor is ready for another commit. At most one callback is outstanding. Input and samples that arrive while it is outstanding accumulate for the next layout. The X11 backend uses an absolute deadline derived from the display mode. CPU timing and presentation feedback come from separate runs.
+
+| Five seconds live, virtual 119.85 Hz | Timer in 0.8.12 | Display pacing in 0.8.13 |
+| --- | ---: | ---: |
+| Distinct positions presented | 312 | 600 |
+| Median positions per complete 100 ms sample | 6 | 12 |
+| One / two / three refreshes between presentations | 77 / 183 / 51 | 599 / 0 / 0 |
+| ProcGlass live CPU, one core = 100% | 6.44% | 9.06% |
+| ProcGlass CPU during scrubbing | 10.54% | 8.72% |
+| ProcGlass CPU at a stationary pin | 2.49% | 2.50% |
+| ProcGlass CPU closed to the tray | 1.39% | 1.19% |
+
+A repeat using the final build confirmed 600 distinct presented viewports with zero discards. All 550 animation-only frames performed zero plot scans, chart tessellations and history-buffer uploads. The 50 frames that coalesced a sample with animation uploaded a median 208 bytes. Every frame still ran one layout and copied a median 84,872 bytes of ImGui geometry.
+
+In a second live session the compositor changed from 60 to 120 Hz while ProcGlass was open. The client submitted 132 and 263 distinct viewport positions in the corresponding 2.2-second windows. Reversing Ctrl+wheel during an eased zoom changed its destination. Minimizing submitted zero frames during 20 hardware samples and restoration preserved the pin. With animations disabled the live view submitted once per sample. In a separate fixture the collector thread paused for two seconds while the desktop thread kept running. The chart reached the last measured endpoint and submitted zero frames during the final 1.7 seconds of the pause. It resumed on the next sample. The Xwayland run verified the refresh-rate deadline and minimize/restore separately using submission timestamps.
+
+KWin 6.8.4 behaved differently when another opaque fullscreen surface covered the entire mapped application. A capture confirmed the foreground color over ProcGlass. In two seconds the client still submitted 120 frames at 60 Hz, retained visible status and received positive presentation feedback. Frame callbacks alone cannot identify that case on this backend. The physical display and combined application/compositor cost remain separate qualification steps.

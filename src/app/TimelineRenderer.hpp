@@ -11,6 +11,7 @@
 #include <string_view>
 
 namespace procglass {
+class WaylandFrameClock;
 class TimelineRenderer {
   public:
     TimelineRenderer() = default;
@@ -19,7 +20,10 @@ class TimelineRenderer {
     TimelineRenderer& operator=(const TimelineRenderer&) = delete;
     bool initialize(SDL_Window* window, bool traceFrames);
     std::expected<bool, std::string_view> beginFrame();
-    bool present();
+    bool present(WaylandFrameClock* clock = nullptr);
+    bool needsRebuild() const {
+        return rebuild_;
+    }
     ChartPainter& charts() {
         return charts_;
     }

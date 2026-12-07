@@ -1,14 +1,15 @@
 """Summarize PROCGLASS_TRACE_FRAMES paint attempts in an optional monotonic time range."""
 
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from statistics import median
 
 
 def summarize(path, start, end):
     groups = defaultdict(list)
-    presentationTimes = []
+    presentations = []
+    positions = {}
     discarded = 0
     with path.open() as trace:
         for line in trace:
@@ -19,9 +20,11 @@ def summarize(path, start, end):
             if parts[1] == "work":
                 if start <= values["us"] < end:
                     groups[values["causes"]].append(values)
+                    if "left_ms" in values:
+                        positions[values["us"]] = (values["left_ms"], values["right_ms"])
             elif start <= values["paint_us"] < end:
                 if parts[1] == "presented":
-                    presentationTimes.append(values["presented_ns"])
+                    presentations.append((values["presented_ns"], values.get("refresh_ns", 0), values["paint_us"]))
                 else:
                     discarded += 1
     names = ("sample", "workload", "animation", "pointer", "input", "window")
@@ -36,12 +39,18 @@ def summarize(path, start, end):
         print(f"{cause:<25} {len(attempts):>8}", end="")
         print(" {:6g} {:7g} {:9g} {:7g} {:9g} {:>10} {:8d} {:8d} {:7d}".format(*medians, history, *totals))
 
-    if presentationTimes or discarded:
-        presentationTimes.sort()
-        intervals = [(b - a) / 1e6 for a, b in zip(presentationTimes, presentationTimes[1:])]
-        print(f"Compositor feedback: {len(presentationTimes)} presented, {discarded} discarded.")
+    if presentations or discarded:
+        presentations.sort()
+        intervals = [(b[0] - a[0]) / 1e6 for a, b in zip(presentations, presentations[1:])]
+        print(f"Compositor feedback: {len(presentations)} presented, {discarded} discarded.")
         if intervals:
             print(f"Median presentation interval: {median(intervals):.3f} ms.")
+            cycles = Counter(round((b[0] - a[0]) / b[1]) for a, b in zip(presentations, presentations[1:]) if b[1])
+            if cycles:
+                print("Refresh intervals between presentations:", ", ".join(f"{n} × {count}" for n, count in sorted(cycles.items())))
+        observed = [positions[t] for _, _, t in presentations if t in positions]
+        if observed:
+            print(f"Distinct presented viewports: {len(set(observed))} across {len(observed)} matched frames.")
 
 
 if __name__ == "__main__":

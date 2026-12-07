@@ -1,6 +1,7 @@
 #include "app/TimelineRenderer.hpp"
 #include "app/FrameWork.hpp"
 #include "app/Typography.hpp"
+#include "app/WaylandFrameClock.hpp"
 
 #include <SDL3/SDL_vulkan.h>
 #include <imgui_impl_sdl3.h>
@@ -160,7 +161,7 @@ std::expected<bool, std::string_view> TimelineRenderer::beginFrame() {
     return true;
 }
 
-bool TimelineRenderer::present() {
+bool TimelineRenderer::present(WaylandFrameClock* clock) {
     ImGui::Render();
     const auto sem = target_.acquired[target_.next];
     uint32_t imageIndex{};
@@ -227,7 +228,11 @@ bool TimelineRenderer::present() {
     const auto* work = FrameWork::current;
     if (work && presentationTrace_)
         presentationTrace_->request(work->startedUs);
+    if (clock)
+        clock->request();
     const auto result = vkQueuePresentKHR(queue_, &present);
+    if (clock && result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR)
+        clock->cancel();
     if (FrameWork::current) {
         if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR)
             ++FrameWork::current->presents;

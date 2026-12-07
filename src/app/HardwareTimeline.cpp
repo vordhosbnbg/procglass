@@ -302,8 +302,6 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
     }
     displayedRange_ = range;
     const auto pixels = std::max(1, static_cast<int>(std::ceil(plotWidth * ImGui::GetIO().DisplayFramebufferScale.x)));
-    // A wide time range can glide by half a framebuffer pixel per frame at a lower redraw rate.
-    liveFrameMs_ = std::clamp(view_.duration().count() / (2L * pixels), 16L, 100L);
     const float stackOpacity = stackMix_.approach(settings_.stackCpuByCore(), now, appearance_.animateTransitions);
     if (stacks && stackOpacity > 0)
         stackPlot_.prepare(*stacks, range, pixels);

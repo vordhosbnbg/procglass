@@ -36,14 +36,9 @@ class HardwareTimeline {
     [[nodiscard]] const SettingsDialog& settings() const {
         return settings_;
     }
-    [[nodiscard]] unsigned animationDelayMs() const {
-        if (view_.zooming() || appearance_.moving() || settings_.moving() || inspectorOpacity_.moving() ||
-            reservedLines_.moving() || stackMix_.moving())
-            return 16;
-        return !editing_ && view_.following() && liveEdge_.moving() ? liveFrameMs_ : 0;
-    }
     [[nodiscard]] bool animating() const {
-        return animationDelayMs() != 0;
+        return view_.zooming() || appearance_.moving() || settings_.moving() || inspectorOpacity_.moving() ||
+               reservedLines_.moving() || stackMix_.moving() || (!editing_ && view_.following() && liveEdge_.moving());
     }
     [[nodiscard]] TimeRange displayedRange() const {
         return displayedRange_;
@@ -92,7 +87,6 @@ class HardwareTimeline {
     bool plotFocused_{}, restorePlotFocus_{};
     TimelineView view_;
     LiveEdge liveEdge_;
-    unsigned liveFrameMs_{16};
     TimeRange displayedRange_{};
     std::array<HardwarePlot, GraphLayout::limit> plots_;
     int focusIndex_{};

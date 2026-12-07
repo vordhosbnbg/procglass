@@ -5,6 +5,7 @@
 #include "app/TimelineRenderer.hpp"
 #include "app/TitleBar.hpp"
 #include "app/WaylandEventSource.hpp"
+#include "app/WaylandFrameClock.hpp"
 #include "app/WindowIcon.hpp"
 #include "app/WindowMove.hpp"
 #include "collect/linux/CaptureSchedule.hpp"
@@ -37,13 +38,24 @@ enum FrameCause : unsigned {
     otherInput = 16,
     windowChange = 32
 };
+GSource* deadlineSource(GSourceFunc function, void* data) {
+    static GSourceFuncs callbacks{nullptr, nullptr, [](GSource*, GSourceFunc cb, gpointer arg) {return cb(arg); },
+                                  nullptr, nullptr, nullptr};
+    auto* source = g_source_new(&callbacks, sizeof(GSource));
+    g_source_set_callback(source, function, data, nullptr);
+    g_source_attach(source, nullptr);
+    return source;
+}
 class Desktop {
   public:
     explicit Desktop(DesktopSource source)
         : source_(source), loop_(g_main_loop_new(nullptr, false)), tray_(graph_, onTrayAction, this) {}
     ~Desktop() {
-        if (animationSource_)
-            g_source_remove(animationSource_);
+        frameClock_.cancel();
+        if (animationSource_) {
+            g_source_destroy(animationSource_);
+            g_source_unref(animationSource_);
+        }
         if (sampleSource_)
             g_source_remove(sampleSource_);
         if (replaySource_) {
@@ -96,19 +108,12 @@ class Desktop {
             replay_ = std::make_unique<CpuCapture>(replayDevices(), ReplayCpuReading::ticksPerSecond);
             replayTracking_ = resolveGraphs(savedPreferences_.graphs, replay_->snapshot().devices).tracking;
             workloadReplay_ = std::make_unique<WorkloadReplay>();
-            static GSourceFuncs callbacks{
-                nullptr, nullptr, [](GSource*, GSourceFunc callback, gpointer data) {
-                return callback(data); },
-                nullptr, nullptr, nullptr};
-            replaySource_ = g_source_new(&callbacks, sizeof(GSource));
-            g_source_set_callback(
-                replaySource_,
+            replaySource_ = deadlineSource(
                 [](gpointer data) -> gboolean {
                     static_cast<Desktop*>(data)->advanceReplay();
                     return G_SOURCE_CONTINUE;
                 },
-                this, nullptr);
-            g_source_attach(replaySource_, nullptr);
+                this);
             replayOriginUs_ = g_get_monotonic_time();
             advanceReplay();
             // Open with one complete hardware sample.
@@ -207,6 +212,14 @@ class Desktop {
             if (!setWindowIcon(window_) && traceFrames_)
                 std::fprintf(stderr, "procglass window icon unavailable: %s\n", SDL_GetError());
             attachDisplay();
+            frameClock_.attach(window_);
+            animationSource_ = deadlineSource(
+                [](gpointer data) -> gboolean {
+                    auto& self = *static_cast<Desktop*>(data);
+                    self.pumpEvents(self.needsMotion() ? animationTick : 0u);
+                    return G_SOURCE_CONTINUE;
+                },
+                this);
         }
         refreshAppearance();
         if (!prepareRenderer())
@@ -220,7 +233,19 @@ class Desktop {
         return !failed_;
     }
 
+    bool needsMotion() const {
+        return retryPresentation_ || titleBar_.moving() || timeline_.animating() ||
+               (ImGui::GetCurrentContext() && !ImGui::GetCurrentContext()->InputEventsQueue.empty());
+    }
+
     void refreshAppearance() {
+        if (auto* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window_))) {
+            const auto hz = mode->refresh_rate_numerator > 0 && mode->refresh_rate_denominator > 0
+                                ? double(mode->refresh_rate_numerator) / mode->refresh_rate_denominator
+                                : mode->refresh_rate;
+            if (hz > 0)
+                refreshUs_ = std::max<gint64>(1, std::llround(1000000. / hz));
+        }
         const float density = SDL_GetWindowPixelDensity(window_);
         const float scale = SDL_GetWindowDisplayScale(window_);
         timeline_.appearance().setDesktop(SDL_GetSystemTheme() == SDL_SYSTEM_THEME_LIGHT,
@@ -330,6 +355,7 @@ class Desktop {
             case SDL_EVENT_SYSTEM_THEME_CHANGED:
             case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
             case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
+            case SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED:
                 refreshAppearance();
                 causes |= windowChange;
                 break;
@@ -353,15 +379,36 @@ class Desktop {
                 updateTray();
             causes |= windowChange;
         }
+        if (canPaint && !visible_)
+            nextFrameUs_ = 0;
         visible_ = canPaint;
-        if (causes && visible_) {
-            if (traceFrames_)
-                paintTraced(causes);
-            else
-                paint();
+        const auto now = g_get_monotonic_time();
+        if (!visible_) {
+            frameClock_.cancel();
+            pendingCauses_ = 0;
+            nextFrameUs_ = 0;
+        } else {
+            if (frameClock_.takeReady() && needsMotion())
+                causes |= animationTick;
+            pendingCauses_ |= causes;
+            if (pendingCauses_ && !frameClock_.waiting() && (frameClock_.native() || now >= nextFrameUs_)) {
+                const auto paintCauses = std::exchange(pendingCauses_, 0u);
+                if (traceFrames_)
+                    paintTraced(paintCauses);
+                else
+                    paint();
+                // Preserve the phase across ordinary timer jitter and skip missed deadlines.
+                if (!frameClock_.native()) {
+                    if (!nextFrameUs_)
+                        nextFrameUs_ = now;
+                    nextFrameUs_ += ((now - nextFrameUs_) / refreshUs_ + 1) * refreshUs_;
+                }
+            }
         }
         if (releaseRenderer_ && renderer_) {
             visible_ = false;
+            frameClock_.cancel();
+            pendingCauses_ = 0;
             timeline_.finishDrag();
             timeline_.resetLiveEdge();
             submittedBeforeClose_ += renderer_->submittedFrames();
@@ -369,23 +416,12 @@ class Desktop {
             timeline_.releaseHardwarePlots();
             releaseRenderer_ = false;
         }
-        const unsigned delay =
-            visible_ && !failed_ ? (retryPresentation_ || titleBar_.moving() ? 16 : timeline_.animationDelayMs()) : 0;
-        if (delay == animationDelayMs_)
-            return;
-        if (animationSource_) {
-            g_source_remove(animationSource_);
-            animationSource_ = 0;
-        }
-        animationDelayMs_ = delay;
-        if (delay)
-            animationSource_ = g_timeout_add(
-                delay,
-                [](gpointer data) -> gboolean {
-                    static_cast<Desktop*>(data)->pumpEvents(animationTick);
-                    return G_SOURCE_CONTINUE;
-                },
-                this);
+        // A Wayland callback drives the next commit. A missed acquisition has no
+        // commit to carry a callback. Retry it on the display clock as on other backends.
+        gint64 deadline = -1;
+        if (visible_ && !failed_ && !frameClock_.waiting() && (needsMotion() || pendingCauses_))
+            deadline = frameClock_.native() ? now + refreshUs_ : nextFrameUs_;
+        g_source_set_ready_time(animationSource_, deadline);
     }
 
     static bool reportSdlFailure() {
@@ -418,11 +454,12 @@ class Desktop {
                      "procglass work us=%" PRId64 " duration_us=%" PRId64 " causes=%u moved=%d "
                      "plot_scans=%u tessellations=%u chart_vertices=%u layouts=%u geometry_bytes=%zu "
                      "imgui_allocs=%d submissions=%u presents_queued=%u scalar_readings=%zu peak_readings=%zu "
-                     "workload_readings=%zu history_bytes=%zu\n",
+                     "workload_readings=%zu history_bytes=%zu left_ms=%ld right_ms=%ld capture_ms=%ld\n",
                      start, g_get_monotonic_time() - start, causes, timeline_.displayedRange().begin != range.begin,
                      work.plotScans, work.tessellations, work.chartVertices, work.layouts, work.geometryBytes,
                      allocations() - before, work.submissions, work.presents, work.scalarReadings, work.peakReadings,
-                     work.workloadReadings, work.historyBytes);
+                     work.workloadReadings, work.historyBytes, timeline_.displayedRange().begin.count(),
+                     timeline_.displayedRange().end.count(), snapshot_.end.count());
     }
 
     void paint() {
@@ -489,8 +526,8 @@ class Desktop {
             }
         }
         const auto before = renderer_->submittedFrames();
-        if (renderer_->present()) {
-            retryPresentation_ = renderer_->submittedFrames() == before;
+        if (renderer_->present(&frameClock_)) {
+            retryPresentation_ = renderer_->submittedFrames() == before || renderer_->needsRebuild();
             if (traceFrames_ && !retryPresentation_)
                 trace("frame");
             applyWindowAction(action);
@@ -546,7 +583,10 @@ class Desktop {
     bool customBar_{};
     guint sampleSource_{};
     guint displaySource_{};
-    guint animationSource_{}, animationDelayMs_{};
+    WaylandFrameClock frameClock_;
+    GSource* animationSource_{};
+    gint64 refreshUs_{16667}, nextFrameUs_{};
+    unsigned pendingCauses_{};
     bool visible_{};
     bool failed_{};
     bool traceFrames_{};
