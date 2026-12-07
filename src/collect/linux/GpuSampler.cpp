@@ -39,6 +39,10 @@ struct GpuSampler::Nvidia {
     struct Utilization {
         unsigned gpu, memory;
     };
+    struct Memory {
+        unsigned version;
+        unsigned long long total, reserved, free, used;
+    };
     void* library = dlopen("libnvidia-ml.so.1", RTLD_LOCAL | RTLD_LAZY);
     template <class T> T symbol(const char* name) const {
         return library ? reinterpret_cast<T>(dlsym(library, name)) : nullptr;
@@ -48,7 +52,8 @@ struct GpuSampler::Nvidia {
     int (*byBus)(const char*, DeviceHandle**) = symbol<decltype(byBus)>("nvmlDeviceGetHandleByPciBusId_v2");
     int (*name)(DeviceHandle*, char*, unsigned) = symbol<decltype(name)>("nvmlDeviceGetName");
     int (*rates)(DeviceHandle*, Utilization*) = symbol<decltype(rates)>("nvmlDeviceGetUtilizationRates");
-    bool ready = init && shutdown && byBus && rates && init() == 0;
+    int (*memory)(DeviceHandle*, Memory*) = symbol<decltype(memory)>("nvmlDeviceGetMemoryInfo_v2");
+    bool ready = init && shutdown && byBus && init() == 0;
     ~Nvidia() {
         if (ready)
             shutdown();
@@ -61,6 +66,7 @@ struct GpuSampler::Device {
     std::string bus;
     enum class Source { unavailable, sysfs, nvml } source;
     Nvidia::DeviceHandle* handle{};
+    bool sysfsUsed, sysfsTotal;
 };
 
 GpuSampler::GpuSampler(std::vector<GpuAdapter>& adapters, const fs::path& pciDevices) {
@@ -104,30 +110,48 @@ GpuSampler::GpuSampler(std::vector<GpuAdapter>& adapters, const fs::path& pciDev
                     model = buf.data();
             }
         }
-        devices_.push_back({std::move(dir), bus, source, handle});
-        adapters.push_back({model + " · " + bus, source != Device::Source::unavailable});
+        const bool sysfsUsed = faccessat(dir.fd, "mem_info_vram_used", R_OK, 0) == 0;
+        const bool sysfsTotal = faccessat(dir.fd, "mem_info_vram_total", R_OK, 0) == 0;
+        devices_.push_back({std::move(dir), bus, source, handle, sysfsUsed, sysfsTotal});
+        adapters.push_back({model + " · " + bus,
+                            source == Device::Source::sysfs || (source == Device::Source::nvml && nvidia_->rates)});
     }
 }
 GpuSampler::~GpuSampler() = default;
 
-GpuPercentages GpuSampler::read() {
+GpuPercentages GpuSampler::read(VramReadings& vram) {
+    vram.fill({});
     GpuPercentages result;
     std::array<char, 32> buf;
     for (std::size_t i = 0; i < devices_.size(); ++i) {
         auto& d = devices_[i];
-        if (d.source == Device::Source::unavailable || asleep(d.directory.fd))
+        if ((d.source == Device::Source::unavailable && !d.sysfsUsed && !d.sysfsTotal) || asleep(d.directory.fd))
             continue;
+        auto bytes = [&](const char* name) {
+            return proc::number<std::uint64_t>(attribute(d.directory.fd, name, buf)).value_or(VramReading::missing);
+        };
+        if (d.sysfsUsed)
+            vram[i].used = bytes("mem_info_vram_used");
+        if (d.sysfsTotal)
+            vram[i].total = bytes("mem_info_vram_total");
         if (d.source == Device::Source::sysfs) {
             const auto v = proc::number<unsigned>(attribute(d.directory.fd, "gpu_busy_percent", buf));
             if (v && *v <= 100)
                 result.percent[i] = static_cast<std::uint8_t>(*v);
-        } else {
+        } else if (d.source == Device::Source::nvml) {
             if (!d.handle &&
                 (faccessat(d.directory.fd, "class", F_OK, 0) != 0 || nvidia_->byBus(d.bus.c_str(), &d.handle) != 0))
                 continue;
             Nvidia::Utilization v{};
-            if (nvidia_->rates(d.handle, &v) == 0 && v.gpu <= 100)
+            if (nvidia_->rates && nvidia_->rates(d.handle, &v) == 0 && v.gpu <= 100)
                 result.percent[i] = static_cast<std::uint8_t>(v.gpu);
+            Nvidia::Memory memory{};
+            memory.version = sizeof(memory) | (2u << 24);
+            if (nvidia_->memory && nvidia_->memory(d.handle, &memory) == 0 && memory.total != VramReading::missing) {
+                vram[i].total = memory.total;
+                if (memory.used <= memory.total)
+                    vram[i].used = memory.used;
+            }
         }
     }
     return result;

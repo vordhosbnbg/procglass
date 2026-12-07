@@ -148,6 +148,9 @@ void CpuCapture::observe(Milliseconds bootTime, Milliseconds awakeTime, std::opt
             }
         }
         (void)snapshot_.hardware.append(interval);
+        const auto count = std::min(snapshot_.devices.gpus.size(), hardware.vram.size());
+        for (std::size_t i = 0; i < count; ++i)
+            snapshot_.hardware.observeVram(i, snapshot_.end, bootTime, previousHardware_.vram[i], hardware.vram[i]);
     }
     previousLogical_.assign(logical.begin(), logical.end());
     snapshot_.stacks.discardBefore(bootTime - CpuSnapshot::retention);

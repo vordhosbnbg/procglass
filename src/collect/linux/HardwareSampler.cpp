@@ -106,7 +106,7 @@ std::optional<DeviceCounters> HardwareSampler::readDisk() const {
 
 HardwareReading HardwareSampler::read() {
     HardwareReading reading;
-    reading.gpu = gpus_.read();
+    reading.gpu = gpus_.read(reading.vram);
     reading.memory = readRows("/proc/meminfo", memoryReading);
     reading.cpuStall = readRows("/proc/pressure/cpu", pressureMicros);
     reading.memoryStall = readRows("/proc/pressure/memory", pressureMicros);

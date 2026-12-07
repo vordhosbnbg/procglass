@@ -49,6 +49,13 @@ HardwareReading replayHardware(Milliseconds elapsed) {
     h.gpu.percent[1] = phase >= 8s && phase < 16s ? 92 : 12;
     if (phase >= 16s && phase < 18s)
         h.gpu.percent[1] = GpuPercentages::missing;
+    // A fixed firmware carve-out on the integrated adapter and local memory on the discrete one.
+    h.vram[0] = {phase < 8s ? 256 * mib : 0, 512 * mib};
+    h.vram[1] = {phase >= 8s && phase < 16s ? 6 * 1024 * mib : 1024 * mib, 12 * 1024 * mib};
+    if (phase >= 16s && phase < 18s)
+        h.vram[1].used = VramReading::missing;
+    if (phase >= 18s)
+        h.vram[1].total = VramReading::missing;
     h.memory = MemoryReading{16 * 1024 * mib, (retained ? 7 : 10) * 1024 * mib, 3 * 1024 * mib + retained};
     h.disk =
         DeviceCounters{1, (ms + 63 * burst + stalled) * (mib / 512) / 1000, (ms + 3 * stalled) * (mib / 512) / 1000};

@@ -9,7 +9,7 @@ class GpuSampler {
     explicit GpuSampler(std::vector<GpuAdapter>& adapters,
                         const std::filesystem::path& pciDevices = "/sys/bus/pci/devices");
     ~GpuSampler();
-    [[nodiscard]] GpuPercentages read();
+    [[nodiscard]] GpuPercentages read(VramReadings& vram);
 
   private:
     struct Nvidia;

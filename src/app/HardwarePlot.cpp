@@ -72,7 +72,7 @@ void HardwarePlot::prepare(const HardwareHistory& history, Milliseconds latest, 
         series.clear();
         peaks_[m] = noReading;
         const auto metric = static_cast<Metric>(m);
-        if (metric == Metric::gpuBusy && gpuSlot >= GpuPercentages::capacity)
+        if (metric >= Metric::gpuBusy && gpuSlot >= GpuPercentages::capacity)
             continue;
         PlotSpan group{};
         auto flush = [&] {
@@ -81,26 +81,32 @@ void HardwarePlot::prepare(const HardwareHistory& history, Milliseconds latest, 
             else
                 series.push_back(group);
         };
-        for (auto part : parts) {
-            for (const auto& item : part) {
-                const auto value = item.value(metric, gpuSlot);
-                if (!std::isfinite(value))
-                    continue;
-                if (!(value <= peaks_[m]))
-                    peaks_[m] = value;
-                // Combine contiguous subpixel observations in a capture-aligned bucket.
-                // Keep longer observations and both sides of a gap at their measured times.
-                if (group.begin < group.end && group.end == item.begin && item.end - item.begin <= bucket &&
-                    group.begin / bucket == item.begin / bucket) {
-                    group.end = item.end;
-                    group.peak = std::max(group.peak, value);
-                } else {
-                    if (group.begin < group.end)
-                        flush();
-                    group = {item.begin, item.end, value};
+        auto collect = [&](const auto& visible) {
+            for (auto part : visible) {
+                for (const auto& item : part) {
+                    const auto value = item.value(metric, gpuSlot);
+                    if (!std::isfinite(value))
+                        continue;
+                    if (!(value <= peaks_[m]))
+                        peaks_[m] = value;
+                    // Combine contiguous subpixel observations in a capture-aligned bucket.
+                    // Keep longer observations and both sides of a gap at their measured times.
+                    if (group.begin < group.end && group.end == item.begin && item.end - item.begin <= bucket &&
+                        group.begin / bucket == item.begin / bucket) {
+                        group.end = item.end;
+                        group.peak = std::max(group.peak, value);
+                    } else {
+                        if (group.begin < group.end)
+                            flush();
+                        group = {item.begin, item.end, value};
+                    }
                 }
             }
-        }
+        };
+        if (metric < Metric::vramUsed)
+            collect(parts);
+        else
+            history.forMetric(metric, gpuSlot, [&](const auto& ring) { collect(visibleParts(ring, range)); });
         if (group.begin < group.end)
             flush();
     }

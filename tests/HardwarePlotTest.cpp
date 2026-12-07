@@ -32,6 +32,9 @@ int main() {
         interval.gpu.percent[0] = 0;
         interval.gpu.percent[1] = i == 42 ? GpuPercentages::missing : 75;
         interval.measured[Metric::ioStall] = i == 66 ? .75 : .01;
+        const VramReading a{0, 2048}, b{i == 42 ? VramReading::missing : 1234u, 8192};
+        history.observeVram(0, interval.begin, interval.end, a, a);
+        history.observeVram(1, interval.begin, interval.end, b, b);
         if (!history.append(interval))
             return 1;
     }
@@ -42,9 +45,14 @@ int main() {
         disk[2].begin != 40s || stall.size() != 4 || stall[2].begin != 60s || stall[2].peak != .75 ||
         !plot.spans(Metric::cpuStall).empty())
         return 1;
-    if (plot.peak(Metric::gpuBusy) != 0 || plot.spans(Metric::gpuBusy).size() != 2)
+    if (plot.peak(Metric::vramUsed) != 0 || plot.peak(Metric::vramTotal) != 2048 || plot.peak(Metric::gpuBusy) != 0 ||
+        plot.spans(Metric::gpuBusy).size() != 2)
         return 1;
     plot.prepare(history, 80s, {0s, 80s}, 8, 1);
+    const auto vram = plot.spans(Metric::vramUsed);
+    if (vram.size() != 3 || vram[1].end != 42s || vram[2].begin != 43s || plot.peak(Metric::vramUsed) != 1234 ||
+        plot.peak(Metric::vramTotal) != 8192)
+        return 1;
     const auto gpu = plot.spans(Metric::gpuBusy);
     if (gpu.size() != 3 || gpu[1].end != 42s || gpu[2].begin != 43s || plot.peak(Metric::gpuBusy) != .75 ||
         plot.peak(Metric::diskRead) != 64000000)

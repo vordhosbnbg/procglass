@@ -6,12 +6,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
-### R-032 · Chart used VRAM for the selected GPU
-
-Add a **VRAM** graph directly below GPU. Show device-reported used video memory in bytes with readable units and the adapter’s reported capacity where available. In the default layout, switching the R-030 GPU selector updates both graphs and their historical readouts at the same instant. Record the driver’s definition of used memory. On integrated GPUs distinguish dedicated VRAM from shared system memory. A missing counter or suspended adapter leaves a gap.
-
-**Accept when** a two-adapter replay with different capacities and memory profiles shows the correct usage, capacity, hover value and selected-interval peak after switching adapters. Exercise measured zero, missing capacity and missing usage independently. Compare a live reading against the driver on available hardware and record coverage for other backends.
-
 ### R-033 · Make startup and close-to-tray behavior independently configurable
 
 Add two persistent Settings checkboxes named **Minimize to tray on close** and **Start minimized in tray**. Default both on to preserve the current first-run behavior. The first takes effect on the next window close, including the custom X and the window-manager close action. When enabled, capture continues and the panel can reopen the same view. When disabled, closing quits. The second determines whether a new launch opens the main window. An explicit Quit always exits. If the tray is unavailable, start visibly and allow the window to close normally.
@@ -45,6 +39,14 @@ Add a separate persistent integer **Peak labels** setting from 0 through 3. For 
 **Accept when** a replay with isolated spikes, a plateau, equal peaks and a gap produces the expected values and timestamps at both close and wide zoom. Check all four counts, live following, panning, adapter changes, narrow windows and fractional scaling. Labels must remain legible near the plot edges or near one another and leave the hover cursor usable. At zero, skip peak annotation work.
 
 ## In progress
+
+### R-032 · Chart used VRAM for the selected GPU
+
+Add a **VRAM** graph directly below GPU. Show device-reported used video memory in bytes with readable units and the adapter’s reported capacity where available. In the default layout, switching the R-030 GPU selector updates both graphs and their historical readouts at the same instant. Record the driver’s definition of used memory. On integrated GPUs distinguish dedicated VRAM from shared system memory. A missing counter or suspended adapter leaves a gap.
+
+**Accept when** a two-adapter replay with different capacities and memory profiles shows the correct usage, capacity, hover value and selected-interval peak after switching adapters. Exercise measured zero, missing capacity and missing usage independently. Compare a live reading against the driver on available hardware and record coverage for other backends.
+
+**Capture verified 2026-12-07 in 0.7.4.** Each adapter with VRAM observations owns a bounded ring. At 100 ms it retains up to 144,048 bytes per adapter per snapshot. Tray publication skips the hardware rings. A live RTX 3080 Ti reported 3,049 MiB used of 12,288 MiB, within 1 MiB of the next NVIDIA driver query. The Release probe averaged 8.41 µs of CPU time per utilization-only poll and 60.19 µs with VRAM over 2,000 polls each. Both Clang presets passed all 20 tests. Two-adapter replay and the PCI sysfs fixture cover distinct capacities, measured zero, suspended devices, shared-memory counters, independently missing fields, interval boundary peaks and gaps when plotting. Physical AMD and multi-adapter systems were unavailable.
 
 ## Exploration
 

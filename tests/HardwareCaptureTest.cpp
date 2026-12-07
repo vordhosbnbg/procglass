@@ -24,8 +24,29 @@ bool replayDistributions() {
            capture.snapshot().hardware.at(8s)->measured[Metric::cores] == 1;
 }
 
+bool replayVram() {
+    constexpr double gib = 1024. * 1024 * 1024;
+    CpuCapture capture({"", "", {{"Integrated", true}, {"Discrete", true}}});
+    for (int step = 0; step <= 200; ++step) {
+        const auto time = step * 100ms;
+        capture.observe(time, time, {}, replayHardware(time));
+    }
+    CpuSnapshot copy;
+    capture.snapshot().publishTo(copy, true);
+    const auto& history = copy.hardware;
+    const auto first = summarizeHardware(history, Metric::vramUsed, 7500ms, 8s, 1);
+    const auto second = summarizeHardware(history, Metric::vramUsed, 8s, 10s, 0);
+    return history.valueAt(Metric::vramUsed, 9s, 0) == 0 && history.valueAt(Metric::vramUsed, 9s, 1) == 6 * gib &&
+           history.valueAt(Metric::vramTotal, 9s, 0) == gib / 2 &&
+           history.valueAt(Metric::vramTotal, 9s, 1) == 12 * gib && first.start == gib && first.peak == 6 * gib &&
+           first.end == 6 * gib && second.peak == 0 && history.valueAt(Metric::vramTotal, 17s, 1) == 12 * gib &&
+           !std::isfinite(history.valueAt(Metric::vramUsed, 17s, 1)) &&
+           history.valueAt(Metric::vramUsed, 19s, 1) == gib &&
+           !std::isfinite(history.valueAt(Metric::vramTotal, 19s, 1));
+}
+
 int main() {
-    if (!replayDistributions())
+    if (!replayDistributions() || !replayVram())
         return 1;
     // The same disk and network throughput must survive every sampling cadence.
     for (auto elapsed : {100ms, 1000ms, 10000ms}) {

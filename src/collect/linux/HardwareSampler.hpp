@@ -7,6 +7,7 @@
 namespace procglass {
 struct HardwareReading {
     GpuPercentages gpu;
+    VramReadings vram;
     std::optional<MemoryReading> memory;
     std::optional<DeviceCounters> disk, network;
     std::optional<std::uint64_t> cpuStall, memoryStall, ioStall;

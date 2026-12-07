@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <string>
 
 namespace procglass {
@@ -24,6 +25,8 @@ enum class Metric : unsigned {
     receive,
     transmit,
     gpuBusy,
+    vramUsed,
+    vramTotal,
     count
 };
 struct HardwareValues {
@@ -63,8 +66,92 @@ struct HardwareInterval {
     [[nodiscard]] double value(Metric metric, std::size_t gpuSlot = 0) const {
         return metric == Metric::gpuBusy ? gpu.fraction(gpuSlot) : measured[metric];
     }
+    [[nodiscard]] double endValue(Metric metric, std::size_t gpuSlot) const {
+        switch (metric) {
+        case Metric::usedRam:
+            return usedRamAtEnd;
+        case Metric::available:
+            return availableAtEnd;
+        case Metric::residentAnon:
+            return residentAtEnd;
+        default:
+            return value(metric, gpuSlot);
+        }
+    }
 };
-using HardwareHistory = IntervalRing<HardwareInterval>;
+
+struct VramReading {
+    static constexpr auto missing = std::numeric_limits<std::uint64_t>::max();
+    std::uint64_t used{missing}, total{missing};
+    [[nodiscard]] double value(Metric metric) const {
+        const auto bytes = metric == Metric::vramUsed ? used : total;
+        return bytes == missing ? noReading : static_cast<double>(bytes);
+    }
+};
+using VramReadings = std::array<VramReading, GpuPercentages::capacity>;
+struct VramInterval {
+    Milliseconds begin, end;
+    VramReading first, last;
+    [[nodiscard]] double value(Metric metric, std::size_t) const {
+        return first.value(metric);
+    }
+    [[nodiscard]] double endValue(Metric metric, std::size_t) const {
+        return last.value(metric);
+    }
+};
+
+class HardwareHistory : public IntervalRing<HardwareInterval> {
+  public:
+    explicit HardwareHistory(std::size_t capacity) : IntervalRing(capacity), capacity_(capacity) {}
+    void observeVram(std::size_t slot, Milliseconds begin, Milliseconds end, VramReading first, VramReading last) {
+        if (slot >= vram_.size())
+            return;
+        if (last.used == VramReading::missing)
+            first.used = VramReading::missing;
+        if (last.total == VramReading::missing)
+            first.total = VramReading::missing;
+        if (first.used == VramReading::missing && first.total == VramReading::missing)
+            return;
+        auto& ring = vram_[slot];
+        if (!ring)
+            ring.emplace(capacity_);
+        (void)ring->append({begin, end, first, last});
+    }
+    void ensureCapacity(std::size_t capacity) {
+        IntervalRing::ensureCapacity(capacity);
+        capacity_ = std::max(capacity_, capacity);
+        for (auto& ring : vram_)
+            if (ring)
+                ring->ensureCapacity(capacity);
+    }
+    void discardBefore(Milliseconds cutoff) {
+        IntervalRing::discardBefore(cutoff);
+        for (auto& ring : vram_)
+            if (ring)
+                ring->discardBefore(cutoff);
+    }
+    // Query only the selected source. An adapter with no observations owns no ring storage.
+    template <class Visit> void forMetric(Metric metric, std::size_t slot, Visit visit) const {
+        if (metric == Metric::vramUsed || metric == Metric::vramTotal) {
+            if (slot < vram_.size() && vram_[slot])
+                visit(*vram_[slot]);
+        } else {
+            visit(static_cast<const IntervalRing<HardwareInterval>&>(*this));
+        }
+    }
+    [[nodiscard]] double valueAt(Metric metric, Milliseconds time, std::size_t slot) const {
+        double value = noReading;
+        forMetric(metric, slot, [&](const auto& ring) {
+            if (const auto* sample = ring.at(time))
+                value = sample->value(metric, slot);
+        });
+        return value;
+    }
+
+  private:
+    std::size_t capacity_;
+    std::array<std::optional<IntervalRing<VramInterval>>, GpuPercentages::capacity> vram_;
+};
 
 struct GpuAdapter {
     std::string label; // Includes the PCI address to distinguish identical models.
