@@ -6,6 +6,42 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
+### R-038 · Measure the work done on each kind of frame
+
+**Depends on** R-005. Establish a repeatable Release baseline for the 120 Hz rendering milestone, R-038 through R-043. Start with the six-row overview at 1200 × 820, a 30-second window, 100 ms hardware sampling, one peak label and a stationary pointer. Include a deterministic replay with steps, a brief peak and a gap. R-005 records the existing 60 Hz baseline of 16 Vulkan draws and about 0.88 MiB of geometry copied per frame.
+
+**Accept when** a trace distinguishes sample arrival, scroll-only motion, pointer inspection and layout change. Count history scans, chart tessellations, history/geometry upload bytes, ImGui layout passes, submissions and presentations. Record allocations after warm-up. Measure CPU in separate uninstrumented runs. Repeat a pinned view, live follow, scrubbing and tray-only capture so costs moved to another mode remain visible.
+
+### R-039 · Update chart spans and joins as samples arrive
+
+**Depends on** R-038. Append changed readings with their capture-time bounds. Update the newest chart span, its join with the previous span, and any affected peak or pixel bucket. Evict expired history and invalidate the affected series when its source, axis or level of detail changes. For a 900-pixel plot covering 30 seconds, one 100 ms sample ordinarily adds just three pixels of history. Batch contiguous staircase geometry and fills, splitting at gaps. Compare the earlier one-polyline-per-run prototype with the existing 1.3-pixel antialiased steps, including the corners.
+
+**Accept when** appending a sample on a stable axis updates bounded data for the affected series without copying or tessellating its entire history. Replay must agree with a fresh build across bucket boundaries, a departing maximum, ring wrap, gaps and adapter switches. Preserve simultaneous per-core stack values and observed workload coverage. Record cache byte limits, eviction behavior and tray-only cost.
+
+### R-040 · Retain chart geometry on the GPU and scroll it in capture time
+
+**Depends on** R-039. Make retained Vulkan geometry the default path for hardware and workload plots. Keep timestamps in geometry local to the retained history. Apply the visible time range, axis and clipping at draw time. Append or replace changed buffer regions on sample updates and protect storage still in use by submitted frames. Preserve arbitrary zoom intervals, fractional motion, line thickness, fills, pressure bands and gaps at the plot edges.
+
+**Accept when** translating a prepared chart between samples performs zero history scans, chart tessellations and history-buffer uploads. Compare pixels against fresh renders at 0, ¼, ½, ¾ and 1 physical pixel, then at arbitrary zoom and fractional display scale. Exercise resizes, device reordering, stack changes and renderer recreation. Verify peaks, clipped steps and empty intervals at both viewport edges.
+
+### R-041 · Update inspection and window controls independently of chart motion
+
+**Depends on** R-040. Keep chart motion independent of ImGui layout and text formatting. Reuse window chrome, labels and controls until their content or layout changes. Update moving ticks, time readouts, peak annotations and selection overlays where their displayed positions or values change. Pointer movement queries the hovered row and captured interval. A stationary pointer over a moving timeline still inspects the time passing underneath it.
+
+**Accept when** scroll-only frames cause zero ImGui layout passes, and pointer-only frames update the cursor, readouts and tooltip without rebuilding the plot. A pinned, stationary view sleeps between visible changes. Verify contributor and peak settings, keyboard pins, Settings, theme and font-scale changes, and responsive row layout against the existing UI.
+
+### R-042 · Pace moving charts to the active display and sleep when stationary
+
+**Depends on** R-040, R-041. Drive live following, panning and eased transitions at the display’s presentation cadence. Coalesce pending sample and input changes into the next frame and bound queued work so navigation responds promptly. Preserve the configurable hardware sampling interval, four-second workload scans and **Animate transitions** setting. Stop animation wakes on occlusion, minimize and close-to-tray. Resume with fresh history and the current pin.
+
+**Accept when** presentation timestamps show evenly spaced, distinct chart positions on a 120 Hz output as well as correct pacing at 60 Hz. At the default 100 ms sampling interval, verify intermediate positions across approximately twelve refreshes. Exercise a display refresh change, an interrupted zoom and a stalled sample. Check that stationary views have no animation timer, minimized windows submit zero frames, and tray sampling continues.
+
+### R-043 · Compare the retained renderer with compositor-only scrolling on physical 120 Hz hardware
+
+**Depends on** R-038 through R-042. Compare the integrated Release renderer with the KWin experiment that attaches one chart image containing four rasterized offsets and queues integer viewport crops through Wayland FIFO. A single fractional crop on the tested backend repeated pixels at ¼ pixel. The four-offset fixture matched fresh images at all four phases and presented 720 positions at 119.85 Hz on a virtual output. Its 13.2 MiB buffer held prepared data. Four-position batches used 0.15–0.19% of one client CPU core with about 33 ms queued. Twelve used 0.08–0.09% with about 100 ms queued and roughly 4.5% compositor CPU. These are comparison measurements for steady scrolling.
+
+**Accept when** a matched run on the physical 120 Hz display records ProcGlass and KWin CPU separately and combined, GPU time where available, memory, wakeups, frame spacing, dropped presentations and input-to-visible latency. Include live sample and overlay updates, pinned idle, zoom, hover and minimize. Compare captured pixels at fractional motion, arbitrary zoom and fractional scale. Report virtual-output results separately and identify unavailable counters. Keep retained Vulkan as the portable default. Decide whether an optional compositor path earns its memory and input-latency costs from the measurements, and record that decision with the milestone results.
+
 ## In progress
 
 ## Exploration
