@@ -1,0 +1,25 @@
+#include "app/MetricFormat.hpp"
+#include <cmath>
+#include <cstdio>
+namespace procglass {
+Label formatValue(double value, Unit unit) {
+    Label label{};
+    if (!std::isfinite(value))
+        std::snprintf(label.data(), label.size(), "n/a");
+    else if (unit == Unit::percent)
+        std::snprintf(label.data(), label.size(), "%.1f%%", value * 100);
+    else if (unit == Unit::seconds || unit == Unit::coreSeconds)
+        std::snprintf(label.data(), label.size(), "%.3f %s", value, unit == Unit::seconds ? "s" : "core-s");
+    else {
+        constexpr std::array units{"B", "KiB", "MiB", "GiB", "TiB", "PiB"};
+        std::size_t i = 0;
+        while (std::abs(value) >= 1024 && i + 1 < units.size()) {
+            value /= 1024;
+            ++i;
+        }
+        std::snprintf(label.data(), label.size(), "%.1f %s%s", value, units[i],
+                      unit == Unit::bytesPerSecond ? "/s" : "");
+    }
+    return label;
+}
+} // namespace procglass

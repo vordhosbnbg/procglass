@@ -15,7 +15,10 @@ std::optional<TimeRange> TimelineView::selection() const {
     return TimeRange{std::min(*anchor_, focus_), std::max(*anchor_, focus_)};
 }
 void TimelineView::setDuration(Milliseconds duration) {
-    duration_ = std::clamp(duration, Milliseconds(1s), Milliseconds(5min));
+    const auto next = std::clamp(duration, Milliseconds(1s), Milliseconds(5min));
+    if (next < duration_ && right_ && anchor_ && (focus_ < *right_ - next || focus_ >= *right_))
+        right_ = focus_ + next / 2;
+    duration_ = next;
 }
 void TimelineView::pan(Milliseconds by, Milliseconds latest, Milliseconds oldest) {
     right_ = std::clamp(visibleRange(latest, oldest).end + by, std::min(latest, oldest + duration_), latest);

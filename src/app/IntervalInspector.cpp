@@ -1,0 +1,146 @@
+#include "app/IntervalInspector.hpp"
+#include "app/MetricFormat.hpp"
+#include <cmath>
+#include <imgui.h>
+namespace procglass {
+namespace {
+struct Measure {
+    const char* label;
+    Metric metric;
+    Unit unit;
+    enum Statistic { mean, integral, peak, start, end, change } statistic;
+};
+constexpr Measure cpu[]{{"Machine CPU mean", Metric::cpu, Unit::percent, Measure::mean},
+                        {"CPU work", Metric::cores, Unit::coreSeconds, Measure::integral},
+                        {"System CPU stall", Metric::cpuStall, Unit::seconds, Measure::integral}};
+constexpr Measure memory[]{{"Anon resident at start", Metric::residentAnon, Unit::bytes, Measure::start},
+                           {"Anon resident peak", Metric::residentAnon, Unit::bytes, Measure::peak},
+                           {"Anon resident at end", Metric::residentAnon, Unit::bytes, Measure::end},
+                           {"Anon resident change", Metric::residentAnon, Unit::bytes, Measure::change},
+                           {"Available at start", Metric::available, Unit::bytes, Measure::start},
+                           {"Available peak", Metric::available, Unit::bytes, Measure::peak},
+                           {"Available at end", Metric::available, Unit::bytes, Measure::end},
+                           {"Available change", Metric::available, Unit::bytes, Measure::change},
+                           {"System memory stall", Metric::memoryStall, Unit::seconds, Measure::integral}};
+constexpr Measure disk[]{{"Bytes read", Metric::diskRead, Unit::bytes, Measure::integral},
+                         {"Bytes written", Metric::diskWrite, Unit::bytes, Measure::integral},
+                         {"Peak read rate", Metric::diskRead, Unit::bytesPerSecond, Measure::peak},
+                         {"Peak write rate", Metric::diskWrite, Unit::bytesPerSecond, Measure::peak},
+                         {"System I/O stall", Metric::ioStall, Unit::seconds, Measure::integral}};
+constexpr Measure network[]{{"Bytes received", Metric::receive, Unit::bytes, Measure::integral},
+                            {"Bytes sent", Metric::transmit, Unit::bytes, Measure::integral},
+                            {"Peak receive rate", Metric::receive, Unit::bytesPerSecond, Measure::peak},
+                            {"Peak transmit rate", Metric::transmit, Unit::bytesPerSecond, Measure::peak}};
+std::span<const Measure> measures(Resource resource) {
+    switch (resource) {
+    case Resource::cpu:
+        return cpu;
+    case Resource::memory:
+        return memory;
+    case Resource::disk:
+        return disk;
+    case Resource::network:
+        return network;
+    }
+    return {};
+}
+double result(const MetricSummary& s, Measure::Statistic statistic) {
+    if (s.covered == Milliseconds::zero())
+        return noReading;
+    switch (statistic) {
+    case Measure::mean:
+        return s.mean;
+    case Measure::integral:
+        return s.integral;
+    case Measure::peak:
+        return s.peak;
+    case Measure::start:
+        return s.start;
+    case Measure::end:
+        return s.end;
+    case Measure::change:
+        return s.end - s.start;
+    }
+    return noReading;
+}
+} // namespace
+
+void IntervalInspector::prepare(const HardwareHistory& history, TimeRange selection, Milliseconds latest,
+                                Resource resource) {
+    if (latest_ == latest && range_.begin == selection.begin && range_.end == selection.end && resource_ == resource &&
+        preparedComparison_ == comparing_)
+        return;
+    latest_ = latest;
+    range_ = selection;
+    resource_ = resource;
+    preparedComparison_ = comparing_;
+    std::array<bool, static_cast<unsigned>(Metric::count)> ready{};
+    const auto duration = selection.end - selection.begin;
+    for (const auto& measure : measures(resource)) {
+        const auto i = static_cast<unsigned>(measure.metric);
+        if (ready[i])
+            continue;
+        selected_[i] = summarizeHardware(history, measure.metric, selection.begin, selection.end);
+        if (comparing_)
+            previous_[i] = summarizeHardware(history, measure.metric, selection.begin - duration, selection.begin);
+        ready[i] = true;
+    }
+}
+
+void IntervalInspector::draw(const HardwareHistory& history, TimeRange selection, Milliseconds latest,
+                             Resource resource) {
+    const auto duration = selection.end - selection.begin;
+    if (duration.count() == 0) {
+        const auto* observed = history.at(selection.begin);
+        if (observed)
+            ImGui::TextWrapped("Pinned at %.3f s. Sample interval %.3f to %.3f s.", selection.begin.count() / 1000.,
+                               observed->begin.count() / 1000., observed->end.count() / 1000.);
+        else
+            ImGui::Text("No observation at %.3f s", selection.begin.count() / 1000.);
+        return;
+    }
+    ImGui::Text("Selected %.3f to %.3f s  (%.3f s)", selection.begin.count() / 1000., selection.end.count() / 1000.,
+                duration.count() / 1000.);
+    ImGui::Checkbox("Compare previous interval", &comparing_);
+    if (comparing_) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("%.3f to %.3f s", (selection.begin - duration).count() / 1000.,
+                            selection.begin.count() / 1000.);
+    }
+    prepare(history, selection, latest, resource);
+    if (!ImGui::BeginTable("Interval measurements", comparing_ ? 3 : 2,
+                           ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp))
+        return;
+    ImGui::TableSetupColumn("Measure", ImGuiTableColumnFlags_WidthStretch, 1.3f);
+    ImGui::TableSetupColumn("Selected", ImGuiTableColumnFlags_WidthStretch, 1);
+    if (comparing_)
+        ImGui::TableSetupColumn("Previous", ImGuiTableColumnFlags_WidthStretch, 1);
+    ImGui::TableHeadersRow();
+    for (const auto& measure : measures(resource)) {
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(measure.label);
+        const auto i = static_cast<unsigned>(measure.metric);
+        auto cell = [&](const MetricSummary& s) {
+            ImGui::TableNextColumn();
+            if (s.covered.count() == 0) {
+                ImGui::TextDisabled("No observations");
+                return;
+            }
+            const auto v = result(s, measure.statistic);
+            if (!std::isfinite(v))
+                ImGui::TextDisabled("Endpoint unavailable");
+            else
+                ImGui::TextUnformatted(formatValue(v, measure.unit).data());
+            if (s.covered != duration) {
+                ImGui::TextDisabled("%.3f s observed", s.covered.count() / 1000.);
+            }
+        };
+        cell(selected_[i]);
+        if (comparing_)
+            cell(previous_[i]);
+    }
+    ImGui::EndTable();
+    ImGui::TextDisabled("Values use the full selected duration unless marked with observed time.");
+}
+} // namespace procglass

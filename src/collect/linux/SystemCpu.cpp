@@ -36,6 +36,8 @@ std::expected<CpuCounters, std::string> parseCpuRow(std::string_view row) {
             ticks > std::numeric_limits<std::uint64_t>::max() - sum)
             return std::unexpected("Invalid CPU tick count in /proc/stat");
         sum += ticks;
+        if (index == 7)
+            counters.stealTicks = ticks;
     }
     if (index < 4)
         return std::unexpected("Incomplete aggregate cpu row in /proc/stat");

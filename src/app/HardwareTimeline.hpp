@@ -1,8 +1,8 @@
 #pragma once
 #include "app/HardwarePlot.hpp"
+#include "app/IntervalInspector.hpp"
 
 namespace procglass {
-enum class Resource { cpu, memory, disk, network };
 class HardwareTimeline {
   public:
     void draw(const HardwareHistory& history, Milliseconds end, const DeviceNames& devices);
@@ -19,8 +19,10 @@ class HardwareTimeline {
   private:
     TimelineView view_;
     HardwarePlot plot_;
+    IntervalInspector inspector_;
     Resource focus_{Resource::cpu};
     bool dragging_{};
+    float dragX_{};
     Milliseconds cursor_{};
 };
 } // namespace procglass

@@ -11,6 +11,7 @@ namespace procglass {
 struct CpuCounters {
     std::uint64_t busyTicks;
     std::uint64_t idleTicks;
+    std::uint64_t stealTicks{};
 };
 
 [[nodiscard]] std::expected<CpuCounters, std::string> readCpuCounters(std::istream& stat);

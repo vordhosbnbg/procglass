@@ -43,9 +43,13 @@ void CpuCapture::observe(Milliseconds bootTime, Milliseconds awakeTime, std::opt
             if (auto busy = cpuBusyFraction(*previous_, *counters)) {
                 (void)snapshot_.history.append({snapshot_.end, bootTime, *busy});
                 interval.measured[Metric::cpu] = *busy;
-                if (ticksPerSecond_ > 0)
-                    interval.measured[Metric::cores] = static_cast<double>(counters->busyTicks - previous_->busyTicks) /
-                                                       ticksPerSecond_ * 1000.0 / elapsed.count();
+                if (ticksPerSecond_ > 0 && counters->stealTicks >= previous_->stealTicks) {
+                    const auto busyTicks = counters->busyTicks - previous_->busyTicks;
+                    const auto stolen = counters->stealTicks - previous_->stealTicks;
+                    if (busyTicks >= stolen)
+                        interval.measured[Metric::cores] =
+                            static_cast<double>(busyTicks - stolen) / ticksPerSecond_ * 1000.0 / elapsed.count();
+                }
             }
         }
         (void)snapshot_.hardware.append(interval);

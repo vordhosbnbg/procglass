@@ -22,6 +22,12 @@ int main() {
     const auto oldest = v.visibleRange(12min, 7min);
     if (oldest.begin != 7min || v.selection()->end != 78s)
         return 1;
+    v.setDuration(5min);
+    v.pin(430s, 720s);
+    v.setDuration(30s);
+    const auto detail = v.visibleRange(720s, 420s);
+    if (detail.begin > 430s || detail.end <= 430s || v.selection()->begin != 430s)
+        return 1;
     v.clearSelection();
     return v.selection().has_value();
 }

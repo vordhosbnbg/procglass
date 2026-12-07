@@ -6,16 +6,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## In progress
 
-### R-007 · Explain a selected interval and what persisted
-
-**Depends on** R-004, R-006. **Area** History queries and interaction.
-
-Compute summaries appropriate to each metric. A throughput integrates to bytes, CPU time accumulates to core-seconds when available, and a gauge such as resident RAM has a start, peak, end, and net change. Report observed coverage. Offer comparison with the immediately preceding equal-length interval when available. Keep machine-normalized CPU percentage and work measured in core-seconds clearly labeled.
-
-**Accept when** a replay with a short peak, partial overlap, missing baseline, and retained memory produces hand-checkable results. The pin and interval survive new samples and changing the resource in focus. A zoomed-out peak remains discoverable, and zooming into sampled data respects its original resolution.
-
-## Pending
-
 ### R-008 · Retain workload identity and historical attribution
 
 **Depends on** R-003, R-005. **Area** Linux process and service collection.
@@ -25,6 +15,8 @@ Capture enough identity at observation time to inspect a process after exit. Wit
 Measure the cost and coverage of periodic process scans versus cgroup v2 `cpu.stat` and `io.stat`. Aggregate each unit once, accounting for descendants and nested groups. Keep inaccessible counters, reparented children, and workers missed between reads visible as attribution limits. Keep aggregate system counters available even if a process disappears during collection.
 
 **Accept when** two concurrent builds in the same terminal, a standalone compiler, and an unrelated service produce distinct, inspectable histories. Repeat with an unfamiliar executable and simulated PID reuse. Show a completed process under its captured identity and explain a lane’s grouping on demand. Record overhead with attribution enabled and disabled.
+
+## Pending
 
 ### R-009 · Expand a resource into contributors and synchronized workload tracks
 
@@ -89,6 +81,18 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-007 · Explain a selected interval and what persisted
+
+**Depends on** R-004, R-006. **Area** History queries and interaction.
+
+Compute summaries appropriate to each metric. A throughput integrates to bytes, CPU time accumulates to core-seconds when available, and a gauge such as resident RAM has a start, peak, end, and net change. Report observed coverage. Offer comparison with the immediately preceding equal-length interval when available. Keep machine-normalized CPU percentage and work measured in core-seconds clearly labeled.
+
+**Accept when** a replay with a short peak, partial overlap, missing baseline, and retained memory produces hand-checkable results. The pin and interval survive new samples and changing the resource in focus. A zoomed-out peak remains discoverable, and zooming into sampled data respects its original resolution.
+
+**Completed 2026-12-07.** The inspector reports CPU work in core-seconds, integrated bytes, peak rates, stall seconds and both RAM gauges' start, peak, end and net change. It identifies partial coverage for each metric in the selected and preceding equal-length windows. Point inspection shows the original sample boundaries. Changing the resource leaves the range intact. R-006 and R-007 complete the hardware inspection group in 0.3.0.
+
+**Verification** All eleven Debug and Release CTests passed. The clipped-range fixture measured 75 bytes, 2.25 core-seconds, 2 of 3 seconds observed, and a 50-byte net resident increase. It exercised an entirely missing baseline, a partial baseline and clipping after eviction. On Plasma/Xwayland the 3.374–14.840 s replay selection showed 180.9 MiB read, 3.075 s stalled, and 26.9 MiB read in the previous window with only 3.374 s observed. Switching to memory exposed a 768 MiB resident increase. The range survived new samples and reopening. Reviewing a timeline editor's separate track and time state prompted a check that zooming from five minutes to 30 seconds brings an older pin into view. The viewport test covers this case.
 
 ### R-006 · Give the main window a stable hardware overview
 

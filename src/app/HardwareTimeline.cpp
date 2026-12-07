@@ -1,5 +1,5 @@
 #include "app/HardwareTimeline.hpp"
-#include "core/HardwareSummary.hpp"
+#include "app/MetricFormat.hpp"
 #include <imgui.h>
 
 #include <cmath>
@@ -13,7 +13,6 @@ constexpr auto secondary = IM_COL32(156, 179, 250, 255);
 constexpr auto pressure = IM_COL32(246, 184, 107, 255);
 constexpr auto plotBackground = IM_COL32(23, 31, 34, 255);
 constexpr auto absent = Metric::count;
-enum class Unit { percent, bytes, bytesPerSecond };
 struct Row {
     const char* name;
     const char* firstLabel;
@@ -28,25 +27,6 @@ constexpr std::array<Row, 4> rows{
      {"Disk", "Read", "Write", Metric::diskRead, Metric::diskWrite, Metric::ioStall, Unit::bytesPerSecond},
      {"Network", "Receive", "Transmit", Metric::receive, Metric::transmit, absent, Unit::bytesPerSecond}}};
 
-using Label = std::array<char, 48>;
-Label formatValue(double value, Unit unit) {
-    Label label{};
-    if (!std::isfinite(value))
-        std::snprintf(label.data(), label.size(), "n/a");
-    else if (unit == Unit::percent)
-        std::snprintf(label.data(), label.size(), "%.1f%%", value * 100);
-    else {
-        constexpr std::array units{"B", "KiB", "MiB", "GiB", "TiB", "PiB"};
-        std::size_t i = 0;
-        while (value >= 1024 && i + 1 < units.size()) {
-            value /= 1024;
-            ++i;
-        }
-        std::snprintf(label.data(), label.size(), "%.1f %s%s", value, units[i],
-                      unit == Unit::bytesPerSecond ? "/s" : "");
-    }
-    return label;
-}
 double axisLimit(const HardwarePlot& plot, const Row& row) {
     if (row.unit == Unit::percent)
         return 1;
@@ -84,8 +64,8 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
     ImGui::SetNextWindowPos(viewport->WorkPos);
     ImGui::SetNextWindowSize(viewport->WorkSize);
     ImGui::Begin("Hardware history", nullptr,
-                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
-                     ImGuiWindowFlags_NoScrollWithMouse);
+                 (ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse) |
+                     ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
     ImGui::TextUnformatted("Hardware history");
     ImGui::SameLine();
     if (ImGui::RadioButton("30 s", view_.duration() == 30s))
@@ -100,13 +80,16 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
     }
     const auto origin = ImGui::GetCursorScreenPos();
     const float line = ImGui::GetTextLineHeight();
-    const float rowHeight = std::max(line * 3.9f, (ImGui::GetContentRegionAvail().y - 4.5f * line - 12) / rows.size());
+    const float rowHeight = std::max(
+        line * 3.9f, (ImGui::GetContentRegionAvail().y - (view_.selection() ? 16.0f : 4.5f) * line - 12) / rows.size());
     const float width = std::max(1.f, ImGui::GetContentRegionAvail().x);
     const float bottom = origin.y + rows.size() * rowHeight;
     ImGui::InvisibleButton("Hardware samples", {width, bottom - origin.y}, ImGuiButtonFlags_EnableNav);
     const bool hovered = ImGui::IsItemHovered();
     const auto mouse = ImGui::GetIO().MousePos;
     const auto wheel = ImGui::GetIO().MouseWheel;
+    if (hovered)
+        ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
     if (hovered && !dragging_ && wheel != 0)
         view_.pan(Milliseconds{static_cast<Milliseconds::rep>(-wheel * view_.duration().count() / 5)}, end, oldest);
     const auto range = view_.visibleRange(end, oldest);
@@ -118,17 +101,28 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
         range.begin + Milliseconds{std::min(view_.duration().count() - 1,
                                             static_cast<Milliseconds::rep>(relative * view_.duration().count()))};
     if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-        focus_ = static_cast<Resource>(std::clamp(static_cast<int>((mouse.y - origin.y) / rowHeight), 0, 3));
-        dragging_ = true;
-        cursor_ = pointerTime;
-        view_.pin(cursor_, range.end);
+        const int row = std::clamp(static_cast<int>((mouse.y - origin.y) / rowHeight), 0, 3);
+        focus_ = static_cast<Resource>(row);
+        if (mouse.y >= origin.y + row * rowHeight + line * 2) {
+            dragging_ = true;
+            dragX_ = mouse.x;
+            cursor_ = pointerTime;
+            view_.pin(cursor_, range.end);
+        }
     }
     if (dragging_) {
-        cursor_ = pointerTime;
-        view_.extend(cursor_);
+        if (mouse.x != dragX_) {
+            dragX_ = mouse.x;
+            cursor_ = pointerTime;
+            view_.extend(cursor_);
+        }
         dragging_ = ImGui::IsMouseDown(ImGuiMouseButton_Left);
     }
     if (ImGui::IsItemFocused()) {
+        const int resourceStep =
+            int(ImGui::IsKeyPressed(ImGuiKey_DownArrow)) - int(ImGui::IsKeyPressed(ImGuiKey_UpArrow));
+        if (resourceStep)
+            focus_ = static_cast<Resource>(std::clamp(static_cast<int>(focus_) + resourceStep, 0, 3));
         const int step = int(ImGui::IsKeyPressed(ImGuiKey_RightArrow)) - int(ImGui::IsKeyPressed(ImGuiKey_LeftArrow));
         if (step) {
             if (!view_.selection())
@@ -216,20 +210,21 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
             ImGui::Text("Inspect %.3f s", inspected.count() / 1000.0);
     }
     if (selected) {
-        const auto until = selected->begin == selected->end ? selected->begin + 1ms : selected->end;
-        if (until <= 0ms)
-            ImGui::TextUnformatted("Selection precedes capture");
-        else if (until <= oldest && oldest > 0ms)
-            ImGui::TextUnformatted("Selection outside retained history");
-        else {
-            const auto& row = rows[static_cast<unsigned>(focus_)];
-            const auto s = summarizeHardware(history, row.first, selected->begin, until);
-            ImGui::Text("%s %s   %s   |   %.3f s covered   |   %.3f s selected", row.name, row.firstLabel,
-                        formatValue(s.mean, row.unit).data(), s.covered.count() / 1000.,
-                        (selected->end - selected->begin).count() / 1000.);
-        }
+        const char* resourceNames[]{"CPU", "Memory", "Disk", "Network"};
+        int resourceIndex = static_cast<int>(focus_);
+        ImGui::SetNextItemWidth(105);
+        if (ImGui::Combo("##Inspected resource", &resourceIndex, resourceNames, 4))
+            focus_ = static_cast<Resource>(resourceIndex);
+        ImGui::SameLine();
         if (ImGui::SmallButton("Clear selection"))
             view_.clearSelection();
+        const bool point = selected->begin == selected->end;
+        if (selected->end < 0ms || (!point && selected->end == 0ms))
+            ImGui::TextUnformatted("Selection precedes capture");
+        else if ((point ? selected->end < oldest : selected->end <= oldest) && oldest > 0ms)
+            ImGui::TextUnformatted("Selection outside retained history");
+        else
+            inspector_.draw(history, *selected, end, focus_);
     } else
         ImGui::TextDisabled("Hover to inspect, drag to select, or scroll over the plots to look back.");
     ImGui::End();

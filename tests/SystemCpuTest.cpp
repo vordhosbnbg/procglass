@@ -8,8 +8,9 @@ int main() {
     std::istringstream second("cpu 15 5 20 113 10 2 3 4 9 3\n");
     const auto a = procglass::readCpuCounters(first);
     const auto b = procglass::readCpuCounters(second);
-    if (!a || !b || a->busyTicks != 44 || a->idleTicks != 108 || procglass::cpuBusyFraction(*a, *b) != 0.25 ||
-        procglass::cpuBusyFraction(*a, *a) || procglass::cpuBusyFraction(*b, *a)) {
+    if (!a || !b || a->busyTicks != 44 || a->idleTicks != 108 || a->stealTicks != 4 ||
+        procglass::cpuBusyFraction(*a, *b) != 0.25 || procglass::cpuBusyFraction(*a, *a) ||
+        procglass::cpuBusyFraction(*b, *a)) {
         std::cerr << "CPU accounting, reset, or zero-delta handling failed\n";
         return 1;
     }

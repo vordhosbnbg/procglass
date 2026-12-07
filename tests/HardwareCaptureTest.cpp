@@ -18,11 +18,11 @@ int main() {
     b.network->written += 1500;
     *b.ioStall += 250000;
     capture.observe(0ms, 0ms, CpuCounters{0, 0}, a);
-    capture.observe(500ms, 500ms, CpuCounters{75, 25}, b);
+    capture.observe(500ms, 500ms, CpuCounters{75, 25, 5}, b);
     const auto saved = capture.snapshot();
     const auto* sample = saved.hardware.at(200ms);
     if (!sample || saved.devices.disk != "diskA" || sample->measured[Metric::cpu] != .75 ||
-        sample->measured[Metric::cores] != 1.5 || sample->measured[Metric::diskRead] != 1024000 ||
+        sample->measured[Metric::cores] != 1.4 || sample->measured[Metric::diskRead] != 1024000 ||
         sample->measured[Metric::transmit] != 3000 || sample->measured[Metric::ioStall] != .5 ||
         sample->measured[Metric::residentAnon] != 2048 || sample->residentAtEnd != 3072 ||
         std::isfinite(sample->measured[Metric::memoryStall]))

@@ -1,0 +1,40 @@
+#include "core/HardwareSummary.hpp"
+#include <chrono>
+#include <cmath>
+
+using namespace procglass;
+using namespace std::chrono_literals;
+
+int main() {
+    HardwareHistory history(4);
+    auto add = [&](Milliseconds first, Milliseconds past, double rate, double cores, double resident, double final) {
+        HardwareInterval i{first, past, {}};
+        i.measured[Metric::diskRead] = rate;
+        i.measured[Metric::cores] = cores;
+        i.measured[Metric::cpu] = cores / 4;
+        i.measured[Metric::residentAnon] = resident;
+        i.residentAtEnd = final;
+        return history.append(i);
+    };
+    if (!add(0s, 1s, 10, .5, 100, 110) || !add(2s, 2500ms, 100, 2, 110, 150) || !add(2500ms, 4s, 20, 1, 150, 150))
+        return 1;
+    const auto disk = summarizeHardware(history, Metric::diskRead, 500ms, 3500ms);
+    const auto cores = summarizeHardware(history, Metric::cores, 500ms, 3500ms);
+    const auto cpu = summarizeHardware(history, Metric::cpu, 500ms, 3500ms);
+    const auto mem = summarizeHardware(history, Metric::residentAnon, 500ms, 3500ms);
+    if (disk.covered != 2s || disk.integral != 75 || disk.peak != 100 || cores.integral != 2.25 || cpu.mean != .28125 ||
+        mem.start != 100 || mem.peak != 150 || mem.end != 150 || mem.end - mem.start != 50)
+        return 1;
+    const auto exact = summarizeHardware(history, Metric::residentAnon, 0ms, 1s);
+    const auto before = summarizeHardware(history, Metric::diskRead, -2500ms, 500ms);
+    const auto missing = summarizeHardware(history, Metric::diskRead, -3s, 0s);
+    const auto interrupted = summarizeHardware(history, Metric::residentAnon, 1200ms, 3s);
+    if (exact.end != 110 || exact.peak != 110 || before.covered != 500ms || before.integral != 5 ||
+        missing.covered != 0ms || std::isfinite(missing.mean) || std::isfinite(interrupted.start) ||
+        interrupted.end != 150)
+        return 1;
+    history.discardBefore(2250ms);
+    const auto clipped = summarizeHardware(history, Metric::diskRead, 2s, 3s);
+    if (clipped.covered != 750ms || clipped.integral != 35)
+        return 1;
+}

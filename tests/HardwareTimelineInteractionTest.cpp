@@ -9,7 +9,7 @@ int main() {
     using namespace std::chrono_literals;
     ImGui::CreateContext();
     auto& io = ImGui::GetIO();
-    io.DisplaySize = {640, 260};
+    io.DisplaySize = {640, 580};
     io.IniFilename = nullptr;
     io.DeltaTime = 1.0f / 60;
     unsigned char* pixels = nullptr;
@@ -28,7 +28,7 @@ int main() {
         timeline.draw(history, end, {});
         ImGui::Render();
     };
-    io.AddMousePosEvent(210, 90);
+    io.AddMousePosEvent(210, 70);
     frame(60s);
     frame(60s);
     io.AddMouseButtonEvent(0, true);
@@ -38,13 +38,23 @@ int main() {
         std::fputs("Pressing the plot did not pin the observed instant\n", stderr);
         return 1;
     }
-    io.AddMousePosEvent(390, 90);
+    io.AddMousePosEvent(390, 70);
     frame(61s);
     io.AddMouseButtonEvent(0, false);
     frame(62s);
     const auto range = timeline.view().selection();
     if (!range || range->begin != pin->begin || range->end <= range->begin ||
         timeline.view().visibleRange(62s, 0ms).end != 60s)
+        return 1;
+    // Select the memory heading. The range is independent of the resource in focus.
+    io.AddMousePosEvent(210, 115);
+    frame(63s);
+    io.AddMouseButtonEvent(0, true);
+    frame(63s);
+    io.AddMouseButtonEvent(0, false);
+    frame(63s);
+    if (timeline.focus() != procglass::Resource::memory || timeline.view().selection()->begin != range->begin ||
+        timeline.view().selection()->end != range->end)
         return 1;
     frame(400s);
     const auto expired = timeline.view().selection();
@@ -57,11 +67,11 @@ int main() {
         startup.draw(history, end, {});
         ImGui::Render();
     };
-    io.AddMousePosEvent(500, 90);
+    io.AddMousePosEvent(500, 70);
     earlyFrame(15s);
     io.AddMouseButtonEvent(0, true);
     earlyFrame(15s);
-    io.AddMousePosEvent(560, 90);
+    io.AddMousePosEvent(560, 70);
     earlyFrame(15s);
     const auto beforeRelease = startup.view().selection();
     io.AddMouseButtonEvent(0, false);

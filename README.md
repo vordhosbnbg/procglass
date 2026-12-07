@@ -10,6 +10,8 @@ The executable is `procglass`. Run it with no arguments to start the CPU tray gr
 
 The memory row shows the kernel’s estimate of available RAM and its anonymous resident pages. Disk and network rows each name one device. The default is the first physical whole disk and physical interface in lexical order. Set `PROCGLASS_DISK` and `PROCGLASS_INTERFACE` before launch to inspect a particular partition, virtual device, or interface. Missing observations leave a gap. The `--tray-replay` fixture includes a 64 MiB/s read burst with little waiting and a slower read with 75% system I/O stall time.
 
+Drag across a plot to inspect its interval. The inspector integrates transfer rates to bytes, shows machine CPU percentage and work in core-seconds excluding stolen CPU time, and reports memory at the start, peak, end and net change. Click another row heading or use the resource selector to keep the same time range. **Compare previous interval** uses the immediately preceding range of equal length. Partially covered values include their observed duration. A pinned instant shows the bounds of its original sample.
+
 ## Build on Linux
 
 Use CMake 3.28 or newer, Ninja, Clang with a C++23 standard library supporting `std::expected`, Vulkan headers and loader, and development packages for the SDL desktop backends. On Arch, the relevant packages include `base-devel`, `clang`, `cmake`, `ninja`, `vulkan-headers`, `vulkan-icd-loader`, `pkgconf`, `glib2`, `dbus`, `wayland`, `wayland-protocols`, `libxkbcommon`, and `libx11`. SDL reports which desktop backends it detected at configure time. The unit tests and headless commands run without a display. The desktop window requires a working Vulkan driver.
