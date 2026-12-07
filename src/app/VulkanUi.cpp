@@ -205,6 +205,12 @@ bool VulkanUi::stream(FrameResources& frame, ImDrawList& list) {
     const auto vertexBytes = static_cast<std::size_t>(list.VtxBuffer.size_in_bytes());
     const auto indexBytes = static_cast<std::size_t>(list.IdxBuffer.size_in_bytes());
     const auto bytes = vertexBytes + indexBytes;
+    if (!bytes) {
+        moving_ = {&list};
+        plotCommands_.CmdBuffer.resize(0);
+        commands(plotCommands_, moving_);
+        return true;
+    }
     if (!vertexBytes || !indexBytes || bytes > 512 * 1024)
         return false;
     // The acquired image fence has signalled. No outstanding command can read this mapping,
@@ -251,7 +257,7 @@ void VulkanUi::commands(ImDrawList& out, Batch& batch) {
         if (c.UserCallback == reset) {
             needBinding = true;
         } else {
-            if (needBinding) {
+            if (needBinding && batch.buffer) {
                 ImDrawCmd binding;
                 binding.UserCallback = bind;
                 binding.UserCallbackData = &batch;

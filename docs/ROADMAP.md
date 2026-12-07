@@ -16,14 +16,6 @@ On the physical 120 Hz display, use presentation feedback to verify that live fo
 
 ## In progress
 
-### R-045 · Retain chart overlays across scroll-only frames
-
-**Depends on** R-044. The 0.9.0 live trace copied a median 24.5 KiB of moving geometry per animation-only frame while history uploads and full layouts were already zero. Keep row backgrounds, horizontal grid lines and dividers in screen coordinates. Keep time ticks, peak anchors and selection bounds in capture coordinates and move them with the same fractional time transform as the chart. Update glyphs, readouts and inspection when their displayed contents change. In the baseline, 70 of 350 animation-only frames crossed a readout boundary between publications.
-
-**Accept when** an ordinary translation updates the time transform with zero overlay mesh rebuilds or vertex/index copies. Exercise tick entry and exit, capture-time rounding, a stationary pointer over moving data, selection, pan and eased zoom. Compare complete frames at identical fractional positions and display scales against fresh draws, including clipping and draw order. Record bytes and CPU for both pure translations and boundary crossings.
-
-**Resident grids, 0.9.4.** Hardware and expanded workload rows keep their backgrounds and both sets of grid lines in a 4 KiB Vulkan buffer per drawn row. Horizontal lines stay fixed while a translation moves the time grid. A warmed 119.85 Hz run recorded zero grid rebuilds or uploads across 1,098 scroll-only frames. Median moving geometry fell from 24,664 to 19,420 bytes compared with 0.9.3. In a separate ten-second run 1,099 scroll-only paints averaged 328.6 µs, versus 353.2 µs in the earlier peak-cache run. All 32 native overview and expanded workload captures at 1× and 1.25× matched 0.9.3 pixel for pixel. Both Clang suites passed 25/25 and Vulkan validation reported no errors. Tick captions, peak geometry, separators and inspection overlays remain open.
-
 ## Exploration
 
 ### R-011 · Arm a bounded high-resolution Linux capture
@@ -67,6 +59,16 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-045 · Retain chart overlays across scroll-only frames
+
+**Depends on** R-044. The 0.9.0 live trace copied a median 24.5 KiB of moving geometry per animation-only frame while history uploads and full layouts were already zero. Keep row backgrounds, horizontal grid lines and dividers in screen coordinates. Keep time ticks, peak anchors and selection bounds in capture coordinates and move them with the same fractional time transform as the chart. Update glyphs, readouts and inspection when their displayed contents change. In the baseline, 70 of 350 animation-only frames crossed a readout boundary between publications.
+
+**Accept when** an ordinary translation updates the time transform with zero overlay mesh rebuilds or vertex/index copies. Exercise tick entry and exit, capture-time rounding, a stationary pointer over moving data, selection, pan and eased zoom. Compare complete frames at identical fractional positions and display scales against fresh draws, including clipping and draw order. Record bytes and CPU for both pure translations and boundary crossings.
+
+**Resident grids, 0.9.4.** Hardware and expanded workload rows keep their backgrounds and both sets of grid lines in a 4 KiB Vulkan buffer per drawn row. Horizontal lines stay fixed while a translation moves the time grid. A warmed 119.85 Hz run recorded zero grid rebuilds or uploads across 1,098 scroll-only frames. Median moving geometry fell from 24,664 to 19,420 bytes compared with 0.9.3. In a separate ten-second run 1,099 scroll-only paints averaged 328.6 µs, versus 353.2 µs in the earlier peak-cache run. All 32 native overview and expanded workload captures at 1× and 1.25× matched 0.9.3 pixel for pixel. Both Clang suites passed 25/25 and Vulkan validation reported no errors.
+
+**Completed 2026-12-08 · 0.9.5.** Tick captions, peak marks and labels, dividers, selection and inspection now reuse resident meshes across fractional translations. Unchanged translations copied zero mesh bytes. Crossings updated the relevant geometry, including the leader when a peak label reached a chart edge. Across 1,099 scroll-only frames the Release mean was 329.6 µs. The 48 native overview, workload, pan and eased-zoom poses at two scales differed from the previous retained path by at most one RGB level. Validation was clean and Clang Debug and Release each passed 25/25. R-046 owns command recording, the matched CPU target and physical pacing. [Overlay measurements and image controls](performance/chart-rendering.md#retained-chart-annotations)
 
 ### R-044 · Cache peak-label text, geometry and placement
 

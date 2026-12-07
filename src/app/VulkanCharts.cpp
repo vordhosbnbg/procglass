@@ -29,6 +29,7 @@ constexpr std::uint16_t indices[]{0, 1,  2,  0,  2,  3,  9,  5,  6,  6,  10, 9, 
 bool VulkanCharts::initialize(VkPhysicalDevice physical, VkDevice device, VkRenderPass pass) {
     device_ = device;
     vkGetPhysicalDeviceMemoryProperties(physical, &memory_);
+    marks_.initialize(device_, memory_);
     VkPushConstantRange push{VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(View)};
     VkPipelineLayoutCreateInfo layout{};
     layout.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
@@ -62,6 +63,7 @@ void VulkanCharts::release(Buffer& buffer) {
 void VulkanCharts::destroy() {
     if (!device_)
         return;
+    marks_.destroy();
     grid_.destroy(device_);
     stack_.destroy(device_);
     workloadBuffer_.destroy(device_);
@@ -121,6 +123,10 @@ void VulkanCharts::upload(VkCommandBuffer command) {
                              VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &barrier, 0, nullptr, 0, nullptr);
         writing = true;
     };
+    if (marks_.needsUpload()) {
+        startWrites();
+        marks_.upload(command);
+    }
     if (grid_.needsUpload()) {
         startWrites();
         grid_.upload(command);

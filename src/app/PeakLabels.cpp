@@ -137,7 +137,9 @@ PeakLabelCache::Boxes PeakLabelCache::place(const Layout& layout, Milliseconds b
 }
 
 void PeakLabelCache::draw(ImDrawList& draw, ImFont& font, float em, TimeRange range, ImVec2 min, ImVec2 max,
-                          std::span<const PeakSeries> series, unsigned count, std::optional<float> cursor) {
+                          std::span<const PeakSeries> series, unsigned count, std::optional<float> cursor,
+                          ChartOverlay* overlay) {
+    const OverlayBrush brush(draw, overlay);
     if (!count || max.x <= min.x || max.y <= min.y || range.end <= range.begin)
         return;
     const auto peaks = rank(series).entries(count);
@@ -160,12 +162,12 @@ void PeakLabelCache::draw(ImDrawList& draw, ImFont& font, float em, TimeRange ra
         const auto& box = boxes[i];
         const auto y = layout.anchors[i].y;
         const auto color = series[peaks[i].series].color;
-        draw.AddLine({x[i], y}, {std::clamp(x[i], box.min.x, box.max.x), std::clamp(y, box.min.y, box.max.y)}, color);
-        draw.AddCircleFilled({x[i], y}, pad, color, 8);
-        draw.AddRectFilled(box.min, box.max, background, pad);
+        brush.line({x[i], y}, {std::clamp(x[i], box.min.x, box.max.x), std::clamp(y, box.min.y, box.max.y)}, color);
+        brush.dot({x[i], y}, pad, color);
+        brush.box(box.min, box.max, background, pad);
         auto& label = labels_[i];
-        label.glyphs.draw(draw, font, em, {box.min.x + pad, box.min.y + pad}, ImGui::GetColorU32(ImGuiCol_Text),
-                          label.text.data());
+        brush.text(&font, em, {box.min.x + pad, box.min.y + pad}, ImGui::GetColorU32(ImGuiCol_Text), label.text.data(),
+                   &label.glyphs);
     }
     if (auto* work = FrameWork::current) {
         work->peakCacheBytes += sizeof(*this);

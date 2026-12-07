@@ -159,6 +159,7 @@ std::expected<bool, std::string_view> TimelineRenderer::beginFrame() {
         rebuild_ = false;
     }
     retainedFrame_ = false;
+    relayout_ = false;
     layer_->clear();
     charts_.beginFrame(target_.pass);
     ImGui_ImplVulkan_NewFrame();
@@ -172,7 +173,7 @@ std::expected<bool, std::string_view> TimelineRenderer::beginFrame() {
 bool TimelineRenderer::beginMotion() {
     auto* data = ImGui::GetDrawData();
     int width{}, height{};
-    if (!layer_->attached() || rebuild_ || !data || !SDL_GetWindowSizeInPixels(window_, &width, &height) ||
+    if (!layer_->attached() || relayout_ || rebuild_ || !data || !SDL_GetWindowSizeInPixels(window_, &width, &height) ||
         width != static_cast<int>(target_.extent.width) || height != static_cast<int>(target_.extent.height))
         return false;
     charts_.beginFrame(target_.pass);
@@ -183,6 +184,11 @@ bool TimelineRenderer::beginMotion() {
 bool TimelineRenderer::present(WaylandFrameClock* clock) {
     if (!retainedFrame_)
         ImGui::Render();
+    if (!charts_.atlasCurrent()) {
+        // A later label repacked the atlas. Rebuild all lists with its final UVs before submission.
+        relayout_ = true;
+        return true;
+    }
     const auto sem = target_.acquired[target_.next];
     uint32_t imageIndex{};
     // Choose the completion semaphore by acquired image to avoid recycling it before presentation has consumed it.

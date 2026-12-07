@@ -55,7 +55,7 @@ class TimelineRenderer {
     std::unique_ptr<PresentationTrace> presentationTrace_;
     bool sdlBackend_{};
     bool gpuBackend_{};
-    bool rebuild_{};
+    bool rebuild_{}, relayout_{};
     std::uint64_t submittedFrames_{};
 };
 } // namespace procglass

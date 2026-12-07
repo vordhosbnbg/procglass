@@ -57,6 +57,7 @@ class HardwareTimeline {
     void releaseHardwarePlots() {
         motion_.count = pinnedRows_ = 0;
         layoutDevices_ = {};
+        tickLabels_ = {};
         for (auto& plot : plots_)
             plot = {};
         stackPlot_ = {};
@@ -98,6 +99,15 @@ class HardwareTimeline {
     }
 
   private:
+    struct TickLabel {
+        Milliseconds time{};
+        ImFont* face{};
+        float em{}, density{}, width{};
+        std::array<char, 32> text{};
+    };
+    std::array<TickLabel, 8> tickLabels_{};
+    void drawTicks(ImDrawList& draw, ImFont& face, float line, float x, float width, float y, TimeRange range,
+                   ImU32 color, ChartOverlay* overlay = nullptr);
     struct PlotRow {
         GraphRow graph{};
         ImVec2 min{}, max{};

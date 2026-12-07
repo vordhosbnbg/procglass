@@ -1,5 +1,5 @@
 #pragma once
-#include "app/ChartGlyphs.hpp"
+#include "app/ChartOverlay.hpp"
 #include "app/ChartPeaks.hpp"
 #include "app/MetricFormat.hpp"
 #include "app/Typography.hpp"
@@ -32,7 +32,8 @@ inline ChartPeaks rankPeakLabels(std::span<const PeakSeries> series) {
 class PeakLabelCache {
   public:
     void draw(ImDrawList& draw, ImFont& font, float em, TimeRange range, ImVec2 min, ImVec2 max,
-              std::span<const PeakSeries> series, unsigned count, std::optional<float> cursor = {});
+              std::span<const PeakSeries> series, unsigned count, std::optional<float> cursor = {},
+              ChartOverlay* overlay = nullptr);
 
   private:
     struct Input {

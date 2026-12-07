@@ -123,23 +123,33 @@ ContributorScope contributorScope(GraphRow graph, const DeviceNames& devices) {
 const char* unavailableAttribution(Resource resource) {
     return resource == Resource::network ? "Per-interface process traffic unavailable" : nullptr;
 }
-void drawTicks(ImDrawList& draw, ImFont& face, float line, float x, float width, float y, TimeRange range,
-               ImU32 color) {
+} // namespace
+
+void HardwareTimeline::drawTicks(ImDrawList& draw, ImFont& face, float line, float x, float width, float y,
+                                 TimeRange range, ImU32 color, ChartOverlay* overlay) {
+    const OverlayBrush brush(draw, overlay);
     const auto duration = range.end - range.begin;
     const auto grid = timeGridSpacing(duration);
     auto lastRight = x - line;
     for (auto tick = (range.begin / grid) * grid; tick < range.end; tick += grid) {
-        char label[32];
-        std::snprintf(label, sizeof label, "%.1f s", tick.count() / 1000.);
-        const auto w = std::trunc(face.CalcTextSizeA(line, FLT_MAX, 0, label).x + .99999f);
+        auto& label = tickLabels_[static_cast<std::size_t>(tick / grid) % tickLabels_.size()];
+        if (label.face != &face || label.em != line || label.density != face.CurrentRasterizerDensity ||
+            label.time != tick) {
+            label.face = &face;
+            label.em = line;
+            label.density = face.CurrentRasterizerDensity;
+            label.time = tick;
+            std::snprintf(label.text.data(), label.text.size(), "%.1f s", tick.count() / 1000.);
+            label.width = std::trunc(face.CalcTextSizeA(line, FLT_MAX, 0, label.text.data()).x + .99999f);
+        }
+        const float w = label.width;
         const auto left = x + width * (tick - range.begin).count() / duration.count() - w / 2;
         if (left >= x && left + w <= x + width && left >= lastRight + line) {
-            draw.AddText(&face, line, {left, y}, color, label);
+            brush.text(&face, line, {left, y}, color, label.text.data());
             lastRight = left + w;
         }
     }
 }
-} // namespace
 
 void HardwareTimeline::paintPlot(ImDrawList& draw, unsigned i, const PlotRow& pane, TimeRange range,
                                  ChartPainter* painter, std::optional<TimeRange> paintedSelection,
@@ -154,6 +164,8 @@ void HardwareTimeline::paintPlot(ImDrawList& draw, unsigned i, const PlotRow& pa
     };
     const auto& colors = appearance_.palette();
     auto& plot = plots_[i];
+    auto* overlay = retained && painter ? painter->overlay() : nullptr;
+    const OverlayBrush brush(draw, overlay);
     const GridStyle grid{pane.min, pane.max, plotEnd - band, colors.background, colors.grid};
     if (!retained || !painter || !painter->queueGrid(i, draw, grid, range))
         drawChartGrid(draw, grid, range);
@@ -168,25 +180,24 @@ void HardwareTimeline::paintPlot(ImDrawList& draw, unsigned i, const PlotRow& pa
         paintSeries(draw, painter, i * 3 + 1, plot, range, row.second, limit, {plotX, plotTop}, plotWidth,
                     plotEnd - band - plotTop, colors.secondary, false);
     if (band) {
-        draw.AddLine({plotX, plotEnd - band}, {plotX + plotWidth, plotEnd - band}, colors.divider);
+        brush.line({plotX, plotEnd - band}, {plotX + plotWidth, plotEnd - band}, colors.divider);
         paintSeries(draw, painter, i * 3 + 2, plot, range, row.stall, 1, {plotX, plotEnd - band + 1}, plotWidth,
                     band - 1, colors.pressure, true);
     }
     draw.PushClipRect({plotX, plotTop}, {plotX + plotWidth, plotEnd}, true);
     if (paintedSelection) {
-        draw.AddRectFilled({xAt(paintedSelection->begin), plotTop}, {xAt(paintedSelection->end), plotEnd},
-                           colors.selectionFill);
-        draw.AddLine({xAt(paintedSelection->begin), plotTop}, {xAt(paintedSelection->begin), plotEnd},
-                     colors.selectionEdge);
+        brush.box({xAt(paintedSelection->begin), plotTop}, {xAt(paintedSelection->end), plotEnd}, colors.selectionFill);
+        brush.line({xAt(paintedSelection->begin), plotTop}, {xAt(paintedSelection->begin), plotEnd},
+                   colors.selectionEdge);
     }
     if (settings_.preferences.peakLabels) {
         const auto series = peakSeries(plot, row, limit, colors, plotTop, plotEnd, band);
         peakLabels_[i].draw(draw, *motion_.face, motion_.line, range, {plotX, plotTop}, {plotX + plotWidth, plotEnd},
                             series, settings_.preferences.peakLabels,
-                            hover ? std::optional<float>(xAt(*hover)) : std::nullopt);
+                            hover ? std::optional<float>(xAt(*hover)) : std::nullopt, overlay);
     }
     if (hover)
-        draw.AddLine({xAt(*hover), plotTop}, {xAt(*hover), plotEnd}, ImGui::GetColorU32(ImGuiCol_Text));
+        brush.line({xAt(*hover), plotTop}, {xAt(*hover), plotEnd}, ImGui::GetColorU32(ImGuiCol_Text));
     draw.PopClipRect();
 }
 
@@ -302,6 +313,7 @@ bool HardwareTimeline::updateTooltip(ChartLayer& layer, const DeviceNames& devic
 void HardwareTimeline::drawLayer(TimeRange range, ChartPainter& painter, ChartLayer& layer, const char* captureLabel,
                                  std::optional<Milliseconds> hover, bool observed, const CpuStackHistory* stacks) {
     layer.begin(layer.plots);
+    const OverlayBrush brush(layer.plots, painter.overlay());
     const auto selection = view_.selection();
     for (unsigned i = 0; i < motion_.count; ++i)
         paintPlot(layer.plots, i, motion_.rows[i], range, &painter, selection, hover, stacks,
@@ -309,14 +321,13 @@ void HardwareTimeline::drawLayer(TimeRange range, ChartPainter& painter, ChartLa
     const auto& first = motion_.rows.front();
     if (motion_.ticks)
         drawTicks(layer.plots, *motion_.face, motion_.line, first.min.x, first.max.x - first.min.x, motion_.tickY,
-                  range, motion_.muted);
-    layer.plots.AddText(motion_.face, motion_.line, motion_.footer, motion_.muted, captureLabel);
+                  range, motion_.muted, painter.overlay());
+    brush.text(motion_.face, motion_.line, motion_.footer, motion_.muted, captureLabel);
     auto& tracks = contributors_.tracks();
     const auto hardwareHover = tracks.hovered() ? std::nullopt : hover;
     if (hardwareHover || selection)
-        layer.plots.AddText(
-            motion_.face, motion_.line, motion_.caption.pos, ImGui::GetColorU32(ImGuiCol_Text),
-            inspectionText(hardwareHover.value_or(cursor_), observed, hardwareHover.has_value()).data());
+        brush.text(motion_.face, motion_.line, motion_.caption.pos, ImGui::GetColorU32(ImGuiCol_Text),
+                   inspectionText(hardwareHover.value_or(cursor_), observed, hardwareHover.has_value()).data());
     if (tracks.retained() && selection)
         tracks.drawPlots(layer.plots, painter, range, *selection, cursor_, hover, appearance_.palette(),
                          settings_.preferences.peakLabels);

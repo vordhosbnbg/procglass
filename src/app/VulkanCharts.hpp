@@ -3,6 +3,7 @@
 #include "app/ChartSlice.hpp"
 #include "app/DeviceBuffer.hpp"
 #include "app/VulkanGrid.hpp"
+#include "app/VulkanMarks.hpp"
 #include "app/VulkanStack.hpp"
 #include "app/WorkloadGeometry.hpp"
 #include "core/GraphLayout.hpp"
@@ -24,8 +25,15 @@ class VulkanCharts final : public ChartPainter {
         count_ = 0;
         stack_.beginFrame();
         grid_.beginFrame();
+        marks_.beginFrame();
         workloadCount_ = 0;
         workloadSource_ = nullptr;
+    }
+    ChartOverlay* overlay() override {
+        return &marks_;
+    }
+    bool atlasCurrent() const {
+        return marks_.atlasCurrent();
     }
     bool queueGrid(unsigned index, ImDrawList& list, const GridStyle& style, TimeRange range) override {
         return grid_.queue(device_, memory_, index, list, style, range);
@@ -74,6 +82,7 @@ class VulkanCharts final : public ChartPainter {
     VkRenderPass pass_{};
     VulkanStack stack_;
     VulkanGrid grid_;
+    VulkanMarks marks_;
     VkPhysicalDeviceMemoryProperties memory_{};
     VkPipelineLayout layout_{};
     VkPipeline pipeline_{};

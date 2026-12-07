@@ -1,5 +1,6 @@
 #pragma once
 #include "app/ChartGrid.hpp"
+#include "app/ChartOverlay.hpp"
 #include "app/ChartSpans.hpp"
 #include "app/TimelineView.hpp"
 #include <imgui.h>
@@ -28,6 +29,9 @@ struct StackStyle {
 class ChartPainter {
   public:
     virtual ~ChartPainter() = default;
+    virtual ChartOverlay* overlay() {
+        return nullptr;
+    }
     virtual bool queueGrid(unsigned, ImDrawList&, const GridStyle&, TimeRange) {
         return false;
     }

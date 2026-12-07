@@ -576,3 +576,20 @@ Two matched ten-second Clang Release runs used KWin 6.8.4 with a private 119.85 
 A separate 0.9.3 trace recorded 1,099 animation-only frames. Across all six rows, 1,041 frames reused every peak ranking, formatted value, width, glyph run and placement. The remaining frames performed 38 rankings, seven formats, seven measurements, seven glyph preparations and 35 placement solves. The row caches and their reserved glyph storage occupied 10,212–10,248 bytes. The mean scroll-only saving in this pair was 36.0 µs. The group’s 100 µs target applies to the integrated renderer.
 
 Native Vulkan comparisons against a separate build of 0.9.0 covered 16 hardware overview poses and 16 expanded workload poses with peak counts zero through three, including compact geometry, fractional scroll and a stationary cursor. All workload pairs and the scale-1 overview agreed within one RGB level. On the compact 1.25× overview, comparisons between the fresh and retained rendering paths differed by more than two levels at three to nine pixels, including a pose with peak labels off. Running both paths on both versions reproduced these differences on 0.9.0. Comparing matching paths across versions gave a maximum difference of one level on all eight compact poses. Vulkan validation reported no errors.
+
+
+## Retained chart annotations
+
+Version 0.9.5 stores tick captions, peak markers, leader lines, label backgrounds, dividers, selections and inspection marks in one lazily allocated 512 KiB device-local arena. Each mark keeps its original vertices and a translation. Text snaps to the same glyph origin as ImGui. A bounded CPU mirror supplies changed shapes, up to 640 marks. The ordinary draw-list path handles overflow and unsupported draws. A miss can repack later marks when the replacement has a different size. Consecutive marks share buffer bindings and clipping. Each mark still issues an indexed draw in this version.
+
+A private 119.85 Hz KWin session displayed the 1200 × 820 six-chart Release overview, with a 30-second history, a peak per chart, a stationary pointer and hardware publication at 100 ms. After 31 seconds warm-up, the ten-second thread-CPU run measured **329.6 µs** across all 1,099 submitted animation-only frames. The 100 publication frames averaged **372.8 µs**. Separate observations of 0.9.0 and 0.9.4 averaged 389.2 and 328.6 µs respectively. This increment removes repeated geometry work while leaving the matched group target to R-046.
+
+| Scroll-only frame | CPU run, frames | Mean render-thread CPU | Separate trace, frames | Median annotation upload | Median numerical readout upload |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Same time caption and readout revision | 861 | 312.7 µs | 858 | 0 B | 0 B |
+| Numerical readout crossing | 100 | 460.9 µs | 100 | 0 B | 13,892 B |
+| Time caption rounding crossing | 138 | 340.4 µs | 141 | 2,024 B | 0 B |
+
+Of the 858 frames with unchanged caption and readouts, 782 copied zero annotation bytes, 72 updated one 92-byte line, and four crossed label or tick layout boundaries. A diagnostic run confirmed that a leader changes length as the peak moves past the point where its label clamps to the chart edge. Every scroll-only frame had zero grid uploads and zero streamed plot vertex/index bytes. The separately counted annotation and numerical readout uploads are included above.
+
+KWin image comparisons covered 16 overview, 16 expanded-workload and 16 navigation poses across 1× and 1.25×. They included zero to three peaks, pan in both directions, eased zoom in and out, selection, clipping and hover. Eight navigation poses exercised retained motion and eight used the same full-layout fallback as the reference. All 48 differed from the previous retained rendering by at most 1/255 per RGB channel. Against a fresh 0.9.0 layout, the compact overview and navigation comparisons retained pre-existing readout differences (up to 9 and 37 pixels respectively). The navigation before/after masks of pixels differing by more than two levels were identical. Vulkan validation reported no errors. Both Clang CTest presets passed 25/25.

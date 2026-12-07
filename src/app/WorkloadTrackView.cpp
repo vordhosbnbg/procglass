@@ -208,7 +208,8 @@ void WorkloadTrackView::drawPlots(ImDrawList& draw, ChartPainter& painter, TimeR
     const PlotParts visible{tracks_.history().intervals(viewport.begin, viewport.end)};
     for (unsigned i = 0; i < rowCount_; ++i)
         paintRow(draw, &painter, i, visible, viewport, selection, cursor, hover, colors, peakLabels, true);
-    draw.AddText(face_, line_, footer_, muted_, inspectionLabel(viewport, hover.value_or(cursor)).data());
+    OverlayBrush(draw, painter.overlay())
+        .text(face_, line_, footer_, muted_, inspectionLabel(viewport, hover.value_or(cursor)).data());
 }
 
 void WorkloadTrackView::paintRow(ImDrawList& draw, ChartPainter* painter, unsigned index, PlotParts<WorkSpan> visible,
@@ -225,6 +226,8 @@ void WorkloadTrackView::paintRow(ImDrawList& draw, ChartPainter* painter, unsign
     };
     const auto tint = [](ImU32 c) { return ImGui::GetColorU32(c); };
     draw.PushClipRect({plotMin_.x, top}, {plotMax_.x, bottom}, true);
+    auto* overlay = retained && painter ? painter->overlay() : nullptr;
+    const OverlayBrush brush(draw, overlay);
     const GridStyle grid{{plotMin_.x, top}, {plotMax_.x, bottom}, bottom, tint(colors.background), tint(colors.grid)};
     if (!retained || !painter || !painter->queueGrid(GraphLayout::limit + index, draw, grid, viewport))
         drawChartGrid(draw, grid, viewport);
@@ -236,8 +239,8 @@ void WorkloadTrackView::paintRow(ImDrawList& draw, ChartPainter* painter, unsign
     series(m, tint(colors.primary), true);
     if (io)
         series(WorkMetric::writes, tint(colors.secondary), false);
-    draw.AddRectFilled({xAt(selection.begin), top}, {xAt(selection.end), bottom}, tint(colors.selectionFill));
-    draw.AddLine({xAt(cursor), top}, {xAt(cursor), bottom}, tint(colors.selectionEdge));
+    brush.box({xAt(selection.begin), top}, {xAt(selection.end), bottom}, tint(colors.selectionFill));
+    brush.line({xAt(cursor), top}, {xAt(cursor), bottom}, tint(colors.selectionEdge));
     if (peakLabels) {
         const std::array labels{PeakSeries{plot_.peaks(m), io ? "Read" : names[index], units[index], row.limit,
                                            tint(colors.primary), top, bottom},
@@ -245,10 +248,10 @@ void WorkloadTrackView::paintRow(ImDrawList& draw, ChartPainter* painter, unsign
                                            tint(colors.secondary), top, bottom}};
         peakLabels_[index].draw(draw, *face_, line_, viewport, {plotMin_.x, top}, {plotMax_.x, bottom},
                                 std::span(labels).first(io ? 2 : 1), peakLabels,
-                                hover ? std::optional<float>(xAt(*hover)) : std::nullopt);
+                                hover ? std::optional<float>(xAt(*hover)) : std::nullopt, overlay);
     }
     if (hover)
-        draw.AddLine({xAt(*hover), top}, {xAt(*hover), bottom}, ImGui::GetColorU32(ImGuiCol_Text));
+        brush.line({xAt(*hover), top}, {xAt(*hover), bottom}, ImGui::GetColorU32(ImGuiCol_Text));
     draw.PopClipRect();
 }
 
