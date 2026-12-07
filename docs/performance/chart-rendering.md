@@ -33,3 +33,16 @@ build/linux-clang-release/procglass_hardware_plot_probe
 ```
 
 The probe advances a 30-second viewport by 100 ms over 13 deterministic scalar series. It warms a 3,001-record history, measures thread CPU time around plot preparation only and prints the median and range of seven 3,000-advance runs. The 900-pixel and 24-pixel cases exercise individual readings and capture-aligned buckets. Each runs with peak labels off and on. The checksum covers the visible span count, first and last heights, visible maximum and label count. The hardware plot test separately compares every span and peak against a batch reconstruction.
+
+## Staircase corners and fill order
+
+On 2026-12-07 an offscreen EGL/OpenGL fixture rasterized the pinned ImGui triangle output on the RTX 3080 Ti. Six 1.3-unit antialiased staircase series used translucent fills, three missing readings every 67 intervals and an 1800 × 480 RGB comparison area. The reference paints each span's fill, vertical join and horizontal stroke in that order. One variant submitted a joined polyline after all fills in each continuous run. A second variant kept independent two-point strokes but painted them all after the fills. The phase was measured in physical pixels. These comparisons concern the chart primitives before desktop compositing.
+
+| Scale and logical span width | Variant | RGB pixels differing at offsets 0, ¼, ½, ¾ and 1 | Largest channel difference (0–255) |
+| --- | --- | --- | ---: |
+| 1×, 3 units | Joined polyline | 19,046 · 22,443 · 22,638 · 16,933 · 19,061 | 217 |
+| 1×, 3 units | Independent strokes after fills | 3,189 · 1,063 · 0 · 0 · 3,192 | 4 |
+| 1.25×, 3.4375 units | Joined polyline | 22,942 · 22,873 · 22,928 · 22,899 · 22,958 | 217 |
+| 1.25×, 3.4375 units | Independent strokes after fills | 818 · 826 · 758 · 749 · 818 | 18 |
+
+In the earlier six-row, 300-sample CPU fixture, joining polylines reduced geometry preparation from 0.219 to 0.088 ms per frame and reduced vertices from 35,784 to 21,528. Both paths emitted 75,132 indices. The pixel comparison rules out that substitution for the retained renderer. Batch the original independent stroke footprints and interleave each fill with its join and stroke. Restart the join after a gap. The integrated Vulkan renderer still requires its own fidelity comparison.
