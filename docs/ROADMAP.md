@@ -12,12 +12,6 @@ Add a **Stack CPU by core** checkbox to Settings. Start with the existing aggreg
 
 **Accept when** replay distinguishes one saturated CPU from four CPUs at 25% each, even though both have the same aggregate load. When zooming out, retain a measured stack at a peak timestamp so peaks from different instants cannot add up to a fictitious total. Verify switching views with a pinned interval, a CPU going offline and returning, and the five-minute history bound. Record collection, memory and redraw cost at 100 ms with a representative high CPU count.
 
-### R-027 · Deliver a sharp application icon at desktop display sizes
-
-Replace the single 32 × 32 static window icon with artwork that resolves cleanly at both small and high-DPI sizes. Retain the recognizable lens and trace. Derive appropriately sized representations from a scalable or high-resolution master and supply them to SDL and desktop integration wherever the application icon is displayed. The panel's live CPU history remains a distinct graphic.
-
-**Accept when** the mark reads clearly at 16–32 logical pixels and has smooth edges at task-switcher size. Inspect the actual Plasma window or title bar, task switcher and launcher at 100%, 150% and 200% where supported. Verify which asset the shell selects and check installation or lookup paths so a sharp source cannot silently fall back to the old bitmap.
-
 ### R-028 · Add a custom title bar with native window actions
 
 Give the main window a ProcGlass-drawn title bar with app identity and distinct minimize, maximize/restore and close buttons. Use SDL and compositor window actions for movement, edge resizing and window state. Keep interactive controls out of the draggable region. Reflect state changes initiated by Plasma, including maximizing by double-click or window-manager shortcut. Route close through the existing tray-aware close path.
@@ -79,6 +73,14 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-027 · Deliver a sharp application icon at desktop display sizes
+
+Replace the single 32 × 32 static window icon with artwork that resolves cleanly at both small and high-DPI sizes. Retain the recognizable lens and trace. Derive appropriately sized representations from a scalable or high-resolution master and supply them to SDL and desktop integration wherever the application icon is displayed. The panel's live CPU history remains a distinct graphic.
+
+**Accept when** the mark reads clearly at 16–32 logical pixels and has smooth edges at task-switcher size. Inspect the actual Plasma window or title bar, task switcher and launcher at 100%, 150% and 200% where supported. Verify which asset the shell selects and check installation or lookup paths so a sharp source cannot silently fall back to the old bitmap.
+
+**Completed 2026-12-07 in 0.6.11.** The installed launcher resolves the scalable lens and pulse under the same desktop ID as the Wayland window. A staged Release install was inspected in Plasma at 100%, 150% and 200% in the window decoration, Alt+Tab switcher and KRunner Applications result. A 16-pixel Wayland base blurred in the switcher even with larger buffers present. Repeating the screenshots with a 128-pixel base and a 256-pixel alternate produced smooth contours at all three scales. The Wayland protocol trace confirmed both buffers, KDE’s icon finder resolved the installed SVG, and XWayland exposed a 256 × 256 window icon. Both Clang presets passed all 17 tests and the desktop entry passed validation.
 
 ### R-025 · Give chart labels stable positions and show throughput per second
 

@@ -22,7 +22,7 @@ In **Settings → Hardware sampling interval**, choose 0.1–1.0 seconds in tent
 
 ## Build on Linux
 
-Use CMake 3.28 or newer, Ninja, Clang with a C++23 standard library supporting `std::expected`, Vulkan headers and loader, and development packages for the SDL desktop backends. On Arch, the relevant packages include `base-devel`, `clang`, `cmake`, `ninja`, `vulkan-headers`, `vulkan-icd-loader`, `pkgconf`, `glib2`, `dbus`, `wayland`, `wayland-protocols`, `libxkbcommon`, and `libx11`. SDL reports which desktop backends it detected at configure time. The unit tests and headless commands run without a display. The desktop window requires a working Vulkan driver.
+Use CMake 3.28 or newer, Ninja, Clang with a C++23 standard library supporting `std::expected`, Vulkan headers and loader, `rsvg-convert` for the application icon, and development packages for the SDL desktop backends. On Arch, the relevant packages include `base-devel`, `clang`, `cmake`, `ninja`, `vulkan-headers`, `vulkan-icd-loader`, `pkgconf`, `librsvg`, `glib2`, `dbus`, `wayland`, `wayland-protocols`, `libxkbcommon`, and `libx11`. SDL reports which desktop backends it detected at configure time. The unit tests and headless commands run without a display. The desktop window requires a working Vulkan driver.
 
 Clone the repository with its pinned desktop dependencies, then configure, build, and test.
 
@@ -35,6 +35,8 @@ ctest --preset linux-clang-debug
 ```
 
 In an existing checkout, run `git submodule update --init --recursive` after pulling changes to dependency pins. The same command initializes a plain clone. Configure and build then operate offline. Use the `linux-clang-release` preset for performance measurements. Each preset has its own directory under `build/`. [Dependency pins and licenses](docs/DEPENDENCIES.md)
+
+To install the executable, launcher entry, scalable icon and license notices for your user, run `cmake --install build/linux-clang-release --prefix "$HOME/.local"` after a Release build. The launcher expects the installation’s `bin` directory on your desktop session’s `PATH`.
 
 ## Run
 

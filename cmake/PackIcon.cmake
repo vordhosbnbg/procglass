@@ -1,0 +1,13 @@
+# Render from the vector master at each native size. No icon files are read at runtime.
+file(MAKE_DIRECTORY "${outputDir}")
+set(header "")
+set(images "")
+foreach(size IN ITEMS 128 256)
+    set(png "${outputDir}/icon-${size}.png")
+    execute_process(COMMAND "${renderer}" -w ${size} -h ${size} -o "${png}" "${source}" COMMAND_ERROR_IS_FATAL ANY)
+    file(READ "${png}" bytes HEX)
+    string(REGEX REPLACE "(..)" "0x\\1," bytes "${bytes}")
+    string(APPEND header "constexpr unsigned char icon${size}[] = {${bytes}};\n")
+    string(APPEND images "std::span<const unsigned char>{icon${size}},\n")
+endforeach()
+file(WRITE "${outputDir}/WindowIconData.inc" "${header}constexpr std::array images{\n${images}};\n")

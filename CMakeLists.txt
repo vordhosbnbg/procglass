@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(ProcGlass VERSION 0.6.10 LANGUAGES C CXX)
+project(ProcGlass VERSION 0.6.11 LANGUAGES C CXX)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 option(PROCGLASS_BUILD_APP "Build the Linux executable and its desktop dependencies" ON)
@@ -39,9 +39,29 @@ if(PROCGLASS_BUILD_APP)
     configureProcGlassTarget(procglass_presentation)
     add_executable(procglass src/app/main.cpp src/app/Desktop.cpp src/app/WindowIcon.cpp src/app/WaylandEventSource.cpp src/app/PlasmaTray.cpp src/app/TrayMenu.cpp
         src/app/TimelineRenderer.cpp src/app/Swapchain.cpp src/app/HardwareTimeline.cpp src/app/IntervalInspector.cpp src/app/WorkloadInspector.cpp src/app/ContributorView.cpp src/app/WorkloadTrackView.cpp src/app/SettingsDialog.cpp src/app/Appearance.cpp)
+    find_program(rsvgConvert rsvg-convert REQUIRED)
+    set(iconMaster "${PROJECT_SOURCE_DIR}/assets/org.procglass.ProcGlass.svg")
+    set(iconDir "${CMAKE_CURRENT_BINARY_DIR}/generated/icons")
+    add_custom_command(OUTPUT "${iconDir}/WindowIconData.inc"
+        COMMAND "${CMAKE_COMMAND}" "-Drenderer=${rsvgConvert}" "-Dsource=${iconMaster}" "-DoutputDir=${iconDir}"
+                -P "${PROJECT_SOURCE_DIR}/cmake/PackIcon.cmake"
+        DEPENDS "${iconMaster}" cmake/PackIcon.cmake VERBATIM)
+    target_sources(procglass PRIVATE "${iconDir}/WindowIconData.inc")
+    target_include_directories(procglass PRIVATE "${iconDir}")
     target_link_libraries(procglass PRIVATE procglass_core procglass_linux procglass_fonts procglass_presentation PkgConfig::Plasma)
     target_compile_definitions(procglass PRIVATE PROCGLASS_VERSION="${PROJECT_VERSION}")
     configureProcGlassTarget(procglass)
+
+    include(GNUInstallDirs)
+    install(TARGETS procglass RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+    install(FILES assets/org.procglass.ProcGlass.desktop DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
+    install(FILES "${iconMaster}" DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps")
+    set(licenseDir "${CMAKE_INSTALL_DATADIR}/licenses/procglass")
+    install(FILES LICENSE "${CMAKE_CURRENT_BINARY_DIR}/licenses/inter.txt" "${CMAKE_CURRENT_BINARY_DIR}/licenses/hack.txt"
+            DESTINATION "${licenseDir}")
+    install(FILES external/SDL/LICENSE.txt DESTINATION "${licenseDir}" RENAME SDL.txt)
+    install(FILES external/imgui/LICENSE.txt DESTINATION "${licenseDir}" RENAME imgui.txt)
+    install(FILES external/volk/LICENSE.md DESTINATION "${licenseDir}" RENAME volk.md)
 endif()
 
 if(BUILD_TESTING)

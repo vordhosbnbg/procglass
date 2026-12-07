@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=ProcGlass
+GenericName=System Monitor
+Comment=Monitor hardware and inspect recent system activity
+Exec=procglass
+Icon=org.procglass.ProcGlass
+StartupWMClass=org.procglass.ProcGlass
+Terminal=false
+Categories=System;Monitor;
