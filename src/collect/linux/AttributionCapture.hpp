@@ -16,6 +16,8 @@ struct AttributionInput {
     std::optional<DiskStamp> disk;
     const GpuClientScan* gpuClients{};
     const TrackingSources* continuous{};
+    std::span<const TrackedDisk> otherDisks{};
+    unsigned primaryDisk{DeviceNames::maxIoDevices};
 };
 
 class AttributionCapture {
@@ -60,6 +62,8 @@ class AttributionCapture {
     SubjectSlot processIdentity(std::size_t index, unsigned depth);
     SubjectSlot groupIdentity(std::size_t index, unsigned depth);
     void processSamples(const AttributionInput& input, double seconds);
+    void subtractGroupCounter(double WorkSample::* counter);
+    void diskSamples(const AttributionInput& input, double seconds);
     void gpuSamples(const AttributionInput& input);
     void groupSamples(const AttributionInput& input, double seconds);
     WorkloadHistory history_;
@@ -70,6 +74,16 @@ class AttributionCapture {
     std::unordered_map<ProcessKey, SubjectRef, KeyHash> knownProcesses_;
     std::unordered_map<std::uint64_t, SubjectRef> knownGroups_;
     std::optional<DiskStamp> disk_;
+    struct PriorGroupIo {
+        std::uint64_t serial{}, revision{};
+        ProcessIo io;
+    };
+    struct DiskBaseline {
+        TrackedDisk source;
+        std::vector<PriorGroupIo> counters;
+    };
+    std::array<DiskBaseline, DeviceNames::maxIoDevices> diskBaselines_;
+    std::vector<double> unitRates_;
     long ticks_;
     Milliseconds boot_{-1}, awake_{-1};
 };

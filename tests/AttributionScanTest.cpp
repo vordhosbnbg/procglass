@@ -65,13 +65,18 @@ int main() {
     }
     fs::remove(tree / "atlas.service/workers" / "io.stat");
     CgroupScan cg(tree.c_str());
-    if (!cg.sample((std::uint64_t{8} << 32) | 1))
+    const std::array extras{TrackedDisk{5, (std::uint64_t{8} << 32) | 10, 123}};
+    if (!cg.sample((std::uint64_t{8} << 32) | 1, extras))
         return 1;
     const auto groups = cg.groups();
     if (groups.size() != 3 || groups[2].parent != groups[1].id || groups[1].parent != groups[0].id ||
         groups[2].path != "/atlas.service/workers" || groups[1].cpuMicros != 321 || !groups[1].deviceIo ||
         groups[1].deviceIo->readBytes != 120 || groups[1].deviceIo->writtenBytes != 200 || groups[2].deviceIo ||
         cg.coverage().missingIo != 1)
+        return 1;
+    if (groups[1].otherDisks.size() != 1 || groups[1].otherDisks[0].slot != 5 ||
+        groups[1].otherDisks[0].io.readBytes != 99 || groups[1].otherDisks[0].io.writtenBytes != 100 ||
+        !groups[2].otherDisks.empty())
         return 1;
     const auto quiet = cgroupDeviceIo("8:1 rbytes=5 wbytes=9\n", "8:0");
     if (!quiet || quiet->readBytes != 0 || cgroupDeviceIo("8:1 rbytes=5\n", "8:1"))

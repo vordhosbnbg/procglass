@@ -83,13 +83,28 @@ void WorkloadReplay::observe(Milliseconds time, std::uint64_t machineBusyTicks, 
             device.clients.push_back({i == 0 ? 100u : 104u, device.busyAvailable ? busy * .8 : noReading,
                                       device.memoryAvailable ? used * .75 : noReading});
     }
+    TrackedDisk secondDisk;
+    std::span<const TrackedDisk> otherDisks;
+    if (const auto& disk = hardware.disks[1]; disk && (!sources || sources->disks[1])) {
+        secondDisk = {1, disk->identity, disk->generation};
+        otherDisks = {&secondDisk, 1};
+        const ProcessIo total{disk->read * 512, disk->written * 512};
+        for (unsigned i = 0; i < groups_.size(); ++i) {
+            groups_[i].otherDisks.resize(1);
+            ProcessIo cumulative{};
+            increment(cumulative, total, i == 0 ? 100 : (i == 3 ? 65 : 1));
+            groups_[i].otherDisks[0] = {1, cumulative};
+        }
+    }
     capture_.observe(time, time,
                      {std::span(tasks_).first(tasks_.size() - (extraWorker ? 0 : 1)),
                       groups_,
                       {.processScan = true, .groupScan = true},
                       DiskStamp{hardware.disk->identity, hardware.disk->generation},
                       &gpuClients_,
-                      sources ? &continuous_ : nullptr});
+                      sources ? &continuous_ : nullptr,
+                      otherDisks,
+                      0});
     if (sources)
         continuous_ = *sources;
     last_ = time;

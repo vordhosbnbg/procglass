@@ -407,13 +407,13 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
                 const char* unavailable = nullptr;
                 if (resource == Resource::network)
                     unavailable = "Per-interface process traffic unavailable";
-                if (resource == Resource::disk &&
-                    (slot >= devices.disks.size() || devices.disks[slot].name != devices.disk))
-                    unavailable = "No cgroup counters for this disk";
+                const bool namedDisk = resource == Resource::disk &&
+                                       (slot >= devices.disks.size() || devices.disks[slot].name != devices.disk);
                 drawContributorTooltip(
-                    workloads, time, {resource, {}, {}, usesGpuAdapter(resource) ? slot : primaryIoDevice},
-                    hoverRanking_, settings_.preferences.hoverContributors,
-                    std::isfinite(value(row.first)) || (row.second != absent && std::isfinite(value(row.second))),
+                    workloads, time,
+                    {resource, {}, {}, (usesGpuAdapter(resource) || namedDisk) ? slot : primaryIoDevice}, hoverRanking_,
+                    settings_.preferences.hoverContributors,
+                    std::isfinite(value(row.first)) || (resource == Resource::disk && std::isfinite(value(row.second))),
                     unavailable);
             }
         }

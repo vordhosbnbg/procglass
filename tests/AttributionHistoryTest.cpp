@@ -30,8 +30,35 @@ const WorkSample* find(const WorkloadHistory& h, std::size_t frame, unsigned pid
     }
     return nullptr;
 }
+bool extraDiskLifetimes() {
+    AttributionCapture capture(100);
+    std::array groups{CgroupObservation{42, 0, "/parent.service", {}, {}, {{3, {0, 0}}}},
+                      CgroupObservation{43, 42, "/parent.service/worker.scope", {}, {}, {{3, {0, 0}}}}};
+    std::array devices{TrackedDisk{3, 73, 1}};
+    TrackingSources continuous;
+    continuous.disks.set(3);
+    AttributionInput input{{}, groups, {.groupScan = true}, {}, nullptr, &continuous, devices};
+    for (int tick = 0; tick <= 6; ++tick) {
+        groups[0].otherDisks[0].io.readBytes += 4000;
+        groups[1].otherDisks[0].io.readBytes += 3000;
+        if (tick == 2)
+            ++devices[0].generation;
+        continuous.disks[3] = tick != 4;
+        capture.observe(tick * 4s, tick * 4s, input);
+        const auto& frame = capture.history().frame(tick);
+        if (tick == 0 || tick == 2 || tick == 4) {
+            if (!frame.devices.empty())
+                return false;
+        } else if (frame.devices.size() != 1 || frame.devices[0].list.count != 2 ||
+                   frame.devices[0].list.ranked[0].amount != 750 || frame.devices[0].list.ranked[1].amount != 250)
+            return false;
+    }
+    return true;
+}
 } // namespace
 int main() {
+    if (!extraDiskLifetimes())
+        return 1;
     AttributionCapture capture(100);
     std::vector processes{proc(30, 21, "cc-we-have-never-seen"),
                           proc(10, 1, "sh"),

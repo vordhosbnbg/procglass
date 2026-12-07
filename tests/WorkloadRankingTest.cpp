@@ -93,10 +93,23 @@ int main() {
         gpu(14s, Resource::gpu, 1).measured || !gpu(10s, Resource::gpu, 0).measured ||
         gpu(10s, Resource::gpu, 0).count || gpu(2s, Resource::vram, 7).measured)
         return 1;
-    WorkloadHistory gaps;
-    gaps.beginFrame(1s, 4s);
-    gaps.beginFrame(8s, 12s);
-    if (gaps.at(4s) || gaps.at(7s) || !gaps.at(8s))
+    const auto extraDisk = hover.prepare(work, *burst, {Resource::disk, {}, {}, 1});
+    if (extraDisk.count != 3 || work.metadata(extraDisk.ranked[0].subject.slot).unit() != "job-03.scope" ||
+        std::abs(extraDisk.ranked[0].amount - (2 * 1024 * 1024 * .65)) > 1)
+        return 1;
+    WorkloadHistory bursts;
+    bursts.beginFrame(0s, 4s);
+    const auto a = bursts.create(SubjectKind::process, noSubject, LaneBoundary::root);
+    const auto b = bursts.create(SubjectKind::process, noSubject, LaneBoundary::root);
+    bursts.record({a, 2.0});
+    bursts.record({b, .25});
+    bursts.beginFrame(4s, 8s);
+    bursts.record({a, .25});
+    bursts.record({b, 1.5});
+    bursts.beginFrame(12s, 16s);
+    if (hover.prepare(bursts, *bursts.at(3999ms), {Resource::cpu}).ranked[0].subject.slot != a ||
+        hover.prepare(bursts, *bursts.at(4s), {Resource::cpu}).ranked[0].subject.slot != b || bursts.at(8s) ||
+        bursts.at(11999ms) || !bursts.at(12s))
         return 1;
     tracks.prepare(work, build.subject, worker);
     if (!tracks.at(10s) || std::abs((*tracks.at(10s))[WorkMetric::cpu].sum - .075) > 1e-8 ||

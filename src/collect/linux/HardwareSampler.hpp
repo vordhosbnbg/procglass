@@ -21,7 +21,13 @@ class HardwareSampler {
     [[nodiscard]] const DeviceNames& devices() const {
         return devices_;
     }
+    [[nodiscard]] unsigned defaultDisk() const {
+        return defaultDisk_;
+    }
     [[nodiscard]] std::optional<DeviceCounters> readDisk() const;
+    [[nodiscard]] std::optional<DeviceCounters> readDisk(unsigned slot) const {
+        return io_.disk(slot);
+    }
     [[nodiscard]] HardwareReading read();
     void readGpuClients(const TrackingSources& sources, GpuClientScan& out) {
         gpus_.readClients(sources, out);

@@ -71,15 +71,26 @@ struct CpuRecorder::WorkloadSampler {
     AttributionCapture capture{sysconf(_SC_CLK_TCK)};
 
     GpuClientScan clients;
+    std::array<TrackedDisk, DeviceNames::maxIoDevices> disks;
     AttributionInput read(const std::optional<DeviceCounters>& disk, HardwareSampler& sampler,
-                          const TrackingSources& sources) {
+                          const TrackingSources& sources, const HardwareReading* hardware) {
         AttributionInput input{};
+        unsigned diskCount = 0;
+        const auto& devices = sampler.devices();
+        for (unsigned i = 0; i < devices.disks.size(); ++i) {
+            if (!sources.disks[i] || devices.disks[i].name == devices.disk)
+                continue;
+            if (const auto reading = hardware ? hardware->disks[i] : sampler.readDisk(i))
+                disks[diskCount++] = {i, reading->identity, reading->generation};
+        }
+        input.otherDisks = std::span(disks).first(diskCount);
+        input.primaryDisk = sampler.defaultDisk();
         if (disk)
             input.disk = DiskStamp{disk->identity, disk->generation};
         sampler.readGpuClients(sources, clients);
         input.gpuClients = &clients;
         input.coverage.processScan = tasks.sample();
-        input.coverage.groupScan = groups.sample(disk ? std::optional(disk->identity) : std::nullopt);
+        input.coverage.groupScan = groups.sample(disk ? std::optional(disk->identity) : std::nullopt, input.otherDisks);
         input.processes = tasks.processes();
         input.groups = groups.groups();
         input.coverage.missedProcesses = tasks.coverage().missed;
@@ -281,7 +292,11 @@ void CpuRecorder::collect() {
         std::optional<AttributionInput> work;
         Milliseconds workBoot{}, workAwake{};
         if (due.workloads) {
-            work = workloads_->read(hardware.disk ? hardware.disk : sampler_.readDisk(), sampler_, sources);
+            const auto primary = sampler_.defaultDisk();
+            const auto disk = primary < DeviceNames::maxIoDevices && sources.disks[primary]
+                                  ? (due.hardware ? hardware.disk : sampler_.readDisk())
+                                  : std::nullopt;
+            work = workloads_->read(disk, sampler_, sources, due.hardware ? &hardware : nullptr);
             workBoot = (boot + clockTime(CLOCK_BOOTTIME) - bootOrigin) / 2;
             workAwake = (awake + clockTime(CLOCK_MONOTONIC) - awakeOrigin) / 2;
         }

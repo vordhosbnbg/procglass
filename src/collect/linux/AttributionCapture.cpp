@@ -206,36 +206,84 @@ void AttributionCapture::groupSamples(const AttributionInput& input, double seco
         const auto prev = std::ranges::lower_bound(previousGroups_, g.id, {}, &GroupState::id);
         if (prev != previousGroups_.end() && prev->id == g.id && prev->ref == ref) {
             n.inclusive.cpuCores = rate(prev->cpu, g.cpuMicros, seconds) / 1e6;
-            if (input.disk && disk_ == input.disk)
+            if (input.disk && disk_ == input.disk &&
+                (!input.continuous ||
+                 (input.primaryDisk < DeviceNames::maxIoDevices && input.continuous->disks[input.primaryDisk])))
                 ioRates(n.inclusive, prev->io, g.deviceIo, seconds);
         }
         n.exclusive = n.inclusive;
         currentGroups_.push_back({g.id, ref, g.cpuMicros, g.deviceIo});
     }
-    // Subtract a child's inclusive delta once from its nearest measured ancestor for that counter.
-    for (const auto& n : groupNodes_) {
-        for (auto metric : {&WorkSample::cpuCores, &WorkSample::readRate, &WorkSample::writeRate}) {
-            if (!std::isfinite(n.inclusive.*metric))
-                continue;
-            for (int parent = n.parent; parent >= 0; parent = groupNodes_[parent].parent) {
-                auto& ancestor = groupNodes_[parent];
-                if (std::isfinite(ancestor.inclusive.*metric)) {
-                    ancestor.exclusive.*metric -= n.inclusive.*metric;
-                    break;
-                }
+    for (auto metric : {&WorkSample::cpuCores, &WorkSample::readRate, &WorkSample::writeRate})
+        subtractGroupCounter(metric);
+    for (const auto& n : groupNodes_)
+        history_.record(n.exclusive);
+    previousGroups_.swap(currentGroups_);
+    disk_ = input.disk;
+}
+void AttributionCapture::subtractGroupCounter(double WorkSample::* counter) {
+    // Each child's inclusive delta is counted once in its nearest measured ancestor.
+    for (const auto& node : groupNodes_) {
+        if (!std::isfinite(node.inclusive.*counter))
+            continue;
+        for (int p = node.parent; p >= 0; p = groupNodes_[p].parent) {
+            auto& ancestor = groupNodes_[p];
+            if (std::isfinite(ancestor.inclusive.*counter)) {
+                ancestor.exclusive.*counter -= node.inclusive.*counter;
+                break;
             }
         }
     }
-    for (auto& n : groupNodes_) {
-        for (auto metric : {&WorkSample::cpuCores, &WorkSample::readRate, &WorkSample::writeRate})
-            if (n.exclusive.*metric < 0) {
-                n.exclusive.*metric = 0;
-                ++history_.coverage().skew;
+    for (auto& node : groupNodes_)
+        if (node.exclusive.*counter < 0) {
+            node.exclusive.*counter = 0;
+            ++history_.coverage().skew;
+        }
+}
+
+void AttributionCapture::diskSamples(const AttributionInput& input, double seconds) {
+    for (const auto& source : input.otherDisks) {
+        if (source.slot >= diskBaselines_.size())
+            continue;
+        auto& baseline = diskBaselines_[source.slot];
+        const bool sameDevice =
+            source == baseline.source && (!input.continuous || input.continuous->disks[source.slot]);
+        baseline.source = source;
+        baseline.counters.resize(history_.slots());
+        unitRates_.assign(history_.slots(), noReading);
+        for (auto& group : groupNodes_) {
+            group.inclusive.readRate = group.inclusive.writeRate = group.exclusive.readRate =
+                group.exclusive.writeRate = noReading;
+            const auto& readings = group.observation->otherDisks;
+            const auto reading = std::ranges::find(readings, source.slot, &GroupDiskIo::slot);
+            const auto slot = group.inclusive.subject;
+            if (slot == noSubject || reading == readings.end())
+                continue;
+            const auto serial = history_.metadata(slot).ref.serial;
+            auto& prev = baseline.counters[slot];
+            if (sameDevice && prev.revision + 1 == history_.revision() && prev.serial == serial) {
+                ioRates(group.inclusive, prev.io, reading->io, seconds);
+                group.exclusive.readRate = group.inclusive.readRate;
+                group.exclusive.writeRate = group.inclusive.writeRate;
             }
-        history_.record(n.exclusive);
+            prev = {serial, history_.revision(), reading->io};
+        }
+        subtractGroupCounter(&WorkSample::readRate);
+        subtractGroupCounter(&WorkSample::writeRate);
+        ContributorList list;
+        for (const auto& group : groupNodes_) {
+            const auto amount = group.exclusive.readRate + group.exclusive.writeRate;
+            if (std::isfinite(amount)) {
+                const auto unit = history_.owningUnit(group.inclusive.subject);
+                if (unit != noSubject)
+                    unitRates_[unit] = std::fmax(0., unitRates_[unit]) + amount;
+            }
+        }
+        for (SubjectSlot slot = 0; slot < unitRates_.size(); ++slot)
+            list.add({history_.metadata(slot).ref, unitRates_[slot]});
+        if (list.measured)
+            history_.record(DeviceContributors{Resource::disk, source.slot, list});
     }
-    previousGroups_.swap(currentGroups_);
-    disk_ = input.disk;
 }
 void AttributionCapture::observe(Milliseconds boot, Milliseconds awake, const AttributionInput& input) {
     using namespace std::chrono_literals;
@@ -255,6 +303,8 @@ void AttributionCapture::observe(Milliseconds boot, Milliseconds awake, const At
     const double seconds = contiguous ? elapsed.count() / 1000.0 : 0;
     processSamples(input, seconds);
     groupSamples(input, seconds);
+    if (input.coverage.groupScan)
+        diskSamples(input, seconds);
     if (seconds > 0 && input.gpuClients && input.coverage.processScan)
         gpuSamples(input);
     boot_ = boot;

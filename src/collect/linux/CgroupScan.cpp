@@ -42,7 +42,14 @@ CgroupScan::CgroupScan(const char* root) : root_(root) {
     slots_.reserve(limit);
     path_.reserve(1024);
 }
-bool CgroupScan::sample(std::optional<std::uint64_t> disk) {
+bool CgroupScan::sample(std::optional<std::uint64_t> disk, std::span<const TrackedDisk> others) {
+    extraCount_ = 0;
+    for (const auto& source : others.first(std::min(others.size(), extraKeys_.size()))) {
+        auto& key = extraKeys_[extraCount_++];
+        key.slot = source.slot;
+        std::snprintf(key.name.data(), key.name.size(), "%u:%u", static_cast<unsigned>(source.identity >> 32),
+                      static_cast<unsigned>(source.identity));
+    }
     used_ = 0;
     coverage_ = {};
     path_ = "/";
@@ -77,9 +84,14 @@ void CgroupScan::visit(int fd, std::uint64_t parent, unsigned depth) {
     node.path = path_;
     const auto cpu = proc::readFile(fd, "cpu.stat", std::span(scratch_).first(2049));
     node.cpuMicros = cpu && !cpu->clipped ? cgroupCpuMicros(cpu->text) : std::nullopt;
-    const auto io = proc::readFile(fd, "io.stat", scratch_);
+    const auto io = device_[0] || extraCount_ ? proc::readFile(fd, "io.stat", scratch_) : std::nullopt;
     node.deviceIo = io && !io->clipped ? cgroupDeviceIo(io->text, device_.data()) : std::nullopt;
-    if (!node.deviceIo)
+    node.otherDisks.clear();
+    if (io && !io->clipped)
+        for (const auto& key : std::span(extraKeys_).first(extraCount_))
+            if (const auto counters = cgroupDeviceIo(io->text, key.name.data()))
+                node.otherDisks.push_back({key.slot, *counters});
+    if (device_[0] && !node.deviceIo)
         ++coverage_.missingIo;
     for (;;) {
         errno = 0;
