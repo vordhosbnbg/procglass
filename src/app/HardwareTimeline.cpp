@@ -468,7 +468,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
                 mask |= 1u << static_cast<unsigned>(metric);
         if (row.first == Metric::usedRam)
             mask |= 1u << static_cast<unsigned>(Metric::ramTotal);
-        plots_[i].prepare(history, captured, range, pixels, visible[i].slot, ioSlotAt(i), mask,
+        plots_[i].prepare(history, range, pixels, visible[i].slot, ioSlotAt(i), mask,
                           settings_.preferences.peakLabels > 0);
     }
     {

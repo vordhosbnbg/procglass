@@ -22,3 +22,14 @@ Each CPU value is one uninstrumented observation. The submission and presentatio
 In the 0.8.2 live trace, a typical sample-triggered frame made 26 plot scans. The median animation-only frame made zero scans, tessellated 13 series into 33,892 chart vertices, ran one layout and copied 906,768 bytes of whole-window geometry. A pinned sample still scanned 26 times, tessellated 13 series and copied 924,362 bytes. A scan here is a pass to prepare the hardware plot, its peaks or stacks, or to traverse workload plot spans. Point lookups and inspector ranking are outside this counter. Upload bytes cover ImGui vertex and index data.
 
 A separate link of the same Release objects wrapped the executable's imported C++ allocation function (`--wrap=_Znwm`, verified with `nm -u`). The wrapper saw 373 calls across the process lifetime and zero calls inside the four measured live-source intervals. ImGui's allocator separately reported zero allocations during live following and the stationary pin, and eight during pointer scrubbing. This scope excludes allocator calls internal to libraries such as the graphics driver. In deterministic replay, opening the contributor inspector via a pin can perform additional ImGui allocations.
+
+## Reproducing scalar preparation timings
+
+Build the optional Release probe and run it outside a profiler.
+
+```sh
+cmake --build --preset linux-clang-release --target procglass_hardware_plot_probe
+build/linux-clang-release/procglass_hardware_plot_probe
+```
+
+The probe advances a 30-second viewport by 100 ms over 13 deterministic scalar series. It warms a 3,001-record history, measures thread CPU time around plot preparation only and prints the median and range of seven 3,000-advance runs. The 900-pixel and 24-pixel cases exercise individual readings and capture-aligned buckets. Each runs with peak labels off and on. The checksum covers the visible span count, first and last heights, visible maximum and label count. The hardware plot test separately compares every span and peak against a batch reconstruction.

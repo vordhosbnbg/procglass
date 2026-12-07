@@ -65,9 +65,6 @@ class PeakFinder {
             single_ = false;
         end_ = end;
     }
-    [[nodiscard]] bool pendingInRange() const {
-        return active_ && start_ >= range_.begin && start_ < range_.end;
-    }
     void finish() {
         if (active_ && !falling_ && (hasLeft_ || single_))
             record();

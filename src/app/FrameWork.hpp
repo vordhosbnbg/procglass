@@ -7,7 +7,7 @@ namespace procglass {
 struct FrameWork {
     std::int64_t startedUs{};
     unsigned plotScans{}, tessellations{}, chartVertices{}, layouts{}, submissions{}, presents{};
-    std::size_t geometryBytes{}, scalarReadings{};
+    std::size_t geometryBytes{}, scalarReadings{}, peakReadings{};
 
     static inline thread_local FrameWork* current{};
 

@@ -151,19 +151,20 @@ void HardwarePlot::Series::addFront(PlotSpan span, std::size_t limit) {
 }
 
 template <class T>
-bool HardwarePlot::Series::update(const IntervalRing<T>& input, PlotParts<T> visible, Metric metric,
+void HardwarePlot::Series::update(const IntervalRing<T>& input, PlotParts<T> visible, Metric metric,
                                   std::size_t adapter, Milliseconds width) {
     const bool same = ring == &input && source == input.identity() && slot == adapter && width == bucket;
+    if (ring != &input || source != input.identity() || slot != adapter)
+        peaks.reset();
     ring = &input;
     source = input.identity();
     slot = adapter;
     bucket = width;
     if (visible.empty()) {
-        const bool changed = !same || last;
         spans.clear();
         maxima.clear();
         first = last = 0;
-        return changed;
+        return;
     }
 
     const auto count = visible.size();
@@ -171,7 +172,7 @@ bool HardwarePlot::Series::update(const IntervalRing<T>& input, PlotParts<T> vis
     const auto start = input.serialOf(leading);
     const auto finish = start + count - 1;
     if (same && first == start && last == finish && firstBegin == leading.begin)
-        return false;
+        return;
     const bool reuse = same && start >= first && start <= last && finish >= last;
     const auto added = reuse ? static_cast<std::size_t>(last - start + 1) : 0;
     const bool leftChanged = reuse && (first != start || firstBegin != leading.begin);
@@ -268,11 +269,10 @@ bool HardwarePlot::Series::update(const IntervalRing<T>& input, PlotParts<T> vis
         if (group.begin < group.end)
             addFront(group, limit);
     }
-    return true;
 }
 
-void HardwarePlot::prepare(const HardwareHistory& history, Milliseconds latest, TimeRange range, int pixels,
-                           std::size_t gpuSlot, std::size_t ioSlot, std::uint32_t metrics, bool markPeaks) {
+void HardwarePlot::prepare(const HardwareHistory& history, TimeRange range, int pixels, std::size_t gpuSlot,
+                           std::size_t ioSlot, std::uint32_t metrics, bool markPeaks) {
     const auto aggregate = PlotParts{visibleParts(history, range)};
     const auto width = bucketWidth(range, pixels);
     for (unsigned m = 0; m < series_.size(); ++m) {
@@ -296,54 +296,16 @@ void HardwarePlot::prepare(const HardwareHistory& history, Milliseconds latest, 
                         return PlotParts{visibleParts(ring, range)};
                 }();
                 const auto adapter = metric == Metric::gpuBusy ? gpuSlot : 0;
-                const auto changed = series.update(ring, visible, metric, adapter, width);
-                if (!markPeaks || metric == Metric::ramTotal || metric == Metric::vramTotal) {
-                    series.labels = {};
-                    return;
-                }
-                const auto full = PlotParts{ring.intervals()};
-                const auto newest = full.empty() ? 0 : ring.serialOf(full[full.size() - 1]);
-                const auto oldest = full.empty() ? Milliseconds{} : full[0].begin;
-                bool boundaryChanged = previousRange_.begin != range.begin || previousRange_.end != range.end;
-                if (boundaryChanged && !visible.empty()) {
-                    const auto a = visible[0].begin, b = visible[visible.size() - 1].end;
-                    boundaryChanged =
-                        (range.begin != previousRange_.begin && std::min(range.begin, previousRange_.begin) <= a) ||
-                        ((range.end > b) != (previousRange_.end > b));
-                }
-                if (!changed && markPeaks_ && latest_ == latest && !boundaryChanged && newest == series.labelsNewest &&
-                    oldest == series.labelsOldest)
-                    return;
-                series.labelsNewest = newest;
-                series.labelsOldest = oldest;
-                series.labels = {};
-                FrameWork::scan();
-                PeakFinder finder(range, series.labels, m);
-                for (auto part : full.parts) {
-                    auto it = std::partition_point(part.begin(), part.end(),
-                                                   [&](const auto& i) { return i.begin < range.begin; });
-                    if (it != part.begin())
-                        --it;
-                    for (; it != part.end(); ++it) {
-                        const auto& item = *it;
-                        if (item.begin >= range.end && !finder.pendingInRange())
-                            break;
-                        const auto value = item.value(metric, adapter);
-                        finder.observe(item.begin, item.end, value);
-                        const auto endpoint = item.endValue(metric, adapter);
-                        if (std::isfinite(value) && std::isfinite(endpoint) && endpoint != value)
-                            finder.observe(item.end, item.end, endpoint);
-                    }
-                }
-                finder.finish();
+                series.update(ring, visible, metric, adapter, width);
+                if (markPeaks && metric != Metric::ramTotal && metric != Metric::vramTotal)
+                    series.peaks.prepare(ring, metric, adapter, range);
+                else
+                    series.peaks.reset();
             },
             ioSlot);
         if (!found && series.ring)
             series = {};
     }
-    previousRange_ = range;
-    latest_ = latest;
     metrics_ = metrics;
-    markPeaks_ = markPeaks;
 }
 } // namespace procglass

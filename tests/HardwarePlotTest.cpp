@@ -117,13 +117,13 @@ bool separateDevices() {
     history.appendIo(Resource::disk, 1, {0s, 1s, 4096, 128});
     HardwarePlot plot;
     const auto mask = 1u << static_cast<unsigned>(Metric::diskRead);
-    plot.prepare(history, 1s, {0s, 1s}, 100, 0, 1, mask);
+    plot.prepare(history, {0s, 1s}, 100, 0, 1, mask);
     if (plot.peak(Metric::diskRead) != 4096 || !plot.spans(Metric::diskWrite).empty())
         return false;
-    plot.prepare(history, 1s, {0s, 1s}, 100, 0, 0, mask);
+    plot.prepare(history, {0s, 1s}, 100, 0, 0, mask);
     if (plot.peak(Metric::diskRead) != 12)
         return false;
-    plot.prepare(history, 1s, {0s, 1s}, 100, 0, UINT16_MAX, mask);
+    plot.prepare(history, {0s, 1s}, 100, 0, UINT16_MAX, mask);
     return plot.spans(Metric::diskRead).empty();
 }
 // Independent batch reference for scalar geometry, including the final equal-height join.
@@ -191,7 +191,7 @@ bool slidingScalarSpans() {
             const auto range = TimeRange{time - back - 480ms, time - back};
             const std::size_t gpu = (i / 27) % 2, io = i % 87 < 42 ? primaryIoDevice : 0;
             auto& plot = plots[k];
-            plot.prepare(history, time, range, widths[k], gpu, io, mask);
+            plot.prepare(history, range, widths[k], gpu, io, mask);
             for (auto metric : metrics) {
                 auto reference = referenceSpans(history, range, widths[k], metric, gpu, io);
                 auto result = plot.spans(metric);
@@ -221,7 +221,7 @@ bool slidingScalarSpans() {
     for (double value : {.2, .9}) {
         if (!replace(value))
             return false;
-        reused.prepare(capture, 100ms, {0ms, 100ms}, 90, 0, primaryIoDevice, 1);
+        reused.prepare(capture, {0ms, 100ms}, 90, 0, primaryIoDevice, 1);
         if (reused.peak(Metric::cpu) != value)
             return false;
     }
@@ -239,16 +239,87 @@ bool scalarAppendWork() {
             return false;
         FrameWork work;
         FrameWork::current = &work;
-        plot.prepare(history, end, {end - 3s, end}, 90, 0, primaryIoDevice, 1);
+        plot.prepare(history, {end - 3s, end}, 90, 0, primaryIoDevice, 1, true);
         FrameWork::current = nullptr;
-        if (work.scalarReadings != 1 || work.plotScans != (i == 0 ? 1u : 0u))
+        if (work.scalarReadings != 1 || work.peakReadings != 1 || work.plotScans != (i == 0 ? 2u : 0u))
             return false;
         FrameWork motion;
         FrameWork::current = &motion;
-        plot.prepare(history, end, {end - 3s + 1ms, end + 1ms}, 90, 0, primaryIoDevice, 1);
+        plot.prepare(history, {end - 3s + 1ms, end + 1ms}, 90, 0, primaryIoDevice, 1, true);
         FrameWork::current = nullptr;
-        if (motion.scalarReadings || motion.plotScans)
+        if (motion.scalarReadings || motion.peakReadings || motion.plotScans)
             return false;
+    }
+    return true;
+}
+
+bool indexedPeaks() {
+    HardwareHistory history(193);
+    HardwarePlot plot;
+    constexpr auto mask =
+        (1u << static_cast<unsigned>(Metric::usedRam)) | (1u << static_cast<unsigned>(Metric::gpuBusy));
+    Milliseconds time{};
+    const auto compare = [&](TimeRange range, unsigned adapter) {
+        plot.prepare(history, range, 90, adapter, primaryIoDevice, mask, true);
+        for (auto metric : {Metric::usedRam, Metric::gpuBusy}) {
+            ChartPeaks reference;
+            PeakFinder finder(range, reference, static_cast<unsigned>(metric));
+            for (auto part : history.intervals())
+                for (auto& item : part) {
+                    const auto value = item.value(metric, adapter), endpoint = item.endValue(metric, adapter);
+                    finder.observe(item.begin, item.end, value);
+                    if (std::isfinite(value) && std::isfinite(endpoint) && endpoint != value)
+                        finder.observe(item.end, item.end, endpoint);
+                }
+            finder.finish();
+            auto expected = reference.entries(), actual = plot.recordedPeaks(metric).entries();
+            if (expected.size() != actual.size())
+                return false;
+            for (unsigned j = 0; j < expected.size(); ++j)
+                if (expected[j].time != actual[j].time || expected[j].value != actual[j].value ||
+                    expected[j].score != actual[j].score || expected[j].series != actual[j].series)
+                    return false;
+        }
+        return true;
+    };
+    for (unsigned i = 0; i < 950; ++i) {
+        if (i % 37 == 0)
+            time += 19ms;
+        HardwareInterval in{time, time + 7ms, {}};
+        in.measured[Metric::usedRam] = i % 29 == 0 ? noReading : (i % 71 < 28 ? 48. : (i * 37) % 109);
+        in.usedRamAtEnd = i % 3 == 0 ? (i * 11) % 37 : in.measured[Metric::usedRam];
+        in.gpu.percent[0] = i % 23 == 0 ? GpuPercentages::missing : (i / 4) % 11;
+        in.gpu.percent[1] = (i * 13) % 101;
+        if (!history.append(in))
+            return false;
+        time = in.end;
+        if (i % 6 == 0)
+            history.discardBefore(time - 1271ms);
+        const auto adapter = (i / 79) % 2;
+        if (!compare({time - 1249ms, time + 1ms}, adapter) || !compare({time - 1079ms, time - 233ms}, adapter) ||
+            !compare({time - 1100ms + (i % 127) * 7ms, time - 1100ms + (i % 127) * 7ms + 11ms}, adapter))
+            return false;
+    }
+    history.discardBefore(time + 1ms);
+    return compare({0ms, time + 1ms}, 1);
+}
+
+bool pinnedPeakAtLiveEdge() {
+    HardwareHistory history(6);
+    HardwarePlot plot;
+    for (unsigned i = 0; const auto level : {1., 7., 7., 9., 2., 1.}) {
+        HardwareInterval in{i * 100ms, (i + 1) * 100ms, {}};
+        in.measured[Metric::cpu] = level;
+        if (!history.append(in))
+            return false;
+        plot.prepare(history, {100ms, 250ms}, 90, 0, primaryIoDevice, 1, true);
+        const auto labels = plot.recordedPeaks(Metric::cpu).entries();
+        if (i == 1 || i == 2) {
+            if (labels.size() != 1 || labels[0].time != 100ms || labels[0].value != 7.)
+                return false;
+        } else if (!labels.empty())
+            return false;
+        ++i;
     }
     return true;
 }
@@ -265,7 +336,7 @@ bool recordedPeaks() {
     }
     HardwarePlot plot;
     for (int pixels : {1, 800}) {
-        plot.prepare(h, 130ms, {0ms, 130ms}, pixels, 0, primaryIoDevice, mask, true);
+        plot.prepare(h, {0ms, 130ms}, pixels, 0, primaryIoDevice, mask, true);
         const auto& peaks = plot.recordedPeaks(Metric::diskRead);
         for (unsigned n = 0; n <= 3; ++n)
             if (peaks.entries(n).size() != n)
@@ -273,20 +344,20 @@ bool recordedPeaks() {
         const auto p = peaks.entries();
         if (p[0].value != 9 || p[0].time != 40ms || p[1].time != 60ms || p[2].time != 10ms || p[2].value != 8)
             return false;
-        plot.prepare(h, 130ms, {11ms, 39ms}, pixels, 0, primaryIoDevice, mask, true);
+        plot.prepare(h, {11ms, 39ms}, pixels, 0, primaryIoDevice, mask, true);
         if (!plot.recordedPeaks(Metric::diskRead).entries().empty())
             return false;
-        plot.prepare(h, 130ms, {80ms, 130ms}, pixels, 0, primaryIoDevice, mask, true);
+        plot.prepare(h, {80ms, 130ms}, pixels, 0, primaryIoDevice, mask, true);
         const auto q = plot.recordedPeaks(Metric::diskRead).entries();
         if (q.size() != 2 || q.front().time != 90ms || q.back().time != 110ms)
             return false;
     }
-    plot.prepare(h, 130ms, {80ms, 130ms}, 1, 0, primaryIoDevice, mask, false);
+    plot.prepare(h, {80ms, 130ms}, 1, 0, primaryIoDevice, mask, false);
     return plot.recordedPeaks(Metric::diskRead).entries().empty();
 }
 int main() {
     if (!simultaneousPeaks() || !slidingStacks() || !clippedStackJoin() || !stackAppendWork() || !separateDevices() ||
-        !recordedPeaks() || !slidingScalarSpans() || !scalarAppendWork())
+        !recordedPeaks() || !slidingScalarSpans() || !scalarAppendWork() || !indexedPeaks() || !pinnedPeakAtLiveEdge())
         return 1;
     HardwareHistory history(300);
     for (int i = 0; i < 80; ++i) {
@@ -304,7 +375,7 @@ int main() {
             return 1;
     }
     HardwarePlot plot;
-    plot.prepare(history, 80s, {0s, 80s}, 8);
+    plot.prepare(history, {0s, 80s}, 8);
     const auto disk = plot.spans(Metric::diskRead), stall = plot.spans(Metric::ioStall);
     if (disk.size() != 3 || disk[1].begin != 20s || disk[1].end != 30s || disk[1].peak != 64000000 ||
         disk[2].begin != 40s || stall.size() != 4 || stall[2].begin != 60s || stall[2].peak != .75 ||
@@ -313,7 +384,7 @@ int main() {
     if (plot.peak(Metric::vramUsed) != 0 || plot.peak(Metric::vramTotal) != 2048 || plot.peak(Metric::gpuBusy) != 0 ||
         plot.spans(Metric::gpuBusy).size() != 2)
         return 1;
-    plot.prepare(history, 80s, {0s, 80s}, 8, 1);
+    plot.prepare(history, {0s, 80s}, 8, 1);
     const auto vram = plot.spans(Metric::vramUsed);
     if (vram.size() != 3 || vram[1].end != 42s || vram[2].begin != 43s || plot.peak(Metric::vramUsed) != 1234 ||
         plot.peak(Metric::vramTotal) != 8192)
@@ -322,13 +393,13 @@ int main() {
     if (gpu.size() != 3 || gpu[1].end != 42s || gpu[2].begin != 43s || plot.peak(Metric::gpuBusy) != .75 ||
         plot.peak(Metric::diskRead) != 64000000)
         return 1;
-    plot.prepare(history, 80s, {20s, 25s}, 100);
+    plot.prepare(history, {20s, 25s}, 100);
     auto zoomed = plot.spans(Metric::diskRead);
     if (zoomed.size() != 3 || zoomed[1].begin != 22s || zoomed[1].end != 23s || !history.at(22500ms) || history.at(35s))
         return 1;
     // Both endpoints of this pulse land between pixel columns as the live view slides.
     for (auto offset : {7ms, 19ms, 34ms}) {
-        plot.prepare(history, 80s, {20s + offset, 25s + offset}, 100);
+        plot.prepare(history, {20s + offset, 25s + offset}, 100);
         const auto spans = plot.spans(Metric::diskRead);
         if (spans.size() != 3 || spans[1].begin != 22s || spans[1].end != 23s)
             return 1;
@@ -339,7 +410,7 @@ int main() {
     for (double now : {1., 1.04, 1.09, 1.17}) {
         view.advanceZoom(80s, 0ms, now, true);
         const auto range = view.visibleRange(80s, 0ms);
-        plot.prepare(history, 80s, range, 600);
+        plot.prepare(history, range, 600);
         for (auto part : plot.spans(Metric::diskRead).parts)
             for (const auto& span : part)
                 if (span.begin <= 35s && 35s < span.end)

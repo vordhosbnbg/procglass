@@ -1,6 +1,5 @@
 #pragma once
-#include "app/ChartPeaks.hpp"
-#include "app/PlotDeque.hpp"
+#include "app/HardwarePeaks.hpp"
 #include "core/CpuStackHistory.hpp"
 #include "core/HardwareHistory.hpp"
 
@@ -34,11 +33,10 @@ class CpuStackPlot {
 };
 class HardwarePlot {
   public:
-    void prepare(const HardwareHistory& history, Milliseconds latest, TimeRange range, int pixels,
-                 std::size_t gpuSlot = 0, std::size_t ioSlot = primaryIoDevice, std::uint32_t metrics = UINT32_MAX,
-                 bool markPeaks = false);
+    void prepare(const HardwareHistory& history, TimeRange range, int pixels, std::size_t gpuSlot = 0,
+                 std::size_t ioSlot = primaryIoDevice, std::uint32_t metrics = UINT32_MAX, bool markPeaks = false);
     [[nodiscard]] const ChartPeaks& recordedPeaks(Metric metric) const {
-        return series_[static_cast<unsigned>(metric)].labels;
+        return series_[static_cast<unsigned>(metric)].peaks.labels();
     }
     [[nodiscard]] PlotParts<PlotSpan> spans(Metric metric) const {
         return series_[static_cast<unsigned>(metric)].spans.view();
@@ -56,24 +54,21 @@ class HardwarePlot {
     struct Series {
         PlotDeque<PlotSpan> spans;
         PlotDeque<Maximum> maxima;
-        ChartPeaks labels;
+        HardwarePeaks peaks;
         PlotSpan openGroup{};
         const void* ring{};
-        std::uint64_t source{}, first{}, last{}, labelsNewest{};
-        Milliseconds firstBegin{}, bucket{}, labelsOldest{};
+        std::uint64_t source{}, first{}, last{};
+        Milliseconds firstBegin{}, bucket{};
         std::size_t slot{};
         void trimFront(Milliseconds time);
         void trimBack(Milliseconds time);
         void addBack(PlotSpan span, std::size_t limit);
         void addFront(PlotSpan span, std::size_t limit);
         template <class T>
-        bool update(const IntervalRing<T>& input, PlotParts<T> visible, Metric metric, std::size_t adapter,
+        void update(const IntervalRing<T>& input, PlotParts<T> visible, Metric metric, std::size_t adapter,
                     Milliseconds width);
     };
     std::array<Series, static_cast<unsigned>(Metric::count)> series_;
     std::uint32_t metrics_{};
-    bool markPeaks_{};
-    Milliseconds latest_{-1};
-    TimeRange previousRange_{};
 };
 } // namespace procglass
