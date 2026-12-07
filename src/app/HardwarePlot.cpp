@@ -1,6 +1,7 @@
 #include "app/HardwarePlot.hpp"
 #include "app/FrameWork.hpp"
 
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <numeric>
@@ -41,6 +42,16 @@ std::array<std::span<const StackSpan>, 4> CpuStackPlot::parts() const {
     if (right_)
         out[n] = {&*right_, 1};
     return out;
+}
+
+const StackSpan* CpuStackPlot::at(Milliseconds time) const {
+    for (auto part : parts()) {
+        const auto it =
+            std::partition_point(part.begin(), part.end(), [&](const StackSpan& span) { return span.end <= time; });
+        if (it != part.end())
+            return it->begin <= time ? &*it : nullptr;
+    }
+    return nullptr;
 }
 
 void CpuStackPlot::sizeIndex(unsigned capacity) {
@@ -126,6 +137,7 @@ void CpuStackPlot::advanceFront(const CpuStackHistory& history, const CpuStackFr
         if (++head_ == spans_.size())
             head_ = 0;
         --count_;
+        ++firstGroup_;
     }
     auto& front = spans_[head_];
     if (front.begin == first.begin)
@@ -145,6 +157,7 @@ void CpuStackPlot::advanceFront(const CpuStackHistory& history, const CpuStackFr
                 groupSlots_[first.serial & (groupSlots_.size() - 1)] = static_cast<std::uint16_t>(next);
                 head_ = next;
                 --count_;
+                ++firstGroup_;
                 return;
             }
         }
@@ -249,6 +262,9 @@ void CpuStackPlot::prepare(const CpuStackHistory& history, TimeRange range, int 
     if (rebuild || first.serial != first_ || last.serial != last_ || first.begin != firstBegin_) {
         if (rebuild) {
             FrameWork::scan();
+            static std::atomic_uint64_t nextEpoch{1};
+            epoch_ = nextEpoch.fetch_add(1, std::memory_order_relaxed);
+            firstGroup_ = 0;
             head_ = count_ = 0;
         } else
             advanceFront(history, first);

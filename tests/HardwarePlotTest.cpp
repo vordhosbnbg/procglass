@@ -58,7 +58,25 @@ bool stackMatchesBatch(const CpuStackHistory& history, const CpuStackPlot& plot,
             expected = expected.subspan(1);
         }
     }
-    return expected.empty();
+    const auto gpu = plot.groups();
+    if (!expected.empty() || gpu.visibleCount != batch.size())
+        return false;
+    for (std::size_t i = 0; i < batch.size(); ++i) {
+        const auto& group = i == 0 && gpu.left                       ? *gpu.left
+                            : i + 1 == gpu.visibleCount && gpu.right ? *gpu.right
+                                                                     : gpu.captured[gpu.visibleFrom + i];
+        const auto& ref = batch[i];
+        if (group.begin != ref.begin || group.end != ref.end || group.peak.serial != ref.peak.serial)
+            return false;
+        for (auto time : {ref.begin, ref.end - 1ms}) {
+            const auto* hit = plot.at(time);
+            if (!hit || hit->peak.serial != ref.peak.serial)
+                return false;
+        }
+        if ((i + 1 == batch.size() || ref.end < batch[i + 1].begin) && plot.at(ref.end))
+            return false;
+    }
+    return true;
 }
 
 bool slidingStacks() {

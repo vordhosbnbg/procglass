@@ -9,9 +9,19 @@ struct ChartStyle {
     double limit;
     ImU32 stroke, fill;
 };
+class CpuStackPlot;
+class CpuStackHistory;
+struct StackStyle {
+    ImVec2 origin, size;
+    float density;
+    std::array<ImU32, 4> palette;
+};
 class ChartPainter {
   public:
     virtual ~ChartPainter() = default;
+    virtual bool queueStack(const CpuStackPlot&, const CpuStackHistory&, TimeRange, StackStyle, ImDrawList&) {
+        return false;
+    }
     virtual bool queue(unsigned slot, ChartSpans& captured, ChartSpans& visible, TimeRange range, ChartStyle style,
                        ImDrawList& list) = 0;
 };

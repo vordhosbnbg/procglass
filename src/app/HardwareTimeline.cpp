@@ -152,8 +152,8 @@ void HardwareTimeline::paintPlot(ImDrawList& draw, unsigned i, const PlotRow& pa
         paintSeries(draw, painter, i * 3, plot, range, row.first, limit, {plotX, plotTop}, plotWidth,
                     plotEnd - band - plotTop, colors.primary, true, cpu ? 1 - stackOpacity : 1);
     if (cpu && stackOpacity > 0 && stacks)
-        drawCpuStack(stackPlot_, *stacks, range, {plotX, plotTop}, {plotWidth, plotEnd - band - plotTop}, colors,
-                     stackOpacity, settings_.stackCpuByCore() ? hover : std::nullopt);
+        drawCpuStack(draw, painter, stackPlot_, *stacks, range, {plotX, plotTop}, {plotWidth, plotEnd - band - plotTop},
+                     colors, stackOpacity);
     if (row.second != absent)
         paintSeries(draw, painter, i * 3 + 1, plot, range, row.second, limit, {plotX, plotTop}, plotWidth,
                     plotEnd - band - plotTop, colors.secondary, false);
@@ -203,10 +203,10 @@ HardwareTimeline::TooltipInput HardwareTimeline::tooltipInput(const WorkloadHist
 }
 
 void HardwareTimeline::drawLayer(TimeRange range, ChartPainter& painter, ChartLayer& layer, const char* captureLabel,
-                                 std::optional<Milliseconds> hover, bool observed) {
+                                 std::optional<Milliseconds> hover, bool observed, const CpuStackHistory* stacks) {
     layer.begin(layer.plots);
     for (unsigned i = 0; i < motion_.count; ++i)
-        paintPlot(layer.plots, i, motion_.rows[i], range, &painter, {}, hover);
+        paintPlot(layer.plots, i, motion_.rows[i], range, &painter, {}, hover, stacks, motion_.stacked ? 1.f : 0.f);
     const auto& first = motion_.rows.front();
     if (motion_.ticks)
         drawTicks(layer.plots, *motion_.face, motion_.line, first.min.x, first.max.x - first.min.x, motion_.tickY,
@@ -219,8 +219,9 @@ void HardwareTimeline::drawLayer(TimeRange range, ChartPainter& painter, ChartLa
 }
 
 bool HardwareTimeline::drawMotion(const HardwareHistory& history, Milliseconds captured, double now,
-                                  ChartPainter& painter, ChartLayer& layer, const WorkloadHistory* workloads) {
-    if (!motion_.count)
+                                  ChartPainter& painter, ChartLayer& layer, const WorkloadHistory* workloads,
+                                  const CpuStackHistory* stacks) {
+    if (!motion_.count || (motion_.stacked && !stacks))
         return false;
     const auto end =
         liveEdge_.advance(captured, settings_.samplingInterval().duration(), now, appearance_.animateTransitions);
@@ -228,6 +229,15 @@ bool HardwareTimeline::drawMotion(const HardwareHistory& history, Milliseconds c
     view_.advanceZoom(end, oldest, now, appearance_.animateTransitions);
     const auto range = view_.visibleRange(end, oldest);
     const auto hover = motion_.hover ? std::optional{inspectedTime(range, motion_.hover->fraction)} : std::nullopt;
+    if (motion_.stacked) {
+        stackPlot_.prepare(*stacks, range, motion_.pixels, view_.zooming());
+        if (motion_.hover && motion_.hover->coreSample) {
+            const auto* span = stackPlot_.at(*hover);
+            // A gap tooltip includes the moving timestamp. A measured tooltip describes one whole observation.
+            if (!span || span->peak.serial != *motion_.hover->coreSample)
+                return false;
+        }
+    }
     const auto* texture = ImGui::GetIO().Fonts->TexData;
     const auto label = captureText(range);
     if (motion_.hover) {
@@ -263,7 +273,7 @@ bool HardwareTimeline::drawMotion(const HardwareHistory& history, Milliseconds c
     }
     if (numbersChanged)
         drawNumbers(layer);
-    drawLayer(range, painter, layer, label.data(), hover, sample != nullptr);
+    drawLayer(range, painter, layer, label.data(), hover, sample != nullptr, stacks);
     // ImGui publishes newly allocated atlas textures at EndFrame. A new glyph can grow the
     // atlas while shaping an updated reading. Rebuild the window against that atlas before submission.
     if (texture != ImGui::GetIO().Fonts->TexData)
@@ -511,7 +521,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
     }
     ImGui::InvisibleButton("Hardware samples", {width, bottom - origin.y}, ImGuiButtonFlags_EnableNav);
     const auto mouse = ImGui::GetIO().MousePos;
-    const bool rowHovered = ImGui::IsItemHovered();
+    const bool rowHovered = ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride);
     const bool hovered = rowHovered && mouse.x >= plotX && mouse.x < plotX + plotWidth;
     const auto wheel = ImGui::GetIO().MouseWheel;
     if (hovered) {
@@ -619,9 +629,8 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
                           mouse.y < rowTop + rowHeight - (readouts.wide() ? line * .5f : 5);
     const bool retain = layer && painter && (!rowHovered || overPlot) && !selected && !grab_ && !dragging_ &&
                         !settings_.open() && !settings_.moving() && !appearance_.moving() &&
-                        !inspectorOpacity_.moving() && !reservedLines_.moving() && stackOpacity == 0 &&
-                        !stackMix_.moving() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) &&
-                        !ImGui::IsAnyItemActive();
+                        !inspectorOpacity_.moving() && !reservedLines_.moving() && !stackMix_.moving() &&
+                        !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) && !ImGui::IsAnyItemActive();
     motion_.face = &valueTypeface();
     motion_.line = line;
     motion_.muted = ImGui::GetColorU32(ImGuiCol_TextDisabled);
@@ -629,6 +638,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
         motion_.count = rowCount;
         motion_.pixels = pixels;
         motion_.ticks = readouts.wide();
+        motion_.stacked = stacks && stackOpacity == 1;
         if (overPlot)
             motion_.hover = PlotLayout::Hover{.fraction = relative};
         layer->attach(*ImGui::GetWindowDrawList());
@@ -671,6 +681,14 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
                 draw->AddLine({origin.x, top + rowHeight - 1}, {origin.x + width, top + rowHeight - 1}, colors.divider);
             if (!retain)
                 paintPlot(*draw, i, pane, range, painter, paintedSelection, hover, stacks, stackOpacity);
+            if (row.first == Metric::cpu && stacks && stackOpacity > 0 && settings_.stackCpuByCore() && hover &&
+                mouse.y >= plotTop && mouse.y < plotEnd - band) {
+                const auto* span = stackPlot_.at(*hover);
+                if (retain && motion_.hover)
+                    motion_.hover->coreSample = span ? span->peak.serial : 0;
+                inspectCpuStack(span, *stacks, pane.min, {plotWidth, plotEnd - band - plotTop}, colors, stackOpacity,
+                                *hover);
+            }
             if (settings_.preferences.hoverContributors && hovered && mouse.y >= plotTop && mouse.y < plotEnd) {
                 const auto resource = visible[i].resource;
                 const char* unavailable = nullptr;
@@ -829,7 +847,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
     paintRows(hover.value_or(selected ? cursor_ : range.end - 1ms));
     if (retain) {
         drawNumbers(*layer);
-        drawLayer(range, *painter, *layer, captureLabel.data(), hover, observation != nullptr);
+        drawLayer(range, *painter, *layer, captureLabel.data(), hover, observation != nullptr, stacks);
         if ((!overPlot && ImGui::IsAnyItemHovered()) || ImGui::IsAnyItemActive() ||
             ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))
             motion_.count = 0;

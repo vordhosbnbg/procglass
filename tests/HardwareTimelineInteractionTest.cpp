@@ -323,6 +323,12 @@ bool middlePan(const procglass::HardwareHistory& history, bool animate) {
 }
 
 struct TestPainter final : procglass::ChartPainter {
+    unsigned stacks{};
+    bool queueStack(const procglass::CpuStackPlot&, const procglass::CpuStackHistory&, procglass::TimeRange,
+                    procglass::StackStyle, ImDrawList&) override {
+        ++stacks;
+        return true;
+    }
     bool queue(unsigned, procglass::ChartSpans&, procglass::ChartSpans&, procglass::TimeRange, procglass::ChartStyle,
                ImDrawList&) override {
         return true;
@@ -471,11 +477,12 @@ bool retainedHover() {
     ChartLayer layer;
     HardwareHistory history(64);
     WorkloadHistory work;
+    CpuStackHistory stacks(64);
     auto& io = ImGui::GetIO();
     const auto full = [&](Milliseconds capture, bool retain = true) {
         ImGui::NewFrame();
         layer.clear();
-        timeline.draw(history, capture, {}, &work, 12., nullptr, 0, &painter, retain ? &layer : nullptr);
+        timeline.draw(history, capture, {}, &work, 12., &stacks, 0, &painter, retain ? &layer : nullptr);
         ImGui::Render();
     };
     io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
@@ -502,7 +509,7 @@ bool retainedHover() {
             full(captured);
     };
     const auto motion = [&](Milliseconds capture) {
-        return timeline.drawMotion(history, capture, 12., painter, layer, &work);
+        return timeline.drawMotion(history, capture, 12., painter, layer, &work, &stacks);
     };
     settle(50s);
     const auto initial = vertices(layer.numbers);
@@ -528,7 +535,35 @@ bool retainedHover() {
     preferences.hoverContributors = 0;
     timeline.setPreferences(preferences);
     settle(50s);
-    return motion(50045ms) && motion(50070ms) && motion(50090ms);
+    if (!motion(50045ms) || !motion(50070ms) || !motion(50090ms))
+        return false;
+
+    const std::uint8_t first[]{100, 50}, second[]{50, 100};
+    if (!stacks.append(0s, hit + 30ms, first) || !stacks.append(hit + 30ms, hit + 60ms, second) ||
+        !stacks.append(hit + 85ms, 51s, first))
+        return false;
+    ImGui::ActivateItemByID(ImGui::FindWindowByName("Hardware history")->GetID("Settings"));
+    full(50s);
+    full(50s);
+    auto* dialog = ImGui::FindWindowByName("Settings###Settings dialog");
+    if (!dialog || !timeline.settings().open())
+        return false;
+    ImGui::ActivateItemByID(ImHashStr("##Enabled", 0, dialog->GetID("Stack CPU by core")));
+    full(50s);
+    ImGui::ActivateItemByID(dialog->GetID("×###Close settings"));
+    settle(50s);
+    const auto before = painter.stacks;
+    if (!timeline.settings().stackCpuByCore() || !motion(50020ms) || painter.stacks != before + 1 || motion(50035ms))
+        return false;
+    settle(50035ms);
+    if (!motion(50045ms) || motion(50065ms))
+        return false;
+    // The gap tooltip prints the exact cursor time. Its text changes on the next millisecond.
+    settle(50065ms);
+    if (motion(50066ms) || motion(50090ms))
+        return false;
+    settle(50090ms);
+    return motion(50091ms);
 }
 
 bool retainedOverview(const procglass::HardwareHistory& history) {
@@ -566,7 +601,21 @@ bool retainedOverview(const procglass::HardwareHistory& history) {
     if (data->CmdListsCount != lists || data->TotalVtxCount != total)
         return false;
     full(50100ms, 8.14);
-    return sameVertices(layer.numbers, numbers) && sameVertices(layer.plots, plots);
+    if (!sameVertices(layer.numbers, numbers) || !sameVertices(layer.plots, plots))
+        return false;
+    // Keyboard focus shows the navigation hints even with the pointer outside the plot.
+    // It must not synthesize a pointer hit or invalidate every subsequent animation frame.
+    const auto flags = io.ConfigFlags;
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    full(50100ms, 8.15);
+    io.AddKeyEvent(ImGuiKey_F6, true);
+    full(50100ms, 8.16);
+    io.AddKeyEvent(ImGuiKey_F6, false);
+    full(50100ms, 8.17);
+    full(50100ms, 8.18);
+    const bool retained = timeline.plotFocused() && timeline.drawMotion(history, 50100ms, 8.19, painter, layer);
+    io.ConfigFlags = flags;
+    return retained;
 }
 
 int main() {

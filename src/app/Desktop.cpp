@@ -482,7 +482,7 @@ class Desktop {
             return;
         if (causes == animationTick && quiet && renderer_->beginMotion() &&
             timeline_.drawMotion(snapshot_.hardware, captured, g_get_monotonic_time() / 1000000., renderer_->charts(),
-                                 renderer_->layer(), workloadHistory())) {
+                                 renderer_->layer(), workloadHistory(), &snapshot_.stacks)) {
             present(WindowAction::none);
             return;
         }

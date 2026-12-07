@@ -2,6 +2,7 @@
 #include "app/ChartPainter.hpp"
 #include "app/ChartSlice.hpp"
 #include "app/DeviceBuffer.hpp"
+#include "app/VulkanStack.hpp"
 #include "core/GraphLayout.hpp"
 #include <volk.h>
 
@@ -16,11 +17,17 @@ class VulkanCharts final : public ChartPainter {
     }
     bool initialize(VkPhysicalDevice physical, VkDevice device, VkRenderPass pass);
     void destroy();
-    void beginFrame() {
+    void beginFrame(VkRenderPass pass) {
+        pass_ = pass;
         count_ = 0;
+        stack_.beginFrame();
     }
     bool queue(unsigned slot, ChartSpans& captured, ChartSpans& visible, TimeRange range, ChartStyle style,
                ImDrawList& list) override;
+    bool queueStack(const CpuStackPlot& plot, const CpuStackHistory& history, TimeRange range, StackStyle style,
+                    ImDrawList& list) override {
+        return stack_.queue(device_, memory_, pass_, plot, history, range, style, list);
+    }
     void upload(VkCommandBuffer command);
 
   private:
@@ -44,6 +51,8 @@ class VulkanCharts final : public ChartPainter {
     void release(Buffer& buffer);
     static void draw(const ImDrawList*, const ImDrawCmd* cmd);
     VkDevice device_{};
+    VkRenderPass pass_{};
+    VulkanStack stack_;
     VkPhysicalDeviceMemoryProperties memory_{};
     VkPipelineLayout layout_{};
     VkPipeline pipeline_{};

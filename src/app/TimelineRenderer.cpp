@@ -160,7 +160,7 @@ std::expected<bool, std::string_view> TimelineRenderer::beginFrame() {
     }
     retainedFrame_ = false;
     layer_->clear();
-    charts_.beginFrame();
+    charts_.beginFrame(target_.pass);
     ImGui_ImplVulkan_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
@@ -175,7 +175,7 @@ bool TimelineRenderer::beginMotion() {
     if (!layer_->attached() || rebuild_ || !data || !SDL_GetWindowSizeInPixels(window_, &width, &height) ||
         width != static_cast<int>(target_.extent.width) || height != static_cast<int>(target_.extent.height))
         return false;
-    charts_.beginFrame();
+    charts_.beginFrame(target_.pass);
     retainedFrame_ = true;
     return true;
 }

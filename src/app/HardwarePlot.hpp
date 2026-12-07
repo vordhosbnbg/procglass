@@ -10,10 +10,27 @@ struct StackSpan {
     Milliseconds begin, end;
     CpuStackFrame peak;
 };
+struct StackGroups {
+    PlotParts<StackSpan> captured;
+    std::uint64_t epoch, first;
+    std::size_t visibleFrom, visibleCount;
+    const StackSpan* left;
+    const StackSpan* right;
+};
 class CpuStackPlot {
   public:
     void prepare(const CpuStackHistory& history, TimeRange range, int pixels, bool zooming = false);
     [[nodiscard]] std::array<std::span<const StackSpan>, 4> parts() const;
+    [[nodiscard]] StackGroups groups() const {
+        return {captured(),
+                epoch_,
+                firstGroup_,
+                visibleFrom_,
+                visibleCount_,
+                left_ ? &*left_ : nullptr,
+                right_ ? &*right_ : nullptr};
+    }
+    [[nodiscard]] const StackSpan* at(Milliseconds time) const;
 
   private:
     bool syncIndex(const CpuStackHistory& history, PlotParts<CpuStackFrame> all);
@@ -33,6 +50,7 @@ class CpuStackPlot {
     std::vector<std::uint16_t> groupSlots_;
     std::size_t head_{}, count_{}, visibleFrom_{}, visibleCount_{};
     std::optional<StackSpan> left_, right_;
+    std::uint64_t epoch_{}, firstGroup_{};
     std::uint64_t source_{}, indexedThrough_{}, first_{}, last_{};
     TimeRange leadingEdge_{}, trailingEdge_{};
     Milliseconds firstBegin_{}, bucket_{}, shortestIncoming_{};

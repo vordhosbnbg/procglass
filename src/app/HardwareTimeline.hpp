@@ -18,7 +18,8 @@ class HardwareTimeline {
               const CpuStackHistory* stacks = nullptr, float titleHeight = 0, ChartPainter* painter = nullptr,
               ChartLayer* layer = nullptr);
     bool drawMotion(const HardwareHistory& history, Milliseconds captured, double now, ChartPainter& painter,
-                    ChartLayer& layer, const WorkloadHistory* workloads = nullptr);
+                    ChartLayer& layer, const WorkloadHistory* workloads = nullptr,
+                    const CpuStackHistory* stacks = nullptr);
     bool pinUnchanged(const HardwareHistory& history, Milliseconds captured, const DeviceNames& devices,
                       const WorkloadHistory* workloads, const CpuStackHistory* stacks);
     Appearance& appearance() {
@@ -112,7 +113,7 @@ class HardwareTimeline {
         int pixels{};
         ImVec2 footer{};
         float tickY{}, line{};
-        bool ticks{};
+        bool ticks{}, stacked{};
         ImFont* face{};
         ImU32 muted{};
         struct Hover {
@@ -120,6 +121,7 @@ class HardwareTimeline {
             ImVec2 caption{};
             int tooltipRow{-1};
             TooltipInput tooltip{};
+            std::optional<std::uint64_t> coreSample{};
             bool sameLine{};
         };
         std::optional<Hover> hover;
@@ -149,7 +151,7 @@ class HardwareTimeline {
                    const CpuStackHistory* stacks = nullptr, float stackOpacity = 0);
     void drawNumbers(ChartLayer& layer);
     void drawLayer(TimeRange range, ChartPainter& painter, ChartLayer& layer, const char* captureLabel,
-                   std::optional<Milliseconds> hover, bool observed);
+                   std::optional<Milliseconds> hover, bool observed, const CpuStackHistory* stacks);
     Appearance appearance_;
     SettingsDialog settings_;
     GraphEditor editor_;

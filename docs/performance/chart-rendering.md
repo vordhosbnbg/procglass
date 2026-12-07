@@ -248,3 +248,41 @@ The headless `app.hardware-plot` test compares each displayed group against inde
 In one pair of uninstrumented four-core replay runs on virtual KWin at 119.85 Hz, the six-row stacked overview used 10.40% of one core before and 11.52% after. The closed tray used 0.69% and 0.61%, with 50 voluntary context switches per second in both runs. These are five-second observations. The stack painter still walks the visible core values and emits ImGui rectangles and upper strokes on every refresh.
 
 A separate traced five-second run presented 600 distinct live positions, twelve per sample at the median. All 550 animation-only paints recorded zero plot scans and zero history-buffer bytes. Each still ran one layout and tessellated the stack, emitting a median 4,000 chart vertices. Median total UI geometry was 182,222 bytes per animation frame. A native replay also verified the per-core and contributor tooltips and renderer recreation after closing to the tray.
+
+## Retained stacked CPU rendering
+
+Version 0.8.20 draws all visible CPU groups in one Vulkan draw. Each group refers to the same simultaneous per-core observation as the immediate painter. On sample arrival, the desktop encodes its rounded cumulative core boundaries as a column of two-bit palette indices. The shader draws the colored area and then its antialiased upper stroke. Opacity, theme colors, time bounds and the representatives of clipped edge groups are draw parameters. A change of plot height or framebuffer density repacks the columns. Changing the zoom can regroup the capture while reusing the packed observations.
+
+The GPU buffer holds 4,096 twelve-byte group slots and 4,096 columns. Each column has an eight-byte header and one 32-bit word per 16 physical rows. Allocation rounds the column capacity up to the next power of two in words. For a 120-physical-pixel stack this requires 304 KiB on the device, plus a reusable 64 KiB CPU staging area. A larger allocation waits for in-flight draws before replacing the descriptor. Transfer and shader barriers protect updates at the current capacity. The desktop creates these resources on first use and releases them on close to tray. Unsupported line styles, an unavailable Vulkan allocation or a plot taller than 16,384 physical pixels use the ImGui painter.
+
+### Five seconds of live four-core replay on virtual KWin
+
+| Six-row overview, 100 ms samples, 119.85 Hz | 0.8.19 | 0.8.20 |
+| --- | ---: | ---: |
+| Animation-only frames | 550 | 550 |
+| Full layouts / chart tessellations on those frames | 550 / 550 | 0 / 0 |
+| History scans / history bytes between samples | 0 / 0 | 0 / 0 |
+| Median chart vertices built per animation frame | 4,000 | 0 |
+| Median UI bytes uploaded per animation frame | 182,222 | 24,848 |
+| Median history bytes on paints triggered by a sample and animation | 192 | 232 |
+
+Two traced runs during qualification each presented 600 frames, with 600 and 599 distinct viewport positions respectively. Both recorded a median 12 positions per sample and an 8.344 ms presentation interval. The test warmed 30 seconds of history, followed live, scrubbed with 90 pointer moves, pinned the timeline and closed to the tray. The closed tray submitted zero frames.
+
+In separate untraced runs, whole-process live CPU fell from 11.52% of one core in 0.8.19 to 7.69% in the final build. Scrubbing went from 11.75% to 9.62%, the stationary pin from 0.74% to 0.79%, and the closed tray from 0.61% to 0.69%. The closed tray averaged 50 voluntary context switches per second in both versions. These are single runs of each binary. An earlier build of the retained stack measured 7.03% live CPU on the same replay.
+
+### Pixels and inspection
+
+The GPU fixture compared the immediate and retained painters at five physical-pixel offsets from zero through one, five grouping resolutions and two display scales. Its 19 ms samples cross capture gaps and the low 32-bit timestamp boundary. The fixture varies the number of online CPUs, chart height, viewport, opacity and the representative at either edge. Each comparison also rendered twice more with the same inputs and checked for zero tessellations and history uploads.
+
+At 1× the largest difference across the 25 images was one RGB level per channel. At 1.25×, at most three pixels per image differed by two levels, and every other pixel was within one level. The shader approximates the filtered fringe of ImGui's one-pixel upper stroke. Vulkan validation reported no errors. Native window replay checked the per-core and contributor tooltips and renderer recreation after closing to the tray. Both Clang presets passed all 25 tests. The plot regression also passed AddressSanitizer and UndefinedBehaviorSanitizer.
+
+On the physical 3840 × 2160, 119.88 Hz KWin output with 2× scale, the test activated the stack through Settings, focused the timeline with F6 and moved the pointer using the window-local input probe. Testing exposed a second source of layouts. ImGui treats the keyboard-focused item as hovered during navigation. The plot now queries pointer hover explicitly while continuing to draw the keyboard focus and hints.
+
+| Physical display, traced Release | ProcGlass CPU | Whole-desktop KWin CPU | Presentations / discards | Layouts on animation-only frames |
+| --- | ---: | ---: | ---: | ---: |
+| Live stack, five seconds | 11.42% | 17.01% | 590 / 9 | 0 of 549 |
+| Stationary pointer over the CPU chart, three seconds | 12.07% | 17.20% | 353 / 5 | 36 of 328 |
+| Stationary pin, three seconds | 1.54% | 11.35% | 0 / 0 | 0 frames |
+| Minimized, two seconds | 1.34% | 11.94% | 0 / 0 | 0 frames |
+
+Live following presented 590 distinct positions at a median spacing of 8.343 ms. Hover presented 352 distinct positions at a median spacing of 8.342 ms. An earlier physical run during the isolated image comparisons recorded 589 distinct live positions and seven discards, with ProcGlass at 10.28% and KWin at 13.93%. All animation-only paints recorded zero plot scans, tessellations and history bytes. A stationary pointer can reuse its core tooltip until the selected simultaneous observation changes. In a gap the tooltip includes the moving capture time. Refreshing either kind of tooltip still takes a layout. Occlusion, workload geometry and the matched compositor comparison remain separate qualification work.

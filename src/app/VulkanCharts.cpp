@@ -1,8 +1,8 @@
 #include "app/VulkanCharts.hpp"
+#include "app/ChartPipeline.hpp"
 #include "app/FrameWork.hpp"
 #include <atomic>
 #include <cstdio>
-#include <imgui_impl_vulkan.h>
 #include <imgui_internal.h>
 
 namespace procglass {
@@ -25,14 +25,6 @@ static_assert(sizeof(ChartInstance) == 16 && sizeof(View) == 128 && offsetof(Vie
 // Same winding and paint order as ImGui's rectangle and two independent AA strokes.
 constexpr std::uint16_t indices[]{0, 1,  2,  0,  2,  3,  9,  5,  6,  6,  10, 9,  9,  5,  4,  4,  8,  9,  10, 6,  7,
                                   7, 11, 10, 17, 13, 14, 14, 18, 17, 17, 13, 12, 12, 16, 17, 18, 14, 15, 15, 19, 18};
-VkShaderModule shader(VkDevice device, std::span<const std::uint32_t> words) {
-    VkShaderModuleCreateInfo info{};
-    info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-    info.codeSize = words.size_bytes();
-    info.pCode = words.data();
-    VkShaderModule module{};
-    return vkCreateShaderModule(device, &info, nullptr, &module) == VK_SUCCESS ? module : VK_NULL_HANDLE;
-}
 } // namespace
 bool VulkanCharts::initialize(VkPhysicalDevice physical, VkDevice device, VkRenderPass pass) {
     device_ = device;
@@ -44,16 +36,6 @@ bool VulkanCharts::initialize(VkPhysicalDevice physical, VkDevice device, VkRend
     layout.pPushConstantRanges = &push;
     if (vkCreatePipelineLayout(device, &layout, nullptr, &layout_) != VK_SUCCESS)
         return false;
-    const auto vs = shader(device, vertexShader), fs = shader(device, fragmentShader);
-    VkPipelineShaderStageCreateInfo stages[2]{};
-    for (auto& stage : stages) {
-        stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        stage.pName = "main";
-    }
-    stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-    stages[0].module = vs;
-    stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-    stages[1].module = fs;
     VkVertexInputBindingDescription binding{0, sizeof(ChartInstance), VK_VERTEX_INPUT_RATE_INSTANCE};
     VkVertexInputAttributeDescription attributes[]{{0, 0, VK_FORMAT_R32G32_UINT, 0},
                                                    {1, 0, VK_FORMAT_R32G32_SFLOAT, 8}};
@@ -63,53 +45,8 @@ bool VulkanCharts::initialize(VkPhysicalDevice physical, VkDevice device, VkRend
     inputs.pVertexBindingDescriptions = &binding;
     inputs.vertexAttributeDescriptionCount = 2;
     inputs.pVertexAttributeDescriptions = attributes;
-    VkPipelineInputAssemblyStateCreateInfo assembly{};
-    assembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-    assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-    VkPipelineViewportStateCreateInfo viewport{};
-    viewport.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-    viewport.scissorCount = viewport.viewportCount = 1;
-    VkPipelineRasterizationStateCreateInfo raster{};
-    raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-    raster.lineWidth = 1;
-    VkPipelineMultisampleStateCreateInfo samples{};
-    samples.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-    samples.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-    VkPipelineColorBlendAttachmentState color{};
-    color.blendEnable = VK_TRUE;
-    color.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
-    color.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-    color.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-    color.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-    color.colorWriteMask =
-        VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-    VkPipelineColorBlendStateCreateInfo blend{};
-    blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-    blend.attachmentCount = 1;
-    blend.pAttachments = &color;
-    VkDynamicState states[]{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
-    VkPipelineDynamicStateCreateInfo dynamic{};
-    dynamic.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-    dynamic.dynamicStateCount = 2;
-    dynamic.pDynamicStates = states;
-    VkGraphicsPipelineCreateInfo info{};
-    info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-    info.stageCount = 2;
-    info.pStages = stages;
-    info.pVertexInputState = &inputs;
-    info.pInputAssemblyState = &assembly;
-    info.pViewportState = &viewport;
-    info.pRasterizationState = &raster;
-    info.pMultisampleState = &samples;
-    info.pColorBlendState = &blend;
-    info.pDynamicState = &dynamic;
-    info.layout = layout_;
-    info.renderPass = pass;
-    const bool ready =
-        vs && fs && vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline_) == VK_SUCCESS;
-    vkDestroyShaderModule(device, vs, nullptr);
-    vkDestroyShaderModule(device, fs, nullptr);
-    return ready && makeBuffer(indices_, sizeof(indices), VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
+    pipeline_ = createChartPipeline(device, pass, layout_, inputs, vertexShader, fragmentShader);
+    return pipeline_ && makeBuffer(indices_, sizeof(indices), VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
 }
 bool VulkanCharts::makeBuffer(Buffer& buffer, VkDeviceSize bytes, VkBufferUsageFlags usage) {
     if (!buffer.create(device_, memory_, bytes, usage))
@@ -125,6 +62,7 @@ void VulkanCharts::release(Buffer& buffer) {
 void VulkanCharts::destroy() {
     if (!device_)
         return;
+    stack_.destroy(device_);
     for (auto& b : series_)
         release(b);
     release(indices_);
@@ -162,6 +100,7 @@ bool VulkanCharts::queue(unsigned slot, ChartSpans& captured, ChartSpans& visibl
     return true;
 }
 void VulkanCharts::upload(VkCommandBuffer command) {
+    stack_.upload(command);
     bool writing = false;
     const auto startWrites = [&] {
         if (writing)
@@ -215,20 +154,11 @@ void VulkanCharts::upload(VkCommandBuffer command) {
 void VulkanCharts::draw(const ImDrawList*, const ImDrawCmd* cmd) {
     const auto& item = *static_cast<Draw*>(cmd->UserCallbackData);
     const auto& data = *ImGui::GetDrawData();
-    const auto scale = data.FramebufferScale;
-    const auto pos = data.DisplayPos;
-    const float left = std::max(0.f, (cmd->ClipRect.x - pos.x) * scale.x),
-                top = std::max(0.f, (cmd->ClipRect.y - pos.y) * scale.y);
-    const float right = std::min(data.DisplaySize.x * scale.x, (cmd->ClipRect.z - pos.x) * scale.x);
-    const float bottom = std::min(data.DisplaySize.y * scale.y, (cmd->ClipRect.w - pos.y) * scale.y);
-    if (right <= left || bottom <= top)
+    const auto command = chartCommand(*cmd);
+    if (!command)
         return;
-    const VkRect2D clip{{static_cast<int>(left), static_cast<int>(top)},
-                        {static_cast<unsigned>(right - left), static_cast<unsigned>(bottom - top)}};
-    const auto command =
-        static_cast<ImGui_ImplVulkan_RenderState*>(ImGui::GetPlatformIO().Renderer_RenderState)->CommandBuffer;
     auto& renderer = *item.charts;
-    vkCmdSetScissor(command, 0, 1, &clip);
+    const auto pos = data.DisplayPos;
     vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, renderer.pipeline_);
     vkCmdBindIndexBuffer(command, renderer.indices_.handle, 0, VK_INDEX_TYPE_UINT16);
     const VkDeviceSize offset = 0;
