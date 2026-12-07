@@ -605,7 +605,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
     const auto pixels = std::max(1, static_cast<int>(std::ceil(plotWidth * ImGui::GetIO().DisplayFramebufferScale.x)));
     const float stackOpacity = stackMix_.approach(settings_.stackCpuByCore(), now, appearance_.animateTransitions);
     if (stacks && stackOpacity > 0)
-        stackPlot_.prepare(*stacks, range, pixels);
+        stackPlot_.prepare(*stacks, range, pixels, view_.zooming());
     const auto selected = view_.selection();
     const auto inspected = hovered ? pointerTime : (selected ? cursor_ : range.end - 1ms);
     const auto* observation = history.at(inspected);

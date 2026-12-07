@@ -1,7 +1,9 @@
 #include "app/HardwarePlot.hpp"
 #include "app/FrameWork.hpp"
 
+#include <bit>
 #include <cmath>
+#include <numeric>
 
 namespace procglass {
 namespace {
@@ -15,27 +17,110 @@ void preparePeaks(RecordedPeaks& peaks, const IntervalRing<T>& ring, TimeRange r
 }
 } // namespace
 
-void CpuStackPlot::append(const CpuStackFrame& frame) {
+PlotParts<StackSpan> CpuStackPlot::captured() const {
+    const std::span<const StackSpan> all(spans_);
+    const auto tail = std::min(count_, all.size() - head_);
+    return {{all.subspan(head_, tail), all.first(count_ - tail)}};
+}
+
+std::array<std::span<const StackSpan>, 4> CpuStackPlot::parts() const {
+    std::array<std::span<const StackSpan>, 4> out{};
+    unsigned n = 0;
+    if (left_)
+        out[n++] = {&*left_, 1};
+    auto skip = visibleFrom_ + left_.has_value();
+    auto remaining = visibleCount_ - left_.has_value() - right_.has_value();
+    for (auto part : captured().parts) {
+        const auto start = std::min(skip, part.size());
+        const auto length = std::min(remaining, part.size() - start);
+        if (length)
+            out[n++] = part.subspan(start, length);
+        skip -= start;
+        remaining -= length;
+    }
+    if (right_)
+        out[n] = {&*right_, 1};
+    return out;
+}
+
+void CpuStackPlot::sizeIndex(unsigned capacity) {
+    static_assert(CpuStackHistory::maxFrames <= UINT16_MAX);
+    spans_.reserve(capacity);
+    spans_.resize(capacity);
+    const auto leaves = std::bit_ceil(capacity);
+    busy_.assign(leaves, -1.);
+    groupSlots_.resize(leaves);
+    winners_.resize(2 * leaves);
+    std::iota(winners_.begin() + leaves, winners_.end(), std::uint16_t{});
+    for (auto node = leaves - 1; node > 0; --node)
+        winners_[node] = winners_[node * 2];
+}
+
+void CpuStackPlot::index(const CpuStackFrame& frame) {
+    const auto slot = frame.serial & (busy_.size() - 1);
+    busy_[slot] = frame.machineFraction();
+    for (auto node = (busy_.size() + slot) / 2; node > 0; node /= 2) {
+        const auto left = winners_[node * 2], right = winners_[node * 2 + 1];
+        const auto best = busy_[right] > busy_[left] ? right : left;
+        if (winners_[node] == best && best != slot)
+            break;
+        winners_[node] = best;
+    }
+}
+
+// Inclusive serial interval. Tree nodes choose the earliest equal maximum in physical order.
+// Compare offsets from the requested first frame to preserve that tie rule across a ring wrap.
+std::uint64_t CpuStackPlot::strongestSerial(std::uint64_t first, std::uint64_t last) const {
+    const auto leaves = busy_.size();
+    const auto mask = leaves - 1;
+    const auto begin = first & mask;
+    const auto end = begin + last - first + 1;
+    auto best = begin;
+    const auto consider = [&](std::uint16_t slot) {
+        if (busy_[slot] > busy_[best] ||
+            (busy_[slot] == busy_[best] && ((slot - begin) & mask) < ((best - begin) & mask)))
+            best = slot;
+    };
+    const auto include = [&](std::size_t lo, std::size_t hi) {
+        for (lo += leaves, hi += leaves; lo < hi; lo /= 2, hi /= 2) {
+            if (lo & 1)
+                consider(winners_[lo++]);
+            if (hi & 1)
+                consider(winners_[--hi]);
+        }
+    };
+    include(begin, std::min(end, leaves));
+    if (end > leaves)
+        include(0, end - leaves);
+    return first + ((best - begin) & mask);
+}
+
+void CpuStackPlot::append(const CpuStackFrame& frame, Milliseconds& tailBucketStart) {
     auto next = head_ + count_;
     if (next >= spans_.size())
         next -= spans_.size();
-    if (count_) {
-        auto& last = spans_[next ? next - 1 : spans_.size() - 1];
-        if (last.end == frame.begin && frame.end - frame.begin <= bucket_ &&
-            last.begin / bucket_ == frame.begin / bucket_) {
+    auto& slot = groupSlots_[frame.serial & (groupSlots_.size() - 1)];
+    if (count_ && bucket_ > Milliseconds{1}) {
+        const auto previous = next ? next - 1 : spans_.size() - 1;
+        auto& last = spans_[previous];
+        if (last.end == frame.begin && frame.end - frame.begin <= bucket_ && frame.begin - tailBucketStart < bucket_) {
+            slot = static_cast<std::uint16_t>(previous);
             last.end = frame.end;
-            if (frame.machineFraction() > last.peak.machineFraction())
+            const auto mask = busy_.size() - 1;
+            if (busy_[frame.serial & mask] > busy_[last.peak.serial & mask])
                 last.peak = frame;
             return;
         }
     }
+    if (bucket_ > Milliseconds{1})
+        tailBucketStart = frame.begin - frame.begin % bucket_;
     assert(count_ < spans_.size());
+    slot = static_cast<std::uint16_t>(next);
     spans_[next] = {frame.begin, frame.end, frame};
     ++count_;
 }
 
-void CpuStackPlot::advanceFront(const CpuStackHistory& history, const CpuStackFrame& first,
-                                const std::array<std::span<const CpuStackFrame>, 2>& visible) {
+void CpuStackPlot::advanceFront(const CpuStackHistory& history, const CpuStackFrame& first) {
     // The first visible serial overlaps the cache, so at least one group survives.
     while (spans_[head_].end <= first.begin) {
         if (++head_ == spans_.size())
@@ -57,6 +142,7 @@ void CpuStackPlot::advanceFront(const CpuStackHistory& history, const CpuStackFr
                 following.begin = first.begin;
                 if (first.machineFraction() >= following.peak.machineFraction())
                     following.peak = first;
+                groupSlots_[first.serial & (groupSlots_.size() - 1)] = static_cast<std::uint16_t>(next);
                 head_ = next;
                 --count_;
                 return;
@@ -66,55 +152,131 @@ void CpuStackPlot::advanceFront(const CpuStackHistory& history, const CpuStackFr
     front.begin = first.begin;
     if (front.peak.serial > first.serial)
         return;
-    const bool departed = front.peak.serial < first.serial;
-    front.peak = first;
-    // Only the leading partial bucket can have lost its representative.
-    if (departed && first.end < front.end) {
-        FrameWork::scan();
-        for (auto part : visible)
-            for (const auto& frame : part) {
-                if (frame.begin >= front.end)
-                    return;
-                if (frame.machineFraction() > front.peak.machineFraction())
-                    front.peak = frame;
-            }
+    if (front.peak.serial == first.serial || first.end == front.end)
+        front.peak = first;
+    else {
+        const auto last = history.at(front.end - Milliseconds{1})->serial;
+        const PlotParts all{history.intervals()};
+        front.peak = all[strongestSerial(first.serial, last) - all[0].serial];
     }
 }
 
-void CpuStackPlot::prepare(const CpuStackHistory& history, TimeRange range, int pixels) {
-    const auto visible = history.intervals(range.begin, range.end);
-    const auto& leading = visible[0].empty() ? visible[1] : visible[0];
-    const auto& trailing = visible[1].empty() ? visible[0] : visible[1];
-    if (leading.empty()) {
-        head_ = count_ = 0;
+void CpuStackPlot::select(const CpuStackHistory& history, PlotParts<CpuStackFrame> all, TimeRange range) {
+    const PlotParts visible{history.intervals(range.begin, range.end)};
+    if (visible.empty()) {
+        visibleCount_ = 0;
+        left_.reset();
+        right_.reset();
         return;
     }
-    const auto& first = leading.front();
-    const auto& last = trailing.back();
-    const auto bucket = bucketWidth(range, pixels);
-    const bool sameSource = count_ && source_ == history.identity() && bucket == bucket_;
-    if (sameSource && first.serial == first_ && last.serial == last_ && first.begin == firstBegin_)
-        return;
+    const auto& first = visible[0];
+    const auto& last = visible[visible.size() - 1];
+    const auto offset = first.serial - all[0].serial;
+    const auto past = offset + visible.size();
+    leadingEdge_ = {offset ? all[offset - 1].end : Milliseconds::min(), first.end};
+    trailingEdge_ = {last.begin, past < all.size() ? all[past].begin : Milliseconds::max()};
+    left_.reset();
+    right_.reset();
+    const auto groups = captured();
+    const auto ordinal = [&](std::uint64_t serial) {
+        const auto slot = groupSlots_[serial & (groupSlots_.size() - 1)];
+        return slot >= head_ ? slot - head_ : slot + spans_.size() - head_;
+    };
+    visibleFrom_ = ordinal(first.serial);
+    const auto back = ordinal(last.serial);
+    visibleCount_ = back - visibleFrom_ + 1;
+    // The full capture and the selected observations share every interior group. Only the
+    // partial edge groups can have lost their representative, and both edges can be in one group.
+    const auto clip = [&](StackSpan group) {
+        group.begin = std::max(group.begin, first.begin);
+        group.end = std::min(group.end, last.end);
+        if (group.peak.serial < first.serial || group.peak.serial > last.serial) {
+            const auto lo = group.begin == first.begin ? first.serial : history.at(group.begin)->serial;
+            const auto hi = group.end == last.end ? last.serial : history.at(group.end - Milliseconds{1})->serial;
+            group.peak = visible[strongestSerial(lo, hi) - first.serial];
+        }
+        return group;
+    };
+    if (groups[visibleFrom_].begin < first.begin)
+        left_ = clip(groups[visibleFrom_]);
+    if (groups[back].end > last.end && !(back == visibleFrom_ && left_))
+        right_ = clip(groups[back]);
+}
 
-    const bool reuse = sameSource && first.serial >= first_ && first.serial <= last_ && last.serial >= last_;
-    if (reuse)
-        advanceFront(history, first, visible);
-    else {
-        FrameWork::scan();
-        head_ = count_ = 0;
-        spans_.resize(history.capacity());
+bool CpuStackPlot::syncIndex(const CpuStackHistory& history, PlotParts<CpuStackFrame> all) {
+    const auto first = all[0].serial;
+    const auto latest = all[all.size() - 1].serial;
+    const bool overlap = source_ == history.identity() && first <= indexedThrough_ && latest >= indexedThrough_;
+    if (!overlap) {
+        sizeIndex(history.capacity());
+        shortestIncoming_ = Milliseconds::max();
+        indexedThrough_ = 0;
+        source_ = history.identity();
     }
-    bucket_ = bucket;
-    for (auto part : visible) {
-        if (reuse)
-            part = stackFramesAfter(part, last_);
-        for (const auto& frame : part)
-            append(frame);
+    if (latest != indexedThrough_) {
+        for (auto part : all.parts)
+            for (const auto& frame : stackFramesAfter(part, indexedThrough_)) {
+                index(frame);
+                if (frame.serial != first)
+                    shortestIncoming_ = std::min(shortestIncoming_, frame.end - frame.begin);
+            }
+        indexedThrough_ = latest;
     }
-    source_ = history.identity();
-    first_ = first.serial;
-    last_ = last.serial;
-    firstBegin_ = first.begin;
+    return overlap;
+}
+
+void CpuStackPlot::prepare(const CpuStackHistory& history, TimeRange range, int pixels, bool zooming) {
+    const PlotParts all{history.intervals()};
+    const bool indexed = !all.empty() && syncIndex(history, all);
+    // Joining adjacent observations requires the incoming one to fit in the bucket. At
+    // finer zooms the raw groups are identical, including when retention clips the first frame.
+    const auto width = bucketWidth(range, pixels);
+    const auto bucket = width < shortestIncoming_ ? Milliseconds{1} : width;
+    // During an eased resolution change these groups may last only one refresh. Prepare
+    // the visible observations at that resolution and preload the capture once the zoom settles.
+    const bool transient = zooming && bucket > Milliseconds{1};
+    const PlotParts input = transient ? PlotParts{history.intervals(range.begin, range.end)} : all;
+    if (input.empty()) {
+        head_ = count_ = visibleCount_ = 0;
+        left_.reset();
+        right_.reset();
+        return;
+    }
+    const auto& first = input[0];
+    const auto& last = input[input.size() - 1];
+    const bool overlap = indexed && count_ && first.serial >= first_ && first.serial <= last_ && last.serial >= last_;
+    const bool rebuild = !overlap || bucket_ != bucket;
+    if (rebuild || first.serial != first_ || last.serial != last_ || first.begin != firstBegin_) {
+        if (rebuild) {
+            FrameWork::scan();
+            head_ = count_ = 0;
+        } else
+            advanceFront(history, first);
+        bucket_ = bucket;
+        Milliseconds tailBucketStart{};
+        if (count_ && bucket_ > Milliseconds{1}) {
+            const auto begin = captured()[count_ - 1].begin;
+            tailBucketStart = begin - begin % bucket_;
+        }
+        for (auto part : input.parts)
+            for (const auto& frame : stackFramesAfter(part, rebuild ? 0 : last_))
+                append(frame, tailBucketStart);
+        first_ = first.serial;
+        last_ = last.serial;
+        firstBegin_ = first.begin;
+    } else if (!transient && visibleCount_ && leadingEdge_.begin <= range.begin && range.begin < leadingEdge_.end &&
+               trailingEdge_.begin < range.end && range.end <= trailingEdge_.end) {
+        // Both viewport edges still select the same observations, including across capture gaps.
+        return;
+    }
+    if (transient) {
+        visibleFrom_ = 0;
+        visibleCount_ = count_;
+        left_.reset();
+        right_.reset();
+        leadingEdge_ = trailingEdge_ = {};
+    } else
+        select(history, all, range);
 }
 
 void HardwarePlot::SpanSeries::trimFront(Milliseconds time) {

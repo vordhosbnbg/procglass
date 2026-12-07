@@ -12,22 +12,30 @@ struct StackSpan {
 };
 class CpuStackPlot {
   public:
-    void prepare(const CpuStackHistory& history, TimeRange range, int pixels);
-    [[nodiscard]] std::array<std::span<const StackSpan>, 2> parts() const {
-        const std::span<const StackSpan> spans(spans_);
-        const auto tail = std::min(count_, spans.size() - head_);
-        return {spans.subspan(head_, tail), spans.first(count_ - tail)};
-    }
+    void prepare(const CpuStackHistory& history, TimeRange range, int pixels, bool zooming = false);
+    [[nodiscard]] std::array<std::span<const StackSpan>, 4> parts() const;
 
   private:
-    void append(const CpuStackFrame& frame);
-    void advanceFront(const CpuStackHistory& history, const CpuStackFrame& first,
-                      const std::array<std::span<const CpuStackFrame>, 2>& visible);
-    // At most one representative per retained frame. The packed core rows stay in history.
+    bool syncIndex(const CpuStackHistory& history, PlotParts<CpuStackFrame> all);
+    void sizeIndex(unsigned capacity);
+    void index(const CpuStackFrame& frame);
+    std::uint64_t strongestSerial(std::uint64_t first, std::uint64_t last) const;
+    void append(const CpuStackFrame& frame, Milliseconds& tailBucketStart);
+    void advanceFront(const CpuStackHistory& history, const CpuStackFrame& first);
+    void select(const CpuStackHistory& history, PlotParts<CpuStackFrame> all, TimeRange range);
+    [[nodiscard]] PlotParts<StackSpan> captured() const;
+
+    // Capture-aligned groups own frame metadata. Packed per-core values stay in the history.
     std::vector<StackSpan> spans_;
-    std::size_t head_{}, count_{};
-    std::uint64_t source_{}, first_{}, last_{};
-    Milliseconds firstBegin_{}, bucket_{};
+    // Each serial maps to a leaf. Nodes store the winning leaf and each leaf identifies its group.
+    std::vector<double> busy_;
+    std::vector<std::uint16_t> winners_;
+    std::vector<std::uint16_t> groupSlots_;
+    std::size_t head_{}, count_{}, visibleFrom_{}, visibleCount_{};
+    std::optional<StackSpan> left_, right_;
+    std::uint64_t source_{}, indexedThrough_{}, first_{}, last_{};
+    TimeRange leadingEdge_{}, trailingEdge_{};
+    Milliseconds firstBegin_{}, bucket_{}, shortestIncoming_{};
 };
 enum class ChartCapture { visible, following, pinned };
 class HardwarePlot {

@@ -218,3 +218,33 @@ These traced Release runs used the physical window-local input probe, six defaul
 On an isolated virtual 119.85 Hz output, one untraced five-second hover measured 11.65% ProcGlass CPU before and 8.39% after. The 90-move scrub measured 9.95% and 10.44%. In a separate traced scrub, 83 pointer updates coincided with animation and seven with a hardware sample. All 90 ran a layout, all reused the scalar plot geometry, and only the seven sample updates transferred history bytes.
 
 The Vulkan comparison used a stationary pointer in the CPU plot at four between-sample offsets, with peak and contributor limits from zero to three. It compared each full window against a fresh immediate-mode layout at the same timestamp, at 1200 × 820 logical pixels and 1× scale, then at 740 × 820 and 1.25× scale. All eight RGB image pairs matched exactly. The headless `app.timeline-interaction` regression also crosses a workload scan boundary, enters and leaves a hardware gap, publishes a new scan and disables contributor tooltips. It compares the numeric and plot vertices with a fresh layout after a reading changes beneath the pointer.
+
+## Stacked CPU navigation
+
+At a fixed chart resolution, version 0.8.19 maintains groups over the entire retained CPU capture. Each observation's serial identifies its group. A range-maximum tree chooses the busiest observation at a clipped boundary, including the earliest sample on a tie. Every displayed core value comes from that one observation. Moving either viewport edge within the same pair of samples reuses the previous selection. If every incoming observation is longer than the requested bucket, the original sample groups also survive a zoom change. During an eased zoom that changes the grouping, the renderer prepares the visible observations at each intermediate resolution and preloads the rest when the zoom settles.
+
+The optional Release probe starts each trial with 3,001 observations, 32 logical CPUs, 100 ms sampling and a 30-second viewport. Run the following in the project root.
+
+```sh
+cmake --build --preset linux-clang-release --target procglass_hardware_plot_probe
+build/linux-clang-release/procglass_hardware_plot_probe --stack
+```
+
+The table gives median thread CPU nanoseconds per preparation over seven trials of 6,000 calls on the i7-5820K, pinned to one logical CPU. Follow advances the viewport twelve times per sample. Seek moves the viewport back through 210 seconds of history and wraps to the newest data. Append adds a sample on every call. Zoom varies the viewport duration from 30 to 48.66 seconds. The 24-pixel case deliberately groups many observations into each column. The baseline uses the same driver against the 0.8.18 implementation.
+
+| Operation | 900 pixels, before → after | 24 pixels, before → after |
+| --- | ---: | ---: |
+| Follow | 607 → 482 ns | 482 → 487 ns |
+| Seek | 1,618 → 555 ns | 4,108 → 623 ns |
+| Append | 495 → 566 ns | 542 → 631 ns |
+| Zoom | 1,907 → 514 ns | 5,424 → 2,431 ns |
+
+All eight representative checksums agreed. Across 42,000 calls per cell, the new seek, follow and append cases performed zero group scans after warm-up. Previously both seek cases performed 41,993 scans. At 24 pixels, following also scanned 1,085 times and appending scanned 13,300 times. Zoom at 900 pixels dropped from 41,993 scans to zero. At 24 pixels the successive zoom steps still required 41,993 visible regroupings.
+
+The stack plot allocates on first use and releases its arrays when the window closes to the tray. At capacity, 3,001 group slots occupy 144,048 bytes on x86-64. The new arrays use an additional 57,344 bytes for 4,096 double-precision load fractions, 8,192 16-bit tree entries and 4,096 16-bit group positions. Appending updates the new leaf and its affected ancestors. Expiration drops groups from the front and can reselect the leading representative. An allocation-counting Release fixture observed four initial allocations totaling 201,392 bytes and zero further allocations over 1,000 appends with 4,000 seeks and 1,000 zoom changes. The recorder and tray do no index maintenance.
+
+The headless `app.hardware-plot` test compares each displayed group against independent batch grouping during forward and backward navigation. It covers gaps, partial buckets at both edges, ties across a ring wrap, offline cores, clipped retention, a reader missing the entire ring, source replacement and changes of zoom. On an isolated KWin output with native Vulkan, five fractional-pixel phases at each of 1× and 1.25× scale matched the previous painter pixel for pixel. The fixture varies the number of logical CPUs and includes capture gaps, low-word timestamp wrap, translucent stacks and five levels of column detail.
+
+In one pair of uninstrumented four-core replay runs on virtual KWin at 119.85 Hz, the six-row stacked overview used 10.40% of one core before and 11.52% after. The closed tray used 0.69% and 0.61%, with 50 voluntary context switches per second in both runs. These are five-second observations. The stack painter still walks the visible core values and emits ImGui rectangles and upper strokes on every refresh.
+
+A separate traced five-second run presented 600 distinct live positions, twelve per sample at the median. All 550 animation-only paints recorded zero plot scans and zero history-buffer bytes. Each still ran one layout and tessellated the stack, emitting a median 4,000 chart vertices. Median total UI geometry was 182,222 bytes per animation frame. A native replay also verified the per-core and contributor tooltips and renderer recreation after closing to the tray.

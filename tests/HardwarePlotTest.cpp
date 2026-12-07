@@ -23,28 +23,51 @@ bool simultaneousPeaks() {
     return plot.parts()[0].size() == 1 && std::ranges::equal(h.values(plot.parts()[0].front().peak), b);
 }
 
+// Independent batch reference. Group only the observations intersecting this viewport.
+std::vector<StackSpan> stackReference(const CpuStackHistory& history, TimeRange range, int pixels) {
+    std::vector<StackSpan> groups;
+    const auto bucket = std::max(1ms, (range.end - range.begin) / std::clamp(pixels, 1, 2048));
+    for (auto part : history.intervals(range.begin, range.end)) {
+        for (const auto& frame : part) {
+            if (groups.empty() || groups.back().end != frame.begin || frame.end - frame.begin > bucket ||
+                groups.back().begin / bucket != frame.begin / bucket) {
+                groups.push_back({frame.begin, frame.end, frame});
+                continue;
+            }
+            auto& tail = groups.back();
+            tail.end = frame.end;
+            if (frame.machineFraction() > tail.peak.machineFraction())
+                tail.peak = frame;
+        }
+    }
+    return groups;
+}
+bool stackMatchesBatch(const CpuStackHistory& history, const CpuStackPlot& plot, TimeRange range, int pixels) {
+    const auto batch = stackReference(history, range, pixels);
+    std::span<const StackSpan> expected{batch};
+    for (auto part : plot.parts()) {
+        for (const auto& span : part) {
+            if (expected.empty())
+                return false;
+            const auto& ref = expected.front();
+            if (span.begin != ref.begin || span.end != ref.end || span.peak.serial != ref.peak.serial ||
+                span.peak.begin != ref.peak.begin || span.peak.end != ref.peak.end ||
+                span.peak.totalUnits != ref.peak.totalUnits || span.peak.online != ref.peak.online ||
+                span.peak.width != ref.peak.width)
+                return false;
+            expected = expected.subspan(1);
+        }
+    }
+    return expected.empty();
+}
+
 bool slidingStacks() {
     CpuStackHistory history(37);
     CpuStackPlot lowDetail, highDetail;
     Milliseconds time{};
     const auto matchesRebuild = [&](CpuStackPlot& plot, TimeRange range, int pixels) {
-        CpuStackPlot fresh;
-        fresh.prepare(history, range, pixels);
         plot.prepare(history, range, pixels);
-        auto expected = fresh.parts()[0]; // A rebuild starts at physical slot zero.
-        for (auto part : plot.parts()) {
-            if (part.size() > expected.size())
-                return false;
-            for (const auto& span : part) {
-                const auto& ref = expected.front();
-                if (span.begin != ref.begin || span.end != ref.end || span.peak.serial != ref.peak.serial ||
-                    span.peak.begin != ref.peak.begin || span.peak.end != ref.peak.end ||
-                    span.peak.totalUnits != ref.peak.totalUnits)
-                    return false;
-                expected = expected.subspan(1);
-            }
-        }
-        return expected.empty();
+        return stackMatchesBatch(history, plot, range, pixels);
     };
     for (unsigned i = 0; i < 500; ++i) {
         if (i % 23 == 0)
@@ -59,7 +82,16 @@ bool slidingStacks() {
         const auto range = TimeRange{time - 315ms, time};
         if (!matchesRebuild(lowDetail, range, 5) || !matchesRebuild(highDetail, range, 900))
             return false;
-        if (i % 13 == 0 && !matchesRebuild(lowDetail, {time - 334ms, time - 19ms}, 5))
+        FrameWork work;
+        FrameWork::current = &work;
+        bool matches = true;
+        for (int j = 0; j < 5; ++j) {
+            const auto back = Milliseconds{(i * 13 + j * 69) % 450};
+            const TimeRange seek{range.begin - back, range.end - back};
+            matches = matches && matchesRebuild(lowDetail, seek, 5) && matchesRebuild(highDetail, seek, 900);
+        }
+        FrameWork::current = nullptr;
+        if (!matches || work.plotScans)
             return false;
     }
     // Independent histories may have the same serials and capture bounds.
@@ -70,6 +102,67 @@ bool slidingStacks() {
     highDetail.prepare(a, {0ms, 10ms}, 900);
     highDetail.prepare(b, {0ms, 10ms}, 900);
     return highDetail.parts()[0].front().peak.totalUnits == 199;
+}
+
+bool stackTiesAndSkippedCapture() {
+    // All four measurements have the same normalized load. Their different online masks,
+    // widths and CPU identities make choosing a later tied measurement observable.
+    constexpr auto off = CpuStackHistory::offline;
+    const std::uint8_t a[]{200, 0}, b[]{off, 100, 100}, c[]{100}, d[]{0, 0, 200, 200};
+    const std::array<std::span<const std::uint8_t>, 4> rows{a, b, c, d};
+    CpuStackHistory history(19);
+    CpuStackPlot plot;
+    const auto epoch = Milliseconds{1LL << 32};
+    for (int i = 0; i < 110; ++i) {
+        const auto begin = epoch + i * 7ms;
+        if (!history.append(begin, begin + 7ms, rows[i % rows.size()]))
+            return false;
+        // A slow reader can miss the whole ring. Otherwise trim a fraction of the oldest frame.
+        if (i > 30 && i < 63)
+            continue;
+        if (i % 7 == 0)
+            history.discardBefore(begin - 115ms);
+        for (int pixels : {1, 3, 900}) {
+            for (int offset : {-130, -40, 0, 5, 28}) {
+                const auto end = begin + Milliseconds{offset};
+                const TimeRange range{end - 56ms, end};
+                plot.prepare(history, range, pixels, (i + offset) % 4 != 0);
+                if (!stackMatchesBatch(history, plot, range, pixels))
+                    return false;
+            }
+        }
+    }
+    history.discardBefore(epoch + 1h);
+    plot.prepare(history, {epoch, epoch + 1s}, 2);
+    return std::ranges::all_of(plot.parts(), [](auto part) { return part.empty(); });
+}
+
+bool stackRawResolution() {
+    CpuStackHistory history(64);
+    CpuStackPlot plot;
+    const std::uint8_t row[]{100, 40};
+    for (int i = 0; i < 50; ++i)
+        if (!history.append(i * 100ms, (i + 1) * 100ms, row))
+            return false;
+    history.discardBefore(97ms);
+    plot.prepare(history, {0ms, 5s}, 60);
+    FrameWork work;
+    FrameWork::current = &work;
+    bool matches = true;
+    for (int pixels = 58; pixels < 145; ++pixels) {
+        const TimeRange range{51ms, 5s};
+        plot.prepare(history, range, pixels);
+        matches = matches && stackMatchesBatch(history, plot, range, pixels);
+    }
+    FrameWork::current = nullptr;
+    if (!matches || work.plotScans)
+        return false;
+    // The newly arriving short measurements can now merge at the coarse resolution.
+    if (!history.append(5s, 5005ms, row) || !history.append(5005ms, 5010ms, row))
+        return false;
+    const TimeRange range{56ms, 5010ms};
+    plot.prepare(history, range, 63);
+    return stackMatchesBatch(history, plot, range, 63);
 }
 
 bool clippedStackJoin() {
@@ -524,9 +617,9 @@ bool recordedPeaks() {
 int main() {
     if (!preloadedMotion())
         return 1;
-    if (!simultaneousPeaks() || !slidingStacks() || !clippedStackJoin() || !stackAppendWork() || !separateDevices() ||
-        !recordedPeaks() || !slidingScalarSpans() || !scalarAppendWork() || !indexedPeaks() ||
-        !pinnedPeakAtLiveEdge() || !settledPinnedPeaks())
+    if (!simultaneousPeaks() || !slidingStacks() || !stackTiesAndSkippedCapture() || !stackRawResolution() ||
+        !clippedStackJoin() || !stackAppendWork() || !separateDevices() || !recordedPeaks() || !slidingScalarSpans() ||
+        !scalarAppendWork() || !indexedPeaks() || !pinnedPeakAtLiveEdge() || !settledPinnedPeaks())
         return 1;
     HardwareHistory history(300);
     for (int i = 0; i < 80; ++i) {
