@@ -41,14 +41,17 @@ int main() {
         !names[0].hasUtilization || !names[1].hasUtilization || names[2].hasUtilization)
         return 1;
     HardwareReading before, after;
-    before.gpu = sampler.read(before.vram);
+    TrackingSources all;
+    all.gpuBusy.set();
+    all.vram.set();
+    before.gpu = sampler.read(before.vram, all);
     if (before.vram[0].used != 0 || before.vram[0].total != 8589934592 || before.vram[1].used != 3000 ||
         before.vram[1].total != VramReading::missing || before.vram[2].total != 512000000 ||
         before.vram[2].used != VramReading::missing)
         return 1;
     std::ofstream(first / "gpu_busy_percent") << "100\n";
     std::ofstream(second / "power/runtime_status") << "suspended\n";
-    after.gpu = sampler.read(after.vram);
+    after.gpu = sampler.read(after.vram, all);
     if (after.vram[1].used != VramReading::missing || after.vram[1].total != VramReading::missing)
         return 1;
     const auto interval = hardwareInterval(0ms, 100ms, before, after);
@@ -57,6 +60,6 @@ int main() {
         return 1;
     std::ofstream(first / "gpu_busy_percent") << "101\n";
     std::ofstream(second / "power/runtime_status") << "active\n";
-    const auto resumed = sampler.read(after.vram);
+    const auto resumed = sampler.read(after.vram, all);
     return std::isfinite(resumed.fraction(0)) || resumed.fraction(1) != .75;
 }

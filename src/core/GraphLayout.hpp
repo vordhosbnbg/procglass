@@ -1,0 +1,38 @@
+#pragma once
+#include "core/HardwareHistory.hpp"
+#include <bitset>
+
+namespace procglass {
+struct GraphSpec {
+    Resource resource{};
+    // Empty binds to the startup disk/interface or the overview GPU selector.
+    std::string device;
+    bool operator==(const GraphSpec&) const = default;
+};
+struct GraphLayout {
+    static constexpr std::size_t limit = 32;
+    std::optional<std::vector<GraphSpec>> rows;
+    bool operator==(const GraphLayout&) const = default;
+};
+inline constexpr std::array defaultGraphOrder{Resource::cpu,  Resource::memory, Resource::gpu,
+                                              Resource::vram, Resource::disk,   Resource::network};
+inline constexpr unsigned missingDevice = UINT16_MAX;
+struct GraphRow {
+    Resource resource{};
+    unsigned slot{missingDevice};
+    bool followsAdapter{};
+};
+struct TrackingSources {
+    bool cpuDetails{}, ram{};
+    std::bitset<DeviceNames::maxIoDevices> disks, interfaces;
+    std::bitset<GpuPercentages::capacity> gpuBusy, vram;
+    bool operator==(const TrackingSources&) const = default;
+};
+struct ResolvedGraphs {
+    std::array<GraphRow, GraphLayout::limit> rows{};
+    unsigned count{};
+    TrackingSources tracking;
+};
+[[nodiscard]] ResolvedGraphs resolveGraphs(const GraphLayout& layout, const DeviceNames& devices,
+                                           unsigned adapter = missingDevice);
+} // namespace procglass

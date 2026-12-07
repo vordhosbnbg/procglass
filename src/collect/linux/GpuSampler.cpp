@@ -120,22 +120,24 @@ GpuSampler::GpuSampler(std::vector<GpuAdapter>& adapters, const fs::path& pciDev
 }
 GpuSampler::~GpuSampler() = default;
 
-GpuPercentages GpuSampler::read(VramReadings& vram) {
+GpuPercentages GpuSampler::read(VramReadings& vram, const TrackingSources& sources) {
     vram.fill({});
     GpuPercentages result;
     std::array<char, 32> buf;
     for (std::size_t i = 0; i < devices_.size(); ++i) {
         auto& d = devices_[i];
+        if (!sources.gpuBusy[i] && !sources.vram[i])
+            continue;
         if ((d.source == Device::Source::unavailable && !d.sysfsUsed && !d.sysfsTotal) || asleep(d.directory.fd))
             continue;
         auto bytes = [&](const char* name) {
             return proc::number<std::uint64_t>(attribute(d.directory.fd, name, buf)).value_or(VramReading::missing);
         };
-        if (d.sysfsUsed)
+        if (sources.vram[i] && d.sysfsUsed)
             vram[i].used = bytes("mem_info_vram_used");
-        if (d.sysfsTotal)
+        if (sources.vram[i] && d.sysfsTotal)
             vram[i].total = bytes("mem_info_vram_total");
-        if (d.source == Device::Source::sysfs) {
+        if (sources.gpuBusy[i] && d.source == Device::Source::sysfs) {
             const auto v = proc::number<unsigned>(attribute(d.directory.fd, "gpu_busy_percent", buf));
             if (v && *v <= 100)
                 result.percent[i] = static_cast<std::uint8_t>(*v);
@@ -144,11 +146,12 @@ GpuPercentages GpuSampler::read(VramReadings& vram) {
                 (faccessat(d.directory.fd, "class", F_OK, 0) != 0 || nvidia_->byBus(d.bus.c_str(), &d.handle) != 0))
                 continue;
             Nvidia::Utilization v{};
-            if (nvidia_->rates && nvidia_->rates(d.handle, &v) == 0 && v.gpu <= 100)
+            if (sources.gpuBusy[i] && nvidia_->rates && nvidia_->rates(d.handle, &v) == 0 && v.gpu <= 100)
                 result.percent[i] = static_cast<std::uint8_t>(v.gpu);
             Nvidia::Memory memory{};
             memory.version = sizeof(memory) | (2u << 24);
-            if (nvidia_->memory && nvidia_->memory(d.handle, &memory) == 0 && memory.total != VramReading::missing) {
+            if (sources.vram[i] && nvidia_->memory && nvidia_->memory(d.handle, &memory) == 0 &&
+                memory.total != VramReading::missing) {
                 vram[i].total = memory.total;
                 if (memory.used <= memory.total)
                     vram[i].used = memory.used;

@@ -103,59 +103,6 @@ struct VramInterval {
     }
 };
 
-class HardwareHistory : public IntervalRing<HardwareInterval> {
-  public:
-    explicit HardwareHistory(std::size_t capacity) : IntervalRing(capacity), capacity_(capacity) {}
-    void observeVram(std::size_t slot, Milliseconds begin, Milliseconds end, VramReading first, VramReading last) {
-        if (slot >= vram_.size())
-            return;
-        if (last.used == VramReading::missing)
-            first.used = VramReading::missing;
-        if (last.total == VramReading::missing)
-            first.total = VramReading::missing;
-        if (first.used == VramReading::missing && first.total == VramReading::missing)
-            return;
-        auto& ring = vram_[slot];
-        if (!ring)
-            ring.emplace(capacity_);
-        (void)ring->append({begin, end, first, last});
-    }
-    void ensureCapacity(std::size_t capacity) {
-        IntervalRing::ensureCapacity(capacity);
-        capacity_ = std::max(capacity_, capacity);
-        for (auto& ring : vram_)
-            if (ring)
-                ring->ensureCapacity(capacity);
-    }
-    void discardBefore(Milliseconds cutoff) {
-        IntervalRing::discardBefore(cutoff);
-        for (auto& ring : vram_)
-            if (ring)
-                ring->discardBefore(cutoff);
-    }
-    // Query only the selected source. An adapter with no observations owns no ring storage.
-    template <class Visit> void forMetric(Metric metric, std::size_t slot, Visit visit) const {
-        if (metric == Metric::vramUsed || metric == Metric::vramTotal) {
-            if (slot < vram_.size() && vram_[slot])
-                visit(*vram_[slot]);
-        } else {
-            visit(static_cast<const IntervalRing<HardwareInterval>&>(*this));
-        }
-    }
-    [[nodiscard]] double valueAt(Metric metric, Milliseconds time, std::size_t slot) const {
-        double value = noReading;
-        forMetric(metric, slot, [&](const auto& ring) {
-            if (const auto* sample = ring.at(time))
-                value = sample->value(metric, slot);
-        });
-        return value;
-    }
-
-  private:
-    std::size_t capacity_;
-    std::array<std::optional<IntervalRing<VramInterval>>, GpuPercentages::capacity> vram_;
-};
-
 struct GpuAdapter {
     std::string label; // Includes the PCI address to distinguish identical models.
     bool hasUtilization{};
@@ -173,4 +120,105 @@ struct DeviceNames {
     std::vector<GpuAdapter> gpus{};
     std::vector<IoDevice> disks{}, interfaces{};
 };
+
+inline constexpr std::size_t primaryIoDevice = DeviceNames::maxIoDevices;
+struct IoInterval {
+    Milliseconds begin, end;
+    double input, output;
+    [[nodiscard]] double value(Metric metric, std::size_t) const {
+        return metric == Metric::diskRead || metric == Metric::receive ? input : output;
+    }
+    [[nodiscard]] double endValue(Metric metric, std::size_t slot) const {
+        return value(metric, slot);
+    }
+};
+class HardwareHistory : public IntervalRing<HardwareInterval> {
+  public:
+    explicit HardwareHistory(std::size_t capacity) : IntervalRing(capacity), capacity_(capacity) {}
+    void observeVram(std::size_t slot, Milliseconds begin, Milliseconds end, VramReading first, VramReading last) {
+        if (slot >= vram_.size())
+            return;
+        if (last.used == VramReading::missing)
+            first.used = VramReading::missing;
+        if (last.total == VramReading::missing)
+            first.total = VramReading::missing;
+        if (first.used == VramReading::missing && first.total == VramReading::missing)
+            return;
+        auto& ring = vram_[slot];
+        if (!ring)
+            ring.emplace(capacity_);
+        (void)ring->append({begin, end, first, last});
+    }
+    void setPrimaryIoDevices(unsigned disk, unsigned network) {
+        diskSlot_ = disk;
+        networkSlot_ = network;
+    }
+    void appendIo(Resource resource, std::size_t slot, const IoInterval& interval) {
+        const bool disk = resource == Resource::disk;
+        if (slot >= DeviceNames::maxIoDevices || slot == (disk ? diskSlot_ : networkSlot_))
+            return;
+        auto& ring = io_[(disk ? 0 : DeviceNames::maxIoDevices) + slot];
+        if (!ring)
+            ring.emplace(capacity_);
+        (void)ring->append(interval);
+    }
+    void ensureCapacity(std::size_t capacity) {
+        IntervalRing::ensureCapacity(capacity);
+        capacity_ = std::max(capacity_, capacity);
+        visitDeviceRings([&](auto& ring) { ring.ensureCapacity(capacity); });
+    }
+    void discardBefore(Milliseconds cutoff) {
+        IntervalRing::discardBefore(cutoff);
+        visitDeviceRings([&](auto& ring) { ring.discardBefore(cutoff); });
+    }
+    // Query only the selected source. An adapter with no observations owns no ring storage.
+    template <class Visit>
+    void forMetric(Metric metric, std::size_t slot, Visit visit, std::size_t ioSlot = primaryIoDevice) const {
+        if (metric == Metric::vramUsed || metric == Metric::vramTotal) {
+            if (slot < vram_.size() && vram_[slot])
+                visit(*vram_[slot]);
+            return;
+        }
+        const bool disk = metric == Metric::diskRead || metric == Metric::diskWrite;
+        const bool network = metric == Metric::receive || metric == Metric::transmit;
+        if ((disk || network) && ioSlot != primaryIoDevice) {
+            if (ioSlot >= DeviceNames::maxIoDevices)
+                return;
+            if (ioSlot != (disk ? diskSlot_ : networkSlot_)) {
+                const auto& ring = io_[(disk ? 0 : DeviceNames::maxIoDevices) + ioSlot];
+                if (ring)
+                    visit(*ring);
+                return;
+            }
+        }
+        visit(static_cast<const IntervalRing<HardwareInterval>&>(*this));
+    }
+    [[nodiscard]] double valueAt(Metric metric, Milliseconds time, std::size_t slot,
+                                 std::size_t ioSlot = primaryIoDevice) const {
+        double value = noReading;
+        forMetric(
+            metric, slot,
+            [&](const auto& ring) {
+                if (const auto* sample = ring.at(time))
+                    value = sample->value(metric, slot);
+            },
+            ioSlot);
+        return value;
+    }
+
+  private:
+    template <class Visit> void visitDeviceRings(Visit visit) {
+        for (auto& ring : vram_)
+            if (ring)
+                visit(*ring);
+        for (auto& ring : io_)
+            if (ring)
+                visit(*ring);
+    }
+    std::size_t diskSlot_{primaryIoDevice}, networkSlot_{primaryIoDevice};
+    std::array<std::optional<IntervalRing<IoInterval>>, DeviceNames::maxIoDevices * 2> io_;
+    std::size_t capacity_;
+    std::array<std::optional<IntervalRing<VramInterval>>, GpuPercentages::capacity> vram_;
+};
+
 } // namespace procglass

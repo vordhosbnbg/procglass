@@ -54,6 +54,14 @@ bool waitForDeadline(int timer, int control, Milliseconds deadline) {
 } // namespace
 
 CpuCapture::CpuCapture(DeviceNames devices, long ticksPerSecond) : ticksPerSecond_(ticksPerSecond) {
+    const auto defaults = resolveGraphs({}, devices);
+    for (const auto& row : std::span(defaults.rows).first(defaults.count)) {
+        if (row.resource == Resource::disk)
+            defaultDisk_ = row.slot;
+        if (row.resource == Resource::network)
+            defaultInterface_ = row.slot;
+    }
+    snapshot_.hardware.setPrimaryIoDevices(defaultDisk_, defaultInterface_);
     snapshot_.devices = std::move(devices);
 }
 
@@ -78,7 +86,9 @@ struct CpuRecorder::WorkloadSampler {
         return input;
     }
 };
-CpuRecorder::CpuRecorder(bool workloads) : capture_(sampler_.devices(), sysconf(_SC_CLK_TCK)) {
+CpuRecorder::CpuRecorder(bool workloads, const GraphLayout& layout)
+    : requestedTracking_(resolveGraphs(layout, sampler_.devices()).tracking),
+      capture_(sampler_.devices(), sysconf(_SC_CLK_TCK)) {
     if (workloads)
         workloads_ = std::make_unique<WorkloadSampler>();
 }
@@ -148,6 +158,20 @@ void CpuCapture::observe(Milliseconds bootTime, Milliseconds awakeTime, std::opt
             }
         }
         (void)snapshot_.hardware.append(interval);
+        const auto appendRates = [&](Resource resource, const auto& before, const auto& after, unsigned primary,
+                                     unsigned bytes, std::size_t count) {
+            for (std::size_t i = 0; i < std::min(count, after.size()); ++i) {
+                if (i == primary || !before[i] || !after[i])
+                    continue;
+                if (const auto rate = transferRates(*before[i], *after[i], elapsed, bytes))
+                    snapshot_.hardware.appendIo(
+                        resource, i, {snapshot_.end, bootTime, rate->readBytesPerSecond, rate->writtenBytesPerSecond});
+            }
+        };
+        appendRates(Resource::disk, previousHardware_.disks, hardware.disks, defaultDisk_, 512,
+                    snapshot_.devices.disks.size());
+        appendRates(Resource::network, previousHardware_.interfaces, hardware.interfaces, defaultInterface_, 1,
+                    snapshot_.devices.interfaces.size());
         const auto count = std::min(snapshot_.devices.gpus.size(), hardware.vram.size());
         for (std::size_t i = 0; i < count; ++i)
             snapshot_.hardware.observeVram(i, snapshot_.end, bootTime, previousHardware_.vram[i], hardware.vram[i]);
@@ -162,8 +186,8 @@ void CpuCapture::observe(Milliseconds bootTime, Milliseconds awakeTime, std::opt
     previous_ = counters;
 }
 
-std::expected<std::unique_ptr<CpuRecorder>, std::string> CpuRecorder::start(bool workloads) {
-    auto recorder = std::unique_ptr<CpuRecorder>(new CpuRecorder(workloads));
+std::expected<std::unique_ptr<CpuRecorder>, std::string> CpuRecorder::start(bool workloads, const GraphLayout& layout) {
+    auto recorder = std::unique_ptr<CpuRecorder>(new CpuRecorder(workloads, layout));
     recorder->timer_ = timerfd_create(CLOCK_BOOTTIME, TFD_CLOEXEC);
     recorder->ready_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     recorder->control_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
@@ -193,6 +217,12 @@ void CpuRecorder::setSamplingInterval(SamplingInterval interval) {
         notify(control_);
 }
 
+void CpuRecorder::setGraphLayout(const GraphLayout& layout) {
+    const auto next = resolveGraphs(layout, sampler_.devices()).tracking;
+    std::lock_guard lock(mutex_);
+    requestedTracking_ = next;
+}
+
 void CpuRecorder::collect() {
     const auto bootOrigin = clockTime(CLOCK_BOOTTIME);
     const auto awakeOrigin = clockTime(CLOCK_MONOTONIC);
@@ -211,7 +241,15 @@ void CpuRecorder::collect() {
         HardwareReading hardware;
         std::optional<CpuCounters> cpu;
         if (due.hardware) {
-            if (const auto value = readSystemCpu(&logical))
+            TrackingSources sources;
+            {
+                std::lock_guard lock(mutex_);
+                sources = requestedTracking_;
+            }
+            sampler_.setTracking(sources);
+            if (!sources.cpuDetails)
+                logical.clear();
+            if (const auto value = readSystemCpu(sources.cpuDetails ? &logical : nullptr))
                 cpu = *value;
             hardware = sampler_.read();
         }
@@ -220,7 +258,7 @@ void CpuRecorder::collect() {
         std::optional<AttributionInput> work;
         Milliseconds workBoot{}, workAwake{};
         if (due.workloads) {
-            work = workloads_->read(due.hardware ? hardware.disk : sampler_.readDisk());
+            work = workloads_->read(hardware.disk ? hardware.disk : sampler_.readDisk());
             workBoot = (boot + clockTime(CLOCK_BOOTTIME) - bootOrigin) / 2;
             workAwake = (awake + clockTime(CLOCK_MONOTONIC) - awakeOrigin) / 2;
         }

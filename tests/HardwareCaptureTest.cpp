@@ -45,8 +45,26 @@ bool replayVram() {
            !std::isfinite(history.valueAt(Metric::vramTotal, 19s, 1));
 }
 
+bool independentDevices() {
+    CpuCapture capture(replayDevices());
+    constexpr auto rate = 1024. * 1024;
+    for (int s = 0; s <= 7; ++s) {
+        auto reading = replayHardware(s * 1s);
+        if (s == 4 || s == 5)
+            reading.disks[1].reset();
+        capture.observe(s * 1s, s * 1s, {}, reading, SamplingInterval{10});
+    }
+    const auto& h = capture.snapshot().hardware;
+    const auto primary = summarizeHardware(h, Metric::diskRead, 3s, 6s, 0, 0);
+    const auto second = summarizeHardware(h, Metric::diskRead, 3s, 6s, 0, 1);
+    const auto received = summarizeHardware(h, Metric::receive, 3s, 6s, 0, 1);
+    return primary.covered == 3s && primary.mean == 64 * rate && second.covered == 0s &&
+           h.valueAt(Metric::diskRead, 6500ms, 0, 1) == rate && received.mean == rate &&
+           h.valueAt(Metric::receive, 3500ms, 0, 0) == 8 * rate &&
+           !std::isfinite(h.valueAt(Metric::diskRead, 3500ms, 0, 2));
+}
 int main() {
-    if (!replayDistributions() || !replayVram())
+    if (!replayDistributions() || !replayVram() || !independentDevices())
         return 1;
     // The same disk and network throughput must survive every sampling cadence.
     for (auto elapsed : {100ms, 1000ms, 10000ms}) {

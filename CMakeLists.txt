@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(ProcGlass VERSION 0.7.7 LANGUAGES C CXX)
+project(ProcGlass VERSION 0.7.8 LANGUAGES C CXX)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 option(PROCGLASS_BUILD_APP "Build the Linux executable and its desktop dependencies" ON)
@@ -13,14 +13,14 @@ function(configureProcGlassTarget target)
     endif()
 endfunction()
 
-add_library(procglass_core STATIC src/core/CpuStackHistory.cpp src/core/CpuHistory.cpp src/core/HardwareSummary.cpp src/core/WorkloadHistory.cpp src/core/WorkloadRanking.cpp src/core/WorkloadTracks.cpp)
+add_library(procglass_core STATIC src/core/GraphLayout.cpp src/core/CpuStackHistory.cpp src/core/CpuHistory.cpp src/core/HardwareSummary.cpp src/core/WorkloadHistory.cpp src/core/WorkloadRanking.cpp src/core/WorkloadTracks.cpp)
 target_include_directories(procglass_core PUBLIC src)
 configureProcGlassTarget(procglass_core)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(Threads REQUIRED)
     add_library(procglass_linux STATIC src/collect/linux/SystemCpu.cpp src/collect/linux/CpuRecorder.cpp
-        src/collect/linux/HardwareCounters.cpp src/collect/linux/DeviceDiscovery.cpp src/collect/linux/GpuSampler.cpp src/collect/linux/HardwareSampler.cpp src/collect/linux/HardwareReplay.cpp
+        src/collect/linux/HardwareCounters.cpp src/collect/linux/DeviceDiscovery.cpp src/collect/linux/IoSampler.cpp src/collect/linux/GpuSampler.cpp src/collect/linux/HardwareSampler.cpp src/collect/linux/HardwareReplay.cpp
         src/collect/linux/ProcessScan.cpp src/collect/linux/CgroupScan.cpp src/collect/linux/AttributionCapture.cpp src/collect/linux/WorkloadReplay.cpp)
     target_link_libraries(procglass_linux PUBLIC procglass_core Threads::Threads PRIVATE ${CMAKE_DL_LIBS})
     target_include_directories(procglass_linux PUBLIC src)
@@ -74,6 +74,10 @@ if(PROCGLASS_BUILD_APP)
 endif()
 
 if(BUILD_TESTING)
+    add_executable(procglass_graph_layout_test tests/GraphLayoutTest.cpp)
+    target_link_libraries(procglass_graph_layout_test PRIVATE procglass_core)
+    configureProcGlassTarget(procglass_graph_layout_test)
+    add_test(NAME core.graph-layout COMMAND procglass_graph_layout_test)
     add_executable(procglass_cpu_stack_test tests/CpuStackHistoryTest.cpp)
     target_link_libraries(procglass_cpu_stack_test PRIVATE procglass_core)
     configureProcGlassTarget(procglass_cpu_stack_test)

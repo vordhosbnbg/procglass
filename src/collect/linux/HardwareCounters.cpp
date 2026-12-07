@@ -48,6 +48,9 @@ std::optional<DeviceCounters> transferFields(std::string_view line, std::uint64_
 }
 } // namespace
 
+std::optional<DeviceCounters> diskStatCounters(std::string_view stats, std::uint64_t identity) {
+    return transferFields(stats, identity, 2, 6);
+}
 std::optional<DeviceCounters> diskCounters(std::string_view rows, std::string_view device) {
     while (!rows.empty()) {
         auto line = takeLine(rows);
@@ -59,7 +62,7 @@ std::optional<DeviceCounters> diskCounters(std::string_view rows, std::string_vi
         constexpr auto maxPart = std::numeric_limits<std::uint32_t>::max();
         if (!high || !low || *high > maxPart || *low > maxPart)
             return {};
-        return transferFields(line, (*high << 32) | *low, 2, 6);
+        return diskStatCounters(line, (*high << 32) | *low);
     }
     return {};
 }

@@ -69,6 +69,10 @@ HardwareReading replayHardware(Milliseconds elapsed) {
     h.disk =
         DeviceCounters{1, (ms + 63 * burst + stalled) * (mib / 512) / 1000, (ms + 3 * stalled) * (mib / 512) / 1000};
     h.network = DeviceCounters{2, (ms + 7 * burst) * mib / 1000, (ms + 15 * upload) * mib / 1000};
+    h.disks[0] = h.disk;
+    h.disks[1] = DeviceCounters{3, (ms + 8 * upload) * (mib / 512) / 1000, (ms + 31 * burst) * (mib / 512) / 1000};
+    h.interfaces[0] = h.network;
+    h.interfaces[1] = DeviceCounters{4, (ms + 5 * upload) * mib / 1000, (ms + 2 * stalled) * mib / 1000};
     h.cpuStall = ms * 2 + burst * 30;
     h.memoryStall = ms;
     h.ioStall = ms * 10 + stalled * 740;

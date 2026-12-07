@@ -1,5 +1,5 @@
 #pragma once
-#include "core/HardwareHistory.hpp"
+#include "core/GraphLayout.hpp"
 #include <filesystem>
 #include <memory>
 
@@ -9,7 +9,7 @@ class GpuSampler {
     explicit GpuSampler(std::vector<GpuAdapter>& adapters,
                         const std::filesystem::path& pciDevices = "/sys/bus/pci/devices");
     ~GpuSampler();
-    [[nodiscard]] GpuPercentages read(VramReadings& vram);
+    [[nodiscard]] GpuPercentages read(VramReadings& vram, const TrackingSources& sources);
 
   private:
     struct Nvidia;

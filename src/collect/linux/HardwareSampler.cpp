@@ -47,18 +47,6 @@ template <class Parse> auto readRows(const char* path, Parse parse) -> decltype(
     return result;
 }
 
-std::optional<std::uint64_t> readIdentity(const std::string& path) {
-    return readRows(path.c_str(), [](Text field) -> std::optional<std::uint64_t> {
-        if (field.ends_with('\n'))
-            field.remove_suffix(1);
-        std::uint64_t value{};
-        const auto [end, error] = std::from_chars(field.data(), field.data() + field.size(), value);
-        if (error != std::errc{} || end != field.data() + field.size())
-            return {};
-        return value;
-    });
-}
-
 std::string selectDevice(const char* overrideKey, const char* directory) {
     if (const char* value = std::getenv(overrideKey)) {
         const Text name(value);
@@ -85,45 +73,37 @@ HardwareSampler::HardwareSampler()
     : devices_{selectDevice("PROCGLASS_DISK", "/sys/block"), selectDevice("PROCGLASS_INTERFACE", "/sys/class/net")},
       gpus_(devices_.gpus) {
     discoverIoDevices(devices_);
-    if (!devices_.disk.empty()) {
-        auto base = "/sys/class/block/" + devices_.disk + "/";
-        std::error_code error;
-        diskGenerationPath_ = base + (fs::exists(base + "partition", error) ? "../diskseq" : "diskseq");
+    io_.bind(devices_);
+    const auto defaults = resolveGraphs({}, devices_);
+    tracking_ = defaults.tracking;
+    for (const auto& row : std::span(defaults.rows).first(defaults.count)) {
+        if (row.resource == Resource::disk)
+            defaultDisk_ = row.slot;
+        if (row.resource == Resource::network)
+            defaultInterface_ = row.slot;
     }
-    if (!devices_.network.empty())
-        interfaceIndexPath_ = "/sys/class/net/" + devices_.network + "/ifindex";
 }
 
 std::optional<DeviceCounters> HardwareSampler::readDisk() const {
-    if (diskGenerationPath_.empty())
-        return {};
-    const auto generation = readIdentity(diskGenerationPath_);
-    auto counters = readRows("/proc/diskstats", [&](Text rows) { return diskCounters(rows, devices_.disk); });
-    if (generation != readIdentity(diskGenerationPath_))
-        return {};
-    if (counters)
-        counters->generation = generation.value_or(0);
-    return counters;
+    return io_.disk(defaultDisk_);
 }
 
 HardwareReading HardwareSampler::read() {
     HardwareReading reading;
-    reading.gpu = gpus_.read(reading.vram);
-    reading.memory = readRows("/proc/meminfo", memoryReading);
-    reading.cpuStall = readRows("/proc/pressure/cpu", pressureMicros);
-    reading.memoryStall = readRows("/proc/pressure/memory", pressureMicros);
-    reading.ioStall = readRows("/proc/pressure/io", pressureMicros);
-    reading.disk = readDisk();
-    if (!interfaceIndexPath_.empty()) {
-        if (const auto index = readIdentity(interfaceIndexPath_);
-            index && *index <= std::numeric_limits<std::uint32_t>::max()) {
-            reading.network = readRows("/proc/net/dev", [&](Text rows) {
-                return networkCounters(rows, devices_.network, static_cast<std::uint32_t>(*index));
-            });
-            if (index != readIdentity(interfaceIndexPath_))
-                reading.network.reset();
-        }
+    reading.gpu = gpus_.read(reading.vram, tracking_);
+    if (tracking_.ram) {
+        reading.memory = readRows("/proc/meminfo", memoryReading);
+        reading.memoryStall = readRows("/proc/pressure/memory", pressureMicros);
     }
+    if (tracking_.cpuDetails)
+        reading.cpuStall = readRows("/proc/pressure/cpu", pressureMicros);
+    if (tracking_.disks.any())
+        reading.ioStall = readRows("/proc/pressure/io", pressureMicros);
+    io_.read(tracking_, reading.disks, reading.interfaces);
+    if (defaultDisk_ < reading.disks.size())
+        reading.disk = reading.disks[defaultDisk_];
+    if (defaultInterface_ < reading.interfaces.size())
+        reading.network = reading.interfaces[defaultInterface_];
     return reading;
 }
 

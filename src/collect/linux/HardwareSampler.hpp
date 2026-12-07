@@ -1,13 +1,14 @@
 #pragma once
 
 #include "collect/linux/GpuSampler.hpp"
-#include "collect/linux/HardwareCounters.hpp"
+#include "collect/linux/IoSampler.hpp"
 #include "core/HardwareHistory.hpp"
 
 namespace procglass {
 struct HardwareReading {
     GpuPercentages gpu;
     VramReadings vram;
+    IoCounters disks, interfaces;
     std::optional<MemoryReading> memory;
     std::optional<DeviceCounters> disk, network;
     std::optional<std::uint64_t> cpuStall, memoryStall, ioStall;
@@ -21,12 +22,16 @@ class HardwareSampler {
     }
     [[nodiscard]] std::optional<DeviceCounters> readDisk() const;
     [[nodiscard]] HardwareReading read();
+    void setTracking(const TrackingSources& sources) {
+        tracking_ = sources;
+    }
 
   private:
     DeviceNames devices_;
     GpuSampler gpus_;
-    std::string diskGenerationPath_;
-    std::string interfaceIndexPath_;
+    IoSampler io_;
+    TrackingSources tracking_;
+    unsigned defaultDisk_{missingDevice}, defaultInterface_{missingDevice};
 };
 
 [[nodiscard]] HardwareInterval hardwareInterval(Milliseconds begin, Milliseconds end, const HardwareReading& before,

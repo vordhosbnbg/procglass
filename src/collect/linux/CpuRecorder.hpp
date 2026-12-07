@@ -39,6 +39,7 @@ class CpuCapture {
     LogicalCpuCounters previousLogical_;
     std::vector<std::uint8_t> units_;
     CpuSnapshot snapshot_;
+    unsigned defaultDisk_{missingDevice}, defaultInterface_{missingDevice};
     long ticksPerSecond_;
     HardwareReading previousHardware_;
     SamplingInterval previousInterval_;
@@ -50,7 +51,9 @@ class CpuCapture {
 class WorkloadHistory;
 class CpuRecorder {
   public:
-    static std::expected<std::unique_ptr<CpuRecorder>, std::string> start(bool workloads = false);
+    static std::expected<std::unique_ptr<CpuRecorder>, std::string> start(bool workloads = false,
+                                                                          const GraphLayout& layout = {});
+    void setGraphLayout(const GraphLayout& layout);
     ~CpuRecorder();
     void setSamplingInterval(SamplingInterval interval);
     CpuRecorder(const CpuRecorder&) = delete;
@@ -63,7 +66,7 @@ class CpuRecorder {
 
   private:
     struct WorkloadSampler;
-    explicit CpuRecorder(bool workloads);
+    CpuRecorder(bool workloads, const GraphLayout& layout);
     void collect();
     int timer_{-1};
     int control_{-1};
@@ -71,6 +74,7 @@ class CpuRecorder {
     int ready_{-1};
     std::mutex mutex_;
     HardwareSampler sampler_;
+    TrackingSources requestedTracking_;
     CpuCapture capture_;
     std::unique_ptr<WorkloadSampler> workloads_;
     bool failed_{};

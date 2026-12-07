@@ -1,4 +1,5 @@
 #include "collect/linux/DeviceDiscovery.hpp"
+#include "collect/linux/IoSampler.hpp"
 #include <cstdlib>
 #include <fstream>
 
@@ -39,6 +40,28 @@ int main() {
         names.disks[2].id != "block-id:0001/part1" || names.disks[2].kind != DeviceKind::partition ||
         names.interfaces.size() != 2 || names.interfaces[0].kind != DeviceKind::interface ||
         names.interfaces[1].kind != DeviceKind::virtualInterface)
+        return 1;
+    std::ofstream(disk / "dev") << "8:0\n";
+    std::ofstream(disk / "diskseq") << "15\n";
+    std::ofstream(disk / "stat") << "1 0 42 0 1 0 13 0 0 0 0\n";
+    std::ofstream(net / "ifindex") << "3\n";
+    fs::create_directories(net / "statistics");
+    std::ofstream(net / "statistics/rx_bytes") << "1024\n";
+    std::ofstream(net / "statistics/tx_bytes") << "4096\n";
+    IoSampler sampler;
+    sampler.bind(names, cls);
+    TrackingSources tracked;
+    tracked.disks.set(1);
+    tracked.interfaces.set(0);
+    IoCounters block, network;
+    sampler.read(tracked, block, network);
+    if (!block[1] || !network[0] || block[1]->read != 42 || block[1]->written != 13 || network[0]->read != 1024 ||
+        network[0]->written != 4096)
+        return 1;
+    tracked.interfaces.reset();
+    std::ofstream(disk / "diskseq") << "16\n";
+    sampler.read(tracked, block, network);
+    if (block[1] || network[0])
         return 1;
     const auto networkId = names.interfaces[0].id;
     fs::rename(cls / "net/eth0", cls / "net/eth1");
