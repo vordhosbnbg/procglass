@@ -44,6 +44,8 @@ Give the main window a ProcGlass-drawn title bar with app identity and distinct 
 
 **Accept when** dragging, resizing, minimizing, maximizing, restoring and closing work in a native Plasma Wayland session. Check tiled, restored and maximized geometry, fractional scaling, hit targets, keyboard access and hover/focus feedback. Closing to the tray and reopening must preserve capture and selection. Check the X11 backend where available and record any backend-specific limits.
 
+## In progress
+
 ### R-029 · Design and implement an OLED dark theme from an ImageGen concept
 
 Use ImageGen to produce a high-fidelity ProcGlass concept before implementing the visual redesign. Show the real hardware overview and Settings dialog, including the title-bar controls, fixed legend positions and stacked CPU option from R-023 through R-028. Keep the concept in the project as the visual reference. Use deep black for large surfaces, subtle tonal separation, legible secondary text and restrained accents that distinguish measurements, pressure, selection and focus.
@@ -51,6 +53,8 @@ Use ImageGen to produce a high-fidelity ProcGlass concept before implementing th
 Translate the concept into shared colors and layout measurements for the whole UI. Cover typography, chart grids and fills, inspectors, workload tracks, tables, dialogs, sliders, checkboxes, menus, tooltips and window controls. Define consistent outer insets, row gaps, baseline alignment, hit padding and icon offsets. Use the existing Inter and Hack fonts and carry the spacing through both UI and font scaling. Apply the OLED palette in Dark mode and when System resolves to dark. Keep Light mode usable with the revised components.
 
 **Accept when** live and replay screenshots of the overview, an inspected workload and Settings can be compared with the concept at normal and fractional scale. Check narrow and wide layouts, text contrast, graph gaps, selected and disabled states, keyboard focus, and both animation modes. Look for clipped content, uneven gutters, crowded hit targets and unnecessarily bright surfaces. Record the display and scaling used for review, including whether a physical OLED panel was available.
+
+**Concept generated 2026-12-07.** The [ImageGen reference](design/oled-concept.png) pairs a hardware overview with its Settings dialog. Adopt the inset header, aligned chart and legend columns, charcoal separators, teal primary traces, lavender secondary traces and amber pressure. The illustrative readings and comparison series in the concept do not define new metrics. The implemented sliders, source measurements and 100 ms default remain authoritative.
 
 ## Exploration
 
