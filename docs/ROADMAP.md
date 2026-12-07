@@ -16,6 +16,8 @@ Place CPU, memory, disk, and network on fixed rows sharing a time axis. Give eac
 
 **Progress, 2026-12-07.** Added parsers for a named disk, a named interface, available and anonymous resident memory, and system-wide pressure stall totals. All eight Debug and Release CTests passed. The new hardware-counter fixture covers units, elapsed time, resets, replacement identity, absent pressure and partition exclusion. An ordinary-user probe matched the kernel sector, byte and stall totals on the reference host. The next increment connects these readings to retained history and the fixed rows. [Block accounting](https://docs.kernel.org/block/stat.html) · [Memory fields](https://docs.kernel.org/filesystems/proc.html) · [Interface counters](https://docs.kernel.org/networking/statistics.html) · [Pressure counters](https://docs.kernel.org/accounting/psi.html)
 
+**Resident capture, 2026-12-07.** The worker now retains up to 300 synchronized hardware intervals over five minutes. It copies hardware history to the desktop on open and while visible. An inaccessible or replaced device leaves a gap in its own track. On Arch, live probes read the default whole disk and physical interface, explicit partition and loopback, and deliberately missing devices. All nine Debug and Release CTests passed, including delayed-reader ownership and per-metric coverage. In three eight-second cold-tray runs the new median was 1.13 CPU ms/s, 9.82 MiB RSS, and six voluntary switches/s (CPU-only reference 0.76 ms/s, 9.45 MiB, six switches/s).
+
 ## Pending
 
 ### R-007 · Explain a selected interval and what persisted

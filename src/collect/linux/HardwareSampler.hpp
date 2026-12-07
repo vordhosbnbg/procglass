@@ -1,0 +1,29 @@
+#pragma once
+
+#include "collect/linux/HardwareCounters.hpp"
+#include "core/HardwareHistory.hpp"
+
+namespace procglass {
+struct HardwareReading {
+    std::optional<MemoryReading> memory;
+    std::optional<DeviceCounters> disk, network;
+    std::optional<std::uint64_t> cpuStall, memoryStall, ioStall;
+};
+
+class HardwareSampler {
+  public:
+    HardwareSampler();
+    [[nodiscard]] const DeviceNames& devices() const {
+        return devices_;
+    }
+    [[nodiscard]] HardwareReading read() const;
+
+  private:
+    DeviceNames devices_;
+    std::string diskGenerationPath_;
+    std::string interfaceIndexPath_;
+};
+
+[[nodiscard]] HardwareInterval hardwareInterval(Milliseconds begin, Milliseconds end, const HardwareReading& before,
+                                                const HardwareReading& after);
+} // namespace procglass

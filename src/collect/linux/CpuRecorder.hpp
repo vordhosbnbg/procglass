@@ -1,5 +1,6 @@
 #pragma once
 
+#include "collect/linux/HardwareSampler.hpp"
 #include "collect/linux/SystemCpu.hpp"
 #include "core/CpuHistory.hpp"
 
@@ -12,19 +13,25 @@ namespace procglass {
 struct CpuSnapshot {
     static constexpr Milliseconds retention = std::chrono::minutes(5);
     CpuHistory history{300};
+    HardwareHistory hardware{300};
+    DeviceNames devices;
     Milliseconds end{};
 };
 
 // All times are elapsed since capture start. Linux boot time includes suspend.
 class CpuCapture {
   public:
-    void observe(Milliseconds bootTime, Milliseconds awakeTime, std::optional<CpuCounters> counters);
+    explicit CpuCapture(DeviceNames devices = {}, long ticksPerSecond = 0);
+    void observe(Milliseconds bootTime, Milliseconds awakeTime, std::optional<CpuCounters> counters,
+                 const HardwareReading& hardware = {});
     [[nodiscard]] const CpuSnapshot& snapshot() const {
         return snapshot_;
     }
 
   private:
     CpuSnapshot snapshot_;
+    long ticksPerSecond_;
+    HardwareReading previousHardware_;
     Milliseconds lastAwake_{};
     std::optional<CpuCounters> previous_;
 };
@@ -39,15 +46,16 @@ class CpuRecorder {
     [[nodiscard]] int notificationFd() const {
         return ready_;
     }
-    [[nodiscard]] bool readLatest(CpuSnapshot& destination);
+    [[nodiscard]] bool readLatest(CpuSnapshot& destination, bool includeHardware = true);
 
   private:
-    CpuRecorder() = default;
+    CpuRecorder();
     void collect();
     int timer_{-1};
     int stop_{-1};
     int ready_{-1};
     std::mutex mutex_;
+    HardwareSampler sampler_;
     CpuCapture capture_;
     bool failed_{};
     std::thread worker_;

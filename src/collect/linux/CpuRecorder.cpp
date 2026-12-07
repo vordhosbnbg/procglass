@@ -25,16 +25,33 @@ void notify(int fd) {
 }
 } // namespace
 
-void CpuCapture::observe(Milliseconds bootTime, Milliseconds awakeTime, std::optional<CpuCounters> counters) {
+CpuCapture::CpuCapture(DeviceNames devices, long ticksPerSecond) : ticksPerSecond_(ticksPerSecond) {
+    snapshot_.devices = std::move(devices);
+}
+
+CpuRecorder::CpuRecorder() : capture_(sampler_.devices(), sysconf(_SC_CLK_TCK)) {}
+
+void CpuCapture::observe(Milliseconds bootTime, Milliseconds awakeTime, std::optional<CpuCounters> counters,
+                         const HardwareReading& hardware) {
     const auto elapsed = bootTime - snapshot_.end;
     const auto awake = awakeTime - lastAwake_;
     if (elapsed < 0ms || awake < 0ms)
         return;
-    if (previous_ && counters && elapsed > 0ms && elapsed <= 2s && std::abs((elapsed - awake).count()) <= 2) {
-        if (auto busy = cpuBusyFraction(*previous_, *counters)) {
-            (void)snapshot_.history.append({snapshot_.end, bootTime, *busy});
+    if (elapsed > 0ms && elapsed <= 2s && std::abs((elapsed - awake).count()) <= 2) {
+        auto interval = hardwareInterval(snapshot_.end, bootTime, previousHardware_, hardware);
+        if (previous_ && counters) {
+            if (auto busy = cpuBusyFraction(*previous_, *counters)) {
+                (void)snapshot_.history.append({snapshot_.end, bootTime, *busy});
+                interval.measured[Metric::cpu] = *busy;
+                if (ticksPerSecond_ > 0)
+                    interval.measured[Metric::cores] = static_cast<double>(counters->busyTicks - previous_->busyTicks) /
+                                                       ticksPerSecond_ * 1000.0 / elapsed.count();
+            }
         }
+        (void)snapshot_.hardware.append(interval);
     }
+    previousHardware_ = hardware;
+    snapshot_.hardware.discardBefore(bootTime - CpuSnapshot::retention);
     snapshot_.end = bootTime;
     snapshot_.history.discardBefore(bootTime - CpuSnapshot::retention);
     lastAwake_ = awakeTime;
@@ -75,11 +92,12 @@ void CpuRecorder::collect() {
     pollfd input[]{{stop_, POLLIN, 0}, {timer_, POLLIN, 0}};
     for (;;) {
         const auto value = readSystemCpu();
+        const auto hardware = sampler_.read();
         const auto boot = clockTime(CLOCK_BOOTTIME) - bootOrigin;
         const auto awake = clockTime(CLOCK_MONOTONIC) - awakeOrigin;
         {
             std::lock_guard lock(mutex_);
-            capture_.observe(boot, awake, value ? std::optional(*value) : std::nullopt);
+            capture_.observe(boot, awake, value ? std::optional(*value) : std::nullopt, hardware);
         }
         notify(ready_);
         int n;
@@ -105,12 +123,18 @@ void CpuRecorder::collect() {
     notify(ready_);
 }
 
-bool CpuRecorder::readLatest(CpuSnapshot& destination) {
+bool CpuRecorder::readLatest(CpuSnapshot& destination, bool includeHardware) {
     eventfd_t count{};
     while (eventfd_read(ready_, &count) < 0 && errno == EINTR) {
     }
     std::lock_guard lock(mutex_);
-    destination = capture_.snapshot();
+    const auto& current = capture_.snapshot();
+    destination.end = current.end;
+    destination.history = current.history;
+    if (includeHardware) {
+        destination.hardware = current.hardware;
+        destination.devices = current.devices;
+    }
     return !failed_;
 }
 } // namespace procglass

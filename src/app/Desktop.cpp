@@ -53,7 +53,7 @@ class Desktop {
                 recorder_->notificationFd(), G_IO_IN,
                 [](gint, GIOCondition, gpointer data) -> gboolean {
                     auto& self = *static_cast<Desktop*>(data);
-                    if (!self.recorder_->readLatest(self.snapshot_)) {
+                    if (!self.recorder_->readLatest(self.snapshot_, self.visible_)) {
                         std::fputs("CPU recorder stopped unexpectedly\n", stderr);
                         self.failed_ = true;
                         g_main_loop_quit(self.loop_);
@@ -118,6 +118,8 @@ class Desktop {
     }
 
     bool openWindow() {
+        if (recorder_ && !recorder_->readLatest(snapshot_))
+            return false;
         if (!window_) {
             if (!SDL_Init(SDL_INIT_VIDEO))
                 return reportSdlFailure();
