@@ -60,6 +60,8 @@ Use a session-wide slider with 19 positions. Start at 0.1 seconds, offer tenths 
 
 **0.6.5 default.** In nested Plasma Wayland, a fresh live session and a replay session both opened Settings at 0.1 s and showed a median hardware interval of 100 ms. Workload observations remained four seconds apart. All 17 tests passed in both Clang presets.
 
+**0.6.6 live redraw fix.** Continuous pointer input could starve recorder notifications in the main window. On nested Plasma Wayland, five seconds of pointer motion across a live chart at the default interval yielded 10 fresh readings before the fix and all 50 afterward. The longest interval between frame submissions showing new readings fell from 1,084 ms to 116 ms. With a stationary pointer, both runs showed all 60 readings over six seconds. The `app.wayland-events` regression exercises simultaneous display and recorder readiness. Both Clang presets passed all 17 tests.
+
 ### R-020 · Control all visual transitions with one animation checkbox
 
 **Depends on** R-017. **Area** Motion and desktop rendering.

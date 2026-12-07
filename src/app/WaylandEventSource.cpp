@@ -53,8 +53,8 @@ guint watchWaylandDisplay(wl_display* display, GUnixFDSourceFunc callback, gpoin
     s->display = display;
     s->fd = {wl_display_get_fd(display), G_IO_IN | G_IO_HUP | G_IO_ERR, 0};
     g_source_add_poll(s, &s->fd);
-    // Complete the read in check() before another source can enter SDL or Vulkan.
-    g_source_set_priority(s, G_MININT);
+    // Share priority with capture, replay and animation so continuous input cannot starve them.
+    g_source_set_priority(s, G_PRIORITY_DEFAULT);
     s->onDisplay = callback;
     s->data = data;
     const auto id = g_source_attach(s, nullptr);

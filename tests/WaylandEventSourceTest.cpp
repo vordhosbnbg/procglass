@@ -1,7 +1,9 @@
 #include "app/WaylandEventSource.hpp"
 #include <cstdio>
 #include <poll.h>
+#include <sys/eventfd.h>
 #include <sys/socket.h>
+#include <unistd.h>
 #include <wayland-client.h>
 #include <wayland-server-core.h>
 
@@ -71,6 +73,29 @@ int main() {
     }
     if (g_main_context_iteration(nullptr, false) || f.dispatches != 2)
         return 1;
+    // Keep display input and a recorder-style descriptor ready on every iteration.
+    const int sampleFd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    if (sampleFd < 0)
+        return 1;
+    int samples = 0;
+    const auto sampleSource = g_unix_fd_add(
+        sampleFd, G_IO_IN,
+        [](int fd, GIOCondition, gpointer data) -> gboolean {
+            eventfd_t count;
+            if (eventfd_read(fd, &count) == 0)
+                ++*static_cast<int*>(data);
+            return G_SOURCE_CONTINUE;
+        },
+        &samples);
+    for (int i = 1; i <= 5; ++i) {
+        if (eventfd_write(sampleFd, 1) != 0 || !f.sendReply() || !g_main_context_iteration(nullptr, false) ||
+            f.replies != 2 + i || samples != i) {
+            std::fputs("Concurrent Wayland input delayed a sample notification\n", stderr);
+            return 1;
+        }
+    }
+    g_source_remove(sampleSource);
+    close(sampleFd);
     wl_display_destroy_clients(f.server);
     return g_main_context_iteration(nullptr, false) && f.disconnected ? 0 : 1;
 }
