@@ -132,15 +132,18 @@ ImRect plottedRow(const procglass::HardwareTimeline& timeline, unsigned row) {
     std::abort();
 }
 
-bool wideChartInput(const procglass::HardwareHistory& history) {
+bool wideChartInput(const procglass::HardwareHistory& history, bool withGpu) {
     using namespace std::chrono_literals;
     procglass::HardwareTimeline timeline;
     timeline.appearance().animateTransitions = false;
     timeline.appearance().apply(true);
     auto& io = ImGui::GetIO();
+    procglass::DeviceNames devices;
+    if (withGpu)
+        devices.gpus.push_back({"Fixture adapter", true});
     auto frame = [&] {
         ImGui::NewFrame();
-        timeline.draw(history, 60s, {});
+        timeline.draw(history, 60s, devices);
         ImGui::Render();
     };
     auto click = [&](ImVec2 p) {
@@ -153,16 +156,42 @@ bool wideChartInput(const procglass::HardwareHistory& history) {
     };
     frame();
     frame();
-    const auto cpu = plottedRow(timeline, 0);
-    if (cpu.Min.x <= 100 || cpu.Max.x >= io.DisplaySize.x - 100)
+    const auto cpuBounds = plottedRow(timeline, 0);
+    if (cpuBounds.Min.x <= 100 || cpuBounds.Max.x >= io.DisplaySize.x - 100)
         return false;
-    click({cpu.Min.x + cpu.GetWidth() * .25f, cpu.GetCenter().y});
+    click({cpuBounds.Min.x + cpuBounds.GetWidth() * .25f, cpuBounds.GetCenter().y});
     const auto selected = timeline.view().selection();
     if (!selected || std::abs((selected->begin - 37500ms).count()) > 60)
         return false;
-    const auto memory = plottedRow(timeline, 1);
-    click({memory.Min.x - 20, memory.GetCenter().y});
-    return timeline.focus() == procglass::Resource::memory && timeline.view().selection()->begin == selected->begin;
+    const auto stillPinned = [&] {
+        const auto current = timeline.view().selection();
+        return current && current->begin == selected->begin && current->end == selected->end;
+    };
+    using enum procglass::Resource;
+    unsigned index = 0;
+    for (auto resource : {cpu, memory, gpu, disk, network}) {
+        if (resource == gpu && !withGpu)
+            continue;
+        const auto bounds = plottedRow(timeline, index++);
+        click({bounds.Min.x - 20, bounds.GetCenter().y});
+        if (timeline.focus() != resource || !stillPinned())
+            return false;
+    }
+    const auto key = [&](ImGuiKey code) {
+        io.AddKeyEvent(code, true);
+        frame();
+        io.AddKeyEvent(code, false);
+        frame();
+    };
+    key(ImGuiKey_F6);
+    for (auto resource : {disk, gpu, memory, cpu}) {
+        if (resource == gpu && !withGpu)
+            continue;
+        key(ImGuiKey_UpArrow);
+        if (timeline.focus() != resource || !stillPinned())
+            return false;
+    }
+    return true;
 }
 
 bool middlePan(const procglass::HardwareHistory& history, bool animate) {
@@ -416,7 +445,7 @@ int main() {
     if (!stableChartReadouts(610, 100, 100) || !stableChartReadouts(300, 75, 150) || !stableChartReadouts(340, 175, 75))
         return 1;
     io.DisplaySize = {1100, 800};
-    if (!wideChartInput(history) || !stableChartReadouts(1050, 100, 100)) {
+    if (!wideChartInput(history, false) || !wideChartInput(history, true) || !stableChartReadouts(1050, 100, 100)) {
         std::fputs("Wide chart anchors or time selection moved outside the plot\n", stderr);
         return 1;
     }

@@ -125,7 +125,7 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
     const char* ioLabel = process ? (member_.serial ? "Task I/O, all devices" : "Job root I/O, all devices")
                                   : (member_.serial ? "Cgroup residual I/O, selected disk" : "Unit I/O, selected disk");
     constexpr std::array first{WorkMetric::cpu, WorkMetric::reads, WorkMetric::resident};
-    constexpr std::array names{"CPU", "Storage", "Memory"};
+    constexpr std::array names{"CPU", "Storage", "RAM"};
     const std::array sources{member_.serial ? "Selected member" : (process ? "Whole job" : "Whole unit"), ioLabel,
                              member_.serial ? "Task RSS" : "Observed task RSS sum"};
     const unsigned rows = process ? 3 : 2;

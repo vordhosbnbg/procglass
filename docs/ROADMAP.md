@@ -6,12 +6,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
-### R-031 · Rename Memory to RAM and place GPU directly below it
-
-Use **RAM** for the system-memory graph in the overview, resource selector and interval inspector. Keep used RAM as its primary series. The default order becomes CPU, RAM, GPU, Disk, Network. R-032 inserts VRAM immediately after GPU. Resource selection, arrow-key navigation, hover and interval comparisons must follow the displayed row even when a machine has no GPU or the user later reorders graphs.
-
-**Accept when** a fresh live and replay layout shows the intended order, and clicking or keyboard-selecting RAM, GPU or Disk opens measurements for that resource at the same pin. Check the layout with and without a detected GPU.
-
 ### R-032 · Chart used VRAM for the selected GPU
 
 Add a **VRAM** graph directly below GPU. Show device-reported used video memory in bytes with readable units and the adapter’s reported capacity where available. In the default layout, switching the R-030 GPU selector updates both graphs and their historical readouts at the same instant. Record the driver’s definition of used memory. On integrated GPUs distinguish dedicated VRAM from shared system memory. A missing counter or suspended adapter leaves a gap.
@@ -95,6 +89,15 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-031 · Rename Memory to RAM and place GPU directly below it
+
+Use **RAM** for the system-memory graph in the overview, resource selector and interval inspector. Keep used RAM as its primary series. The default order becomes CPU, RAM, GPU, Disk, Network. R-032 inserts VRAM immediately after GPU. Resource selection, arrow-key navigation, hover and interval comparisons must follow the displayed row even when a machine has no GPU or the user later reorders graphs.
+
+**Accept when** a fresh live and replay layout shows the intended order, and clicking or keyboard-selecting RAM, GPU or Disk opens measurements for that resource at the same pin. Check the layout with and without a detected GPU.
+
+**Completed 2026-12-07 in 0.7.3.** Fresh live and two-adapter replay windows on a 1440 × 900 Plasma Wayland output showed CPU, RAM, GPU, Disk and Network. Arrow navigation visited each resource in both directions while preserving the selected interval (0.298–1.298 s live and 0.427–1.427 s replay). The ImGui interaction fixture also clicked each painted heading and checked keyboard selection with and without a detected adapter. All 20 CTests passed in both Clang Debug and Release.
+
 
 ### R-030 · Add a GPU utilization graph with an adapter selector
 
