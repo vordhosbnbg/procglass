@@ -129,12 +129,16 @@ void TimelineView::pan(Milliseconds by, Milliseconds latest, Milliseconds oldest
             if ((target > origin && by > 0ms) || (target < origin && by < 0ms))
                 origin = target;
         }
-    panTo(origin + by, latest, oldest);
+    panFrom(origin, by, latest, oldest);
     easeNavigationFrom(previous, latest, oldest, now, animate);
 }
-void TimelineView::panTo(Milliseconds right, Milliseconds latest, Milliseconds oldest) {
+void TimelineView::panFrom(Milliseconds origin, Milliseconds by, Milliseconds latest, Milliseconds oldest) {
     zoom_.reset();
-    right_ = std::clamp(right, std::min(latest, oldest + duration_), latest);
+    // A pin can precede the first full viewport. An older-directed grab at that
+    // boundary must preserve the startup padding already visible when it began.
+    const auto full = std::min(latest, oldest + duration_);
+    const auto earliest = oldest == 0ms ? std::min(origin, full) : full;
+    right_ = std::clamp(origin + by, earliest, latest);
     if (*right_ >= latest)
         follow();
 }

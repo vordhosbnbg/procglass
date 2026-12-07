@@ -159,7 +159,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
             const auto shift =
                 Milliseconds{std::lround((double(mouse.x) - grab_->startX) * span.count() / grab_->width)};
             view_.setDuration(span);
-            view_.panTo(grab_->range.end - shift, end, oldest);
+            view_.panFrom(grab_->range.end, -shift, end, oldest);
             grab_->lastX = mouse.x;
         }
         ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);

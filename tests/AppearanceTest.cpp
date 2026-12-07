@@ -23,7 +23,8 @@ bool legible(const PlotPalette& p) {
 bool textContrast() {
     const auto& style = ImGui::GetStyle();
     for (auto surface : {ImGuiCol_WindowBg, ImGuiCol_PopupBg, ImGuiCol_FrameBg, ImGuiCol_TitleBgActive, ImGuiCol_Header,
-                         ImGuiCol_ButtonHovered}) {
+                         ImGuiCol_ButtonHovered, ImGuiCol_ButtonActive, ImGuiCol_FrameBgHovered, ImGuiCol_FrameBgActive,
+                         ImGuiCol_HeaderHovered, ImGuiCol_HeaderActive, ImGuiCol_CheckboxSelectedBg}) {
         const auto bg = luminance(ImGui::ColorConvertFloat4ToU32(style.Colors[surface]));
         for (auto text : {ImGuiCol_Text, ImGuiCol_TextDisabled}) {
             const auto ink = luminance(ImGui::ColorConvertFloat4ToU32(style.Colors[text]));

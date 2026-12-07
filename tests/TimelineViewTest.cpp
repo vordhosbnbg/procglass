@@ -120,6 +120,15 @@ bool continuousZoom() {
         return false;
     procglass::TimelineView startup;
     startup.pin(8s, 9s);
+    startup.panFrom(9s, -2s, 14s, 0ms);
+    if (startup.following() || startup.visibleRange(14s, 0ms).end != 9s)
+        return false;
+    startup.panFrom(9s, 3s, 15s, 0ms);
+    if (startup.visibleRange(15s, 0ms).end != 12s)
+        return false;
+    startup.panFrom(9s, -4s, 15s, 0ms);
+    if (startup.visibleRange(15s, 0ms).end != 9s || startup.selection()->begin != 8s)
+        return false;
     startup.zoomByWheel(1, .8, 14s, 0ms, 1, true);
     startup.advanceZoom(14s, 0ms, 1.06, true);
     startup.zoomByWheel(-1, .8, 14s, 0ms, 1.06, true);
