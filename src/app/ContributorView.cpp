@@ -1,0 +1,85 @@
+#include "app/ContributorView.hpp"
+#include "app/MetricFormat.hpp"
+#include <cmath>
+#include <imgui.h>
+
+namespace procglass {
+void ContributorView::draw(const WorkloadHistory& work, const HardwareHistory& hardware, Milliseconds latest,
+                           TimeRange selection, Resource resource, bool dragging) {
+    if (resource == Resource::network) {
+        ImGui::TextWrapped("Network traffic is measured at the interface. Workload counters are unavailable.");
+        return;
+    }
+    if (!dragging || !rankedRange_)
+        rankedRange_ = selection;
+    ranking_.prepare(work, hardware, latest, rankedRange_->begin, rankedRange_->end, resource);
+    const auto unit = resource == Resource::cpu ? Unit::coreSeconds : Unit::bytes;
+    const auto rows = ranking_.rows();
+    const auto total = ranking_.attributed();
+    ImGui::Text("Contributors   %.2f to %.2f s   /   %.2f s scanned", ranking_.begin().count() / 1000.,
+                ranking_.end().count() / 1000., ranking_.observed().count() / 1000.);
+    if (dragging)
+        ImGui::TextDisabled("Release to rank the selected interval.");
+    if (resource == Resource::memory)
+        ImGui::TextWrapped(
+            "Mean observed process RSS over the selection. Shared pages can appear in several processes.");
+    else {
+        const auto machine = ranking_.machine();
+        if (std::isfinite(machine))
+            ImGui::TextWrapped("Machine %s    Attributed %s    %s %s", formatValue(machine, unit).data(),
+                               formatValue(total, unit).data(),
+                               machine >= total ? "Unattributed" : "Above machine total",
+                               formatValue(std::abs(machine - total), unit).data());
+        else
+            ImGui::TextWrapped("Attributed %s. Machine coverage is incomplete for this selection.",
+                               formatValue(total, unit).data());
+        if (resource == Resource::disk)
+            ImGui::TextDisabled("Selected-device reads and writes by service or scope.");
+    }
+    if (rows.empty()) {
+        ImGui::TextUnformatted("No positive contribution was observed in this selection.");
+        return;
+    }
+    const size_t shown = expanded_ ? rows.size() : std::min<size_t>(5, rows.size());
+    const float height = (std::min<size_t>(shown, 8) + .5f) * ImGui::GetTextLineHeightWithSpacing();
+    if (ImGui::BeginListBox("##Contributors", {-1, height})) {
+        ImGuiListClipper clip;
+        clip.Begin(static_cast<int>(shown));
+        while (clip.Step())
+            for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) {
+                const auto& row = rows[i];
+                const auto& m = work.metadata(row.subject.slot);
+                const auto name = m.name();
+                const auto formatted = formatValue(row.amount, unit);
+                ImGui::PushID(int(row.subject.slot));
+                if (ImGui::Selectable("##lane", selected_ == row.subject))
+                    selected_ = row.subject;
+                ImGui::SameLine();
+                if (m.kind == SubjectKind::process)
+                    ImGui::Text("%5.1f%%   %s   %.*s   PID %u", 100 * row.amount / total, formatted.data(),
+                                int(name.size()), name.data(), m.process.pid);
+                else
+                    ImGui::Text("%5.1f%%   %s   %.*s", 100 * row.amount / total, formatted.data(), int(name.size()),
+                                name.data());
+                ImGui::PopID();
+            }
+        ImGui::EndListBox();
+    }
+    if (rows.size() > 5) {
+        double rest = total;
+        for (size_t i = 0; i < 5; ++i)
+            rest -= rows[i].amount;
+        if (ImGui::SmallButton(expanded_ ? "Show top five" : "Show all"))
+            expanded_ = !expanded_;
+        ImGui::SameLine();
+        ImGui::Text("%zu other contributors together   %s   (%.1f%% of attributed)", rows.size() - 5,
+                    formatValue(rest, unit).data(), 100 * rest / total);
+    }
+    if (work.contains(selected_)) {
+        const auto& m = work.metadata(selected_.slot);
+        ImGui::Text("Selected   %.*s   /   observed %.2f to %.2f s", int(m.name().size()), m.name().data(),
+                    m.first.count() / 1000., m.last.count() / 1000.);
+    } else if (selected_.serial)
+        ImGui::TextUnformatted("Selected workload has expired.");
+}
+} // namespace procglass

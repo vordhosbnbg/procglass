@@ -1,4 +1,5 @@
 #pragma once
+#include "app/ContributorView.hpp"
 #include "app/HardwarePlot.hpp"
 #include "app/IntervalInspector.hpp"
 #include "app/WorkloadInspector.hpp"
@@ -25,7 +26,9 @@ class HardwareTimeline {
     IntervalInspector inspector_;
     WorkloadInspector workloadInspector_;
     Resource focus_{Resource::cpu};
-    bool showWorkloads_{};
+    ContributorView contributors_;
+    enum class Inspection { interval, contributors, observed };
+    Inspection inspection_{Inspection::contributors};
     bool dragging_{};
     float dragX_{};
     Milliseconds cursor_{};

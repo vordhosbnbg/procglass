@@ -4,6 +4,7 @@
 #include "app/TimelineRenderer.hpp"
 #include "collect/linux/CpuRecorder.hpp"
 #include "collect/linux/HardwareReplay.hpp"
+#include "collect/linux/WorkloadReplay.hpp"
 #include "core/WorkloadHistory.hpp"
 #include <imgui_impl_sdl3.h>
 
@@ -70,6 +71,8 @@ class Desktop {
             graph_.draw(snapshot_.history, snapshot_.end);
         } else {
             replay_ = std::make_unique<CpuCapture>(DeviceNames{"replay disk", "replay interface"}, 100);
+            workloadReplay_ = std::make_unique<WorkloadReplay>();
+            workloadReplay_->observe(0ms, 0, replayHardware(0));
             replay_->observe(0ms, 0ms, fixtureCounters_, replayHardware(0));
             advanceReplay();
             sampleSource_ = g_timeout_add(
@@ -108,7 +111,9 @@ class Desktop {
             fixtureCounters_.busyTicks += busy;
             fixtureCounters_.idleTicks += 100 - busy;
         }
-        replay_->observe(end, end, fixtureCounters_, replayHardware(end.count()));
+        const auto hardware = replayHardware(end.count());
+        replay_->observe(end, end, fixtureCounters_, hardware);
+        workloadReplay_->observe(end, fixtureCounters_.busyTicks, hardware);
         snapshot_ = replay_->snapshot();
         updateViews();
     }
@@ -263,7 +268,8 @@ class Desktop {
         }
         if (!*frame)
             return;
-        timeline_.draw(snapshot_.hardware, snapshot_.end, snapshot_.devices, workloads_.get());
+        timeline_.draw(snapshot_.hardware, snapshot_.end, snapshot_.devices,
+                       workloadReplay_ ? &workloadReplay_->history() : workloads_.get());
         const auto before = renderer_->submittedFrames();
         if (renderer_->present()) {
             if (traceFrames_ && renderer_->submittedFrames() != before)
@@ -291,6 +297,7 @@ class Desktop {
     std::unique_ptr<WorkloadHistory> workloads_;
     std::unique_ptr<CpuRecorder> recorder_;
     std::unique_ptr<CpuCapture> replay_;
+    std::unique_ptr<WorkloadReplay> workloadReplay_;
     CpuCounters fixtureCounters_{};
     TrayGraph graph_;
     PlasmaTray tray_;

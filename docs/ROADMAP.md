@@ -4,7 +4,7 @@ Updated 2026-12-07. The default executable records a CPU tray graph and four syn
 
 Stable IDs survive reordering. **Pending** items describe the implementation path. **Exploration** items preserve a question, its prerequisites, and the evidence needed to adopt a solution. Move an item to **In progress** when work begins and to **Done** after its acceptance checks pass. Record the date, preset, checks run, and outstanding platform limits. Keep long results in a linked report when needed. Run `python3 tools/checkRoadmap.py` after moving or adding items.
 
-## Pending
+## In progress
 
 ### R-009 · Expand a resource into contributors and synchronized workload tracks
 
@@ -15,6 +15,10 @@ Selecting a resource and interval reveals how its work was distributed before op
 Opening a workload shows the available CPU, storage, memory and GPU measures aligned in time. Encode magnitude with a continuous trace, gauge, or timed span suited to each measure. Render sampled workers at observed resolution. Give each row its unit and distinguish workload activity from machine-wide context.
 
 **Accept when** a fixture with one dominant job and another with twenty near-equal contributors are both readable without expanding twenty rows. Changing from CPU to disk updates the ranking for the same selection. An expanding or exiting process and a fresh sample leave the user’s selected lane and cursor stable.
+
+**Interval ranking, 2026-12-07.** Live workload capture and desktop replay rank CPU by observed invocation in core-seconds, disk by service or scope in selected-device bytes, and observed process RSS by its time-weighted contribution. The first five rows and the combined remainder are visible without expanding the list. Complete machine coverage permits an explicit unattributed residual or measurement excess. Rankings stay on the last completed selection during a drag. In the 20-job replay, the first 20 seconds favor one build on CPU and another scope on disk. The next 20 seconds share CPU evenly. A fixed half-core input ranked 2.4 core-seconds for the build in an eight-second selection, 3.16 attributed and 4.0 machine total. A later selection returned 20 equal contributions. All 14 Clang Debug and Release CTests passed. A comparison with a desktop list's identity-based selection confirmed that a rank change must preserve the selected identity. Synchronized workload tracks, sibling expansion and selection checks across exit remain open.
+
+## Pending
 
 ### R-010 · Make the desktop view usable across scale and appearance changes
 

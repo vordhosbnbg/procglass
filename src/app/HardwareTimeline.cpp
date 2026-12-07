@@ -227,12 +227,17 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
         else if (!workloads)
             inspector_.draw(history, *selected, end, focus_);
         else {
-            if (ImGui::RadioButton("Interval", !showWorkloads_))
-                showWorkloads_ = false;
+            if (ImGui::RadioButton("Interval", inspection_ == Inspection::interval))
+                inspection_ = Inspection::interval;
             ImGui::SameLine();
-            if (ImGui::RadioButton("Observed workloads", showWorkloads_))
-                showWorkloads_ = true;
-            if (showWorkloads_)
+            if (ImGui::RadioButton("Contributors", inspection_ == Inspection::contributors))
+                inspection_ = Inspection::contributors;
+            ImGui::SameLine();
+            if (ImGui::RadioButton("Observed workloads", inspection_ == Inspection::observed))
+                inspection_ = Inspection::observed;
+            if (inspection_ == Inspection::contributors)
+                contributors_.draw(*workloads, history, end, *selected, focus_, dragging_);
+            else if (inspection_ == Inspection::observed)
                 workloadInspector_.draw(*workloads, *selected);
             else
                 inspector_.draw(history, *selected, end, focus_);
