@@ -4,6 +4,7 @@
 #include "app/CpuStackView.hpp"
 #include "app/FrameWork.hpp"
 #include "app/PeakLabels.hpp"
+#include "app/Staircase.hpp"
 #include "app/Typography.hpp"
 #include <imgui.h>
 
@@ -44,29 +45,12 @@ double axisLimit(const HardwarePlot& plot, const Row& row) {
 
 void paintSeries(const HardwarePlot& plot, TimeRange range, Metric metric, double limit, ImVec2 origin, float width,
                  float height, ImU32 color, bool filled, float opacity = 1.f) {
-    if (!std::isfinite(limit) || limit <= 0)
-        return;
     auto* draw = ImGui::GetWindowDrawList();
     TraceChartVertices trace(draw->VtxBuffer.Size);
-    const double pixelsPerMs = double(width) / (range.end - range.begin).count();
-    const float bottom = origin.y + height;
-    color = (color & ~IM_COL32_A_MASK) | (static_cast<ImU32>(255 * opacity) << IM_COL32_A_SHIFT);
-    const auto fill = (color & ~IM_COL32_A_MASK) | (static_cast<ImU32>(64 * opacity) << IM_COL32_A_SHIFT);
-    Milliseconds previousEnd{};
-    float previousY = noReading;
-    for (auto part : plot.spans(metric).parts)
-        for (const auto& span : part) {
-            const float left = origin.x + pixelsPerMs * (std::max(span.begin, range.begin) - range.begin).count();
-            const float right = origin.x + pixelsPerMs * (std::min(span.end, range.end) - range.begin).count();
-            const float y = bottom - 1 - std::clamp(span.peak / limit, 0.0, 1.0) * (height - 1);
-            if (filled)
-                draw->AddRectFilled({left, y}, {right, bottom}, fill);
-            if (previousEnd == span.begin && std::isfinite(previousY))
-                draw->AddLine({left, previousY}, {left, y}, color, 1.3f);
-            draw->AddLine({left, y}, {right, y}, color, 1.3f);
-            previousY = y;
-            previousEnd = span.end;
-        }
+    const auto rgb = color & ~IM_COL32_A_MASK;
+    const auto stroke = rgb | (static_cast<ImU32>(255 * opacity) << IM_COL32_A_SHIFT);
+    const auto fill = filled ? rgb | (static_cast<ImU32>(64 * opacity) << IM_COL32_A_SHIFT) : 0;
+    drawStaircase(*draw, plot.spans(metric), range, origin, {width, height}, limit, stroke, fill);
 }
 } // namespace
 

@@ -64,6 +64,10 @@ A Release fixture ran 1,536 process observations every four seconds across 64 jo
 
 The Release fixture queried four series over a 30-second window eight times per added four-second scan. With 76 retained frames, median preparation fell from 1.52 to 0.37 µs across seven runs of 1,000 advances with equal checksums. Both presets passed 24/24. A 500-advance differential test checked gaps, partial/missing readings, capture wrap, capacity changes, resets, overlapping and empty viewports, and label/metric toggles. Repeated viewport queries after a sample consumed zero raw peak readings and issued zero preparation scans. The test passed AddressSanitizer and UndefinedBehaviorSanitizer. Native Wayland replay verified contributor hover in the lane. The immediate-mode drawing pass still emits vertices for each visible workload series.
 
+**Hardware stroke batching, 0.8.10.** Scalar hardware series now emit the original fills and independent antialiased strokes in groups of up to 128 spans. The offscreen RTX 3080 Ti comparison found zero differing RGB pixels at all five physical-pixel phases at 1× and 1.25×. A six-row Release fixture took 145.9 µs per frame with batching and 263.7 µs with the previous painter. Debug and Release passed 25/25, including a direct triangle comparison with ImGui across index-buffer segments. [Fidelity fixture and timing](performance/chart-rendering.md#staircase-corners-and-fill-order).
+
+On the virtual 60 Hz live workload, whole-process CPU with the previous and batched painters was 11.28% and 8.34% of one core while following, 10.96% and 9.77% while scrubbing, 3.14% and 2.98% at a stationary pin and 1.17% for both in the closed tray. Each figure is one uninstrumented observation using live system samples. Both painters still emit geometry for the full visible range. R-039 remains open until a new sample changes only its affected geometry.
+
 ## Exploration
 
 ### R-011 · Arm a bounded high-resolution Linux capture
