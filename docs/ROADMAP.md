@@ -1,20 +1,10 @@
 # ProcGlass roadmap
 
-Updated 2026-12-07. The repository builds a headless CPU sampler and replay. The first desktop milestone is a quiet CPU history icon on Plasma that opens the same history in a hardware timeline. [Build and run](../README.md) · [Ownership decision](architecture/0001-history-and-presentation.md)
+Updated 2026-12-07. The repository builds a headless CPU sampler and an interactive Plasma tray replay. The next milestone connects resident live CPU history to that tray and its timeline. [Build and run](../README.md) · [Ownership decision](architecture/0001-history-and-presentation.md)
 
 Stable IDs survive reordering. **Pending** items describe the implementation path. **Exploration** items preserve a question, its prerequisites, and the evidence needed to adopt a solution. Move an item to **In progress** when work begins and to **Done** after its acceptance checks pass. Record the date, preset, checks run, and outstanding platform limits. Keep long results in a linked report when needed. Run `python3 tools/checkRoadmap.py` after moving or adding items.
 
 ## In progress
-
-### R-002 · Prove the Plasma tray and desktop lifecycle
-
-**Depends on** R-001. **Area** Linux desktop. Start here using the deterministic fixture.
-
-Rasterize one CPU history sparkline on the CPU, using a fixed 0–100% scale and a short rolling window. Keep it legible and quiet at panel size. Try the pinned SDL in-memory StatusNotifierItem pixmap path. Define Open, close-to-tray, and explicit Quit behavior. Handle an unavailable or restarted tray host so the program remains reachable.
-
-**Accept when** a real Plasma Wayland panel displays the advancing fixture at normal and fractional scale, activation opens a normally decorated window, hiding/reopening it preserves history, and Quit releases the tray item. A cold tray-only start creates no Vulkan device. Record the backend, menu and activation behavior, and whether X11/Xwayland was exercised. The pinned SDL Unix code can poll with an active tray and can use a finer polling fallback without a usable window. Measure wakeups before and after the first window opens. Evaluate a second user-selected icon only if a separate resource merits persistent panel space. Compare a D-Bus readiness-driven tray adapter if those results compromise idle cost.
-
-**Tray experiment, 2026-12-07.** A Release-linked probe registered the pinned SDL in-memory tray on Plasma Wayland. With one icon update per second, the main thread recorded 4,483 voluntary context switches during five seconds before creating a window, and 102 during five seconds after hiding one. These counts from `getrusage(RUSAGE_THREAD)` are a proxy for wakeups. Compare a readiness-driven transport on the same host.
 
 ### R-003 · Keep real CPU history while the window is closed
 
@@ -28,8 +18,6 @@ Compare the current deque-backed `CpuHistory` with a preallocated circular buffe
 
 **Accept when** a recorded counter sequence and the equivalent live sequence use the same conversion path. Tests cover gaps, reset, eviction, and a delayed consumer. A burst collected with the window hidden is visible after reopening. Normal collection runs as an ordinary user.
 
-## Pending
-
 ### R-004 · Open, scrub, and pin the CPU timeline
 
 **Depends on** R-002, R-003. **Area** UI and renderer.
@@ -37,6 +25,10 @@ Compare the current deque-backed `CpuHistory` with a preallocated circular buffe
 Use SDL3, Dear ImGui, and Vulkan via volk. Start with standard window decorations and one hardware row. A shared time cursor reads the CPU track, dragging selects a time range, and clicking pins an instant while collection continues. Show duration, CPU units, and coverage. Keep the selection anchored to capture time as live data arrives. Define what the user sees when selected history expires. Lay out in logical pixels and draw at the framebuffer’s density.
 
 **Accept when** replay and live inputs use the same widget, a user can find a finished build’s CPU burst after opening from the tray, and an intentional recording gap is visible. Exercise hide/restore, resize, fractional scaling, and shutdown. A hidden window submits zero main-window frames. An input event can redraw promptly between sample ticks.
+
+**Progress, 2026-12-07.** The replay window now uses lazy SDL3/ImGui/Vulkan rendering, anchored drag selection, pinning, and CPU coverage. Live input and the complete interaction and rendering checks remain pending.
+
+## Pending
 
 ### R-005 · Establish the cost of leaving ProcGlass running
 
@@ -133,6 +125,20 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-002 · Prove the Plasma tray and desktop lifecycle
+
+**Depends on** R-001. **Area** Linux desktop. Start here using the deterministic fixture.
+
+Rasterize one CPU history sparkline on the CPU, using a fixed 0–100% scale and a short rolling window. Keep it legible and quiet at panel size. Try the pinned SDL in-memory StatusNotifierItem pixmap path. Define Open, close-to-tray, and explicit Quit behavior. Handle an unavailable or restarted tray host so the program remains reachable.
+
+**Accept when** a real Plasma Wayland panel displays the advancing fixture at normal and fractional scale, activation opens a normally decorated window, hiding/reopening it preserves history, and Quit releases the tray item. A cold tray-only start creates no Vulkan device. Record the backend, menu and activation behavior, and whether X11/Xwayland was exercised. The pinned SDL Unix code can poll with an active tray and can use a finer polling fallback without a usable window. Measure wakeups before and after the first window opens. Evaluate a second user-selected icon only if a separate resource merits persistent panel space. Compare a D-Bus readiness-driven tray adapter if those results compromise idle cost.
+
+**Tray experiment, 2026-12-07.** A Release-linked probe registered the pinned SDL in-memory tray on Plasma Wayland. With one icon update per second, the main thread recorded 4,483 voluntary context switches during five seconds before creating a window, and 102 during five seconds after hiding one. These counts from `getrusage(RUSAGE_THREAD)` are a proxy for wakeups. Compare a readiness-driven transport on the same host.
+
+**Completed 2026-12-07.** Selected a readiness-driven GIO StatusNotifierItem with a public Open/Quit menu. In the same five-second Release comparison, the native transport recorded 10 main-thread voluntary context switches before first open and 10 after hiding. The full background budget belongs to R-005. Cold tray startup did not load the Vulkan loader. [Tray transport decision](architecture/0002-plasma-tray.md)
+
+**Verification** On Arch, Plasma/KWin 6.8.4 Wayland, a real panel registered the advancing in-memory pixmap. In an isolated Plasma session, panel captures at 1× and 1.5× contained the graph. Activation opened a decorated SDL window. Close hid it, the graph advanced while hidden, reopening preserved its recent columns, and Quit removed the item. Restarting the isolated watcher surfaced a fallback window and re-registered the running item. The post-implementation window-lifecycle comparison identified minimized restoration and display-scale events as distinct from hide/show and resize. Both now have explicit handling. The activation and menu checks are repeatable with `python3 tools/checkPlasmaTray.py build/linux-clang-release/procglass` on Plasma. Debug and Release each passed all four CTests. The same native smoke passed with the SDL X11 backend under Xwayland. A standalone X11 session was not exercised.
 
 ### R-001 · Initialize the project and its first headless build
 

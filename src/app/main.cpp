@@ -1,3 +1,4 @@
+#include "app/Desktop.hpp"
 #include "collect/linux/SystemCpu.hpp"
 #include "core/CpuHistory.hpp"
 
@@ -15,7 +16,8 @@ namespace {
 using namespace std::chrono_literals;
 
 void printUsage(std::ostream& out) {
-    out << "Usage: procglass [--replay | --sample | --version | --help]\n"
+    out << "Usage: procglass [--tray-replay | --replay | --sample | --version | --help]\n"
+           "  --tray-replay  Show the Plasma tray and window with deterministic CPU data\n"
            "  --replay   Summarize four seconds of synthetic CPU history\n"
            "  --sample   Measure system CPU usage over one second on Linux\n";
 }
@@ -68,6 +70,9 @@ int main(int argc, char** argv) {
     }
     if (argc == 2) {
         const std::string_view command(argv[1]);
+        if (command == "--tray-replay") {
+            return procglass::runTrayReplay();
+        }
         if (command == "--replay") {
             return replayHistory();
         }

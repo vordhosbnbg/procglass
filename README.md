@@ -6,11 +6,11 @@ The main window will let you select a stretch of CPU, memory, disk, or network a
 
 ## What runs today
 
-The executable is `procglass`. The initial build runs headlessly. It includes a bounded CPU history, a deterministic replay, and a one-shot Linux CPU measurement. The desktop targets compile the SDL3 and Vulkan backends for Dear ImGui. The tray, window, and continuous recorder are upcoming milestones. [Development roadmap](docs/ROADMAP.md)
+The executable is `procglass`. It can measure aggregate Linux CPU once, summarize a headless replay, or show deterministic CPU history in the Plasma tray. Activate the tray icon to open the Vulkan timeline. Hover to inspect, click to pin, or drag to select an interval. Close returns to the tray and Quit exits. Continuous live recording is in development. [Development roadmap](docs/ROADMAP.md)
 
 ## Build on Linux
 
-Use CMake 3.28 or newer, Ninja, Clang with a C++23 standard library supporting `std::expected`, Vulkan headers and loader, and development packages for the SDL desktop backends. On Arch, the relevant packages include `base-devel`, `clang`, `cmake`, `ninja`, `vulkan-headers`, `vulkan-icd-loader`, `dbus`, `wayland`, `wayland-protocols`, `libxkbcommon`, and `libx11`. SDL reports which desktop backends it detected at configure time. A working GPU or display is unnecessary for the current checks.
+Use CMake 3.28 or newer, Ninja, Clang with a C++23 standard library supporting `std::expected`, Vulkan headers and loader, and development packages for the SDL desktop backends. On Arch, the relevant packages include `base-devel`, `clang`, `cmake`, `ninja`, `vulkan-headers`, `vulkan-icd-loader`, `pkgconf`, `glib2`, `dbus`, `wayland`, `wayland-protocols`, `libxkbcommon`, and `libx11`. SDL reports which desktop backends it detected at configure time. The unit tests and headless commands run without a display. The desktop window requires a working Vulkan driver.
 
 Clone the repository with its pinned desktop dependencies, then configure, build, and test.
 
@@ -27,6 +27,7 @@ In an existing checkout, run `git submodule update --init --recursive` after pul
 ## Run
 
 ```sh
+./build/linux-clang-debug/procglass --tray-replay
 ./build/linux-clang-debug/procglass --version
 ./build/linux-clang-debug/procglass --replay
 ./build/linux-clang-debug/procglass --sample
@@ -42,7 +43,7 @@ The live check takes two readings of the aggregate `cpu` row in `/proc/stat`, ab
 | --- | --- |
 | `src/core/` | Timestamped intervals, bounded history, range summaries. Has no OS, windowing, or graphics dependency. |
 | `src/collect/linux/` | Linux counter acquisition and interpretation. The reader accepts a stream so tests can supply fixed kernel data. |
-| `src/app/` | The executable, command dispatch, and future desktop lifecycle. |
+| `src/app/` | The executable, desktop lifecycle, Plasma tray, and timeline renderer. |
 | `tests/` | Headless tests of the production libraries. CTest also exercises the replay through the executable. |
 | `cmake/` | Desktop dependency targets and build options. |
 | `external/` | Pinned Git submodules for SDL3, Dear ImGui, and volk. |
