@@ -868,6 +868,53 @@ bool retainedDetail() {
     return catalogChanged;
 }
 
+bool retainedSettings() {
+    using namespace procglass;
+    using namespace std::chrono_literals;
+    HardwareTimeline timeline;
+    timeline.appearance().animateTransitions = false;
+    timeline.appearance().apply(true);
+    HardwareHistory history(64);
+    HardwareInterval interval{0ms, 60s, {}};
+    interval.measured[Metric::cpu] = .5;
+    if (!history.append(interval))
+        return false;
+    TestPainter painter;
+    ChartLayer layer;
+    auto& io = ImGui::GetIO();
+    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    const auto full = [&](Milliseconds end) {
+        ImGui::NewFrame();
+        layer.clear();
+        timeline.draw(history, end, {}, nullptr, ImGui::GetTime(), nullptr, 0, &painter, &layer);
+        ImGui::Render();
+    };
+    for (int i = 0; i < 4; ++i)
+        full(50s);
+    auto* host = ImGui::FindWindowByName("Hardware history");
+    ImGui::ActivateItemByID(host->GetID("Settings"));
+    for (int i = 0; i < 45; ++i)
+        full(50s);
+    auto* dialog = ImGui::FindWindowByName("Settings###Settings dialog");
+    if (!dialog || !dialog->Active || !timeline.settings().open())
+        return false;
+    const auto controls = vertices(*dialog->DrawList);
+    const auto frame = ImGui::GetFrameCount();
+    if (!timeline.drawMotion(history, 50125ms, ImGui::GetTime(), painter, layer) || ImGui::GetFrameCount() != frame)
+        return false;
+    const auto plots = vertices(layer.plots);
+    full(50125ms);
+    if (!sameVertices(layer.plots, plots) || !sameVertices(*dialog->DrawList, controls))
+        return false;
+    // The modal owns pointer input, even over positions where the chart underneath can be inspected.
+    if (timeline.drawMotion(history, 50125ms, ImGui::GetTime(), painter, layer, nullptr, nullptr, dialog->Pos))
+        return false;
+    ImGui::ActivateItemByID(dialog->GetID("×###Close settings"));
+    for (int i = 0; i < 4; ++i)
+        full(50125ms);
+    return !timeline.settings().open();
+}
+
 bool retainedPublication() {
     using namespace procglass;
     using namespace std::chrono_literals;
@@ -1224,9 +1271,14 @@ int main() {
     const bool hoverMatches = retainedHover();
     const bool pointerMatches = retainedPointer();
     const bool detailMatches = retainedDetail();
+    const bool modalMatches = retainedSettings();
     const bool published = retainedPublication();
     const bool observationsStable = pinnedObservations();
     ImGui::DestroyContext();
+    if (!modalMatches) {
+        std::fputs("Settled Settings dialog diverged from a fresh chart frame\n", stderr);
+        return 1;
+    }
     if (!detailMatches) {
         std::fputs("Expanded workload charts diverged from a fresh inspection frame\n", stderr);
         return 1;

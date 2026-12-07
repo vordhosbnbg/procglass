@@ -780,13 +780,16 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
     const float rowTop = origin.y + pointerRow * rowHeight;
     const bool overPlot = hovered && mouse.y >= rowTop + plotOffset(pointerRow) &&
                           mouse.y < rowTop + rowHeight - (readouts.wide() ? line * .5f : 5);
+    const auto& context = *ImGui::GetCurrentContext();
+    const bool settledDialog = settingsWasOpen && settings_.open() && settings_.opacity() == 1. &&
+                               !settings_.moving() && context.OpenPopupStack.Size == 1;
+    const auto otherPopup = [&] { return context.OpenPopupStack.Size > (settledDialog ? 1 : 0); };
     const bool retain = layer && painter && (!rowHovered || hovered) &&
                         (!overPlot || (ImGui::GetIO().MouseSource != ImGuiMouseSource_TouchScreen &&
                                        !ImGui::GetCurrentContext()->NavHighlightItemUnderNav)) &&
-                        !dragging_ && showFollow == !view_.following() && !settings_.open() && !settings_.moving() &&
-                        !appearance_.moving() && !inspectorOpacity_.moving() && !reservedLines_.moving() &&
-                        !stackMix_.moving() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) &&
-                        !ImGui::IsAnyItemActive();
+                        !dragging_ && showFollow == !view_.following() && !settings_.moving() &&
+                        !settings_.needsFocus() && !appearance_.moving() && !inspectorOpacity_.moving() &&
+                        !reservedLines_.moving() && !stackMix_.moving() && !otherPopup() && !ImGui::IsAnyItemActive();
     motion_.body = ImGui::GetFont();
     motion_.face = &valueTypeface();
     motion_.line = line;
@@ -1008,33 +1011,41 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
                                           .direction = previousDirection};
     }
     paintRows(hover.value_or(selected ? cursor_ : range.end - 1ms));
+    // A stationary control may still be waiting for its tooltip. Moving the pointer
+    // over a modal always returns to ImGui, including moves between two controls.
+    const bool controlSettled =
+        !ImGui::IsAnyItemHovered() ||
+        (settledDialog && context.HoveredIdTimer >= style.HoverDelayNormal + style.HoverStationaryDelay);
     if (retain) {
         drawNumbers(*layer);
         drawLayer(range, *painter, *layer, captureLabel.data(), hover, observation != nullptr, stacks);
         if (hover && motion_.hover && !updateTooltip(*layer, devices, workloads, stacks, *hover, true))
             motion_.count = 0;
-        if ((tracks.hovered() && !tracks.retained()) || (!hovered && !tracks.hovered() && ImGui::IsAnyItemHovered()) ||
-            ImGui::IsAnyItemActive() || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))
+        if ((tracks.hovered() && !tracks.retained()) || (!hovered && !tracks.hovered() && !controlSettled) ||
+            ImGui::IsAnyItemActive() || otherPopup())
             motion_.count = 0;
     }
     const auto pendingLayout = [](const ImGuiWindow* window) {
-        if (window->Active && (window->Flags & ImGuiWindowFlags_Tooltip) &&
+        if (window->Active && (window->Flags & (ImGuiWindowFlags_Tooltip | ImGuiWindowFlags_Modal)) &&
             (window->ContentSize.x != ImTrunc64(window->DC.CursorMaxPos.x - window->DC.CursorStartPos.x) ||
              window->ContentSize.y != ImTrunc64(window->DC.CursorMaxPos.y - window->DC.CursorStartPos.y)))
             return true;
-        return window->Active &&
-               (window->HiddenFramesCannotSkipItems > 0 || window->AutoFitFramesX > 0 || window->AutoFitFramesY > 0 ||
-                window->ScrollTarget.x != FLT_MAX || window->ScrollTarget.y != FLT_MAX);
+        // Settings requests automatic height every frame. Its content extents above tell us when it has settled.
+        const bool fitting =
+            !(window->Flags & ImGuiWindowFlags_Modal) && (window->AutoFitFramesX > 0 || window->AutoFitFramesY > 0);
+        return window->Active && (window->HiddenFramesCannotSkipItems > 0 || fitting ||
+                                  window->ScrollTarget.x != FLT_MAX || window->ScrollTarget.y != FLT_MAX);
     };
-    const auto& context = *ImGui::GetCurrentContext();
-    if (motion_.count && (context.TooltipPreviousWindow ||
-                          ((overPlot || selected) && std::ranges::any_of(context.Windows, pendingLayout))))
+    if (motion_.count &&
+        ((context.TooltipPreviousWindow && !settledDialog) ||
+         ((overPlot || selected || settledDialog) && std::ranges::any_of(context.Windows, pendingLayout)) ||
+         (settledDialog && (context.NavMoveSubmitted || context.NavHighlightActivatedTimer > 0))))
         motion_.count = 0;
     pinShowsWorkloads_ = (hover && settings_.preferences.hoverContributors) ||
                          (selected && supportsWorkloads() && inspection_ != Inspection::interval);
-    if (painter && !view_.following() && !animating() && !layoutChanged_ && !dragging_ && !settings_.open() &&
-        !ImGui::IsAnyItemActive() && (rowHovered || tracks.hovered() || !ImGui::IsAnyItemHovered()) &&
-        !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) && !context.NavMoveSubmitted &&
+    if (painter && !view_.following() && !animating() && !layoutChanged_ && !dragging_ &&
+        (!settledDialog || motion_.count) && !settings_.needsFocus() && !ImGui::IsAnyItemActive() &&
+        (rowHovered || tracks.hovered() || controlSettled) && !otherPopup() && !context.NavMoveSubmitted &&
         std::ranges::none_of(context.Windows, pendingLayout)) {
         pinnedRows_ = rowCount;
         pinnedInputs_ = pinInputs(history, captured, stacks, workloads);

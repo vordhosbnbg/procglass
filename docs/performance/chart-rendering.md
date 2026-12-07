@@ -524,3 +524,17 @@ In each pair the reference rendered the requested viewport. The second render ke
 All six on-grid control pairs matched exactly. The virtual comparisons used KWin captures of the full application window. The physical run opened a 1024 × 680 window on the 3840 × 2160, 119.88 Hz output and read back its own Vulkan swapchain image before presentation. The physical comparison therefore excludes any subsequent display processing by KWin. The largest channel difference on each output was 234. At 1.25× and the 17.347-second zoom, the 17 ms pose was only 0.004 physical pixels from a prepared offset and stayed within two levels. Its neighbors exceeded the tolerance.
 
 **Decision.** Keep retained Vulkan for arbitrary motion. The four-offset integer-crop scheme loses the accepted chart fidelity between its prepared offsets, even with exact overlays. Its previously measured input queue and memory costs give additional reasons to decline this version. R-043 still calls for a matched physical measurement of the client and KWin with equivalent live sample and overlay preparation. The image experiment establishes the fidelity decision independently of that outstanding cost comparison.
+
+## Settled Settings dialog
+
+In 0.8.29 a settled Settings modal retains its draw data above the moving chart layers. The modal still receives pointer and keyboard input. Its opening and closing animation, focus restoration, delayed tooltip, nested popup, active controls and changes in content size can request layout.
+
+| Virtual 119.85 Hz Release replay | 0.8.28 submissions / layouts | 0.8.29 submissions / layouts |
+| --- | ---: | ---: |
+| Following live with Settings open for 2.4 s | 288 / 288 | 288 / 0 |
+| Stationary hover in Settings for 2.4 s | 286 / 286 | 284 / 0 |
+| Pinned with Settings open for 2.2 s | 22 / 22 | 2 / 2 |
+
+Both live runs received 24 samples per interval. In 0.8.29 the 264 and 260 animation-only frames recorded zero layouts, plot scans, tessellations and history uploads. The pinned window received 22 samples with zero animation-only frames. Both Clang CTest presets passed 25/25. The interaction test compares the chart and modal vertices, keeps pointer input with the modal and verifies closing it.
+
+Fresh and retained full-window images matched at 1× and 1.25× with a settled dialog, including its dim background and close tooltip. The 32 pairs cover wide and narrow layouts, light and dark themes, UI/font scale settings of 100/100% and 110/115%, all four peak/contributor settings, and both the resident and fallback UI buffer paths. The fallback check presented the target state four times before capture to allow the compositor to pick it up. Vulkan validation reported no errors.
