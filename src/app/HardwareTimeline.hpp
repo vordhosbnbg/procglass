@@ -169,7 +169,7 @@ class HardwareTimeline {
     bool pinShowsWorkloads_{};
     void paintPlot(ImDrawList& draw, unsigned i, const PlotRow& pane, TimeRange range, ChartPainter* painter,
                    std::optional<TimeRange> selection = {}, std::optional<Milliseconds> hover = {},
-                   const CpuStackHistory* stacks = nullptr, float stackOpacity = 0);
+                   const CpuStackHistory* stacks = nullptr, float stackOpacity = 0, bool retained = false);
     void drawNumbers(ChartLayer& layer);
     void drawLayer(TimeRange range, ChartPainter& painter, ChartLayer& layer, const char* captureLabel,
                    std::optional<Milliseconds> hover, bool observed, const CpuStackHistory* stacks);

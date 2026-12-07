@@ -2,6 +2,7 @@
 #include "app/ChartPainter.hpp"
 #include "app/ChartSlice.hpp"
 #include "app/DeviceBuffer.hpp"
+#include "app/VulkanGrid.hpp"
 #include "app/VulkanStack.hpp"
 #include "app/WorkloadGeometry.hpp"
 #include "core/GraphLayout.hpp"
@@ -22,8 +23,12 @@ class VulkanCharts final : public ChartPainter {
         pass_ = pass;
         count_ = 0;
         stack_.beginFrame();
+        grid_.beginFrame();
         workloadCount_ = 0;
         workloadSource_ = nullptr;
+    }
+    bool queueGrid(unsigned index, ImDrawList& list, const GridStyle& style, TimeRange range) override {
+        return grid_.queue(device_, memory_, index, list, style, range);
     }
     bool queue(unsigned slot, ChartSpans& captured, ChartView visible, TimeRange range, ChartStyle style,
                ImDrawList& list) override;
@@ -68,6 +73,7 @@ class VulkanCharts final : public ChartPainter {
     VkDevice device_{};
     VkRenderPass pass_{};
     VulkanStack stack_;
+    VulkanGrid grid_;
     VkPhysicalDeviceMemoryProperties memory_{};
     VkPipelineLayout layout_{};
     VkPipeline pipeline_{};

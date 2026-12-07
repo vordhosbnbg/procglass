@@ -143,7 +143,8 @@ void drawTicks(ImDrawList& draw, ImFont& face, float line, float x, float width,
 
 void HardwareTimeline::paintPlot(ImDrawList& draw, unsigned i, const PlotRow& pane, TimeRange range,
                                  ChartPainter* painter, std::optional<TimeRange> paintedSelection,
-                                 std::optional<Milliseconds> hover, const CpuStackHistory* stacks, float stackOpacity) {
+                                 std::optional<Milliseconds> hover, const CpuStackHistory* stacks, float stackOpacity,
+                                 bool retained) {
     const auto& row = rows[static_cast<unsigned>(pane.graph.resource)];
     const float plotX = pane.min.x, plotTop = pane.min.y, plotEnd = pane.max.y, plotWidth = pane.max.x - plotX;
     const auto band = pane.band;
@@ -153,8 +154,9 @@ void HardwareTimeline::paintPlot(ImDrawList& draw, unsigned i, const PlotRow& pa
     };
     const auto& colors = appearance_.palette();
     auto& plot = plots_[i];
-    drawChartGrid(draw, {plotX, plotTop}, {plotX + plotWidth, plotEnd}, plotEnd - band, range, colors.background,
-                  colors.grid);
+    const GridStyle grid{pane.min, pane.max, plotEnd - band, colors.background, colors.grid};
+    if (!retained || !painter || !painter->queueGrid(i, draw, grid, range))
+        drawChartGrid(draw, grid, range);
     const bool cpu = row.first == Metric::cpu;
     if (!cpu || stackOpacity < 1)
         paintSeries(draw, painter, i * 3, plot, range, row.first, limit, {plotX, plotTop}, plotWidth,
@@ -303,7 +305,7 @@ void HardwareTimeline::drawLayer(TimeRange range, ChartPainter& painter, ChartLa
     const auto selection = view_.selection();
     for (unsigned i = 0; i < motion_.count; ++i)
         paintPlot(layer.plots, i, motion_.rows[i], range, &painter, selection, hover, stacks,
-                  motion_.stacked ? 1.f : 0.f);
+                  motion_.stacked ? 1.f : 0.f, true);
     const auto& first = motion_.rows.front();
     if (motion_.ticks)
         drawTicks(layer.plots, *motion_.face, motion_.line, first.min.x, first.max.x - first.min.x, motion_.tickY,

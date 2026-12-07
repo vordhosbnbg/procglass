@@ -62,6 +62,7 @@ void VulkanCharts::release(Buffer& buffer) {
 void VulkanCharts::destroy() {
     if (!device_)
         return;
+    grid_.destroy(device_);
     stack_.destroy(device_);
     workloadBuffer_.destroy(device_);
     vkDestroyPipeline(device_, workloadPipeline_, nullptr);
@@ -120,6 +121,10 @@ void VulkanCharts::upload(VkCommandBuffer command) {
                              VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &barrier, 0, nullptr, 0, nullptr);
         writing = true;
     };
+    if (grid_.needsUpload()) {
+        startWrites();
+        grid_.upload(command);
+    }
     if ((count_ || workloadCount_) && !indicesReady_) {
         startWrites();
         vkCmdUpdateBuffer(command, indices_.handle, 0, sizeof(indices), indices);

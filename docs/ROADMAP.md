@@ -1,16 +1,10 @@
 # ProcGlass roadmap
 
-Updated 2026-12-07. The default executable records a CPU tray graph and synchronized CPU, RAM, disk, network and per-adapter GPU and VRAM history for the Vulkan timeline. Opt-in workload capture retains observed processes and service activity. The desktop also supports deterministic replay. [Build and run](../README.md) · [Ownership decision](architecture/0001-history-and-presentation.md)
+Updated 2026-12-08. The default executable records a CPU tray graph and synchronized CPU, RAM, disk, network and per-adapter GPU and VRAM history for the Vulkan timeline. Opt-in workload capture retains observed processes and service activity. The desktop also supports deterministic replay. [Build and run](../README.md) · [Ownership decision](architecture/0001-history-and-presentation.md)
 
 Stable IDs survive reordering. **Pending** items describe the implementation path. **Exploration** items preserve a question, its prerequisites, and the evidence needed to adopt a solution. Move an item to **In progress** when work begins and to **Done** after its acceptance checks pass. Record the date, preset, checks run, and outstanding platform limits. Keep long results in a linked report when needed. Run `python3 tools/checkRoadmap.py` after moving or adding items.
 
 ## Pending
-
-### R-045 · Retain chart overlays across scroll-only frames
-
-**Depends on** R-044. The 0.9.0 live trace copied a median 24.5 KiB of moving geometry per animation-only frame while history uploads and full layouts were already zero. Keep row backgrounds, horizontal grid lines and dividers in screen coordinates. Keep time ticks, peak anchors and selection bounds in capture coordinates and move them with the same fractional time transform as the chart. Update glyphs, readouts and inspection when their displayed contents change. In the baseline, 70 of 350 animation-only frames crossed a readout boundary between publications.
-
-**Accept when** an ordinary translation updates the time transform with zero overlay mesh rebuilds or vertex/index copies. Exercise tick entry and exit, capture-time rounding, a stationary pointer over moving data, selection, pan and eased zoom. Compare complete frames at identical fractional positions and display scales against fresh draws, including clipping and draw order. Record bytes and CPU for both pure translations and boundary crossings.
 
 ### R-046 · Reuse Vulkan drawing commands and qualify smooth 120 Hz scrolling
 
@@ -21,6 +15,14 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 On the physical 120 Hz display, use presentation feedback to verify that live following continues to show distinct fractional positions at refresh cadence. Compare frame spacing, discards and input-to-presentation latency with 0.9.0. Exercise sample arrivals, pan and eased zoom, check full-window pixels at matching times, and confirm pinned idle and minimize retain their existing behavior. Record the measured saving and pacing results before closing the group. [Physical comparison method](performance/live-compositor.md)
 
 ## In progress
+
+### R-045 · Retain chart overlays across scroll-only frames
+
+**Depends on** R-044. The 0.9.0 live trace copied a median 24.5 KiB of moving geometry per animation-only frame while history uploads and full layouts were already zero. Keep row backgrounds, horizontal grid lines and dividers in screen coordinates. Keep time ticks, peak anchors and selection bounds in capture coordinates and move them with the same fractional time transform as the chart. Update glyphs, readouts and inspection when their displayed contents change. In the baseline, 70 of 350 animation-only frames crossed a readout boundary between publications.
+
+**Accept when** an ordinary translation updates the time transform with zero overlay mesh rebuilds or vertex/index copies. Exercise tick entry and exit, capture-time rounding, a stationary pointer over moving data, selection, pan and eased zoom. Compare complete frames at identical fractional positions and display scales against fresh draws, including clipping and draw order. Record bytes and CPU for both pure translations and boundary crossings.
+
+**Resident grids, 0.9.4.** Hardware and expanded workload rows keep their backgrounds and both sets of grid lines in a 4 KiB Vulkan buffer per drawn row. Horizontal lines stay fixed while a translation moves the time grid. A warmed 119.85 Hz run recorded zero grid rebuilds or uploads across 1,098 scroll-only frames. Median moving geometry fell from 24,664 to 19,420 bytes compared with 0.9.3. In a separate ten-second run 1,099 scroll-only paints averaged 328.6 µs, versus 353.2 µs in the earlier peak-cache run. All 32 native overview and expanded workload captures at 1× and 1.25× matched 0.9.3 pixel for pixel. Both Clang suites passed 25/25 and Vulkan validation reported no errors. Tick captions, peak geometry, separators and inspection overlays remain open.
 
 ## Exploration
 

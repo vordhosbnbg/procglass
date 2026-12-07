@@ -152,19 +152,4 @@ class ChartReadouts {
     int columns_;
     bool stacked_, wide_;
 };
-inline void drawChartGrid(ImDrawList& draw, ImVec2 min, ImVec2 max, float metricBottom, TimeRange range,
-                          ImU32 background, ImU32 grid) {
-    draw.AddRectFilled(min, max, background);
-    for (float fraction : {.25f, .5f, .75f}) {
-        const float y = min.y + (metricBottom - min.y) * fraction;
-        draw.AddLine({min.x, y}, {max.x, y}, grid);
-    }
-    const auto duration = range.end - range.begin, step = timeGridSpacing(duration);
-    for (auto tick = range.begin / step * step; tick < range.end; tick += step) {
-        if (tick >= range.begin) {
-            const float x = min.x + (max.x - min.x) * (tick - range.begin).count() / duration.count();
-            draw.AddLine({x, min.y}, {x, max.y}, grid);
-        }
-    }
-}
 } // namespace procglass

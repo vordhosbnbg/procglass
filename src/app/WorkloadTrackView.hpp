@@ -62,7 +62,7 @@ class WorkloadTrackView {
     };
     void paintRow(ImDrawList& draw, ChartPainter* painter, unsigned index, PlotParts<WorkSpan> visible,
                   TimeRange viewport, TimeRange selection, Milliseconds cursor, std::optional<Milliseconds> hover,
-                  const PlotPalette& colors, int peakLabels);
+                  const PlotPalette& colors, int peakLabels, bool retained = false);
     void chooseMember(const WorkloadHistory& work);
     WorkloadTracks tracks_;
     WorkloadPlot plot_;

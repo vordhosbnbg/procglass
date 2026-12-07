@@ -4,6 +4,7 @@
 #include "app/FrameWork.hpp"
 #include "app/PeakLabels.hpp"
 #include "app/Typography.hpp"
+#include "core/GraphLayout.hpp"
 #include <cmath>
 #include <cstdio>
 #include <imgui_internal.h>
@@ -206,13 +207,14 @@ void WorkloadTrackView::drawPlots(ImDrawList& draw, ChartPainter& painter, TimeR
                                   int peakLabels) {
     const PlotParts visible{tracks_.history().intervals(viewport.begin, viewport.end)};
     for (unsigned i = 0; i < rowCount_; ++i)
-        paintRow(draw, &painter, i, visible, viewport, selection, cursor, hover, colors, peakLabels);
+        paintRow(draw, &painter, i, visible, viewport, selection, cursor, hover, colors, peakLabels, true);
     draw.AddText(face_, line_, footer_, muted_, inspectionLabel(viewport, hover.value_or(cursor)).data());
 }
 
 void WorkloadTrackView::paintRow(ImDrawList& draw, ChartPainter* painter, unsigned index, PlotParts<WorkSpan> visible,
                                  TimeRange viewport, TimeRange selection, Milliseconds cursor,
-                                 std::optional<Milliseconds> hover, const PlotPalette& colors, int peakLabels) {
+                                 std::optional<Milliseconds> hover, const PlotPalette& colors, int peakLabels,
+                                 bool retained) {
     const auto& row = rows_[index];
     const auto m = metrics[index];
     const bool io = index == 1;
@@ -223,8 +225,9 @@ void WorkloadTrackView::paintRow(ImDrawList& draw, ChartPainter* painter, unsign
     };
     const auto tint = [](ImU32 c) { return ImGui::GetColorU32(c); };
     draw.PushClipRect({plotMin_.x, top}, {plotMax_.x, bottom}, true);
-    drawChartGrid(draw, {plotMin_.x, top}, {plotMax_.x, bottom}, bottom, viewport, tint(colors.background),
-                  tint(colors.grid));
+    const GridStyle grid{{plotMin_.x, top}, {plotMax_.x, bottom}, bottom, tint(colors.background), tint(colors.grid)};
+    if (!retained || !painter || !painter->queueGrid(GraphLayout::limit + index, draw, grid, viewport))
+        drawChartGrid(draw, grid, viewport);
     const auto series = [&](WorkMetric metric, ImU32 color, bool fill) {
         const auto shade = fill ? (color & 0xffffff) | (((color >> 24) / 4u) << 24) : 0u;
         paintWorkloadSeries(draw, painter, tracks_.history(), visible, metric, viewport,
