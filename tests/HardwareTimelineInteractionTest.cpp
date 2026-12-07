@@ -629,9 +629,74 @@ bool retainedPointer() {
     if (!compare({across.x + 33, across.y - 2}) || timeline.displayedRange().end >= end || !compare(across) ||
         timeline.displayedRange().end != end || pan({point.x, -1}))
         return false;
+    // A data notification during the grab compares with the last *translated* view.
+    if (!pan({across.x + 17, across.y}) || !timeline.pinUnchanged(history, 60s, {}, nullptr, nullptr))
+        return false;
+    HardwareInterval later{60s, 61s, {}};
+    later.measured[Metric::cpu] = .5;
+    if (!history.append(later) || !timeline.pinUnchanged(history, 61s, {}, nullptr, nullptr))
+        return false;
+    if (!pan(across) || timeline.displayedRange().end != end)
+        return false;
     io.AddMouseButtonEvent(ImGuiMouseButton_Middle, false);
     full();
     return compare(point) && timeline.displayedRange().end == end;
+}
+
+bool retainedPublication() {
+    using namespace procglass;
+    using namespace std::chrono_literals;
+    HardwareHistory history(64);
+    HardwareTimeline timeline;
+    timeline.appearance().animateTransitions = false;
+    timeline.appearance().apply(true);
+    TestPainter painter;
+    ChartLayer layer;
+    DeviceNames devices;
+    devices.gpus.push_back({"A", true, "slot-0"});
+    const auto full = [&](Milliseconds end) {
+        ImGui::NewFrame();
+        layer.clear();
+        timeline.draw(history, end, devices, nullptr, 12., nullptr, 0, &painter, &layer);
+        ImGui::Render();
+    };
+    const auto update = [&](Milliseconds end) {
+        return timeline.drawMotion(history, end, 12., painter, layer, nullptr, nullptr, {}, &devices);
+    };
+    ImGui::GetIO().AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    HardwareInterval first{0s, 30s, {}};
+    first.measured[Metric::cpu] = .25;
+    if (!history.append(first))
+        return false;
+    for (int i = 0; i < 4; ++i)
+        full(30s);
+    const auto old = vertices(layer.numbers);
+    HardwareInterval next{30s, 31s, {}};
+    next.measured[Metric::cpu] = .95;
+    next.gpu.percent[0] = 87;
+    if (!history.append(next))
+        return false;
+    history.observeVram(0, 29s, 31s, {1024, 8192}, {4096, 8192});
+    const auto frame = ImGui::GetFrameCount();
+    if (!update(31s) || frame != ImGui::GetFrameCount() || sameVertices(layer.numbers, old))
+        return false;
+    const auto plotted = vertices(layer.plots), numbers = vertices(layer.numbers);
+    full(31s);
+    if (!sameVertices(layer.plots, plotted) || !sameVertices(layer.numbers, numbers))
+        return false;
+    // A metadata-only publication can change a graph label or introduce the adapter picker.
+    devices.gpus[0].label = "renamed";
+    if (update(31s))
+        return false;
+    full(31s);
+    if (!update(31s))
+        return false;
+    devices.gpus.push_back({"B", true, "slot-1"});
+    if (update(31s))
+        return false;
+    full(31s);
+    full(31s);
+    return update(31s);
 }
 
 bool retainedOverview(const procglass::HardwareHistory& history) {
@@ -899,8 +964,13 @@ int main() {
     const bool retained = retainedOverview(history);
     const bool hoverMatches = retainedHover();
     const bool pointerMatches = retainedPointer();
+    const bool published = retainedPublication();
     const bool observationsStable = pinnedObservations();
     ImGui::DestroyContext();
+    if (!published) {
+        std::fputs("A newly published reading or device layout was stale\n", stderr);
+        return 1;
+    }
     if (!pointerMatches) {
         std::fputs("Retained mouse input diverged from a fresh chart or tooltip\n", stderr);
         return 1;

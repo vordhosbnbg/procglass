@@ -399,3 +399,30 @@ A traced Release replay ran on the 3840 × 2160, 119.88 Hz KWin output at 2× sc
 | Minimized | 0.71% | 10.96% | 11.67% |
 
 Of 220 issued moves, 219 could be matched individually to a presented position within 3 ms of its expected captured time. From writing the input to the local pipe until presentation, median latency was 19.48 ms and the 95th percentile was 25.48 ms. These measurements describe the integrated renderer. The prior compositor fixture still lacks matched live content updates.
+
+## Sample-driven overview updates
+
+In 0.8.24 a hardware or workload notification can share the retained paint path with pointer motion and the display clock. A device-catalog comparison protects the cached graph labels and adapter controls. A data change that alters the content or dimensions of an ImGui tooltip still requests layout. During a middle-button grab, the pin records which observations underlie the last drawn viewport. A stationary grab can therefore sleep across publications that leave those observations and the ranked peaks unchanged.
+
+On virtual 119.85 Hz KWin, the six-row replay presented 600 distinct positions with zero discards over five seconds in both versions. Each run warmed 35 seconds of history, used 100 ms hardware samples and had a 30-second viewport. The median presentation interval was 8.344 ms. Both versions recorded zero scans, chart tessellations and history uploads on all 550 animation-only paints. The 50 sample-triggered paints uploaded 10,400 history bytes in total in each run.
+
+| Traced window | 0.8.23 | 0.8.24 |
+| --- | ---: | ---: |
+| Full layouts while following live | 50 | 0 |
+| Median paint duration on a sample update | 636 µs | 438 µs |
+| Submissions / layouts during the middle-button drag | 278 / 40 | 238 / 1 |
+| Submissions / layouts with the middle button then held still for two seconds | 20 / 20 | 1 / 1 |
+| Submissions after release at a stationary pin / while minimized | 0 / 0 | 0 / 0 |
+
+The remaining held-grab layout coincided with a four-second workload scan. An open contributor tooltip checks its ranking against catalog publications. Separate untraced runs measured 8.36% and 8.31% of one core while following, 6.12% and 5.84% during the drag, 0.73% in both stationary pins, and 0.72% and 0.66% in the closed tray. Both closed trays averaged 50 voluntary context switches per second.
+
+On the physical 3840 × 2160, 119.88 Hz display at 2× scale, the updated replay presented 359 distinct positions in three seconds at a median spacing of 8.343 ms with zero layouts or discards. During 3.65 seconds of dragging, submitted presentations fell from 250 to 214 and full layouts fell from 37 to one. All 220 moves in the updated run could be matched individually to their displayed capture position. Median pipe-input-to-presentation latency was 17.93 ms and the 95th percentile was 25.25 ms, compared with 19.48 and 25.48 ms in the previous run. The stationary pin and minimized window each presented zero frames in both versions.
+
+| Physical replay, one traced run per binary | ProcGlass CPU, 0.8.23 → 0.8.24 | Whole-desktop KWin CPU, 0.8.23 → 0.8.24 |
+| --- | ---: | ---: |
+| Live | 10.53% → 10.77% | 15.53% → 17.39% |
+| Drag | 7.71% → 6.64% | 14.22% → 16.96% |
+| Pin | 0.80% → 0.86% | 9.86% → 10.45% |
+| Minimized | 0.71% → 0.77% | 10.96% → 12.39% |
+
+All eight full-window comparisons matched a fresh layout after publishing new readings, including late VRAM data, at 1× and 1.25×. The interaction test covers a renamed adapter, arrival of a second GPU, numeric changes on publication, and a later sample outside a moving pin. Both Clang presets passed all 25 tests. The native Plasma lifecycle check passed for replay and live Linux capture, including minimize, restore, renderer destruction and recreation on tray reopen, and continued sampling.

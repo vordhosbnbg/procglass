@@ -21,7 +21,8 @@ class HardwareTimeline {
               ChartLayer* layer = nullptr);
     bool drawMotion(const HardwareHistory& history, Milliseconds captured, double now, ChartPainter& painter,
                     ChartLayer& layer, const WorkloadHistory* workloads = nullptr,
-                    const CpuStackHistory* stacks = nullptr, std::optional<ImVec2> pointer = {});
+                    const CpuStackHistory* stacks = nullptr, std::optional<ImVec2> pointer = {},
+                    const DeviceNames* publishedDevices = nullptr);
     bool pinUnchanged(const HardwareHistory& history, Milliseconds captured, const DeviceNames& devices,
                       const WorkloadHistory* workloads, const CpuStackHistory* stacks);
     Appearance& appearance() {
@@ -56,7 +57,7 @@ class HardwareTimeline {
     }
     void releaseHardwarePlots() {
         motion_.count = pinnedRows_ = 0;
-        pinnedDevices_ = {};
+        layoutDevices_ = {};
         for (auto& plot : plots_)
             plot = {};
         stackPlot_ = {};
@@ -69,6 +70,9 @@ class HardwareTimeline {
     }
     [[nodiscard]] float scrollY() const {
         return scrollY_;
+    }
+    [[nodiscard]] bool panning() const {
+        return grab_.has_value();
     }
     void cancelDrag() {
         grab_.reset();
@@ -147,7 +151,7 @@ class HardwareTimeline {
     PinInputs pinInputs(const HardwareHistory& history, Milliseconds captured, const CpuStackHistory* stacks,
                         const WorkloadHistory* workloads) const;
     PinInputs pinnedInputs_;
-    DeviceNames pinnedDevices_;
+    DeviceNames layoutDevices_;
     unsigned pinnedRows_{};
     bool pinShowsWorkloads_{};
     void paintPlot(ImDrawList& draw, unsigned i, const PlotRow& pane, TimeRange range, ChartPainter* painter,

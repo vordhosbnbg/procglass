@@ -230,8 +230,9 @@ void HardwareTimeline::panGrab(float x, Milliseconds latest, Milliseconds oldest
 
 bool HardwareTimeline::drawMotion(const HardwareHistory& history, Milliseconds captured, double now,
                                   ChartPainter& painter, ChartLayer& layer, const WorkloadHistory* workloads,
-                                  const CpuStackHistory* stacks, std::optional<ImVec2> pointer) {
-    if (!motion_.count || (motion_.stacked && !stacks))
+                                  const CpuStackHistory* stacks, std::optional<ImVec2> pointer,
+                                  const DeviceNames* publishedDevices) {
+    if (!motion_.count || (motion_.stacked && !stacks) || (publishedDevices && *publishedDevices != layoutDevices_))
         return false;
     auto& hoverLayout = motion_.hover;
     ImVec2 tooltipOffset{};
@@ -324,7 +325,16 @@ bool HardwareTimeline::drawMotion(const HardwareHistory& history, Milliseconds c
         return false;
     if (pointer)
         layer.tooltipOffset = tooltipOffset;
+    const bool moved = range.begin != displayedRange_.begin || range.end != displayedRange_.end;
     displayedRange_ = range;
+    if (view_.following() || animating()) {
+        pinnedRows_ = 0;
+    } else if (!pinnedRows_ || moved || publishedDevices) {
+        // A future publication must compare with the viewport that actually reached the screen.
+        pinnedRows_ = motion_.count;
+        pinShowsWorkloads_ = motion_.hover && settings_.preferences.hoverContributors;
+        pinnedInputs_ = pinInputs(history, captured, stacks, workloads);
+    }
     return true;
 }
 
@@ -391,7 +401,7 @@ HardwareTimeline::PinInputs HardwareTimeline::pinInputs(const HardwareHistory& h
 
 bool HardwareTimeline::pinUnchanged(const HardwareHistory& history, Milliseconds captured, const DeviceNames& devices,
                                     const WorkloadHistory* workloads, const CpuStackHistory* stacks) {
-    if (!pinnedRows_ || devices != pinnedDevices_)
+    if (!pinnedRows_ || devices != layoutDevices_)
         return false;
     const auto range = view_.visibleRange(captured, std::max(0ms, captured - 5min));
     if (range.begin != displayedRange_.begin || range.end != displayedRange_.end ||
@@ -922,17 +932,17 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
     }
     if (overPlot && motion_.count && std::ranges::any_of(context.Windows, pendingLayout))
         motion_.count = 0;
-    if (painter && !view_.following() && !animating() && !layoutChanged_ && !dragging_ && !grab_ && !settings_.open() &&
+    if (painter && !view_.following() && !animating() && !layoutChanged_ && !dragging_ && !settings_.open() &&
         !ImGui::IsAnyItemActive() && (rowHovered || !ImGui::IsAnyItemHovered()) &&
         !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) && !context.NavMoveSubmitted &&
         std::ranges::none_of(context.Windows, pendingLayout)) {
         pinnedRows_ = rowCount;
         pinShowsWorkloads_ = (hover && settings_.preferences.hoverContributors) ||
                              (selected && supportsWorkloads() && inspection_ != Inspection::interval);
-        if (pinnedDevices_ != devices)
-            pinnedDevices_ = devices;
         pinnedInputs_ = pinInputs(history, captured, stacks, workloads);
     }
+    if ((motion_.count || pinnedRows_) && layoutDevices_ != devices)
+        layoutDevices_ = devices;
     if (plotFocused_ && ImGui::GetIO().NavVisible)
         ImGui::TextWrapped("Arrows inspect   Shift+arrows select time   Space pins   Z zooms   Tab moves focus");
     ImGui::End();
