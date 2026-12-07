@@ -449,7 +449,7 @@ bool HardwarePlot::SpanSeries::update(const IntervalRing<T>& input, PlotParts<T>
 void HardwarePlot::prepare(const HardwareHistory& history, TimeRange range, int pixels, std::size_t gpuSlot,
                            std::size_t ioSlot, std::uint32_t metrics, bool markPeaks, ChartCapture capture) {
     const auto aggregate = PlotParts{history.intervals(range.begin, range.end)};
-    const auto width = bucketWidth(range, pixels);
+    const auto requestedWidth = bucketWidth(range, pixels);
     for (unsigned m = 0; m < series_.size(); ++m) {
         const auto bit = 1u << m;
         const auto metric = static_cast<Metric>(m);
@@ -464,6 +464,8 @@ void HardwarePlot::prepare(const HardwareHistory& history, TimeRange range, int 
             metric, gpuSlot,
             [&](const auto& ring) {
                 found = true;
+                // Below the shortest incoming reading, no two observations can share a span.
+                const auto width = requestedWidth < ring.shortestIncomingDuration() ? Milliseconds{1} : requestedWidth;
                 const auto visible = [&] {
                     if constexpr (std::is_same_v<std::decay_t<decltype(ring)>, IntervalRing<HardwareInterval>>)
                         return aggregate;

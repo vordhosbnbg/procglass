@@ -485,6 +485,55 @@ bool bidirectionalScalarNavigation() {
     return true;
 }
 
+bool scalarRawResolution() {
+    HardwareHistory source(96), published(96);
+    HardwarePlot plot;
+    constexpr auto metric = Metric::cpu;
+    constexpr auto mask = 1u << static_cast<unsigned>(metric);
+    auto time = 0ms;
+    const auto append = [&](Milliseconds duration, double value) {
+        HardwareInterval interval{time, time + duration, {}};
+        interval.measured[metric] = value;
+        time += duration;
+        return source.append(interval);
+    };
+    if (!append(2ms, .5))
+        return false;
+    for (int i = 0; i < 80; ++i)
+        if (!append(100ms, (i % 7) * .1))
+            return false;
+    published = source;
+    const auto check = [&](Milliseconds duration, bool expectReuse) {
+        const TimeRange range{time - duration, time};
+        constexpr int pixels = 100;
+        FrameWork work;
+        FrameWork::current = &work;
+        plot.prepare(published, range, pixels, 0, primaryIoDevice, mask, false, ChartCapture::pinned);
+        FrameWork::current = nullptr;
+        auto& spans = plot.capturedSpans(metric);
+        for (auto change : spans.changes(123))
+            if (expectReuse && change.begin != change.end)
+                return false;
+        spans.uploaded(123);
+        const auto expected = referenceSpans(published, range, pixels, metric, 0, primaryIoDevice);
+        return matchesReference(plot, metric, range, expected) &&
+               (!expectReuse || (!work.plotScans && !work.scalarReadings));
+    };
+    if (!check(7131ms, false) || !check(2537ms, true) || !check(6173ms, true))
+        return false;
+    // Clip the first full-length reading. It still cannot join a predecessor.
+    source.discardBefore(95ms);
+    published = source;
+    if (!check(8000ms, false) || !check(3511ms, true))
+        return false;
+    // Later short observations really can share a bucket, even in a previously raw view.
+    for (int i = 0; i < 30; ++i)
+        if (!append(4ms, (i % 3) * .2))
+            return false;
+    published = source;
+    return check(3511ms, false) && check(7131ms, false);
+}
+
 bool scalarAppendWork() {
     HardwareHistory history(64);
     HardwarePlot plot;
@@ -703,7 +752,7 @@ bool recordedPeaks() {
     return plot.recordedPeaks(Metric::diskRead).entries().empty();
 }
 int main() {
-    if (!bidirectionalScalarNavigation() || !preloadedMotion())
+    if (!bidirectionalScalarNavigation() || !preloadedMotion() || !scalarRawResolution())
         return 1;
     if (!simultaneousPeaks() || !slidingStacks() || !stackTiesAndSkippedCapture() || !stackRawResolution() ||
         !clippedStackJoin() || !stackAppendWork() || !separateDevices() || !recordedPeaks() || !slidingScalarSpans() ||

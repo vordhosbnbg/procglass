@@ -43,6 +43,7 @@ template <class Interval> class IntervalRing {
             slots_[first_].begin = source.slots_[first_].begin;
         copiedFrom_ = source.identity_;
         appended_ = source.appended_;
+        shortestIncoming_ = source.shortestIncoming_;
         return *this;
     }
     IntervalRing(IntervalRing&& source) noexcept : IntervalRing(0) {
@@ -55,6 +56,7 @@ template <class Interval> class IntervalRing {
         std::swap(identity_, source.identity_);
         std::swap(copiedFrom_, source.copiedFrom_);
         std::swap(appended_, source.appended_);
+        std::swap(shortestIncoming_, source.shortestIncoming_);
         return *this;
     }
     [[nodiscard]] std::uint64_t identity() const {
@@ -64,6 +66,12 @@ template <class Interval> class IntervalRing {
         first_ = count_ = 0;
         appended_ = copiedFrom_ = 0;
         identity_ = nextIdentity();
+        shortestIncoming_ = Milliseconds::max();
+    }
+    // Lower bound on the duration of a reading with a predecessor in this capture.
+    // Expiration can shorten the first reading, which no longer has a predecessor.
+    [[nodiscard]] Milliseconds shortestIncomingDuration() const {
+        return shortestIncoming_;
     }
     [[nodiscard]] std::size_t capacity() const {
         return slots_.size();
@@ -94,6 +102,7 @@ template <class Interval> class IntervalRing {
         const auto next = (first_ + count_) % slots_.size();
         if (count_ && value.begin < slots_[next ? next - 1 : slots_.size() - 1].end)
             return false;
+        shortestIncoming_ = count_ ? std::min(shortestIncoming_, value.end - value.begin) : Milliseconds::max();
         slots_[next] = value;
         ++appended_;
         copiedFrom_ = 0;
@@ -148,5 +157,6 @@ template <class Interval> class IntervalRing {
     std::size_t first_{};
     std::size_t count_{};
     std::uint64_t identity_{}, copiedFrom_{}, appended_{};
+    Milliseconds shortestIncoming_ = Milliseconds::max();
 };
 } // namespace procglass

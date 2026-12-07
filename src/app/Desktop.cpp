@@ -48,10 +48,19 @@ std::optional<ImVec2> queuedPointer(const ImGuiContext& context) {
         return {};
     return ImVec2{events.back().MousePos.PosX, events.back().MousePos.PosY};
 }
-bool keysRequireLayout(const ImGuiIO& io, bool panning) {
-    for (int i = 0; i < ImGuiKey_NamedKey_COUNT; ++i)
-        if (io.KeysData[i].Down && !(panning && ImGuiKey_NamedKey_BEGIN + i == ImGuiKey_MouseMiddle))
-            return true;
+bool keysRequireLayout(const ImGuiIO& io, bool panning, bool zooming) {
+    for (int i = 0; i < ImGuiKey_NamedKey_COUNT; ++i) {
+        if (!io.KeysData[i].Down)
+            continue;
+        const auto key = ImGuiKey_NamedKey_BEGIN + i;
+        if (panning && key == ImGuiKey_MouseMiddle)
+            continue;
+        // The wheel event started the zoom. Holding its modifier doesn't repeat a shortcut.
+        if (zooming && (key == ImGuiKey_LeftCtrl || key == ImGuiKey_RightCtrl || key == ImGuiKey_ReservedForModCtrl ||
+                        key == ImGuiKey_MouseWheelY))
+            continue;
+        return true;
+    }
     return false;
 }
 GSource* deadlineSource(GSourceFunc function, void* data) {
@@ -490,7 +499,8 @@ class Desktop {
         constexpr unsigned dataChanges = hardwareChange | workloadChange;
         auto& context = *ImGui::GetCurrentContext();
         const bool settled = !(causes & ~(dataChanges | animationTick | pointerInput)) && !titleBar_.moving() &&
-                             !timeline_.appearance().pending() && !keysRequireLayout(context.IO, timeline_.panning());
+                             !timeline_.appearance().pending() &&
+                             !keysRequireLayout(context.IO, timeline_.panning(), timeline_.view().zooming());
         const bool noInput = context.InputEventsQueue.empty() && !(causes & pointerInput);
         if (settled && noInput && !(causes & ~dataChanges) && !retryPresentation_ && !renderer_->needsRebuild() &&
             timeline_.pinUnchanged(snapshot_.hardware, captured, snapshot_.devices, workloadHistory(),

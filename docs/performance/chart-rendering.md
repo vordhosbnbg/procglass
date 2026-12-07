@@ -488,3 +488,20 @@ A second virtual run selected a job after 39 seconds of capture. A middle drag o
 On the physical 3840 × 2160 output at 119.88 Hz and 2× scale, the replay collected 39 seconds of history before the window opened. A selected CPU interval opened the highest-ranked job, and an app-local input pipe sent moves across its CPU, storage and resident charts. All 215 submissions during the 3.65-second scrub reached presentation. One publication refreshed the layout. All 213 pointer-only paints recorded zero layouts, plot scans, tessellations and history bytes. Median pointer-only paint took 636 µs. ProcGlass used 8.29% of one core and whole-desktop KWin used 15.05%. Across 216 input moves individually matched to feedback before the next move, median software input to presentation was 17.71 ms and the 95th percentile was 25.32 ms. A subsequent two-second stationary pin submitted one frame, and the minimized window submitted zero.
 
 Both Clang presets passed all 25 tests. The interaction test compares the numeric, plot and popup vertices after moving across rows and panning with a job open. It also checks a gap and catalog invalidation. The resident and stock UI backends each passed 16 full-window image comparisons against fresh layouts at 1× and 1.25×. The fixtures covered ranked jobs, selected-disk services, selected points and intervals, zero to three contributors and peak labels, and hovering over either the hardware or workload view. The largest difference was one RGB level per channel, affecting at most 183 pixels in a frame. The native Plasma lifecycle check passed for replay and live capture, including minimize, restore, close-to-tray, sampling while hidden and reopening.
+
+## Fine zoom with a held modifier
+
+In 0.8.28 each interval ring keeps an eight-byte lower bound on the duration of a reading with a predecessor. Appending a reading and publishing a snapshot update that bound. Expiring old history can leave it conservatively low until the ring is cleared or refilled from empty. At a finer bucket width, all observations keep their original spans throughout a zoom. A newly arrived shorter observation can cause aggregation again. Clipping the oldest observation cannot make it join a predecessor. The Ctrl key and the consumed vertical wheel input allow a running zoom to reuse the layout. New wheel events and key transitions still reach ImGui.
+
+Two Clang Release runs used the virtual 119.85 Hz output, 100 ms hardware replay, four-second workload scans and a 1200 × 820 window. After 39 seconds a keyboard pin opened a ranked job, then the pointer moved to its CPU chart. Holding Ctrl during a four-notch wheel gesture halved the viewport from 30 to 15 seconds. The median presentation spacing during easing was 8.344 ms in each run.
+
+| Expanded job, one traced zoom per build | 0.8.27 | 0.8.28 |
+| --- | ---: | ---: |
+| Distinct left-edge positions | 21 | 21 |
+| Animation-only paints / layouts | 18 / 10 | 17 / 0 |
+| Animation-only plot scans / tessellations | 140 / 0 | 0 / 0 |
+| Animation-only history upload | 203,840 bytes | 0 bytes |
+| Median animation-only paint | 715 µs | 617 µs |
+| All zoom submissions / presentations | 24 / 24 | 22 / 22 |
+
+Five layouts in the updated run processed key, wheel or sample events. An immediate follow-up middle drag over the open job presented all 95 paints with zero layouts and history work. A two-second stationary pin submitted no frames. Both Clang presets passed all 25 tests. The scalar test compares each displayed span and its peak against a fresh batch reconstruction through arbitrary zoom widths, a clipped oldest reading, publication, wraparound and the arrival of shorter samples that can share a bucket.
