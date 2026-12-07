@@ -4,7 +4,25 @@
 
 using namespace std::chrono_literals;
 using namespace procglass;
+bool simultaneousPeaks() {
+    CpuStackHistory h(4);
+    constexpr std::uint8_t a[]{200, 0}, b[]{0, 200}, c[]{100, 150};
+    if (!h.append(0ms, 100ms, a) || !h.append(100ms, 200ms, b) || !h.append(300ms, 400ms, a) ||
+        !h.append(400ms, 500ms, c))
+        return false;
+    CpuStackPlot plot;
+    plot.prepare(h, {0ms, 1s}, 1);
+    auto spans = plot.spans();
+    if (spans.size() != 2 || spans[0].end != 200ms || spans[1].begin != 300ms ||
+        !std::ranges::equal(h.values(spans[0].peak), a) || !std::ranges::equal(h.values(spans[1].peak), c))
+        return false;
+    plot.prepare(h, {100ms, 200ms}, 400);
+    return plot.spans().size() == 1 && std::ranges::equal(h.values(plot.spans()[0].peak), b);
+}
+
 int main() {
+    if (!simultaneousPeaks())
+        return 1;
     HardwareHistory history(300);
     for (int i = 0; i < 80; ++i) {
         if (i >= 30 && i < 40)

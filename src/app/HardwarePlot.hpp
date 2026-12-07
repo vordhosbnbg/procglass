@@ -1,11 +1,29 @@
 #pragma once
 #include "app/TimelineView.hpp"
+#include "core/CpuStackHistory.hpp"
 #include "core/HardwareHistory.hpp"
 
 namespace procglass {
 struct PlotSpan {
     Milliseconds begin, end;
     double peak;
+};
+struct StackSpan {
+    Milliseconds begin, end;
+    CpuStackFrame peak;
+};
+class CpuStackPlot {
+  public:
+    void prepare(const CpuStackHistory& history, TimeRange range, int pixels);
+    [[nodiscard]] std::span<const StackSpan> spans() const {
+        return spans_;
+    }
+
+  private:
+    // At most one representative per retained frame. The packed core rows stay in history.
+    std::vector<StackSpan> spans_;
+    std::uint64_t first_{}, last_{};
+    Milliseconds firstBegin_{}, bucket_{};
 };
 class HardwarePlot {
   public:

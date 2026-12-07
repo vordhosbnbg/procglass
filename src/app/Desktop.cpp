@@ -345,7 +345,7 @@ class Desktop {
                 return;
             }
             timeline_.draw(snapshot_.hardware, std::max(snapshot_.end, latestWorkload()), snapshot_.devices,
-                           workloadHistory(), now);
+                           workloadHistory(), now, &snapshot_.stacks);
             if (pass || (!timeline_.layoutChanged() && !timeline_.appearance().pending()))
                 break;
             ImGui::EndFrame();
@@ -379,7 +379,7 @@ class Desktop {
             " visible=%d renderer=%d capture_ms=%ld from_ms=%ld to_ms=%ld lane_id=%" PRIu64 " member_id=%" PRIu64
             " theme=%d light=%d plot_focus=%d resource=%d zoom_ms=%ld scale_milli=%d "
             "settings=%d settings_focus=%d ui_pct=%d font_pct=%d animate=%d moving=%d left_ms=%ld follow=%d "
-            "dialog_alpha=%d scroll_y=%d sampling_ms=%ld workload_ms=%ld\n",
+            "dialog_alpha=%d scroll_y=%d sampling_ms=%ld workload_ms=%ld stacked=%d\n",
             event, g_get_monotonic_time(), submittedBeforeClose_ + (renderer_ ? renderer_->submittedFrames() : 0),
             visible_, bool(renderer_), snapshot_.end.count(), selected ? selected->begin.count() : -1L,
             selected ? selected->end.count() : -1L, timeline_.selectedLane().serial, timeline_.selectedMember().serial,
@@ -390,7 +390,7 @@ class Desktop {
             timeline_.appearance().fontPercent(), timeline_.appearance().animateTransitions, timeline_.animating(),
             timeline_.displayedRange().begin.count(), timeline_.view().following(),
             static_cast<int>(timeline_.settings().opacity() * 1000), static_cast<int>(timeline_.scrollY()),
-            samplingInterval_.duration().count(), latestWorkload().count());
+            samplingInterval_.duration().count(), latestWorkload().count(), timeline_.settings().stackCpuByCore());
     }
 
     DesktopSource source_;

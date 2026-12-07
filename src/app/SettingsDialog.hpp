@@ -9,6 +9,9 @@ class SettingsDialog {
     [[nodiscard]] SamplingInterval samplingInterval() const {
         return samplingInterval_;
     }
+    [[nodiscard]] bool stackCpuByCore() const {
+        return stackCpuByCore_;
+    }
     [[nodiscard]] bool moving() const {
         return opacity_.moving() || gearHighlight_.moving();
     }
@@ -28,7 +31,7 @@ class SettingsDialog {
   private:
     SamplingInterval samplingInterval_;
     EasedValue opacity_, gearHighlight_;
-    bool closing_{};
+    bool stackCpuByCore_{}, closing_{};
     bool open_{}, returnFocus_{}, buttonFocused_{};
 };
 } // namespace procglass

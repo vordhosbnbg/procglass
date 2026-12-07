@@ -3,7 +3,8 @@
 #include <cmath>
 
 namespace procglass {
-void HardwarePlot::prepare(const HardwareHistory& history, Milliseconds latest, TimeRange range, int pixels) {
+namespace {
+template <class History> auto visibleParts(const History& history, TimeRange range) {
     auto parts = history.intervals();
     for (auto& part : parts) {
         const auto first =
@@ -11,10 +12,51 @@ void HardwarePlot::prepare(const HardwareHistory& history, Milliseconds latest, 
         const auto past = std::partition_point(first, part.end(), [&](const auto& i) { return i.begin < range.end; });
         part = {first, past};
     }
+    return parts;
+}
+Milliseconds bucketWidth(TimeRange range, int pixels) {
+    return std::max(Milliseconds{1}, (range.end - range.begin) / std::clamp(pixels, 1, 2048));
+}
+} // namespace
+
+void CpuStackPlot::prepare(const CpuStackHistory& history, TimeRange range, int pixels) {
+    const auto parts = visibleParts(history, range);
+    const auto& first = parts[0].empty() ? parts[1] : parts[0];
+    const auto& last = parts[1].empty() ? parts[0] : parts[1];
+    if (first.empty()) {
+        spans_.clear();
+        first_ = 0;
+        return;
+    }
+    const auto bucket = bucketWidth(range, pixels);
+    if (first_ == first.front().serial && last_ == last.back().serial && firstBegin_ == first.front().begin &&
+        bucket_ == bucket)
+        return;
+    first_ = first.front().serial;
+    last_ = last.back().serial;
+    firstBegin_ = first.front().begin;
+    bucket_ = bucket;
+    spans_.clear();
+    for (auto part : parts)
+        for (const auto& frame : part) {
+            if (spans_.empty() || spans_.back().end != frame.begin || frame.end - frame.begin > bucket ||
+                spans_.back().begin / bucket != frame.begin / bucket) {
+                spans_.push_back({frame.begin, frame.end, frame});
+                continue;
+            }
+            auto& span = spans_.back();
+            span.end = frame.end;
+            if (frame.machineFraction() > span.peak.machineFraction())
+                span.peak = frame;
+        }
+}
+
+void HardwarePlot::prepare(const HardwareHistory& history, Milliseconds latest, TimeRange range, int pixels) {
+    const auto parts = visibleParts(history, range);
     const auto& first = parts[0].empty() ? parts[1] : parts[0];
     const auto& last = parts[1].empty() ? parts[0] : parts[1];
     const TimeRange samples = first.empty() ? TimeRange{} : TimeRange{first.front().begin, last.back().end};
-    const auto bucket = std::max(Milliseconds{1}, (range.end - range.begin) / std::clamp(pixels, 1, 2048));
+    const auto bucket = bucketWidth(range, pixels);
     if (latest == latest_ && samples.begin == samples_.begin && samples.end == samples_.end && bucket == bucket_)
         return;
     samples_ = samples;

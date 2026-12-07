@@ -115,6 +115,7 @@ void SettingsDialog::draw(ImVec2 buttonPosition, Appearance& appearance, double 
         ImGui::SameLine();
         ImGui::Text("%.1f s", samplingInterval_.duration().count() / 1000.);
     }
+    ImGui::Checkbox("Stack CPU by core", &stackCpuByCore_);
     if (ImGui::IsWindowFocused() && ImGui::Shortcut(ImGuiKey_Escape)) {
         closing_ = true;
     }

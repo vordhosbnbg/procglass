@@ -10,7 +10,8 @@ namespace procglass {
 class HardwareTimeline {
   public:
     void draw(const HardwareHistory& history, Milliseconds end, const DeviceNames& devices,
-              const WorkloadHistory* workloads = nullptr, double now = ImGui::GetTime());
+              const WorkloadHistory* workloads = nullptr, double now = ImGui::GetTime(),
+              const CpuStackHistory* stacks = nullptr);
     Appearance& appearance() {
         return appearance_;
     }
@@ -25,7 +26,7 @@ class HardwareTimeline {
     }
     [[nodiscard]] unsigned animationDelayMs() const {
         if (view_.zooming() || appearance_.moving() || settings_.moving() || inspectorOpacity_.moving() ||
-            reservedLines_.moving())
+            reservedLines_.moving() || stackMix_.moving())
             return 16;
         return view_.following() && liveEdge_.moving() ? liveFrameMs_ : 0;
     }
@@ -75,6 +76,8 @@ class HardwareTimeline {
     unsigned liveFrameMs_{16};
     TimeRange displayedRange_{};
     HardwarePlot plot_;
+    CpuStackPlot stackPlot_;
+    EasedValue stackMix_;
     IntervalInspector inspector_;
     WorkloadInspector workloadInspector_;
     Resource focus_{Resource::cpu};

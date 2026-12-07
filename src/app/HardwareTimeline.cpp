@@ -1,5 +1,6 @@
 #include "app/HardwareTimeline.hpp"
 #include "app/ChartReadouts.hpp"
+#include "app/CpuStackView.hpp"
 #include "app/Typography.hpp"
 #include <imgui.h>
 
@@ -33,12 +34,14 @@ double axisLimit(const HardwarePlot& plot, const Row& row) {
 }
 
 void paintSeries(const HardwarePlot& plot, TimeRange range, Metric metric, double limit, ImVec2 origin, float width,
-                 float height, ImU32 color, bool filled) {
+                 float height, ImU32 color, bool filled, float opacity = 1.f) {
     if (!std::isfinite(limit) || limit <= 0)
         return;
     auto* draw = ImGui::GetWindowDrawList();
     const double pixelsPerMs = double(width) / (range.end - range.begin).count();
     const float bottom = origin.y + height;
+    color = (color & ~IM_COL32_A_MASK) | (static_cast<ImU32>(255 * opacity) << IM_COL32_A_SHIFT);
+    const auto fill = (color & ~IM_COL32_A_MASK) | (static_cast<ImU32>(64 * opacity) << IM_COL32_A_SHIFT);
     Milliseconds previousEnd{};
     float previousY = noReading;
     for (const auto& span : plot.spans(metric)) {
@@ -46,7 +49,7 @@ void paintSeries(const HardwarePlot& plot, TimeRange range, Metric metric, doubl
         const float right = origin.x + pixelsPerMs * (std::min(span.end, range.end) - range.begin).count();
         const float y = bottom - 1 - std::clamp(span.peak / limit, 0.0, 1.0) * (height - 1);
         if (filled)
-            draw->AddRectFilled({left, y}, {right, bottom}, (color & 0x00ffffff) | (64u << 24));
+            draw->AddRectFilled({left, y}, {right, bottom}, fill);
         if (previousEnd == span.begin && std::isfinite(previousY))
             draw->AddLine({left, previousY}, {left, y}, color, 1.3f);
         draw->AddLine({left, y}, {right, y}, color, 1.3f);
@@ -70,7 +73,7 @@ HardwareTimeline::InspectorState HardwareTimeline::inspectorState() const {
             workloadInspector_.selected()};
 }
 void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds captured, const DeviceNames& devices,
-                            const WorkloadHistory* workloads, double now) {
+                            const WorkloadHistory* workloads, double now, const CpuStackHistory* stacks) {
     const auto initialMode = appearance_.animateTransitions;
     const auto initialInspector = inspectorState();
     const bool settingsWasOpen = settings_.open();
@@ -229,6 +232,9 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
     // A wide time range can glide by half a framebuffer pixel per frame at a lower redraw rate.
     liveFrameMs_ = std::clamp(view_.duration().count() / (2L * pixels), 16L, 100L);
     plot_.prepare(history, captured, range, pixels);
+    const float stackOpacity = stackMix_.approach(settings_.stackCpuByCore(), now, appearance_.animateTransitions);
+    if (stacks && stackOpacity > 0)
+        stackPlot_.prepare(*stacks, range, pixels);
     const auto selected = view_.selection();
     const auto inspected = hovered ? pointerTime : (selected ? cursor_ : range.end - 1ms);
     const auto* observation = history.at(inspected);
@@ -246,9 +252,10 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
             const float top = origin.y + i * rowHeight;
             const auto limit = axisLimit(plot_, row);
             const auto maxLabel = formatValue(limit, row.unit);
-            const auto source = row.first == Metric::diskRead  ? devices.disk.c_str()
-                                : row.first == Metric::receive ? devices.network.c_str()
-                                                               : "machine";
+            const auto source = row.first == Metric::diskRead                            ? devices.disk.c_str()
+                                : row.first == Metric::receive                           ? devices.network.c_str()
+                                : row.first == Metric::cpu && settings_.stackCpuByCore() ? "logical CPUs"
+                                                                                         : "machine";
             char heading[384];
             std::snprintf(heading, sizeof heading, "%s   %s", row.name, *source ? source : "no device");
             readouts.heading({origin.x, top}, heading, maxLabel);
@@ -270,8 +277,13 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
                 if (tick >= range.begin)
                     draw->AddLine({xAt(tick), plotTop}, {xAt(tick), plotEnd}, colors.grid);
             }
-            paintSeries(plot_, range, row.first, limit, {origin.x, plotTop}, width, plotEnd - band - plotTop,
-                        colors.primary, true);
+            const bool cpu = row.first == Metric::cpu;
+            if (!cpu || stackOpacity < 1)
+                paintSeries(plot_, range, row.first, limit, {origin.x, plotTop}, width, plotEnd - band - plotTop,
+                            colors.primary, true, cpu ? 1 - stackOpacity : 1);
+            if (cpu && stackOpacity > 0 && stacks)
+                drawCpuStack(stackPlot_, *stacks, range, {origin.x, plotTop}, {width, plotEnd - band - plotTop}, colors,
+                             stackOpacity, hovered && settings_.stackCpuByCore() ? hover : std::nullopt);
             if (row.second != absent)
                 paintSeries(plot_, range, row.second, limit, {origin.x, plotTop}, width, plotEnd - band - plotTop,
                             colors.secondary, false);
