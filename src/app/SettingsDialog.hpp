@@ -1,10 +1,14 @@
 #pragma once
 #include "app/Appearance.hpp"
+#include "core/SamplingInterval.hpp"
 
 namespace procglass {
 class SettingsDialog {
   public:
     void draw(ImVec2 buttonPosition, Appearance& appearance, double now);
+    [[nodiscard]] SamplingInterval samplingInterval() const {
+        return samplingInterval_;
+    }
     [[nodiscard]] bool moving() const {
         return opacity_.moving() || gearHighlight_.moving();
     }
@@ -22,6 +26,7 @@ class SettingsDialog {
     }
 
   private:
+    SamplingInterval samplingInterval_;
     EasedValue opacity_, gearHighlight_;
     bool closing_{};
     bool open_{}, returnFocus_{}, buttonFocused_{};

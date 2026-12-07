@@ -87,6 +87,20 @@ void SettingsDialog::draw(ImVec2 buttonPosition, Appearance& appearance, double 
     slider("Font scale", font);
     appearance.setScales(ui, font);
     ImGui::Checkbox("Animate transitions", &appearance.animateTransitions);
+    ImGui::TextUnformatted("Hardware sampling interval");
+    {
+        ValueFont values;
+        int step = samplingInterval_.step();
+        const auto valueWidth = ImGui::CalcTextSize("10.0 s").x;
+        ImGui::SetNextItemWidth(std::max(ImGui::GetFrameHeight(), ImGui::GetContentRegionAvail().x -
+                                                                      ImGui::GetStyle().ItemSpacing.x - valueWidth));
+        if (ImGui::SliderInt("##Hardware sampling interval", &step, SamplingInterval::firstStep,
+                             SamplingInterval::lastStep, "", ImGuiSliderFlags_NoInput))
+            samplingInterval_ = SamplingInterval{step};
+        ImGui::SetItemTooltip("Applies to hardware charts and the tray. Workload scans run every four seconds.");
+        ImGui::SameLine();
+        ImGui::Text("%.1f s", samplingInterval_.duration().count() / 1000.);
+    }
     if (ImGui::Button("Close") || (ImGui::IsWindowFocused() && ImGui::Shortcut(ImGuiKey_Escape))) {
         closing_ = true;
     }

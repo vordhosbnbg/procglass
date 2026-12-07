@@ -6,7 +6,7 @@ Select a stretch of CPU, memory, disk or network activity to see how much work h
 
 ## What runs today
 
-The executable is `procglass`. Run it with no arguments to start the CPU tray graph and record CPU, memory, disk and network history. It retains up to 300 observations over the last five minutes and displays the latest 30 seconds in the panel. Activate the tray icon to open four synchronized hardware rows. The orange band shows the fraction of time any task stalled on CPU, memory or I/O, on a separate 0–100% scale. Hover to inspect, click to pin, or drag to select an interval. Scroll over the timeline to look back, and use **Follow live** to return to the newest sample. Close returns to the tray and Quit exits. [Development roadmap](docs/ROADMAP.md)
+The executable is `procglass`. Run it with no arguments to start the CPU tray graph and record CPU, memory, disk and network history. It keeps five minutes of hardware history and displays the latest 30 seconds of CPU activity in the panel. Activate the tray icon to open four synchronized hardware rows. The orange band shows the fraction of time any task stalled on CPU, memory or I/O, on a separate 0–100% scale. Hover to inspect, click to pin, or drag to select an interval. Scroll over the timeline to look back, and use **Follow live** to return to the newest sample. Close returns to the tray and Quit exits. [Development roadmap](docs/ROADMAP.md)
 
 The memory row shows used RAM (total minus the kernel’s estimate of available RAM) and anonymous resident pages. Interval details also report available RAM. Disk and network rows each name one device. The default is the first physical whole disk and physical interface in lexical order. Set `PROCGLASS_DISK` and `PROCGLASS_INTERFACE` before launch to inspect a particular partition, virtual device, or interface. Missing observations leave a gap. The `--tray-replay` fixture includes a 64 MiB/s read burst with little waiting and a slower read with 75% system I/O stall time.
 
@@ -17,6 +17,8 @@ Press **F6** to focus the hardware timeline. **Space** pins the latest visible i
 Hold **Ctrl** and scroll up over a hardware or workload chart to zoom in at the pointer. Scroll down with Ctrl to zoom out. Wheel and touchpad gestures share a continuous range from one second to five minutes. **Follow live** keeps the chosen span.
 
 The window uses bundled Inter for controls and labels and Hack for measurements, timestamps and commands. It follows the desktop color scheme. Open the **Settings** gear at the top right and use **Theme** for a light or dark override during the current session, or **Ctrl+T** to switch while keeping keyboard focus. In Settings, **UI scale** sizes the layout and its text, and **Font scale** further adjusts both font families. Each slider uses the desktop-derived size as 100%. **Animate transitions** eases chart navigation, Settings, appearance changes and inspector views. Turn it off for immediate changes. The same colors identify each metric across hardware and workload tracks. Unmeasured time stays blank. The native title bar uses a static lens icon, while the panel icon shows recent CPU activity.
+
+In **Settings → Hardware sampling interval**, choose 0.1–1.0 seconds in tenths or 1–10 seconds in whole seconds. The default is one second. Changes apply immediately to hardware charts and the tray for the current session. With `--workloads`, process and service scans keep their four-second cadence.
 
 ## Build on Linux
 

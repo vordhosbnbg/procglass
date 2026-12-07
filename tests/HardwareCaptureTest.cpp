@@ -9,6 +9,14 @@ using namespace std::chrono_literals;
 
 int main() {
     constexpr auto gib = 1024.0 * 1024 * 1024;
+    const auto fraction = hardwareInterval(4s, 4100ms, replayHardware(4s), replayHardware(4100ms));
+    const auto full = hardwareInterval(0s, 10s, replayHardware(0s), replayHardware(10s));
+    // Disk counters count whole sectors; each 100 ms rate may differ by one sector per observation.
+    if (std::abs(fraction.measured[Metric::diskRead] - 64 * 1024 * 1024) > 5120 ||
+        std::llround(full.measured[Metric::diskRead] * 10) != (10 + 3 * 63) * 1024 * 1024 ||
+        replayCpu(4100ms).busyTicks <= replayCpu(4s).busyTicks ||
+        replayCpu(16s).busyTicks != replayCpu(15s).busyTicks || replayCpu(16s).idleTicks != replayCpu(15s).idleTicks)
+        return 1;
     HardwareHistory replay(8);
     for (int i = 0; i < 7; ++i)
         if (!replay.append(hardwareInterval(i * 1s, (i + 1) * 1s, replayHardware(i), replayHardware(i + 1))))

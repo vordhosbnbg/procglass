@@ -4,6 +4,7 @@
 #include "app/TimelineRenderer.hpp"
 #include "app/WaylandEventSource.hpp"
 #include "app/WindowIcon.hpp"
+#include "collect/linux/CaptureSchedule.hpp"
 #include "collect/linux/CpuRecorder.hpp"
 #include "collect/linux/HardwareReplay.hpp"
 #include "collect/linux/WorkloadReplay.hpp"
@@ -33,6 +34,10 @@ class Desktop {
             g_source_remove(animationSource_);
         if (sampleSource_)
             g_source_remove(sampleSource_);
+        if (replaySource_) {
+            g_source_destroy(replaySource_);
+            g_source_unref(replaySource_);
+        }
         if (displaySource_)
             g_source_remove(displaySource_);
         recorder_.reset();
@@ -47,7 +52,6 @@ class Desktop {
         SDL_SetAppMetadata("ProcGlass", PROCGLASS_VERSION, "org.procglass.ProcGlass");
         SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
         SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
-        start_ = std::chrono::steady_clock::now();
         if (source_ != DesktopSource::replay) {
             if (source_ == DesktopSource::workloads)
                 workloads_ = std::make_unique<WorkloadHistory>();
@@ -61,13 +65,14 @@ class Desktop {
                 recorder_->notificationFd(), G_IO_IN,
                 [](gint, GIOCondition, gpointer data) -> gboolean {
                     auto& self = *static_cast<Desktop*>(data);
+                    const auto previousEnd = self.snapshot_.end;
                     if (!self.recorder_->readLatest(self.snapshot_, self.visible_,
                                                     self.visible_ ? self.workloads_.get() : nullptr)) {
                         std::fputs("CPU recorder stopped unexpectedly\n", stderr);
                         self.failed_ = true;
                         g_main_loop_quit(self.loop_);
                     } else
-                        self.updateViews();
+                        self.updateViews(self.snapshot_.end != previousEnd);
                     return G_SOURCE_CONTINUE;
                 },
                 this);
@@ -75,16 +80,24 @@ class Desktop {
         } else {
             replay_ = std::make_unique<CpuCapture>(DeviceNames{"replay disk", "replay interface"}, 100);
             workloadReplay_ = std::make_unique<WorkloadReplay>();
-            workloadReplay_->observe(0ms, 0, replayHardware(0));
-            replay_->observe(0ms, 0ms, fixtureCounters_, replayHardware(0));
-            advanceReplay();
-            sampleSource_ = g_timeout_add(
-                1000,
+            static GSourceFuncs callbacks{
+                nullptr, nullptr, [](GSource*, GSourceFunc callback, gpointer data) {
+                return callback(data); },
+                nullptr, nullptr, nullptr};
+            replaySource_ = g_source_new(&callbacks, sizeof(GSource));
+            g_source_set_callback(
+                replaySource_,
                 [](gpointer data) -> gboolean {
                     static_cast<Desktop*>(data)->advanceReplay();
                     return G_SOURCE_CONTINUE;
                 },
-                this);
+                this, nullptr);
+            g_source_attach(replaySource_, nullptr);
+            replayOriginUs_ = g_get_monotonic_time();
+            advanceReplay();
+            // The replay opens with one full second of history.
+            replayOriginUs_ -= 1000000;
+            advanceReplay();
         }
         if (!tray_.start() && !openWindow())
             return 1;
@@ -103,29 +116,41 @@ class Desktop {
         }
     }
 
-    void advanceReplay() {
-        constexpr std::array<unsigned, 12> levels{12, 10, 17, 42, 82, 100, 74, 46, 25, 18, 0, 11};
-        const auto tick = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - start_);
-        const auto end = tick + 1s;
-        if (end <= snapshot_.end)
-            return;
-        if (tick.count() % 16 != 15) {
-            const auto busy = levels[tick.count() % levels.size()];
-            fixtureCounters_.busyTicks += busy;
-            fixtureCounters_.idleTicks += 100 - busy;
-        }
-        const auto hardware = replayHardware(end.count());
-        replay_->observe(end, end, fixtureCounters_, hardware);
-        workloadReplay_->observe(end, fixtureCounters_.busyTicks, hardware);
-        snapshot_ = replay_->snapshot();
-        updateViews();
+    void armReplayTimer() {
+        g_source_set_ready_time(replaySource_, replayOriginUs_ + replaySchedule_.nextDeadline().count() * 1000);
     }
 
-    void updateViews() {
+    void advanceReplay() {
+        const auto due = replaySchedule_.takeDue(Milliseconds{(g_get_monotonic_time() - replayOriginUs_) / 1000});
+        if (due.hardware) {
+            replay_->observe(*due.hardware, *due.hardware, replayCpu(*due.hardware), replayHardware(*due.hardware),
+                             samplingInterval_);
+            snapshot_ = replay_->snapshot();
+        }
+        if (due.workloads)
+            workloadReplay_->observe(*due.workloads, replayCpu(*due.workloads).busyTicks,
+                                     replayHardware(*due.workloads));
+        armReplayTimer();
+        if (due.hardware || due.workloads)
+            updateViews(due.hardware.has_value());
+    }
+
+    const WorkloadHistory* workloadHistory() const {
+        return workloadReplay_ ? &workloadReplay_->history() : workloads_.get();
+    }
+
+    Milliseconds latestWorkload() const {
+        const auto* work = workloadHistory();
+        return work && work->frameCount() ? work->frame(work->frameCount() - 1).end : -1ms;
+    }
+
+    void updateViews(bool hardwareChanged) {
         if (traceFrames_)
-            trace("sample");
-        graph_.draw(snapshot_.history, snapshot_.end);
-        tray_.publish();
+            trace(hardwareChanged ? "sample" : "workload");
+        if (hardwareChanged) {
+            graph_.draw(snapshot_.history, snapshot_.end);
+            tray_.publish();
+        }
         if (window_)
             pumpEvents(true);
     }
@@ -305,11 +330,21 @@ class Desktop {
                 retryPresentation_ = false;
                 return;
             }
-            timeline_.draw(snapshot_.hardware, snapshot_.end, snapshot_.devices,
-                           workloadReplay_ ? &workloadReplay_->history() : workloads_.get(), now);
+            timeline_.draw(snapshot_.hardware, std::max(snapshot_.end, latestWorkload()), snapshot_.devices,
+                           workloadHistory(), now);
             if (pass || (!timeline_.layoutChanged() && !timeline_.appearance().pending()))
                 break;
             ImGui::EndFrame();
+        }
+        if (samplingInterval_ != timeline_.settings().samplingInterval()) {
+            samplingInterval_ = timeline_.settings().samplingInterval();
+            if (recorder_)
+                recorder_->setSamplingInterval(samplingInterval_);
+            else {
+                replaySchedule_.setInterval(samplingInterval_,
+                                            Milliseconds{(g_get_monotonic_time() - replayOriginUs_) / 1000});
+                armReplayTimer();
+            }
         }
         const auto before = renderer_->submittedFrames();
         if (renderer_->present()) {
@@ -324,13 +359,14 @@ class Desktop {
 
     void trace(const char* event) const {
         const auto selected = timeline_.view().selection();
+        const auto latest = std::max(snapshot_.end, latestWorkload());
         std::fprintf(
             stderr,
             "procglass %s us=%" PRId64 " frames=%" PRIu64
             " visible=%d renderer=%d capture_ms=%ld from_ms=%ld to_ms=%ld lane_id=%" PRIu64 " member_id=%" PRIu64
             " theme=%d light=%d plot_focus=%d resource=%d zoom_ms=%ld scale_milli=%d "
             "settings=%d settings_focus=%d ui_pct=%d font_pct=%d animate=%d moving=%d left_ms=%ld follow=%d "
-            "dialog_alpha=%d scroll_y=%d\n",
+            "dialog_alpha=%d scroll_y=%d sampling_ms=%ld workload_ms=%ld\n",
             event, g_get_monotonic_time(), submittedBeforeClose_ + (renderer_ ? renderer_->submittedFrames() : 0),
             visible_, bool(renderer_), snapshot_.end.count(), selected ? selected->begin.count() : -1L,
             selected ? selected->end.count() : -1L, timeline_.selectedLane().serial, timeline_.selectedMember().serial,
@@ -339,9 +375,9 @@ class Desktop {
             static_cast<int>(timeline_.appearance().scale() * 1000), timeline_.settings().open(),
             timeline_.settings().buttonFocused(), timeline_.appearance().uiPercent(),
             timeline_.appearance().fontPercent(), timeline_.appearance().animateTransitions, timeline_.animating(),
-            timeline_.view().visibleRange(snapshot_.end, std::max(Milliseconds{0}, snapshot_.end - 5min)).begin.count(),
+            timeline_.view().visibleRange(latest, std::max(Milliseconds{0}, latest - 5min)).begin.count(),
             timeline_.view().following(), static_cast<int>(timeline_.settings().opacity() * 1000),
-            static_cast<int>(timeline_.scrollY()));
+            static_cast<int>(timeline_.scrollY()), samplingInterval_.duration().count(), latestWorkload().count());
     }
 
     DesktopSource source_;
@@ -351,10 +387,12 @@ class Desktop {
     std::unique_ptr<CpuRecorder> recorder_;
     std::unique_ptr<CpuCapture> replay_;
     std::unique_ptr<WorkloadReplay> workloadReplay_;
-    CpuCounters fixtureCounters_{};
+    SamplingInterval samplingInterval_;
+    CaptureSchedule replaySchedule_{true};
+    GSource* replaySource_{};
+    gint64 replayOriginUs_{};
     TrayGraph graph_;
     PlasmaTray tray_;
-    std::chrono::steady_clock::time_point start_;
     SDL_Window* window_{};
     std::unique_ptr<TimelineRenderer> renderer_;
     HardwareTimeline timeline_;

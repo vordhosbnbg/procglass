@@ -1,7 +1,12 @@
 #pragma once
 #include "collect/linux/HardwareSampler.hpp"
+#include "collect/linux/SystemCpu.hpp"
 
 namespace procglass {
-// Deterministic cumulative fixture at an elapsed whole second. Both desktop sources use hardwareInterval.
-[[nodiscard]] HardwareReading replayHardware(std::uint64_t second);
+// Deterministic cumulative counters, independent of how often the fixture is sampled.
+[[nodiscard]] HardwareReading replayHardware(Milliseconds elapsed);
+[[nodiscard]] CpuCounters replayCpu(Milliseconds elapsed);
+inline HardwareReading replayHardware(std::uint64_t second) {
+    return replayHardware(std::chrono::seconds(second));
+}
 } // namespace procglass

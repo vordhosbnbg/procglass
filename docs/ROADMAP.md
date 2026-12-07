@@ -4,16 +4,6 @@ Updated 2026-12-07. The default executable records a CPU tray graph and four syn
 
 Stable IDs survive reordering. **Pending** items describe the implementation path. **Exploration** items preserve a question, its prerequisites, and the evidence needed to adopt a solution. Move an item to **In progress** when work begins and to **Done** after its acceptance checks pass. Record the date, preset, checks run, and outstanding platform limits. Keep long results in a linked report when needed. Run `python3 tools/checkRoadmap.py` after moving or adding items.
 
-## In progress
-
-### R-022 · Set the hardware sampling interval in Settings
-
-Use a session-wide slider with 19 positions. Start at one second, offer tenths of a second from 0.1 to 1.0, then whole seconds through 10. Apply changes to hardware and tray sampling while the recorder runs. Preserve recorded timestamps and selections, keep sampling after closing to the tray, and keep optional process and service scans on their independent four-second cadence. Check both endpoints, the step at one second, time-weighted readings and the five-minute hardware history at the fastest setting.
-
-**Capture model.** All 17 Clang Debug tests passed, including a 3,000-interval hardware history at 100 ms and valid ten-second observations followed by a late-sample gap.
-
-**Live recorder.** One boot-clock timer wakes at the earliest hardware or workload deadline. A settings change interrupts the wait. The Debug suite passed all 17 tests, including the ten-second hardware schedule with workload-only deadlines at four and eight seconds and switching the live worker to 100 ms.
-
 ## Exploration
 
 ### R-011 · Arm a bounded high-resolution Linux capture
@@ -57,6 +47,16 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-022 · Set the hardware sampling interval in Settings
+
+Use a session-wide slider with 19 positions. Start at one second, offer tenths of a second from 0.1 to 1.0, then whole seconds through 10. Apply changes to hardware and tray sampling while the recorder runs. Preserve recorded timestamps and selections, keep sampling after closing to the tray, and keep optional process and service scans on their independent four-second cadence. Check both endpoints, the step at one second, time-weighted readings and the five-minute hardware history at the fastest setting.
+
+**Capture model.** All 17 Clang Debug tests passed, including a 3,000-interval hardware history at 100 ms and valid ten-second observations followed by a late-sample gap.
+
+**Live recorder.** One boot-clock timer wakes at the earliest hardware or workload deadline. A settings change interrupts the wait. The Debug suite passed all 17 tests, including the ten-second hardware schedule with workload-only deadlines at four and eight seconds and switching the live worker to 100 ms.
+
+**Completed 2026-12-07 in 0.6.4.** Hardware polling and tray updates follow the Settings slider for the session, including after closing and reopening the window. Replay follows the same hardware and workload deadlines. Both Clang presets passed all 17 tests. In nested Plasma Wayland, pointer input in live workload mode and keyboard input in replay reached all 19 stops. At the ten-second setting, consecutive live hardware readings were 6.133 and 16.133 s into capture, while process and service observations landed at 12.017, 16.014 and 20.010 s. At 100 ms, capture continued in the tray with a flat window submission count.
 
 ### R-020 · Control all visual transitions with one animation checkbox
 
