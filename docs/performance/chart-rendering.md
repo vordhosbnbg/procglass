@@ -1,5 +1,7 @@
 # Chart rendering baseline
 
+The [interactive Callgrind comparison](callgrind-0.9.0.html) repeats the original 0.8.0 live workload on 0.9.0. Across six native intervals per version, median process CPU fell from 11.07% to 5.00% of one core. Separate eight-second traces recorded 481 and 482 submissions. The report includes both live Callgrind captures, both minimize paths and per-presentation-call normalization.
+
 ## Workload
 
 On 2026-12-07 the Clang Release build ran in an isolated Plasma/KWin 6.8.4 Wayland session on an i7-5820K and RTX 3080 Ti. The virtual output was 1440 × 900 at 60 Hz and 100% scale. The 1200 × 820 window displayed all six hardware graphs, aggregate CPU, one peak label, a 30-second viewport and 100 ms hardware sampling. The baseline uses 0.8.2 for process timing and 0.8.3 for compositor feedback. Both use the immediate-mode chart renderer.
