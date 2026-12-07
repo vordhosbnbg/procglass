@@ -60,6 +60,15 @@ template <class Interval> class IntervalRing {
     [[nodiscard]] std::uint64_t identity() const {
         return identity_;
     }
+    [[nodiscard]] std::size_t capacity() const {
+        return slots_.size();
+    }
+    // The argument must belong to one of this ring's current intervals().
+    [[nodiscard]] std::uint64_t serialOf(const Interval& item) const {
+        const auto slot = static_cast<std::size_t>(&item - slots_.data());
+        const auto offset = slot >= first_ ? slot - first_ : slots_.size() - first_ + slot;
+        return appended_ - count_ + 1 + offset;
+    }
     [[nodiscard]] bool canUpdateFrom(const IntervalRing& source) const {
         return copiedFrom_ == source.identity_ && slots_.size() == source.slots_.size();
     }

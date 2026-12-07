@@ -126,6 +126,133 @@ bool separateDevices() {
     plot.prepare(history, 1s, {0s, 1s}, 100, 0, UINT16_MAX, mask);
     return plot.spans(Metric::diskRead).empty();
 }
+// Independent batch reference for scalar geometry, including the final equal-height join.
+std::vector<PlotSpan> referenceSpans(const HardwareHistory& history, TimeRange range, int pixels, Metric metric,
+                                     std::size_t gpu, std::size_t io) {
+    std::vector<PlotSpan> buckets, joined;
+    const auto width = std::max(1ms, (range.end - range.begin) / std::clamp(pixels, 1, 2048));
+    history.forMetric(
+        metric, gpu,
+        [&](const auto& ring) {
+            for (auto part : ring.intervals())
+                for (const auto& item : part) {
+                    const auto value = item.value(metric, gpu);
+                    if (item.end <= range.begin || item.begin >= range.end || !std::isfinite(value))
+                        continue;
+                    if (!buckets.empty() && buckets.back().end == item.begin && item.end - item.begin <= width &&
+                        buckets.back().begin / width == item.begin / width) {
+                        buckets.back().end = item.end;
+                        buckets.back().peak = std::max(buckets.back().peak, value);
+                    } else
+                        buckets.push_back({item.begin, item.end, value});
+                }
+        },
+        io);
+    for (auto span : buckets) {
+        if (!joined.empty() && joined.back().end == span.begin && joined.back().peak == span.peak)
+            joined.back().end = span.end;
+        else
+            joined.push_back(span);
+    }
+    return joined;
+}
+
+bool slidingScalarSpans() {
+    HardwareHistory history(47);
+    std::array<HardwarePlot, 4> plots;
+    const std::array widths{1, 5, 30, 900};
+    const std::array metrics{Metric::cpu, Metric::diskRead, Metric::gpuBusy, Metric::vramUsed};
+    std::uint32_t mask = 0;
+    for (auto metric : metrics)
+        mask |= 1u << static_cast<unsigned>(metric);
+    Milliseconds time{};
+    for (int i = 0; i < 650; ++i) {
+        if (i % 43 == 0)
+            time += 31ms;
+        auto end = time + (i % 17 == 0 ? 111ms : (1 + i % 9) * 3ms);
+        HardwareInterval in{time, end, {}};
+        in.measured[Metric::cpu] = i % 17 < 3 ? noReading : double((i / 3) % 5);
+        in.measured[Metric::diskRead] = double((i / 51) % 2);
+        in.gpu.percent[0] = (i % 11) * 9;
+        in.gpu.percent[1] = i % 13 == 0 ? GpuPercentages::missing : (i % 7) * 7;
+        if (!history.append(in))
+            return false;
+        if (i % 4)
+            history.appendIo(Resource::disk, 0, {time, end, double(i % 5), double(i % 3)});
+        if (i % 7)
+            history.observeVram(1, time, end, {unsigned(i % 19), 2048}, {unsigned((i + 1) % 19), 2048});
+        if (i % 3)
+            history.observeVram(0, time, end, {unsigned(i / 17), 1024}, {unsigned((i + 1) / 17), 1024});
+        time = end;
+        if (i % 5 == 0)
+            history.discardBefore(time - 473ms);
+        for (std::size_t k = 0; k < plots.size(); ++k) {
+            const auto back = i % 49 == 0 ? 133ms : i % 5 * 7ms;
+            const auto range = TimeRange{time - back - 480ms, time - back};
+            const std::size_t gpu = (i / 27) % 2, io = i % 87 < 42 ? primaryIoDevice : 0;
+            auto& plot = plots[k];
+            plot.prepare(history, time, range, widths[k], gpu, io, mask);
+            for (auto metric : metrics) {
+                auto reference = referenceSpans(history, range, widths[k], metric, gpu, io);
+                auto result = plot.spans(metric);
+                if (result.size() != reference.size())
+                    return false;
+                double peak = noReading;
+                for (std::size_t j = 0; j < result.size(); ++j) {
+                    const auto& wanted = reference[j];
+                    if (result[j].begin != wanted.begin || result[j].end != wanted.end || result[j].peak != wanted.peak)
+                        return false;
+                    peak = std::fmax(peak, wanted.peak);
+                }
+                if (plot.peak(metric) != peak && !(std::isnan(peak) && std::isnan(plot.peak(metric))))
+                    return false;
+            }
+        }
+    }
+    // Replacement streams can reuse the same timestamps, selected slot, latest and storage address.
+    HardwareHistory capture(4);
+    HardwarePlot reused;
+    const auto replace = [&](double value) {
+        capture = HardwareHistory(4);
+        HardwareInterval in{0ms, 100ms, {}};
+        in.measured[Metric::cpu] = value;
+        return capture.append(in);
+    };
+    for (double value : {.2, .9}) {
+        if (!replace(value))
+            return false;
+        reused.prepare(capture, 100ms, {0ms, 100ms}, 90, 0, primaryIoDevice, 1);
+        if (reused.peak(Metric::cpu) != value)
+            return false;
+    }
+    return true;
+}
+
+bool scalarAppendWork() {
+    HardwareHistory history(64);
+    HardwarePlot plot;
+    for (int i = 0; i < 128; ++i) {
+        const auto end = (i + 1) * 100ms;
+        HardwareInterval in{end - 100ms, end, {}};
+        in.measured[Metric::cpu] = i % 31;
+        if (!history.append(in))
+            return false;
+        FrameWork work;
+        FrameWork::current = &work;
+        plot.prepare(history, end, {end - 3s, end}, 90, 0, primaryIoDevice, 1);
+        FrameWork::current = nullptr;
+        if (work.scalarReadings != 1 || work.plotScans != (i == 0 ? 1u : 0u))
+            return false;
+        FrameWork motion;
+        FrameWork::current = &motion;
+        plot.prepare(history, end, {end - 3s + 1ms, end + 1ms}, 90, 0, primaryIoDevice, 1);
+        FrameWork::current = nullptr;
+        if (motion.scalarReadings || motion.plotScans)
+            return false;
+    }
+    return true;
+}
+
 bool recordedPeaks() {
     HardwareHistory h(32);
     constexpr double levels[]{1, 8, 8, 2, 9, 1, 9, 1, noReading, 7, 2, 4, 0};
@@ -159,7 +286,7 @@ bool recordedPeaks() {
 }
 int main() {
     if (!simultaneousPeaks() || !slidingStacks() || !clippedStackJoin() || !stackAppendWork() || !separateDevices() ||
-        !recordedPeaks())
+        !recordedPeaks() || !slidingScalarSpans() || !scalarAppendWork())
         return 1;
     HardwareHistory history(300);
     for (int i = 0; i < 80; ++i) {
@@ -213,9 +340,10 @@ int main() {
         view.advanceZoom(80s, 0ms, now, true);
         const auto range = view.visibleRange(80s, 0ms);
         plot.prepare(history, 80s, range, 600);
-        for (const auto& span : plot.spans(Metric::diskRead))
-            if (span.begin <= 35s && 35s < span.end)
-                return 1;
+        for (auto part : plot.spans(Metric::diskRead).parts)
+            for (const auto& span : part)
+                if (span.begin <= 35s && 35s < span.end)
+                    return 1;
         if (plot.peak(Metric::diskRead) != 64000000 || view.selection()->begin != 22s)
             return 1;
     }

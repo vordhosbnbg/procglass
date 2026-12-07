@@ -54,18 +54,19 @@ void paintSeries(const HardwarePlot& plot, TimeRange range, Metric metric, doubl
     const auto fill = (color & ~IM_COL32_A_MASK) | (static_cast<ImU32>(64 * opacity) << IM_COL32_A_SHIFT);
     Milliseconds previousEnd{};
     float previousY = noReading;
-    for (const auto& span : plot.spans(metric)) {
-        const float left = origin.x + pixelsPerMs * (std::max(span.begin, range.begin) - range.begin).count();
-        const float right = origin.x + pixelsPerMs * (std::min(span.end, range.end) - range.begin).count();
-        const float y = bottom - 1 - std::clamp(span.peak / limit, 0.0, 1.0) * (height - 1);
-        if (filled)
-            draw->AddRectFilled({left, y}, {right, bottom}, fill);
-        if (previousEnd == span.begin && std::isfinite(previousY))
-            draw->AddLine({left, previousY}, {left, y}, color, 1.3f);
-        draw->AddLine({left, y}, {right, y}, color, 1.3f);
-        previousY = y;
-        previousEnd = span.end;
-    }
+    for (auto part : plot.spans(metric).parts)
+        for (const auto& span : part) {
+            const float left = origin.x + pixelsPerMs * (std::max(span.begin, range.begin) - range.begin).count();
+            const float right = origin.x + pixelsPerMs * (std::min(span.end, range.end) - range.begin).count();
+            const float y = bottom - 1 - std::clamp(span.peak / limit, 0.0, 1.0) * (height - 1);
+            if (filled)
+                draw->AddRectFilled({left, y}, {right, bottom}, fill);
+            if (previousEnd == span.begin && std::isfinite(previousY))
+                draw->AddLine({left, previousY}, {left, y}, color, 1.3f);
+            draw->AddLine({left, y}, {right, y}, color, 1.3f);
+            previousY = y;
+            previousEnd = span.end;
+        }
 }
 } // namespace
 
