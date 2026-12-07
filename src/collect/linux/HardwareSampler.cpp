@@ -91,20 +91,25 @@ HardwareSampler::HardwareSampler()
         interfaceIndexPath_ = "/sys/class/net/" + devices_.network + "/ifindex";
 }
 
+std::optional<DeviceCounters> HardwareSampler::readDisk() const {
+    if (diskGenerationPath_.empty())
+        return {};
+    const auto generation = readIdentity(diskGenerationPath_);
+    auto counters = readRows("/proc/diskstats", [&](Text rows) { return diskCounters(rows, devices_.disk); });
+    if (generation != readIdentity(diskGenerationPath_))
+        return {};
+    if (counters)
+        counters->generation = generation.value_or(0);
+    return counters;
+}
+
 HardwareReading HardwareSampler::read() const {
     HardwareReading reading;
     reading.memory = readRows("/proc/meminfo", memoryReading);
     reading.cpuStall = readRows("/proc/pressure/cpu", pressureMicros);
     reading.memoryStall = readRows("/proc/pressure/memory", pressureMicros);
     reading.ioStall = readRows("/proc/pressure/io", pressureMicros);
-    if (!diskGenerationPath_.empty()) {
-        const auto generation = readIdentity(diskGenerationPath_);
-        reading.disk = readRows("/proc/diskstats", [&](Text rows) { return diskCounters(rows, devices_.disk); });
-        if (generation != readIdentity(diskGenerationPath_))
-            reading.disk.reset();
-        if (reading.disk)
-            reading.disk->generation = generation.value_or(0);
-    }
+    reading.disk = readDisk();
     if (!interfaceIndexPath_.empty()) {
         if (const auto index = readIdentity(interfaceIndexPath_);
             index && *index <= std::numeric_limits<std::uint32_t>::max()) {

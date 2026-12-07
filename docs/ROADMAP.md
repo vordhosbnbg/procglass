@@ -6,11 +6,13 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## In progress
 
-### R-022 · Set the sampling interval in Settings
+### R-022 · Set the hardware sampling interval in Settings
 
-Use a session-wide slider with 19 positions. Start at one second, offer tenths of a second from 0.1 to 1.0, then whole seconds through 10. Apply changes to the recorder while it runs, preserve recorded timestamps and selections, and keep sampling after closing to the tray. Check both endpoints, the step at one second, time-weighted readings and the five-minute hardware history at the fastest setting.
+Use a session-wide slider with 19 positions. Start at one second, offer tenths of a second from 0.1 to 1.0, then whole seconds through 10. Apply changes to hardware and tray sampling while the recorder runs. Preserve recorded timestamps and selections, keep sampling after closing to the tray, and keep optional process and service scans on their independent four-second cadence. Check both endpoints, the step at one second, time-weighted readings and the five-minute hardware history at the fastest setting.
 
 **Capture model.** All 17 Clang Debug tests passed, including a 3,000-interval hardware history at 100 ms and valid ten-second observations followed by a late-sample gap.
+
+**Live recorder.** One boot-clock timer wakes at the earliest hardware or workload deadline. A settings change interrupts the wait. The Debug suite passed all 17 tests, including the ten-second hardware schedule with workload-only deadlines at four and eight seconds and switching the live worker to 100 ms.
 
 ## Exploration
 

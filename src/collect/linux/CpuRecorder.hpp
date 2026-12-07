@@ -5,6 +5,7 @@
 #include "core/CpuHistory.hpp"
 #include "core/SamplingInterval.hpp"
 
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -44,6 +45,7 @@ class CpuRecorder {
   public:
     static std::expected<std::unique_ptr<CpuRecorder>, std::string> start(bool workloads = false);
     ~CpuRecorder();
+    void setSamplingInterval(SamplingInterval interval);
     CpuRecorder(const CpuRecorder&) = delete;
     CpuRecorder& operator=(const CpuRecorder&) = delete;
     [[nodiscard]] int notificationFd() const {
@@ -57,7 +59,8 @@ class CpuRecorder {
     explicit CpuRecorder(bool workloads);
     void collect();
     int timer_{-1};
-    int stop_{-1};
+    int control_{-1};
+    std::atomic<int> requestedStep_{SamplingInterval{}.step()};
     int ready_{-1};
     std::mutex mutex_;
     HardwareSampler sampler_;

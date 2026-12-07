@@ -16,6 +16,7 @@ class HardwareSampler {
     [[nodiscard]] const DeviceNames& devices() const {
         return devices_;
     }
+    [[nodiscard]] std::optional<DeviceCounters> readDisk() const;
     [[nodiscard]] HardwareReading read() const;
 
   private:

@@ -1,4 +1,5 @@
 #include "collect/linux/CpuRecorder.hpp"
+#include "collect/linux/CaptureSchedule.hpp"
 
 #include <chrono>
 #include <cstdio>
@@ -7,6 +8,35 @@
 
 using namespace std::chrono_literals;
 using namespace procglass;
+
+bool independentDeadlines() {
+    CaptureSchedule schedule{true};
+    schedule.setInterval(SamplingInterval{19}, 0ms);
+    const auto baseline = schedule.takeDue(0ms);
+    if (baseline.hardware != 0ms || baseline.workloads != 0ms)
+        return false;
+    for (auto time : {4s, 8s}) {
+        if (schedule.nextDeadline() != time)
+            return false;
+        const auto due = schedule.takeDue(time);
+        if (due.hardware || due.workloads != time)
+            return false;
+    }
+    const auto slow = schedule.takeDue(10s);
+    if (slow.hardware != 10s || slow.workloads)
+        return false;
+    schedule.setInterval(SamplingInterval{1}, 11999ms);
+    const auto fast = schedule.takeDue(11999ms);
+    if (fast.hardware != 11999ms || fast.workloads || schedule.nextDeadline() != 12s)
+        return false;
+    const auto workload = schedule.takeDue(12s);
+    if (workload.hardware || workload.workloads != 12s || schedule.nextDeadline() != 12099ms)
+        return false;
+    CaptureSchedule hardwareOnly{false};
+    hardwareOnly.setInterval(SamplingInterval{19}, 0ms);
+    const auto first = hardwareOnly.takeDue(0ms);
+    return first.hardware == 0ms && !first.workloads && hardwareOnly.nextDeadline() == 10s;
+}
 
 bool variableIntervals() {
     CpuCapture capture;
@@ -23,7 +53,10 @@ bool variableIntervals() {
     };
     for (int i = 0; i <= 350; ++i)
         sample(i * 1s, {});
-    for (int i = 1; i <= 3000; ++i)
+    sample(350100ms, fast);
+    if (!capture.snapshot().hardware.at(51s) || capture.snapshot().history.summarize(51s, 350s).covered != 299s)
+        return false;
+    for (int i = 2; i <= 3000; ++i)
         sample(350s + i * 100ms, fast);
     const auto& snapshot = capture.snapshot();
     if (snapshot.history.summarize(350s, 650s).covered != 300s || !snapshot.hardware.at(350s))
@@ -34,7 +67,7 @@ bool variableIntervals() {
     return snapshot.history.summarize(650s, 691s).covered == 20s && !snapshot.hardware.at(680s);
 }
 int main() {
-    if (!variableIntervals())
+    if (!variableIntervals() || !independentDeadlines())
         return 1;
     CpuCapture capture;
     capture.observe(0ms, 0ms, CpuCounters{10, 10});
@@ -83,5 +116,12 @@ int main() {
         std::fputs("Slow reader affected independent capture or its own prior snapshot\n", stderr);
         return 1;
     }
-    return 0;
+    (*recorder)->setSamplingInterval(SamplingInterval{19});
+    // A faster setting interrupts the ten-second wait immediately.
+    (*recorder)->setSamplingInterval(SamplingInterval{1});
+    auto start = latest.end;
+    for (int i = 0; i < 3; ++i)
+        if (poll(&ready, 1, 1500) != 1 || !(*recorder)->readLatest(latest))
+            return 1;
+    return latest.end - start > 1200ms;
 }

@@ -1,5 +1,5 @@
 #include "collect/linux/CpuRecorder.hpp"
-#include "collect/linux/AttributionCapture.hpp"
+#include "collect/linux/CaptureSchedule.hpp"
 
 #include <cerrno>
 #include <cstdlib>
@@ -24,6 +24,32 @@ void notify(int fd) {
     while (eventfd_write(fd, 1) < 0 && errno == EINTR) {
     }
 }
+bool waitForDeadline(int timer, int control, Milliseconds deadline) {
+    const itimerspec schedule{{}, {deadline.count() / 1000, (deadline.count() % 1000) * 1000000}};
+    if (timerfd_settime(timer, TFD_TIMER_ABSTIME, &schedule, nullptr) < 0)
+        return false;
+    pollfd input[]{{control, POLLIN, 0}, {timer, POLLIN, 0}};
+    int count;
+    do {
+        count = poll(input, 2, -1);
+    } while (count < 0 && errno == EINTR);
+    if (count < 0)
+        return false;
+    for (const auto& source : input) {
+        if (source.revents & (POLLERR | POLLHUP | POLLNVAL))
+            return false;
+        if (source.revents & POLLIN) {
+            std::uint64_t signals;
+            ssize_t bytes;
+            do {
+                bytes = read(source.fd, &signals, sizeof(signals));
+            } while (bytes < 0 && errno == EINTR);
+            if (bytes != sizeof(signals))
+                return false;
+        }
+    }
+    return true;
+}
 } // namespace
 
 CpuCapture::CpuCapture(DeviceNames devices, long ticksPerSecond) : ticksPerSecond_(ticksPerSecond) {
@@ -34,14 +60,13 @@ struct CpuRecorder::WorkloadSampler {
     ProcessScan tasks;
     CgroupScan groups;
     AttributionCapture capture{sysconf(_SC_CLK_TCK)};
-    Milliseconds next{};
 
-    AttributionInput read(const HardwareReading& hardware) {
+    AttributionInput read(const std::optional<DeviceCounters>& disk) {
         AttributionInput input{};
-        if (hardware.disk)
-            input.disk = DiskStamp{hardware.disk->identity, hardware.disk->generation};
+        if (disk)
+            input.disk = DiskStamp{disk->identity, disk->generation};
         input.coverage.processScan = tasks.sample();
-        input.coverage.groupScan = groups.sample(hardware.disk ? std::optional(hardware.disk->identity) : std::nullopt);
+        input.coverage.groupScan = groups.sample(disk ? std::optional(disk->identity) : std::nullopt);
         input.processes = tasks.processes();
         input.groups = groups.groups();
         input.coverage.missedProcesses = tasks.coverage().missed;
@@ -99,12 +124,9 @@ std::expected<std::unique_ptr<CpuRecorder>, std::string> CpuRecorder::start(bool
     auto recorder = std::unique_ptr<CpuRecorder>(new CpuRecorder(workloads));
     recorder->timer_ = timerfd_create(CLOCK_BOOTTIME, TFD_CLOEXEC);
     recorder->ready_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-    recorder->stop_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-    if (recorder->timer_ < 0 || recorder->ready_ < 0 || recorder->stop_ < 0)
+    recorder->control_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    if (recorder->timer_ < 0 || recorder->ready_ < 0 || recorder->control_ < 0)
         return std::unexpected("Cannot create CPU recorder event descriptors");
-    const itimerspec schedule{{1, 0}, {1, 0}};
-    if (timerfd_settime(recorder->timer_, 0, &schedule, nullptr) < 0)
-        return std::unexpected("Cannot arm CPU recorder timer");
     try {
         recorder->worker_ = std::thread(&CpuRecorder::collect, recorder.get());
     } catch (const std::system_error& error) {
@@ -115,56 +137,59 @@ std::expected<std::unique_ptr<CpuRecorder>, std::string> CpuRecorder::start(bool
 
 CpuRecorder::~CpuRecorder() {
     if (worker_.joinable()) {
-        notify(stop_);
+        requestedStep_.store(0);
+        notify(control_);
         worker_.join();
     }
-    for (int fd : {timer_, ready_, stop_})
+    for (int fd : {timer_, ready_, control_})
         if (fd >= 0)
             close(fd);
+}
+
+void CpuRecorder::setSamplingInterval(SamplingInterval interval) {
+    if (requestedStep_.exchange(interval.step()) != interval.step())
+        notify(control_);
 }
 
 void CpuRecorder::collect() {
     const auto bootOrigin = clockTime(CLOCK_BOOTTIME);
     const auto awakeOrigin = clockTime(CLOCK_MONOTONIC);
-    pollfd input[]{{stop_, POLLIN, 0}, {timer_, POLLIN, 0}};
-    for (;;) {
-        const auto value = readSystemCpu();
-        const auto hardware = sampler_.read();
+    CaptureSchedule schedule{bool(workloads_)};
+    do {
+        const int step = requestedStep_.load();
+        if (step == 0)
+            return;
+        const SamplingInterval interval{step};
+        const auto elapsed = clockTime(CLOCK_BOOTTIME) - bootOrigin;
+        schedule.setInterval(interval, elapsed);
+        const auto due = schedule.takeDue(elapsed);
+        if (!due.hardware && !due.workloads)
+            continue;
+        HardwareReading hardware;
+        std::optional<CpuCounters> cpu;
+        if (due.hardware) {
+            if (const auto value = readSystemCpu())
+                cpu = *value;
+            hardware = sampler_.read();
+        }
         const auto boot = clockTime(CLOCK_BOOTTIME) - bootOrigin;
         const auto awake = clockTime(CLOCK_MONOTONIC) - awakeOrigin;
         std::optional<AttributionInput> work;
         Milliseconds workBoot{}, workAwake{};
-        // Share the hardware timer. Midpoint timestamps bound the error from sequential /proc and cgroup reads.
-        if (workloads_ && boot + 50ms >= workloads_->next) {
-            work = workloads_->read(hardware);
+        if (due.workloads) {
+            work = workloads_->read(due.hardware ? hardware.disk : sampler_.readDisk());
             workBoot = (boot + clockTime(CLOCK_BOOTTIME) - bootOrigin) / 2;
             workAwake = (awake + clockTime(CLOCK_MONOTONIC) - awakeOrigin) / 2;
-            const auto period = AttributionCapture::cadence;
-            workloads_->next = ((boot + 50ms) / period + 1) * period;
         }
         {
             std::lock_guard lock(mutex_);
             if (work)
                 workloads_->capture.observe(workBoot, workAwake, *work);
-            capture_.observe(boot, awake, value ? std::optional(*value) : std::nullopt, hardware);
+            if (due.hardware)
+                capture_.observe(boot, awake, cpu, hardware, interval);
         }
         notify(ready_);
-        int n;
-        do {
-            n = poll(input, 2, -1);
-        } while (n < 0 && errno == EINTR);
-        if (n > 0 && input[0].revents)
-            return;
-        std::uint64_t expirations{};
-        ssize_t bytes = -1;
-        if (n > 0 && (input[1].revents & POLLIN)) {
-            do {
-                bytes = read(timer_, &expirations, sizeof(expirations));
-            } while (bytes < 0 && errno == EINTR);
-        }
-        if (bytes != sizeof(expirations))
-            break;
-    }
+    } while (waitForDeadline(timer_, control_, bootOrigin + schedule.nextDeadline()));
     {
         std::lock_guard lock(mutex_);
         failed_ = true;
