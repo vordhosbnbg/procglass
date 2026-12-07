@@ -81,6 +81,18 @@ int main() {
     const auto taskIo = hover.prepare(work, *burst, {Resource::disk, build.subject}).rows(3);
     if (taskIo.size() != 1 || taskIo.front().subject != build.subject)
         return 1;
+    const auto gpu = [&](Milliseconds t, Resource r, unsigned adapter) {
+        return hover.prepare(work, *work.at(t), {r, {}, {}, adapter});
+    };
+    const auto integrated = gpu(2s, Resource::gpu, 0), discrete = gpu(2s, Resource::gpu, 1);
+    const auto used = gpu(10s, Resource::vram, 1);
+    if (integrated.count != 1 || discrete.count != 1 || used.count != 1 ||
+        work.metadata(integrated.ranked[0].subject.slot).process.pid != 100 ||
+        work.metadata(discrete.ranked[0].subject.slot).process.pid != 104 ||
+        std::abs(integrated.ranked[0].amount - .60) > 1e-8 || used.ranked[0].amount != 4.5 * 1024 * 1024 * 1024 ||
+        gpu(14s, Resource::gpu, 1).measured || !gpu(10s, Resource::gpu, 0).measured ||
+        gpu(10s, Resource::gpu, 0).count || gpu(2s, Resource::vram, 7).measured)
+        return 1;
     WorkloadHistory gaps;
     gaps.beginFrame(1s, 4s);
     gaps.beginFrame(8s, 12s);

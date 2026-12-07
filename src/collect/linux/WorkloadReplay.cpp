@@ -1,4 +1,5 @@
 #include "collect/linux/WorkloadReplay.hpp"
+#include <cmath>
 #include <cstdio>
 
 namespace procglass {
@@ -38,7 +39,8 @@ WorkloadReplay::WorkloadReplay() {
     describe(tasks_.back(), 103, 100, "clang++", groups_[1].path);
     tasks_.back().residentBytes = 0;
 }
-void WorkloadReplay::observe(Milliseconds time, std::uint64_t machineBusyTicks, const HardwareReading& hardware) {
+void WorkloadReplay::observe(Milliseconds time, std::uint64_t machineBusyTicks, const HardwareReading& hardware,
+                             const TrackingSources* sources) {
     using namespace std::chrono_literals;
     if (last_ >= 0ms && time / AttributionCapture::cadence == last_ / AttributionCapture::cadence)
         return;
@@ -70,11 +72,26 @@ void WorkloadReplay::observe(Milliseconds time, std::uint64_t machineBusyTicks, 
         increment(*p[0].io, delta, diskShare);
         p[1].residentBytes = (i == 0 && !diffuse ? 640 : 8) * 1024 * 1024;
     }
+    for (unsigned i = 0; i < 2; ++i) {
+        auto& device = gpuClients_[i];
+        const auto busy = hardware.gpu.fraction(i);
+        const auto used = hardware.vram[i].used;
+        device.busyAvailable = (!sources || sources->gpuBusy[i]) && std::isfinite(busy);
+        device.memoryAvailable = (!sources || sources->vram[i]) && used != VramReading::missing;
+        device.clients.clear();
+        if (device.busyAvailable || device.memoryAvailable)
+            device.clients.push_back({i == 0 ? 100u : 104u, device.busyAvailable ? busy * .8 : noReading,
+                                      device.memoryAvailable ? used * .75 : noReading});
+    }
     capture_.observe(time, time,
                      {std::span(tasks_).first(tasks_.size() - (extraWorker ? 0 : 1)),
                       groups_,
                       {.processScan = true, .groupScan = true},
-                      DiskStamp{hardware.disk->identity, hardware.disk->generation}});
+                      DiskStamp{hardware.disk->identity, hardware.disk->generation},
+                      &gpuClients_,
+                      sources ? &continuous_ : nullptr});
+    if (sources)
+        continuous_ = *sources;
     last_ = time;
     previousTicks_ = machineBusyTicks;
     previousIo_ = machine;

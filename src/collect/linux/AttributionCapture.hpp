@@ -1,5 +1,6 @@
 #pragma once
 #include "collect/linux/CgroupScan.hpp"
+#include "collect/linux/GpuSampler.hpp"
 #include "core/WorkloadHistory.hpp"
 #include <unordered_map>
 
@@ -13,6 +14,8 @@ struct AttributionInput {
     std::span<const CgroupObservation> groups;
     WorkCoverage coverage;
     std::optional<DiskStamp> disk;
+    const GpuClientScan* gpuClients{};
+    const TrackingSources* continuous{};
 };
 
 class AttributionCapture {
@@ -57,6 +60,7 @@ class AttributionCapture {
     SubjectSlot processIdentity(std::size_t index, unsigned depth);
     SubjectSlot groupIdentity(std::size_t index, unsigned depth);
     void processSamples(const AttributionInput& input, double seconds);
+    void gpuSamples(const AttributionInput& input);
     void groupSamples(const AttributionInput& input, double seconds);
     WorkloadHistory history_;
     std::vector<ProcessNode> processNodes_;

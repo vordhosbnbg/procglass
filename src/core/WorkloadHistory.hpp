@@ -39,6 +39,25 @@ struct WorkSample {
     SubjectSlot subject{noSubject};
     double cpuCores{noReading}, readRate{noReading}, writeRate{noReading}, residentBytes{noReading};
 };
+struct Contribution {
+    SubjectRef subject;
+    double amount{};
+};
+
+struct ContributorList {
+    void add(Contribution contribution);
+    [[nodiscard]] std::span<const Contribution> rows(unsigned limit) const {
+        return std::span(ranked).first(std::min(count, limit));
+    }
+    std::array<Contribution, 3> ranked{};
+    unsigned count{};
+    bool measured{};
+};
+struct DeviceContributors {
+    Resource resource{};
+    std::size_t device{};
+    ContributorList list;
+};
 struct WorkCoverage {
     unsigned missedProcesses{}, missedGroups{}, missingTaskIo{}, missingGroupIo{}, omitted{}, skew{};
     bool processScan{}, groupScan{};
@@ -47,6 +66,7 @@ struct WorkFrame {
     Milliseconds begin{}, end{};
     WorkCoverage coverage;
     std::vector<WorkSample> samples;
+    std::vector<DeviceContributors> devices;
 };
 
 class WorkloadHistory {
@@ -58,6 +78,7 @@ class WorkloadHistory {
     // A created subject must receive an observation in the current frame.
     [[nodiscard]] SubjectSlot create(SubjectKind kind, SubjectSlot parent, LaneBoundary boundary);
     void record(WorkSample sample);
+    void record(DeviceContributors contributors);
     void markReparented(SubjectSlot slot) {
         subjects_[slot].reparented = true;
     }

@@ -47,6 +47,10 @@ int main() {
                                           {1, 0, "/", 1000, ProcessIo{1000, 1000}},
                                           {2, 1, "/jobs.service", 700, std::nullopt}};
     AttributionInput in{processes, groups, {.processScan = true, .groupScan = true}, DiskStamp{1, 1}};
+    GpuClientScan gpu;
+    gpu[0].memoryAvailable = true;
+    gpu[0].clients.push_back({30, noReading, 2048});
+    in.gpuClients = &gpu;
     capture.observe(0s, 0s, in);
     processes[0].cpuTicks += 200;
     processes[6].cpuTicks += 100;
@@ -62,6 +66,9 @@ int main() {
     if (!unknown || !other || unknown->cpuCores != .5 || other->cpuCores != .25 || unknown->residentBytes != 4096)
         return 1;
     const auto ref = h.metadata(unknown->subject).ref;
+    if (h.frame(1).devices.size() != 1 || h.frame(1).devices.front().list.count != 1 ||
+        h.frame(1).devices.front().list.ranked[0].subject != ref)
+        return 1;
     const auto& identity = h.metadata(ref.slot);
     const auto originalLane = identity.lane;
     if (identity.name() != "cc-we-have-never-seen" || h.metadata(identity.parent).name() != "ninja" ||
@@ -85,6 +92,8 @@ int main() {
     in.disk = DiskStamp{1, 2};
     capture.observe(12s, 12s, in);
     const auto* recycled = find(h, 3, 30);
+    if (h.frame(3).devices.size() != 1 || h.frame(3).devices.front().list.measured)
+        return 1;
     if (!recycled || h.metadata(recycled->subject).ref == ref || std::isfinite(recycled->cpuCores) ||
         std::isfinite(find(h, 3, 3, true)->readRate) || !h.contains(ref))
         return 1;

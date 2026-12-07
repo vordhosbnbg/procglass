@@ -1,5 +1,6 @@
 #include "collect/linux/GpuSampler.hpp"
 #include "collect/linux/ProcFiles.hpp"
+#include <cmath>
 #include <dlfcn.h>
 #include <utility>
 
@@ -43,6 +44,21 @@ struct GpuSampler::Nvidia {
         unsigned version;
         unsigned long long total, reserved, free, used;
     };
+    struct Client {
+        unsigned pid;
+        unsigned long long bytes;
+        unsigned gpuInstance, computeInstance;
+    };
+    struct ClientSample {
+        unsigned pid;
+        unsigned long long timestamp;
+        unsigned sm, memory, encoder, decoder;
+    };
+    struct Scratch {
+        std::array<Client, AdapterClients::limit> memory;
+        std::array<ClientSample, 4096> utilization;
+    };
+    std::unique_ptr<Scratch> scratch;
     void* library = dlopen("libnvidia-ml.so.1", RTLD_LOCAL | RTLD_LAZY);
     template <class T> T symbol(const char* name) const {
         return library ? reinterpret_cast<T>(dlsym(library, name)) : nullptr;
@@ -53,6 +69,11 @@ struct GpuSampler::Nvidia {
     int (*name)(DeviceHandle*, char*, unsigned) = symbol<decltype(name)>("nvmlDeviceGetName");
     int (*rates)(DeviceHandle*, Utilization*) = symbol<decltype(rates)>("nvmlDeviceGetUtilizationRates");
     int (*memory)(DeviceHandle*, Memory*) = symbol<decltype(memory)>("nvmlDeviceGetMemoryInfo_v2");
+    using Clients = int (*)(DeviceHandle*, unsigned*, Client*);
+    Clients graphics = symbol<Clients>("nvmlDeviceGetGraphicsRunningProcesses_v3");
+    Clients compute = symbol<Clients>("nvmlDeviceGetComputeRunningProcesses_v3");
+    int (*utilization)(DeviceHandle*, ClientSample*, unsigned*,
+                       unsigned long long) = symbol<decltype(utilization)>("nvmlDeviceGetProcessUtilization");
     bool ready = init && shutdown && byBus && init() == 0;
     ~Nvidia() {
         if (ready)
@@ -67,6 +88,7 @@ struct GpuSampler::Device {
     enum class Source { unavailable, sysfs, nvml } source;
     Nvidia::DeviceHandle* handle{};
     bool sysfsUsed, sysfsTotal;
+    unsigned long long lastQuery{};
 };
 
 GpuSampler::GpuSampler(std::vector<GpuAdapter>& adapters, const fs::path& pciDevices) {
@@ -119,6 +141,60 @@ GpuSampler::GpuSampler(std::vector<GpuAdapter>& adapters, const fs::path& pciDev
     }
 }
 GpuSampler::~GpuSampler() = default;
+
+void GpuSampler::readClients(const TrackingSources& sources, GpuClientScan& output) {
+    using namespace std::chrono;
+    const auto now =
+        static_cast<unsigned long long>(duration_cast<microseconds>(system_clock::now().time_since_epoch()).count());
+    for (std::size_t i = 0; i < devices_.size(); ++i) {
+        auto& d = devices_[i];
+        auto& out = output[i];
+        out.clients.clear();
+        out.busyAvailable = out.memoryAvailable = false;
+        const auto since = std::exchange(d.lastQuery, sources.gpuBusy[i] ? now : 0);
+        if ((!sources.gpuBusy[i] && !sources.vram[i]) || d.source != Device::Source::nvml || asleep(d.directory.fd))
+            continue;
+        if (!d.handle && nvidia_->byBus(d.bus.c_str(), &d.handle) != 0)
+            continue;
+        if (!nvidia_->scratch)
+            nvidia_->scratch = std::make_unique<Nvidia::Scratch>();
+        auto& scratch = *nvidia_->scratch;
+        // The two process lists overlap. Each reports the process's total device memory.
+        auto client = [&](unsigned pid) -> GpuClientReading* {
+            auto it = std::ranges::lower_bound(out.clients, pid, {}, &GpuClientReading::pid);
+            if (it != out.clients.end() && it->pid == pid)
+                return &*it;
+            if (out.clients.size() >= AdapterClients::limit)
+                return nullptr;
+            return &*out.clients.insert(it, GpuClientReading{pid});
+        };
+        if (sources.vram[i])
+            for (auto query : {nvidia_->graphics, nvidia_->compute}) {
+                unsigned size = scratch.memory.size();
+                if (!query || query(d.handle, &size, scratch.memory.data()) != 0 || size > scratch.memory.size())
+                    continue;
+                out.memoryAvailable = true;
+                for (const auto& record : std::span(scratch.memory).first(size))
+                    if (record.bytes != VramReading::missing)
+                        if (auto* p = client(record.pid))
+                            p->bytes = std::fmax(p->bytes, static_cast<double>(record.bytes));
+            }
+        if (!sources.gpuBusy[i] || !since || now < since || now - since > 8000000 || !nvidia_->utilization)
+            continue;
+        unsigned size = scratch.utilization.size();
+        if (nvidia_->utilization(d.handle, scratch.utilization.data(), &size, since) != 0 ||
+            size > scratch.utilization.size())
+            continue;
+        auto samples = std::span(scratch.utilization).first(size);
+        std::ranges::sort(samples, {}, &Nvidia::ClientSample::timestamp);
+        for (const auto& record : samples)
+            if (record.timestamp > since && record.timestamp <= now && record.sm <= 100) {
+                out.busyAvailable = true;
+                if (auto* p = client(record.pid))
+                    p->busy = record.sm / 100.;
+            }
+    }
+}
 
 GpuPercentages GpuSampler::read(VramReadings& vram, const TrackingSources& sources) {
     vram.fill({});

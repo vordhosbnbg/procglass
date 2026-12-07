@@ -23,6 +23,9 @@ class HardwareSampler {
     }
     [[nodiscard]] std::optional<DeviceCounters> readDisk() const;
     [[nodiscard]] HardwareReading read();
+    void readGpuClients(const TrackingSources& sources, GpuClientScan& out) {
+        gpus_.readClients(sources, out);
+    }
     void setTracking(const TrackingSources& sources) {
         tracking_ = sources;
     }

@@ -130,6 +130,31 @@ void AttributionCapture::processSamples(const AttributionInput& input, double se
     previousProcesses_.swap(currentProcesses_);
 }
 
+void AttributionCapture::gpuSamples(const AttributionInput& input) {
+    // processSamples has swapped the buffers: previousProcesses_ holds this scan and
+    // currentProcesses_ the preceding one. A PID must describe the same lifetime on both sides.
+    for (std::size_t i = 0; i < input.gpuClients->size(); ++i) {
+        const auto& device = (*input.gpuClients)[i];
+        for (auto resource : {Resource::gpu, Resource::vram}) {
+            const bool busy = resource == Resource::gpu;
+            if (!(busy ? device.busyAvailable : device.memoryAvailable) ||
+                (input.continuous && !(busy ? input.continuous->gpuBusy[i] : input.continuous->vram[i])))
+                continue;
+            ContributorList list;
+            list.measured = device.clients.empty();
+            for (const auto& p : device.clients) {
+                const auto pid = [](const ProcessState& s) { return s.key.pid; };
+                const auto current = std::ranges::lower_bound(previousProcesses_, p.pid, {}, pid);
+                const auto before = std::ranges::lower_bound(currentProcesses_, p.pid, {}, pid);
+                if (current != previousProcesses_.end() && current->key.pid == p.pid &&
+                    before != currentProcesses_.end() && before->ref == current->ref)
+                    list.add({current->ref, busy ? p.busy : p.bytes});
+            }
+            history_.record(DeviceContributors{resource, i, list});
+        }
+    }
+}
+
 SubjectSlot AttributionCapture::groupIdentity(std::size_t i, unsigned depth) {
     auto& n = groupNodes_[i];
     if (n.visited || depth >= 64)
@@ -230,6 +255,8 @@ void AttributionCapture::observe(Milliseconds boot, Milliseconds awake, const At
     const double seconds = contiguous ? elapsed.count() / 1000.0 : 0;
     processSamples(input, seconds);
     groupSamples(input, seconds);
+    if (seconds > 0 && input.gpuClients && input.coverage.processScan)
+        gpuSamples(input);
     boot_ = boot;
     awake_ = awake;
 }

@@ -3,23 +3,10 @@
 #include "core/WorkloadHistory.hpp"
 
 namespace procglass {
-struct Contribution {
-    SubjectRef subject;
-    double amount{};
-};
-
-struct ContributorList {
-    void add(Contribution contribution);
-    [[nodiscard]] std::span<const Contribution> rows(unsigned limit) const {
-        return std::span(ranked).first(std::min(count, limit));
-    }
-    std::array<Contribution, 3> ranked{};
-    unsigned count{};
-    bool measured{};
-};
 struct ContributorScope {
     Resource resource{};
     SubjectRef lane{}, member{};
+    std::size_t device{primaryIoDevice};
     bool operator==(const ContributorScope&) const = default;
 };
 // The cache belongs to the displayed history. Pointer motion inside one scan reuses its result.

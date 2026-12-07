@@ -25,6 +25,10 @@ inline void drawContributorTooltip(const WorkloadHistory* work, Milliseconds tim
         else {
             const auto& list = ranking.prepare(*work, *frame, scope);
             const auto rows = list.rows(count);
+            if (scope.resource == Resource::gpu)
+                ImGui::TextDisabled("Last sampled SM activity per process");
+            else if (scope.resource == Resource::vram)
+                ImGui::TextDisabled("Per-process VRAM at scan end");
             const auto unit = scope.resource == Resource::cpu    ? Unit::cores
                               : scope.resource == Resource::disk ? Unit::bytesPerSecond
                               : scope.resource == Resource::gpu  ? Unit::percent

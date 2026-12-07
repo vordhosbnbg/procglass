@@ -141,7 +141,7 @@ class Desktop {
         if (due.workloads)
             workloadReplay_->observe(*due.workloads,
                                      replayCpu(*due.workloads).busyTicks / (ReplayCpuReading::ticksPerSecond / 100),
-                                     replayHardware(*due.workloads));
+                                     replayHardware(*due.workloads), &replayTracking_);
         armReplayTimer();
         if (due.hardware || due.workloads)
             updateViews(due.hardware.has_value());
@@ -414,6 +414,7 @@ class Desktop {
                 if (replay_) {
                     replayTracking_ = resolveGraphs(graphs, replay_->snapshot().devices).tracking;
                     replay_->retainSources(replayTracking_);
+                    workloadReplay_->retainSources(replayTracking_);
                 }
             }
             savedPreferences_ = timeline_.settings().preferences;

@@ -65,6 +65,7 @@ void WorkloadHistory::removeOldest() {
     for (const auto& item : old.samples)
         release(item.subject);
     old.samples.clear();
+    old.devices.clear();
     first_ = (first_ + 1) % frameLimit;
     --count_;
 }
@@ -114,6 +115,12 @@ SubjectSlot WorkloadHistory::create(SubjectKind kind, SubjectSlot parent, LaneBo
     if (parent != noSubject)
         ++references_[parent];
     return slot;
+}
+void WorkloadHistory::record(DeviceContributors contributors) {
+    auto& devices = frames_[current_].devices;
+    // At most one ranked summary per disk and two per graphics adapter in a scan.
+    if (devices.size() < DeviceNames::maxIoDevices + 2 * GpuPercentages::capacity)
+        devices.push_back(std::move(contributors));
 }
 void WorkloadHistory::record(WorkSample sample) {
     if (sample.subject == noSubject)

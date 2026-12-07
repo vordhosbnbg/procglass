@@ -51,6 +51,14 @@ const ContributorList& HoverContributors::prepare(const WorkloadHistory& work, c
     end_ = frame.end;
     scope_ = scope;
     list_ = {};
+    if (usesGpuAdapter(scope.resource) || (scope.resource == Resource::disk && scope.device != primaryIoDevice)) {
+        const auto it = std::ranges::find_if(frame.devices, [&](const auto& source) {
+            return source.resource == scope.resource && source.device == scope.device;
+        });
+        if (it != frame.devices.end())
+            list_ = it->list;
+        return list_;
+    }
     const bool scoped = scope.lane.serial;
     if (scoped && (!work.contains(scope.lane) || (scope.member.serial && !work.contains(scope.member))))
         return list_;

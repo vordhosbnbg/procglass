@@ -70,10 +70,14 @@ struct CpuRecorder::WorkloadSampler {
     CgroupScan groups;
     AttributionCapture capture{sysconf(_SC_CLK_TCK)};
 
-    AttributionInput read(const std::optional<DeviceCounters>& disk) {
+    GpuClientScan clients;
+    AttributionInput read(const std::optional<DeviceCounters>& disk, HardwareSampler& sampler,
+                          const TrackingSources& sources) {
         AttributionInput input{};
         if (disk)
             input.disk = DiskStamp{disk->identity, disk->generation};
+        sampler.readGpuClients(sources, clients);
+        input.gpuClients = &clients;
         input.coverage.processScan = tasks.sample();
         input.coverage.groupScan = groups.sample(disk ? std::optional(disk->identity) : std::nullopt);
         input.processes = tasks.processes();
@@ -230,6 +234,9 @@ void CpuRecorder::setGraphLayout(const GraphLayout& layout) {
     if (requestedTracking_ == next)
         return;
     capture_.retainSources(next);
+    continuousWorkSources_.intersect(next);
+    if (workInFlight_)
+        workInFlight_->intersect(next);
     if (inFlight_)
         inFlight_->intersect(next);
     requestedTracking_ = next;
@@ -253,11 +260,15 @@ void CpuRecorder::collect() {
         HardwareReading hardware;
         std::optional<CpuCounters> cpu;
         TrackingSources sources;
+        {
+            std::lock_guard lock(mutex_);
+            sources = requestedTracking_;
+            if (due.hardware)
+                inFlight_ = sources;
+            if (due.workloads)
+                workInFlight_ = sources;
+        }
         if (due.hardware) {
-            {
-                std::lock_guard lock(mutex_);
-                inFlight_ = sources = requestedTracking_;
-            }
             sampler_.setTracking(sources);
             if (!sources.cpuDetails)
                 logical.clear();
@@ -270,14 +281,19 @@ void CpuRecorder::collect() {
         std::optional<AttributionInput> work;
         Milliseconds workBoot{}, workAwake{};
         if (due.workloads) {
-            work = workloads_->read(hardware.disk ? hardware.disk : sampler_.readDisk());
+            work = workloads_->read(hardware.disk ? hardware.disk : sampler_.readDisk(), sampler_, sources);
             workBoot = (boot + clockTime(CLOCK_BOOTTIME) - bootOrigin) / 2;
             workAwake = (awake + clockTime(CLOCK_MONOTONIC) - awakeOrigin) / 2;
         }
         {
             std::lock_guard lock(mutex_);
-            if (work)
+            if (work) {
+                continuousWorkSources_.intersect(*workInFlight_);
+                work->continuous = &continuousWorkSources_;
                 workloads_->capture.observe(workBoot, workAwake, *work);
+                continuousWorkSources_ = *workInFlight_;
+                workInFlight_.reset();
+            }
             if (due.hardware) {
                 if (*inFlight_ != sources) {
                     capture_.retainSources(*inFlight_, &hardware);

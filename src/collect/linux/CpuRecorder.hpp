@@ -75,8 +75,8 @@ class CpuRecorder {
     int ready_{-1};
     std::mutex mutex_;
     HardwareSampler sampler_;
-    TrackingSources requestedTracking_;
-    std::optional<TrackingSources> inFlight_;
+    TrackingSources requestedTracking_, continuousWorkSources_;
+    std::optional<TrackingSources> inFlight_, workInFlight_;
     CpuCapture capture_;
     std::unique_ptr<WorkloadSampler> workloads_;
     bool failed_{};

@@ -7,7 +7,11 @@ class WorkloadReplay {
   public:
     static constexpr unsigned jobs = 20;
     WorkloadReplay();
-    void observe(Milliseconds time, std::uint64_t machineBusyTicks, const HardwareReading& hardware);
+    void observe(Milliseconds time, std::uint64_t machineBusyTicks, const HardwareReading& hardware,
+                 const TrackingSources* sources = nullptr);
+    void retainSources(const TrackingSources& sources) {
+        continuous_.intersect(sources);
+    }
     [[nodiscard]] const WorkloadHistory& history() const {
         return capture_.history();
     }
@@ -19,5 +23,7 @@ class WorkloadReplay {
     Milliseconds last_{-1};
     std::uint64_t previousTicks_{};
     ProcessIo previousIo_{};
+    GpuClientScan gpuClients_;
+    TrackingSources continuous_;
 };
 } // namespace procglass
