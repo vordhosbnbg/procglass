@@ -1,5 +1,6 @@
 #include "core/CpuHistory.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <iostream>
@@ -30,6 +31,34 @@ int main() {
     if (!history.append({3500ms, 3600ms, 1.0}) || history.summarize(0ms, 1500ms).meanBusyFraction ||
         history.summarize(0ms, 4000ms).covered != 2100ms) {
         std::cerr << "Eviction did not preserve the newest intervals\n";
+        return 1;
+    }
+    procglass::CpuHistory empty(0);
+    if (empty.append({0ms, 1ms, 1.0}) || empty.summarize(0ms, 1ms).meanBusyFraction) {
+        return 1;
+    }
+    procglass::CpuHistory ring(3);
+    for (int i = 0; i < 30; ++i) {
+        const auto start = i * 1s;
+        if (!ring.append({start, start + 500ms, 0.5})) {
+            return 1;
+        }
+        int oldest = std::max(0, i - 2);
+        for (const auto segment : ring.intervals()) {
+            for (const auto& interval : segment) {
+                if (interval.begin != oldest++ * 1s) {
+                    std::cerr << "Wraparound changed chronological order\n";
+                    return 1;
+                }
+            }
+        }
+        if (oldest != i + 1) {
+            return 1;
+        }
+    }
+    const auto clipped = ring.summarize(27250ms, 29250ms);
+    if (clipped.covered != 1000ms || clipped.meanBusyFraction != 0.5) {
+        std::cerr << "Clipping across the wrapped buffer lost coverage\n";
         return 1;
     }
     return 0;

@@ -1,9 +1,11 @@
 #pragma once
 
+#include <array>
 #include <chrono>
 #include <cstddef>
-#include <deque>
 #include <optional>
+#include <span>
+#include <vector>
 
 namespace procglass {
 
@@ -28,10 +30,13 @@ class CpuHistory {
     // Gaps are allowed. Invalid or overlapping input leaves existing history intact.
     [[nodiscard]] bool append(CpuInterval interval);
     [[nodiscard]] CpuSummary summarize(Milliseconds begin, Milliseconds end) const;
+    // Chronological, borrowed segments. Finish reading before the next append or move.
+    [[nodiscard]] std::array<std::span<const CpuInterval>, 2> intervals() const;
 
   private:
-    std::size_t capacity_;
-    std::deque<CpuInterval> intervals_;
+    std::vector<CpuInterval> slots_;
+    std::size_t next_{};
+    std::size_t count_{};
 };
 
 } // namespace procglass

@@ -4,7 +4,7 @@ Updated 2026-12-07. The repository builds a headless CPU sampler and replay. The
 
 Stable IDs survive reordering. **Pending** items describe the implementation path. **Exploration** items preserve a question, its prerequisites, and the evidence needed to adopt a solution. Move an item to **In progress** when work begins and to **Done** after its acceptance checks pass. Record the date, preset, checks run, and outstanding platform limits. Keep long results in a linked report when needed. Run `python3 tools/checkRoadmap.py` after moving or adding items.
 
-## Pending
+## In progress
 
 ### R-002 · Prove the Plasma tray and desktop lifecycle
 
@@ -14,6 +14,8 @@ Rasterize one CPU history sparkline on the CPU, using a fixed 0–100% scale and
 
 **Accept when** a real Plasma Wayland panel displays the advancing fixture at normal and fractional scale, activation opens a normally decorated window, hiding/reopening it preserves history, and Quit releases the tray item. A cold tray-only start creates no Vulkan device. Record the backend, menu and activation behavior, and whether X11/Xwayland was exercised. The pinned SDL Unix code can poll with an active tray and can use a finer polling fallback without a usable window. Measure wakeups before and after the first window opens. Evaluate a second user-selected icon only if a separate resource merits persistent panel space. Compare a D-Bus readiness-driven tray adapter if those results compromise idle cost.
 
+**Tray experiment, 2026-12-07.** A Release-linked probe registered the pinned SDL in-memory tray on Plasma Wayland. With one icon update per second, the main thread recorded 4,483 voluntary context switches during five seconds before creating a window, and 102 during five seconds after hiding one. These counts from `getrusage(RUSAGE_THREAD)` are a proxy for wakeups. Compare a readiness-driven transport on the same host.
+
 ### R-003 · Keep real CPU history while the window is closed
 
 **Depends on** R-001. **Area** Collector and history. The one-shot `--sample` already reads aggregate CPU. Turn that path into a resident producer.
@@ -22,7 +24,11 @@ Start with approximately one reading per second and five minutes of in-memory hi
 
 Compare the current deque-backed `CpuHistory` with a preallocated circular buffer using the same replay and retention limit. Count steady-state allocations over repeated wraparound. Check that clipped selections and intervals containing gaps produce the same covered duration and weighted mean after eviction. Record the comparison and the storage choice here.
 
+**Storage result, 2026-12-07.** On Arch Linux x86-64, Clang `-O3`, filling 300 slots then running 30,000 append/query pairs counted 1,428 calls to `operator new` with the deque and zero with the preallocated ring. The replay used 750 ms intervals every second, with busy fraction `(sampleIndex % 9) / 8.0`. Each query covered the preceding 3,250 ms through 125 ms into the new sample. Both implementations produced the same total coverage (71,958,000 ms including warm-up) and sum of means (15,147.884253902819). Selected the ring. All three Debug CTests passed, including repeated wraparound and clipped coverage in `core.cpu-history`. Resident sampling and publication are pending.
+
 **Accept when** a recorded counter sequence and the equivalent live sequence use the same conversion path. Tests cover gaps, reset, eviction, and a delayed consumer. A burst collected with the window hidden is visible after reopening. Normal collection runs as an ordinary user.
+
+## Pending
 
 ### R-004 · Open, scrub, and pin the CPU timeline
 
