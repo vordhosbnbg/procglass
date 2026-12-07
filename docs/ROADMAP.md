@@ -6,6 +6,50 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
+### R-031 · Rename Memory to RAM and place GPU directly below it
+
+Use **RAM** for the system-memory graph in the overview, resource selector and interval inspector. Keep used RAM as its primary series. The default order becomes CPU, RAM, GPU, Disk, Network. R-032 inserts VRAM immediately after GPU. Resource selection, arrow-key navigation, hover and interval comparisons must follow the displayed row even when a machine has no GPU or the user later reorders graphs.
+
+**Accept when** a fresh live and replay layout shows the intended order, and clicking or keyboard-selecting RAM, GPU or Disk opens measurements for that resource at the same pin. Check the layout with and without a detected GPU.
+
+### R-032 · Chart used VRAM for the selected GPU
+
+Add a **VRAM** graph directly below GPU. Show device-reported used video memory in bytes with readable units and the adapter’s reported capacity where available. In the default layout, switching the R-030 GPU selector updates both graphs and their historical readouts at the same instant. Record the driver’s definition of used memory. On integrated GPUs distinguish dedicated VRAM from shared system memory. A missing counter or suspended adapter leaves a gap.
+
+**Accept when** a two-adapter replay with different capacities and memory profiles shows the correct usage, capacity, hover value and selected-interval peak after switching adapters. Exercise measured zero, missing capacity and missing usage independently. Compare a live reading against the driver on available hardware and record coverage for other backends.
+
+### R-033 · Make startup and close-to-tray behavior independently configurable
+
+Add two persistent Settings checkboxes named **Minimize to tray on close** and **Start minimized in tray**. Default both on to preserve the current first-run behavior. The first takes effect on the next window close, including the custom X and the window-manager close action. When enabled, capture continues and the panel can reopen the same view. When disabled, closing quits. The second determines whether a new launch opens the main window. An explicit Quit always exits. If the tray is unavailable, start visibly and allow the window to close normally.
+
+**Accept when** all four combinations work across actual restarts in Plasma. Verify ongoing capture and a preserved pin after closing to the tray, ordinary title-bar minimize, explicit Quit, and launch and close without a tray host. Apply the startup preference before creating the window or Vulkan renderer.
+
+### R-034 · Identify available devices and track the chosen graph sources
+
+Give each configurable graph a resource identity and, where applicable, a device identity. Discover disks, network interfaces and graphics adapters for the editor in R-035. Support simultaneous histories for selected devices of the same kind. Disk and Network currently capture one startup-selected device each. Preserve their existing defaults and explicit environment overrides for an unconfigured layout. Distinguish whole disks, partitions and virtual devices in the picker. Each device-bound readout, interval summary and contributor query must use the named device.
+
+Make the tracking choice effective in the recorder, including while the window is closed. Share reads when multiple graphs need the same source. Release unneeded sampling work when its last consumer is removed, accounting for the CPU tray and the default GPU adapter selector. A newly tracked device starts with its first real observation. Reordering a graph preserves its retained history. Keep device identities and history storage bounded, and persist the chosen sources across restarts.
+
+**Accept when** two disks, interfaces or adapters with deliberately different activity can be distinguished at the same timestamp. Removing one source preserves the other’s history. Exercise a missing or replaced device and verify that an old pin never acquires the replacement’s data. Measure collection cost with one and several tracked devices.
+
+### R-035 · Edit the graph layout with add, remove and drag handles
+
+Provide a dedicated graph edit mode in the main window. **+** opens a picker of available graphs and devices. **−** removes the chosen graph. Give each displayed graph a dedicated reorder handle. Show these controls only in edit mode. Dragging the handle changes row order and gives visible feedback about the drop position. Keep plot selection, middle-button panning and Ctrl+scroll zoom usable in normal viewing. Save the chosen rows, devices and order for the next launch.
+
+**Accept when** a user can add a second device graph, drag it from last to first, remove another row and recover the same layout after restart. A pin and the focused graph follow their identities through a reorder. Removing the last row leaves an accessible **+**. Check cancellation of a drag, scrolling through a long layout and handle hit targets at fractional desktop scale.
+
+### R-036 · Show up to three contributors on chart hover
+
+Add a persistent integer **Hover contributors** setting from 0 through 3. On each main-window chart, resolve the resource, device or workload and time under the pointer. List up to the configured count in descending order, with an observed identity and a contribution in meaningful units. Reuse the CPU, RAM and device-scoped storage ranking in R-009. For Network, GPU and VRAM, use attributable counters for the displayed device where available. Document coverage and show a concise unavailable state when attribution is unsupported, disabled or missing. Clearly identify the covering workload scan interval when its cadence is coarser than the hardware chart.
+
+**Accept when** moving across two known bursts changes the ranking at the correct historical interval, switching devices changes the ranking source, and gaps never reuse the last list. Exercise all four counts, ties, fewer contributors than requested and a workload that has already exited. At zero, skip the hover ranking query. Preserve the existing value and per-core tooltips, and check pointer latency on a busy replay.
+
+### R-037 · Mark and label up to three recorded peaks per chart
+
+Add a separate persistent integer **Peak labels** setting from 0 through 3. For each chart, find up to that many distinct peaks in the visible time range and place the recorded value and unit beside each marker. Use the original measurement and timestamp even when several samples share a screen pixel. Treat a flat-topped burst as one peak, resolve ties consistently, and preserve gaps. On multi-series charts, identify the series and apply the count to the chart as a whole. Keep pressure on its separately labeled scale.
+
+**Accept when** a replay with isolated spikes, a plateau, equal peaks and a gap produces the expected values and timestamps at both close and wide zoom. Check all four counts, live following, panning, adapter changes, narrow windows and fractional scaling. Labels must remain legible near the plot edges or near one another and leave the hover cursor usable. At zero, skip peak annotation work.
+
 ## In progress
 
 ## Exploration
