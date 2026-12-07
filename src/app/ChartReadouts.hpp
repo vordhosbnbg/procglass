@@ -66,8 +66,9 @@ class ChartReadouts {
     [[nodiscard]] float minimumHeight(int entries, float compactPlotLines) const {
         return wide_ ? 5.7f * line_ : plotTop(entries) + compactPlotLines * line_;
     }
-    void heading(ImVec2 pos, const char* title, const char* source, const Label& current, const Label& maximum,
-                 ValueField* summary = nullptr, ValueField* axis = nullptr) const {
+    // A retained compact row also records where a clipped device name needs a native tooltip.
+    ImVec4 heading(ImVec2 pos, const char* title, const char* source, const Label& current, const Label& maximum,
+                   ValueField* summary = nullptr, ValueField* axis = nullptr) const {
         const auto ink = ImGui::GetColorU32(ImGuiCol_Text), muted = ImGui::GetColorU32(ImGuiCol_TextDisabled);
         if (wide_) {
             const float right = pos.x + identityWidth_;
@@ -86,7 +87,7 @@ class ChartReadouts {
                 ImGui::PopFont();
             }
             entry(pos, 3, "Scale max", maximum, muted, false, axis);
-            return;
+            return {};
         }
         char text[384];
         std::snprintf(text, sizeof text, "%s   %s", title, source);
@@ -95,12 +96,17 @@ class ChartReadouts {
         const float axisY = wrap ? pos.y + line_ : pos.y;
         const float right = wrap ? pos.x + width_ : axisX - gap_;
         clipped(pos, right, ink, text);
-        if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(pos, {right, pos.y + line_}) &&
-            ImGui::CalcTextSize(text).x > right - pos.x)
-            ImGui::SetTooltip("%s", text);
+        const bool overSource = ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(pos, {right, pos.y + line_});
+        ImVec4 sourceHint{};
+        if ((summary || overSource) && ImGui::CalcTextSize(text).x > right - pos.x) {
+            sourceHint = {pos.x, pos.y, right, pos.y + line_};
+            if (overSource)
+                ImGui::SetTooltip("%s", text);
+        }
         ValueFont font;
         clipped({axisX, axisY}, pos.x + width_, muted, "0 –");
         reading({axisX + axisWidth_ - fieldWidth_, axisY}, pos.x + width_, maximum, muted, axis);
+        return sourceHint;
     }
     void entry(ImVec2 origin, int index, const char* labelText, const Label& value, ImU32 color, bool series = true,
                ValueField* field = nullptr) const {

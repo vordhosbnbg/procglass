@@ -448,3 +448,23 @@ Neither binary scanned or uploaded chart history during the pinned scrub. The up
 On physical 3840 × 2160 KWin at 119.88 Hz and 2× scale, 536 live hover frames reached presentation in 4.5 seconds with five discards. All 495 animation-only paint attempts performed zero layouts, plot scans, tessellations and history uploads. A 3.65-second pinned scrub presented 213 of 215 submissions, with zero layouts and zero history transfers. ProcGlass used 6.93% of one core and whole-desktop KWin used 15.31%. Each resolved pointer move was sent through an app-local input pipe. Across 213 moves with a single matching presented input frame before the next input, the median interval from send to presentation feedback was 17.35 ms and the 95th percentile was 24.64 ms. This measures software input delivery through compositor presentation. The subsequent two-second stationary pin and minimized window each submitted zero frames.
 
 At 1× and 1.25× display scale, 13 full-window comparisons per scale covered all six charts, zero through three contributors, workload scan changes, measured and missing per-core intervals, hits on a 16-core stack, inter-row gaps and near-edge popup placement. The reference used regular ImGui windows and allowed their automatic sizing to settle. The resident and stock-backend paths each passed all 26 comparisons, with at most 268 differing pixels in an image and a maximum of two RGB levels per channel. Both Clang presets passed all 25 tests, including a short viewport whose 12-core tooltip requires native clipping.
+
+## Selected intervals and ranked contributors
+
+In 0.8.26, the selected interval, its boundary and the moving hover cursor all use the capture-time plot coordinates. With a selection and the pointer outside the charts, the footer and readings stay at the pinned observation. Interval summaries, ranked contributors and the observed workload list can reuse their existing geometry across pointer moves. A publication checks the captured ranges and catalog that supplied the inspector. A change to those inputs triggers a fresh layout. The expanded workload charts still have additional cursor-dependent values, peaks and coverage text.
+
+On a virtual 119.85 Hz KWin output, a 1200 × 820 Release replay received 216 pointer moves across six hardware rows at roughly 17 ms intervals. A left drag had selected about 5.3 seconds of CPU activity and opened the ranked contributor list. Both binaries continued to collect 100 ms hardware samples and four-second workload scans.
+
+| Virtual selected interval, one traced run per binary | 0.8.25 | 0.8.26 |
+| --- | ---: | ---: |
+| Presentations / layouts during the scrub | 248 / 248 | 215 / 1 |
+| Pointer-only paints / layouts | 197 / 197 | 214 / 0 |
+| Median pointer-only paint duration | 736 µs | 501 µs |
+| ProcGlass / KWin CPU during scrub, percent of one core | 9.33 / 10.62 | 6.39 / 9.26 |
+| Submissions in two seconds stationary / 1.5 seconds minimized | 0 / 0 | 0 / 0 |
+
+All 215 submissions reached presentation. One publication-triggered paint refreshed the layout. Neither version scanned, tessellated or uploaded history during the scrub.
+
+The physical 3840 × 2160, 119.88 Hz run at 2× scale selected a 1.144-second interval. All 215 scrub submissions reached presentation in 3.65 seconds. Across 214 pointer-only paints, layouts, plot scans, tessellations and history-buffer bytes were zero. ProcGlass used 6.38% of one core and whole-desktop KWin used 14.39%. For 215 pointer moves matched to one displayed input frame before the next move, median app-local input to compositor presentation was 17.13 ms with a 24.33 ms 95th percentile. The following two-second stationary and minimized windows each submitted zero frames.
+
+Both Clang presets passed 25/25. The interaction test preserves the selection across rows, refreshes the contributor list on a catalog change even with hover contributors disabled, expires the selection at the retention boundary and verifies the native tooltip for a truncated device name in a compact chart header. Thirty-two comparisons against fresh ImGui frames covered selected points and intervals, CPU, RAM and GPU focus, both inspector lists, clipped narrow layouts and a pointer outside the charts. The resident and stock-backend paths were compared at 1× and 1.25×. No image differed in more than 118 pixels or by more than two RGB levels per channel.

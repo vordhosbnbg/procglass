@@ -630,12 +630,13 @@ bool retainedPointer() {
     timeline.appearance().animateTransitions = false;
     timeline.appearance().apply(true);
     TestPainter painter;
+    WorkloadHistory* source = nullptr;
     ChartLayer layer;
     auto& io = ImGui::GetIO();
     const auto full = [&](bool retain = true) {
         ImGui::NewFrame();
         layer.clear();
-        timeline.draw(history, 60s, {}, nullptr, 12., nullptr, 0, &painter, retain ? &layer : nullptr);
+        timeline.draw(history, 60s, {}, source, 12., nullptr, 0, &painter, retain ? &layer : nullptr);
         ImGui::Render();
     };
     io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
@@ -644,7 +645,7 @@ bool retainedPointer() {
     const auto cpu = plottedRow(timeline, 0), ram = plottedRow(timeline, 1);
     auto point = ImTrunc(cpu.GetCenter());
     const auto pan = [&](ImVec2 to) {
-        return timeline.drawMotion(history, 60s, 12., painter, layer, nullptr, nullptr, to);
+        return timeline.drawMotion(history, 60s, 12., painter, layer, source, nullptr, to);
     };
     const auto settle = [&](ImVec2 at) {
         io.AddMousePosEvent(at.x, at.y);
@@ -692,7 +693,51 @@ bool retainedPointer() {
         return false;
     io.AddMouseButtonEvent(ImGuiMouseButton_Middle, false);
     full();
-    return compare(point) && timeline.displayedRange().end == end;
+    if (!compare(point) || timeline.displayedRange().end != end)
+        return false;
+
+    // A selected interval keeps its summary while the hardware cursor changes rows.
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    full();
+    io.AddMousePosEvent(point.x + 30, point.y);
+    full();
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    full();
+    full(false);
+    const auto selected = timeline.view().selection();
+    if (!selected || selected->begin >= selected->end)
+        return false;
+    const auto high = ImTrunc(plottedRow(timeline, 0).GetCenter());
+    const auto low = ImTrunc(plottedRow(timeline, 1).GetCenter());
+    settle(high);
+    if (!compare(low) || !compare(high))
+        return false;
+    WorkloadHistory work;
+    work.beginFrame(20s, 60s);
+    source = &work;
+    auto prefs = timeline.settings().preferences;
+    prefs.hoverContributors = 0;
+    timeline.setPreferences(prefs);
+    settle(low);
+    if (!compare(high, false) || !compare(low, false))
+        return false;
+    const auto remains = timeline.view().selection();
+    if (!remains || remains->begin != selected->begin || remains->end != selected->end)
+        return false;
+    const DeviceNames devices;
+    const auto publication = [&](Milliseconds capture) {
+        return timeline.drawMotion(history, capture, 12., painter, layer, source, nullptr, {}, &devices);
+    };
+    if (!publication(61s))
+        return false;
+    // The catalog can change the ranked list even when the hover popup is disabled.
+    work.beginFrame(60s, 64s);
+    if (publication(64s))
+        return false;
+    settle({-FLT_MAX, -FLT_MAX});
+    if (layer.tooltip || !publication(64s))
+        return false;
+    return !publication(400s);
 }
 
 bool retainedPublication() {
@@ -706,10 +751,10 @@ bool retainedPublication() {
     ChartLayer layer;
     DeviceNames devices;
     devices.gpus.push_back({"A", true, "slot-0"});
-    const auto full = [&](Milliseconds end) {
+    const auto full = [&](Milliseconds end, bool retain = true) {
         ImGui::NewFrame();
         layer.clear();
-        timeline.draw(history, end, devices, nullptr, 12., nullptr, 0, &painter, &layer);
+        timeline.draw(history, end, devices, nullptr, 12., nullptr, 0, &painter, retain ? &layer : nullptr);
         ImGui::Render();
     };
     const auto update = [&](Milliseconds end) {
@@ -748,7 +793,41 @@ bool retainedPublication() {
         return false;
     full(31s);
     full(31s);
-    return update(31s);
+    if (!update(31s))
+        return false;
+
+    // In a compact layout the device name can overlap the chart's input rectangle.
+    // Entering a truncated name hands the pointer to its ImGui tooltip. A normal gutter stays retained.
+    auto& io = ImGui::GetIO();
+    const auto originalSize = io.DisplaySize;
+    io.DisplaySize = {395, 1000};
+    devices.gpus[0].label.assign(180, 'W');
+    full(31s, false);
+    full(31s, false);
+    const auto previous = plottedRow(timeline, 1), gpu = plottedRow(timeline, 2);
+    const float x = gpu.Min.x + 5;
+    io.AddMousePosEvent(x, gpu.GetCenter().y);
+    for (int i = 0; i < 4; ++i)
+        full(31s);
+    const auto move = [&](float y) {
+        return timeline.drawMotion(history, 31s, 12., painter, layer, nullptr, nullptr, ImVec2{x, y});
+    };
+    bool sawHint = false, sawGutter = false;
+    for (float y = std::ceil(previous.Max.y); y < gpu.Min.y; ++y) {
+        if (move(y)) {
+            sawGutter = true;
+            continue;
+        }
+        io.AddMousePosEvent(x, y);
+        full(31s);
+        full(31s);
+        sawHint = ImGui::GetCurrentContext()->TooltipPreviousWindow && !move(gpu.GetCenter().y);
+        break;
+    }
+    io.DisplaySize = originalSize;
+    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    full(31s);
+    return sawHint && sawGutter;
 }
 
 bool retainedOverview(const procglass::HardwareHistory& history) {

@@ -103,6 +103,7 @@ class HardwareTimeline {
         std::array<double, 3> readings{};
         ValueField summary, maximum;
         std::array<ValueField, 3> legends{};
+        ImVec4 sourceHint{};
     };
     struct TooltipInput {
         const WorkloadHistory* workloads{};
@@ -126,16 +127,19 @@ class HardwareTimeline {
         bool ticks{}, stacked{};
         ImFont *face{}, *body{};
         ImU32 muted{};
+        struct Caption {
+            ImVec2 pos{};
+            float inlineWidth{}, spacing{};
+            bool sameLine{};
+        } caption;
         struct Hover {
-            float fraction{}, inlineWidth{}, spacing{};
-            ImVec2 caption{};
+            float fraction{};
             int row{-1};
             ImVec2 hitMin{}, hitMax{};
             ImVec2 pointer{}, size{}, placedAt{};
             float coreY{};
             ImGuiDir direction{ImGuiDir_None};
             std::optional<TooltipInput> tooltip{};
-            bool sameLine{};
         };
         std::optional<Hover> hover;
     } motion_;
