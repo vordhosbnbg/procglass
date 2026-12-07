@@ -156,22 +156,21 @@ class Desktop {
         return work && work->frameCount() ? work->frame(work->frameCount() - 1).end : -1ms;
     }
 
+    void updateTray() {
+        graph_.draw(snapshot_.history, snapshot_.end);
+        tray_.publish();
+    }
+
     void updateViews(bool hardwareChanged) {
         if (traceFrames_)
             trace(hardwareChanged ? "sample" : "workload");
-        if (hardwareChanged) {
-            graph_.draw(snapshot_.history, snapshot_.end);
-            tray_.publish();
-        }
+        if (hardwareChanged)
+            updateTray();
         if (window_)
             pumpEvents(true);
     }
 
     bool openWindow() {
-        if (replay_)
-            replay_->snapshot().publishTo(snapshot_, true);
-        if (recorder_ && !recorder_->readLatest(snapshot_, true, workloads_.get()))
-            return false;
         if (!window_) {
             if (!SDL_Init(SDL_INIT_VIDEO))
                 return reportSdlFailure();
@@ -206,7 +205,6 @@ class Desktop {
             return reportSdlFailure();
         if (!SDL_ShowWindow(window_) || !SDL_RaiseWindow(window_))
             return reportSdlFailure();
-        visible_ = true;
         releaseRenderer_ = false;
         pumpEvents(true);
         return !failed_;
@@ -273,7 +271,6 @@ class Desktop {
             return;
         }
         SDL_HideWindow(window_);
-        visible_ = false;
         releaseRenderer_ = true;
     }
 
@@ -305,19 +302,14 @@ class Desktop {
                 break;
             case SDL_EVENT_WINDOW_HIDDEN:
             case SDL_EVENT_WINDOW_MINIMIZED:
-                visible_ = false;
+            case SDL_EVENT_WINDOW_OCCLUDED:
                 timeline_.cancelDrag();
                 timeline_.resetLiveEdge();
                 break;
             case SDL_EVENT_WINDOW_SHOWN:
             case SDL_EVENT_WINDOW_RESTORED:
-                visible_ = true;
-                [[fallthrough]];
             case SDL_EVENT_WINDOW_EXPOSED:
             case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
-                refreshAppearance();
-                redraw = true;
-                break;
             case SDL_EVENT_WINDOW_MAXIMIZED:
             case SDL_EVENT_SYSTEM_THEME_CHANGED:
             case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
@@ -327,11 +319,31 @@ class Desktop {
                 break;
             }
         }
-        if (redraw && visible_) {
-            paint();
+        // Wayland reports compositor minimization as occlusion and restoration as exposure.
+        // Take the final flags after draining events; an expose can also accompany a hidden resize.
+        const auto flags = SDL_GetWindowFlags(window_);
+        const bool canPaint =
+            !releaseRenderer_ && !(flags & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED));
+        if (canPaint && !visible_) {
+            const auto previousEnd = snapshot_.end;
+            if (replay_)
+                replay_->snapshot().publishTo(snapshot_, true);
+            if (recorder_ && !recorder_->readLatest(snapshot_, true, workloads_.get())) {
+                failed_ = true;
+                g_main_loop_quit(loop_);
+                return;
+            }
+            if (snapshot_.end != previousEnd)
+                updateTray();
+            redraw = true;
         }
-        if (releaseRenderer_ && !visible_ && renderer_) {
+        visible_ = canPaint;
+        if (redraw && visible_)
+            paint();
+        if (releaseRenderer_ && renderer_) {
+            visible_ = false;
             timeline_.finishDrag();
+            timeline_.resetLiveEdge();
             submittedBeforeClose_ += renderer_->submittedFrames();
             renderer_.reset();
             releaseRenderer_ = false;

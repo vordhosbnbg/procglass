@@ -40,7 +40,9 @@ def exerciseTray(executable, live, trace):
 
     def lastEvent(event):
         prefix = f"procglass {event} "
-        for line in reversed(os.pread(trace.fileno(), 65536, 0).decode().splitlines()):
+        end = os.fstat(trace.fileno()).st_size
+        tail = os.pread(trace.fileno(), min(end, 65536), max(0, end - 65536)).decode(errors="replace")
+        for line in reversed(tail.rpartition("\n")[0].splitlines()):
             if line.startswith(prefix):
                 return dict(field.split("=") for field in line[len(prefix):].split())
         return {}
@@ -99,17 +101,31 @@ def exerciseTray(executable, live, trace):
         call(service, path, ITEM, "Activate", "(ii)", (0, 0))
         state = waitFor(windowInfo)
         assert state["width"] > 0 and state["height"] > 0
-        with tempfile.TemporaryDirectory() as tmp:
-            script = Path(tmp, "close.js")
-            script.write_text(f"for (const w of workspace.windowList()) {{ if (w.pid === {app.pid}) w.closeWindow(); }}")
-            tag = f"procglass-tray-check-{app.pid}"
-            interface = "org.kde.kwin.Scripting"
-            sid, = call("org.kde.KWin", "/Scripting", interface, "loadScript", "(ss)", (str(script), tag))
-            try:
-                call("org.kde.KWin", f"/Scripting/Script{sid}", "org.kde.kwin.Script", "run")
-                waitFor(lambda: not windowInfo())
-            finally:
-                call("org.kde.KWin", "/Scripting", interface, "unloadScript", "(s)", (tag,))
+        def windowAction(action, observed):
+            with tempfile.TemporaryDirectory() as tmp:
+                script = Path(tmp, "window.js")
+                script.write_text(f"for (const w of workspace.windowList()) {{ if (w.pid === {app.pid}) {{ {action} }} }}")
+                tag = f"procglass-tray-check-{app.pid}"
+                interface = "org.kde.kwin.Scripting"
+                sid, = call("org.kde.KWin", "/Scripting", interface, "loadScript", "(ss)", (str(script), tag))
+                try:
+                    call("org.kde.KWin", f"/Scripting/Script{sid}", "org.kde.kwin.Script", "run")
+                    waitFor(observed)
+                finally:
+                    call("org.kde.KWin", "/Scripting", interface, "unloadScript", "(s)", (tag,))
+
+        windowAction("w.minimized = true;", lambda: (windowInfo() or {}).get("minimized"))
+        def minimizedSample():
+            state = lastEvent("sample")
+            return state if state.get("visible") == "0" and state.get("renderer") == "1" else None
+        first = waitFor(minimizedSample)
+        waitFor(lambda: int(lastEvent("sample")["capture_ms"]) >= int(first["capture_ms"]) + 500)
+        assert lastEvent("sample")["frames"] == first["frames"]
+        windowAction("w.minimized = false; workspace.activeWindow = w;",
+                     lambda: (windowInfo() or {}).get("minimized") is False)
+        waitFor(lambda: int(lastEvent("frame").get("frames", 0)) > int(first["frames"]))
+
+        windowAction("w.closeWindow();", lambda: not windowInfo())
         hidden = pixmap()
         def hiddenSample():
             state = lastEvent("sample")
@@ -124,7 +140,7 @@ def exerciseTray(executable, live, trace):
         click("Quit")
         assert app.wait(5) == 0
         waitFor(lambda: service + path not in registered())
-        print("Plasma tray, activation, close/reopen, advancing hidden history, and Quit passed.")
+        print("Plasma tray, activation, compositor minimize/restore, close/reopen, advancing hidden history, and Quit passed.")
     finally:
         if app.poll() is None:
             app.terminate()
