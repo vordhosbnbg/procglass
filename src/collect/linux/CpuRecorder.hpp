@@ -37,19 +37,22 @@ class CpuCapture {
 };
 
 // The pollable notification coalesces updates. Each reader receives an independent history.
+class WorkloadHistory;
 class CpuRecorder {
   public:
-    static std::expected<std::unique_ptr<CpuRecorder>, std::string> start();
+    static std::expected<std::unique_ptr<CpuRecorder>, std::string> start(bool workloads = false);
     ~CpuRecorder();
     CpuRecorder(const CpuRecorder&) = delete;
     CpuRecorder& operator=(const CpuRecorder&) = delete;
     [[nodiscard]] int notificationFd() const {
         return ready_;
     }
-    [[nodiscard]] bool readLatest(CpuSnapshot& destination, bool includeHardware = true);
+    [[nodiscard]] bool readLatest(CpuSnapshot& destination, bool includeHardware = true,
+                                  WorkloadHistory* workloads = nullptr);
 
   private:
-    CpuRecorder();
+    struct WorkloadSampler;
+    explicit CpuRecorder(bool workloads);
     void collect();
     int timer_{-1};
     int stop_{-1};
@@ -57,6 +60,7 @@ class CpuRecorder {
     std::mutex mutex_;
     HardwareSampler sampler_;
     CpuCapture capture_;
+    std::unique_ptr<WorkloadSampler> workloads_;
     bool failed_{};
     std::thread worker_;
 };

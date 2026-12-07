@@ -42,6 +42,8 @@ Replay reports **50.0% mean CPU over 3000 of 4000 ms**. The uncovered second is 
 
 The live check takes two readings of the aggregate `cpu` row in `/proc/stat`, about one second apart. Its percentage is normalized across the machine. Idle and I/O-wait ticks count as idle for this measure, and guest ticks are already included in the user and nice counters. Run `procglass --help` for the available commands.
 
+Run `procglass --workloads` to retain five minutes of process and cgroup observations alongside the hardware timeline. Capture starts in the tray and takes a scan every four seconds, including while the window is closed. Select a time on the graph, open **Observed workloads**, then filter by executable, PID or unit. Select a row to inspect the recorded command, job ancestry, unit and available CPU, storage and residency measurements. Workers that start and exit between scans can contribute to a unit total without leaving an observed process identity. [Capture cost and coverage](docs/performance/attribution.md)
+
 For frame diagnostics, launch the desktop with `PROCGLASS_TRACE_FRAMES=1`. Standard error records sample arrivals and successful window submissions with monotonic timestamps, the visible state, and the selected capture range. Leave tracing disabled for timing runs.
 
 ## Source layout

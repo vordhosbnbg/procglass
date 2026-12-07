@@ -42,6 +42,7 @@ int main() {
                           proc(42, 41, "clang++"),
                           proc(50, 10, "clang++"),
                           proc(70, 1, "index", "/system.slice/documents.service")};
+    processes[0].group = processes[0].key.pid; // A build runner gives each command a private process group.
     std::vector<CgroupObservation> groups{{3, 2, "/jobs.service/workers", 500, ProcessIo{200, 80}},
                                           {1, 0, "/", 1000, ProcessIo{1000, 1000}},
                                           {2, 1, "/jobs.service", 700, std::nullopt}};

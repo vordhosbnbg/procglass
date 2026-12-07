@@ -1,24 +1,8 @@
 # ProcGlass roadmap
 
-Updated 2026-12-07. The default executable records a CPU tray graph and four synchronized hardware rows for the Vulkan timeline. The desktop also supports deterministic replay. [Build and run](../README.md) · [Ownership decision](architecture/0001-history-and-presentation.md)
+Updated 2026-12-07. The default executable records a CPU tray graph and four synchronized hardware rows for the Vulkan timeline. Opt-in workload capture retains observed processes and service activity. The desktop also supports deterministic replay. [Build and run](../README.md) · [Ownership decision](architecture/0001-history-and-presentation.md)
 
 Stable IDs survive reordering. **Pending** items describe the implementation path. **Exploration** items preserve a question, its prerequisites, and the evidence needed to adopt a solution. Move an item to **In progress** when work begins and to **Done** after its acceptance checks pass. Record the date, preset, checks run, and outstanding platform limits. Keep long results in a linked report when needed. Run `python3 tools/checkRoadmap.py` after moving or adding items.
-
-## In progress
-
-### R-008 · Retain workload identity and historical attribution
-
-**Depends on** R-003, R-005. **Area** Linux process and service collection.
-
-Capture enough identity at observation time to inspect a process after exit. Within a boot, distinguish PID reuse with start time. Preserve observed parentage, executable identity and relevant invocation context when accessible. Use systemd unit or application metadata for names where available. Keep separate invocations under a shared shell distinct. Build a lane from observed ancestry such as `cmake → ninja → clang++`. Use the real executable name for unfamiliar tools. Role dictionaries and compiler-flag classifiers are outside the design.
-
-Measure the cost and coverage of periodic process scans versus cgroup v2 `cpu.stat` and `io.stat`. Aggregate each unit once, accounting for descendants and nested groups. Keep inaccessible counters, reparented children, and workers missed between reads visible as attribution limits. Keep aggregate system counters available even if a process disappears during collection.
-
-**Accept when** two concurrent builds in the same terminal, a standalone compiler, and an unrelated service produce distinct, inspectable histories. Repeat with an unfamiliar executable and simulated PID reuse. Show a completed process under its captured identity and explain a lane’s grouping on demand. Record overhead with attribution enabled and disabled.
-
-**Source comparison, 2026-12-07.** Added bounded process and cgroup v2 readers and a Release measurement probe. The three-run median at 1 Hz was 17.57 CPU ms/s for process identity, invocation and counters, and 4.47 CPU ms/s for cgroup CPU and selected-device I/O. Only the root cgroup exported I/O on this host. Three workers exited between process observations in 128 ms while their scope retained the CPU increment. The Linux fixture covers PID reuse, an unfamiliar executable, inaccessible counters, clipped arguments and nested group identity. All twelve Debug and Release CTests passed. The resident attribution policy, historical grouping, descendant accounting and enabled/disabled desktop comparison remain open. [Measurements and source coverage](performance/attribution.md)
-
-**Retained history, 2026-12-07.** The five-minute archive preserves process lifetimes, observed parentage, invocation arguments and unit paths after exit. A deterministic fixture separates two builds under one terminal session, their workers, an independent compiler and a service. It also checks adoption, PID reuse, clipped arguments and expiration while a slow reader holds an old snapshot. Cgroup CPU and selected-device I/O are reduced to each group's residual after measured descendants, including a missing intermediate counter. A changed disk generation starts a fresh baseline. A comparison with generation-checked resource handles confirmed that a stale selection must expire when its slot is reused. All 13 Clang Debug and Release CTests passed. Desktop publication, inspection of live completed jobs, and enabled/disabled measurements remain open.
 
 ## Pending
 
@@ -85,6 +69,24 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-008 · Retain workload identity and historical attribution
+
+**Depends on** R-003, R-005. **Area** Linux process and service collection.
+
+Capture enough identity at observation time to inspect a process after exit. Within a boot, distinguish PID reuse with start time. Preserve observed parentage, executable identity and relevant invocation context when accessible. Use systemd unit or application metadata for names where available. Keep separate invocations under a shared shell distinct. Build a lane from observed ancestry such as `cmake → ninja → clang++`. Use the real executable name for unfamiliar tools. Role dictionaries and compiler-flag classifiers are outside the design.
+
+Measure the cost and coverage of periodic process scans versus cgroup v2 `cpu.stat` and `io.stat`. Aggregate each unit once, accounting for descendants and nested groups. Keep inaccessible counters, reparented children, and workers missed between reads visible as attribution limits. Keep aggregate system counters available even if a process disappears during collection.
+
+**Accept when** two concurrent builds in the same terminal, a standalone compiler, and an unrelated service produce distinct, inspectable histories. Repeat with an unfamiliar executable and simulated PID reuse. Show a completed process under its captured identity and explain a lane’s grouping on demand. Record overhead with attribution enabled and disabled.
+
+**Source comparison, 2026-12-07.** Added bounded process and cgroup v2 readers and a Release measurement probe. The three-run median at 1 Hz was 17.57 CPU ms/s for process identity, invocation and counters, and 4.47 CPU ms/s for cgroup CPU and selected-device I/O. Only the root cgroup exported I/O on this host. Three workers exited between process observations in 128 ms while their scope retained the CPU increment. The Linux fixture covers PID reuse, an unfamiliar executable, inaccessible counters, clipped arguments and nested group identity. All twelve Debug and Release CTests passed. [Measurements and source coverage](performance/attribution.md)
+
+**Retained history, 2026-12-07.** The five-minute archive preserves process lifetimes, observed parentage, invocation arguments and unit paths after exit. A deterministic fixture separates two builds under one terminal session, their workers, an independent compiler and a service. It also checks adoption, PID reuse, clipped arguments and expiration while a slow reader holds an old snapshot. Cgroup CPU and selected-device I/O are reduced to each group's residual after measured descendants, including a missing intermediate counter. A changed disk generation starts a fresh baseline. A comparison with generation-checked resource handles confirmed that a stale selection must expire when its slot is reused. All 13 Clang Debug and Release CTests passed.
+
+**Completed 2026-12-07.** `procglass --workloads` retains four-second observations while the window is closed. The inspector filters historical processes and cgroups by identity and displays the captured invocation, grouping boundary, observed lifespan, CPU, RSS and storage counters. It identifies missed reads, capacity loss and workers that may have exited between scans. The default hardware-only tray measured 1.00 CPU ms/s against 7.96 with attribution, both at six voluntary switches/s before first open. [Measurement conditions and live fixture](performance/attribution.md)
+
+**Verification.** A Release recorder observed two real CMake builds in one pseudo-terminal, each with a Ninja parent and an unfamiliar worker. Ninja created a new process group per worker. The initial implementation split those workers into independent jobs. The corrected boundary preserves the enclosing invocation, and the fixture now reproduces that behavior. After exit, both builds, the standalone compiler and an unrelated user service remained distinct. In an isolated Plasma/KWin session, an Xwayland ProcGlass first opened after the builds finished. Filtering by a worker PID showed its CMake and Ninja ancestors, sampled CPU and original command. Closing and reopening restored the same worker and time. Reviewing how a virtualized desktop list reveals its selection exposed a first-layout scroll issue. The native reopen check passed after restoring the selected row when scroll bounds became available. All 13 Clang Debug and Release CTests passed.
 
 ### R-007 · Explain a selected interval and what persisted
 

@@ -58,7 +58,8 @@ void paintSeries(const HardwarePlot& plot, Metric metric, double limit, ImVec2 o
 }
 } // namespace
 
-void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, const DeviceNames& devices) {
+void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, const DeviceNames& devices,
+                            const WorkloadHistory* workloads) {
     const auto oldest = std::max(0ms, end - 5min);
     const auto* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(viewport->WorkPos);
@@ -223,8 +224,19 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
             ImGui::TextUnformatted("Selection precedes capture");
         else if ((point ? selected->end < oldest : selected->end <= oldest) && oldest > 0ms)
             ImGui::TextUnformatted("Selection outside retained history");
-        else
+        else if (!workloads)
             inspector_.draw(history, *selected, end, focus_);
+        else {
+            if (ImGui::RadioButton("Interval", !showWorkloads_))
+                showWorkloads_ = false;
+            ImGui::SameLine();
+            if (ImGui::RadioButton("Observed workloads", showWorkloads_))
+                showWorkloads_ = true;
+            if (showWorkloads_)
+                workloadInspector_.draw(*workloads, *selected);
+            else
+                inspector_.draw(history, *selected, end, focus_);
+        }
     } else
         ImGui::TextDisabled("Hover to inspect, drag to select, or scroll over the plots to look back.");
     ImGui::End();

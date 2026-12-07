@@ -40,7 +40,7 @@ struct WorkSample {
     double cpuCores{noReading}, readRate{noReading}, writeRate{noReading}, residentBytes{noReading};
 };
 struct WorkCoverage {
-    unsigned missedProcesses{}, missingTaskIo{}, missingGroupIo{}, omitted{}, skew{};
+    unsigned missedProcesses{}, missedGroups{}, missingTaskIo{}, missingGroupIo{}, omitted{}, skew{};
     bool processScan{}, groupScan{};
 };
 struct WorkFrame {

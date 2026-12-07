@@ -4,6 +4,7 @@
 #include "app/TimelineRenderer.hpp"
 #include "collect/linux/CpuRecorder.hpp"
 #include "collect/linux/HardwareReplay.hpp"
+#include "core/WorkloadHistory.hpp"
 #include <imgui_impl_sdl3.h>
 
 #include <SDL3/SDL.h>
@@ -43,8 +44,10 @@ class Desktop {
         SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
         SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
         start_ = std::chrono::steady_clock::now();
-        if (source_ == DesktopSource::live) {
-            auto result = CpuRecorder::start();
+        if (source_ != DesktopSource::replay) {
+            if (source_ == DesktopSource::workloads)
+                workloads_ = std::make_unique<WorkloadHistory>();
+            auto result = CpuRecorder::start(bool(workloads_));
             if (!result) {
                 std::fprintf(stderr, "ProcGlass recorder: %s\n", result.error().c_str());
                 return 1;
@@ -54,7 +57,8 @@ class Desktop {
                 recorder_->notificationFd(), G_IO_IN,
                 [](gint, GIOCondition, gpointer data) -> gboolean {
                     auto& self = *static_cast<Desktop*>(data);
-                    if (!self.recorder_->readLatest(self.snapshot_, self.visible_)) {
+                    if (!self.recorder_->readLatest(self.snapshot_, self.visible_,
+                                                    self.visible_ ? self.workloads_.get() : nullptr)) {
                         std::fputs("CPU recorder stopped unexpectedly\n", stderr);
                         self.failed_ = true;
                         g_main_loop_quit(self.loop_);
@@ -119,13 +123,13 @@ class Desktop {
     }
 
     bool openWindow() {
-        if (recorder_ && !recorder_->readLatest(snapshot_))
+        if (recorder_ && !recorder_->readLatest(snapshot_, true, workloads_.get()))
             return false;
         if (!window_) {
             if (!SDL_Init(SDL_INIT_VIDEO))
                 return reportSdlFailure();
             window_ = SDL_CreateWindow(
-                source_ == DesktopSource::live ? "ProcGlass — Live hardware history" : "ProcGlass — Hardware replay",
+                source_ != DesktopSource::replay ? "ProcGlass — Live hardware history" : "ProcGlass — Hardware replay",
                 780, 470, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
             if (!window_)
                 return reportSdlFailure();
@@ -259,7 +263,7 @@ class Desktop {
         }
         if (!*frame)
             return;
-        timeline_.draw(snapshot_.hardware, snapshot_.end, snapshot_.devices);
+        timeline_.draw(snapshot_.hardware, snapshot_.end, snapshot_.devices, workloads_.get());
         const auto before = renderer_->submittedFrames();
         if (renderer_->present()) {
             if (traceFrames_ && renderer_->submittedFrames() != before)
@@ -284,6 +288,7 @@ class Desktop {
     DesktopSource source_;
     GMainLoop* loop_;
     CpuSnapshot snapshot_;
+    std::unique_ptr<WorkloadHistory> workloads_;
     std::unique_ptr<CpuRecorder> recorder_;
     std::unique_ptr<CpuCapture> replay_;
     CpuCounters fixtureCounters_{};

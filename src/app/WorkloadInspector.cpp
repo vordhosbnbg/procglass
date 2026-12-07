@@ -1,0 +1,181 @@
+#include "app/WorkloadInspector.hpp"
+#include "app/MetricFormat.hpp"
+#include <imgui.h>
+
+#include <cmath>
+#include <cstdio>
+
+namespace procglass {
+namespace {
+const WorkFrame* lastObservation(const WorkloadHistory& history, TimeRange selection) {
+    for (auto i = history.frameCount(); i > 0; --i) {
+        const auto& f = history.frame(i - 1);
+        if (selection.begin == selection.end) {
+            if (f.begin <= selection.begin && selection.begin <= f.end)
+                return &f;
+        } else if (f.end > selection.begin && f.begin < selection.end)
+            return &f;
+    }
+    return nullptr;
+}
+const char* reason(LaneBoundary boundary) {
+    switch (boundary) {
+    case LaneBoundary::inherited:
+        return "observed child in the same job";
+    case LaneBoundary::terminalSession:
+        return "direct child of the controlling terminal's session leader";
+    case LaneBoundary::processGroup:
+        return "leader of a separate process group";
+    case LaneBoundary::unit:
+        return "entry into a unit or child of init";
+    case LaneBoundary::missingParent:
+        return "parent identity unavailable at capture";
+    case LaneBoundary::root:
+        return "root of the observed tree";
+    }
+    return "";
+}
+} // namespace
+
+void WorkloadInspector::drawIdentity(const WorkloadHistory& history, SubjectSlot slot) const {
+    const auto& identity = history.metadata(slot);
+    ImGui::Separator();
+    if (identity.kind == SubjectKind::process) {
+        ImGui::Text("PID %u  /  start %llu ticks  /  observed %.1f to %.1f s", identity.process.pid,
+                    static_cast<unsigned long long>(identity.process.started), identity.first.count() / 1000.,
+                    identity.last.count() / 1000.);
+        std::array<SubjectSlot, 64> ancestry;
+        std::size_t count = 0;
+        for (auto s = slot; s != noSubject && count < ancestry.size(); s = history.metadata(s).parent) {
+            ancestry[count++] = s;
+            if (s == identity.lane)
+                break;
+        }
+        ImGui::TextUnformatted("Job");
+        for (auto i = count; i > 0; --i) {
+            ImGui::SameLine();
+            const auto part = history.metadata(ancestry[i - 1]).name();
+            ImGui::Text("%.*s%s", int(part.size()), part.data(), i > 1 ? "  >" : "");
+        }
+        ImGui::TextWrapped("Grouped at the %s.", reason(history.metadata(identity.lane).boundary));
+        if (identity.reparented)
+            ImGui::TextWrapped("Parent changed during capture. The job uses the original observed ancestry.");
+        if (!identity.executable.empty())
+            ImGui::TextWrapped("%s%s", identity.executable.c_str(), identity.executableClipped ? " [clipped]" : "");
+        std::array<char, 385> command{};
+        const auto size = std::min(identity.arguments.size(), command.size() - 1);
+        for (std::size_t j = 0; j < size; ++j) {
+            const char c = identity.arguments[j];
+            command[j] = static_cast<unsigned char>(c) < 32 ? ' ' : c;
+        }
+        if (size)
+            ImGui::TextWrapped("%s%s", command.data(), identity.argumentsClipped ? " [clipped]" : "");
+    } else
+        ImGui::Text("Cgroup inode %llu  /  observed %.1f to %.1f s", static_cast<unsigned long long>(identity.groupId),
+                    identity.first.count() / 1000., identity.last.count() / 1000.);
+    if (!identity.cgroup.empty())
+        ImGui::TextWrapped("%s", identity.cgroup.c_str());
+}
+void WorkloadInspector::draw(const WorkloadHistory& history, TimeRange selection) {
+    const auto* frame = lastObservation(history, selection);
+    if (!frame) {
+        ImGui::TextUnformatted("No workload observation covers this time.");
+        return;
+    }
+    ImGui::Text("Last overlapping scan  %.2f to %.2f s", frame->begin.count() / 1000., frame->end.count() / 1000.);
+    bool changed = ImGui::Checkbox("Cgroups", &groups_);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(-1);
+    changed |= ImGui::InputTextWithHint("##Workload filter", "Filter by executable, PID or unit", filter_.data(),
+                                        filter_.size());
+    int reveal = -1;
+    if (changed || revealSelection_ || frame->end != observed_) {
+        selectedSample_ = frame->samples.size();
+        rows_.clear();
+        const std::string_view needle = filter_.data();
+        for (const auto& sample : frame->samples) {
+            const auto& m = history.metadata(sample.subject);
+            if (m.ref == selected_)
+                selectedSample_ = &sample - frame->samples.data();
+            if ((m.kind == SubjectKind::cgroup) != groups_)
+                continue;
+            if (!needle.empty() && !m.name().contains(needle) && !m.cgroup.contains(needle) &&
+                !m.arguments.contains(needle)) {
+                char pid[16];
+                std::snprintf(pid, sizeof pid, "%u", m.process.pid);
+                if (groups_ || !std::string_view(pid).contains(needle))
+                    continue;
+            }
+            if ((changed || revealSelection_) && m.ref == selected_)
+                reveal = static_cast<int>(rows_.size());
+            rows_.push_back(sample.subject);
+        }
+        observed_ = frame->end;
+    }
+    bool openedIdentity = false;
+    if (ImGui::BeginListBox("##Observed identities", {-1, ImGui::GetTextLineHeightWithSpacing() * 5.5f})) {
+        ImGuiListClipper clip;
+        clip.Begin(static_cast<int>(rows_.size()));
+        if (reveal >= 0)
+            clip.IncludeItemByIndex(reveal);
+        while (clip.Step())
+            for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) {
+                const auto& m = history.metadata(rows_[i]);
+                const auto name = m.name(), unit = m.unit();
+                char label[1300];
+                if (groups_)
+                    std::snprintf(label, sizeof label, "%s", m.cgroup.c_str());
+                else
+                    std::snprintf(label, sizeof label, "%u   %.*s   %.*s", m.process.pid, int(name.size()), name.data(),
+                                  int(unit.size()), unit.empty() ? "" : unit.data());
+                ImGui::PushID(int(m.ref.slot));
+                if (ImGui::Selectable("##identity", selected_ == m.ref)) {
+                    openedIdentity = selected_ != m.ref;
+                    selected_ = m.ref;
+                    selectedSample_ =
+                        std::ranges::find(frame->samples, m.ref.slot, &WorkSample::subject) - frame->samples.begin();
+                }
+                // Draw metadata as literal text, including process names containing ImGui ID markers.
+                ImGui::SameLine();
+                ImGui::TextUnformatted(label);
+                if (i == reveal)
+                    ImGui::SetScrollHereY(.5f);
+                ImGui::PopID();
+            }
+        ImGui::EndListBox();
+    }
+    if (history.contains(selected_)) {
+        drawIdentity(history, selected_.slot);
+        if (openedIdentity || revealSelection_)
+            ImGui::SetScrollHereY(.6f);
+        if (selectedSample_ >= frame->samples.size()) {
+            ImGui::TextUnformatted("Selected identity was absent from this scan.");
+        } else {
+            const auto& row = frame->samples[selectedSample_];
+            const bool process = history.metadata(selected_.slot).kind == SubjectKind::process;
+            if (std::isfinite(row.cpuCores))
+                ImGui::Text("CPU  %.3f cores", row.cpuCores);
+            else
+                ImGui::TextUnformatted("CPU  n/a");
+            if (process) {
+                ImGui::SameLine();
+                ImGui::Text("Resident  %s", formatValue(row.residentBytes, Unit::bytes).data());
+            }
+            ImGui::Text("%s  read %s  /  write %s", process ? "Task I/O, all devices" : "Cgroup I/O, selected disk",
+                        formatValue(row.readRate, Unit::bytesPerSecond).data(),
+                        formatValue(row.writeRate, Unit::bytesPerSecond).data());
+        }
+    } else if (selected_.serial)
+        ImGui::TextUnformatted("Selected identity has expired.");
+    // A recreated context learns its scroll bounds after its first layout.
+    revealSelection_ = revealSelection_ && ImGui::IsWindowAppearing();
+    const auto& c = frame->coverage;
+    ImGui::TextWrapped("Observed %zu matching %s. Missed %u processes and %u cgroups. Unavailable I/O for %u processes "
+                       "and %u cgroups. Omitted %u. Counter discrepancies %u.",
+                       rows_.size(), groups_ ? "cgroups" : "processes", c.missedProcesses, c.missedGroups,
+                       c.missingTaskIo, c.missingGroupIo, c.omitted, c.skew);
+    if (!c.processScan || !c.groupScan)
+        ImGui::TextUnformatted("One or more sources were unavailable during this scan.");
+    ImGui::TextWrapped("Workers that start and exit between scans may appear only in a cgroup total.");
+}
+} // namespace procglass

@@ -72,9 +72,13 @@ SubjectSlot AttributionCapture::processIdentity(std::size_t index, unsigned dept
                     boundary = LaneBoundary::unit;
                 else if (p.terminal && p.parent == p.session)
                     boundary = LaneBoundary::terminalSession;
-                else if (p.group == p.key.pid && p.group != parentNode->observation->group)
-                    boundary = LaneBoundary::processGroup;
-                else
+                else if (p.group == p.key.pid && p.group != parentNode->observation->group) {
+                    const auto enclosing = history_.metadata(history_.metadata(parent).lane).boundary;
+                    // Build tools can start every command in its own process group. Preserve an observed job.
+                    boundary = enclosing == LaneBoundary::terminalSession || enclosing == LaneBoundary::processGroup
+                                   ? LaneBoundary::inherited
+                                   : LaneBoundary::processGroup;
+                } else
                     boundary = LaneBoundary::inherited;
             }
         } else if (!p.parent)

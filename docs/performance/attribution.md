@@ -15,4 +15,17 @@ The cgroup reader opened at most 1,024 nodes and retained the directory inode, p
 
 In a fresh user scope, three workers each consumed 90 ms of CPU and exited within 128 ms wall time. Neither endpoint process list contained any of their PIDs. The scope's inclusive CPU counter advanced 346,286 µs, including its launcher. The scope preserved evidence of the burst after all three workers exited. Its total alone could not supply their invocation identities.
 
-Both full-tree scans cost more than the 2 CPU ms/s hardware-only tray budget. Compare cadence, metadata reuse and the cost of publishing retained observations before choosing the resident attribution policy. Re-run the desktop baseline with attribution enabled and disabled.
+## Resident capture
+
+ProcGlass 0.3.3 enables workload capture with `--workloads`. The two readers share the existing timer. Hardware still samples once a second. Workload scans run every four seconds and use the midpoint of the scan for their capture time. Idle wakeups between scans prepare no workload buffers. The archive retains five minutes, at most 76 frames, 3,072 observations per frame and 6,144 distinct metadata versions. It reports omitted observations when a limit is reached. The tray reads hardware history. An open window copies the workload archive on a new revision and owns its copy while inspecting it.
+
+The table covers three alternating cold-tray runs per mode on the baseline host. Each idle window lasted 12 seconds after a 4.5-second warm-up. It was followed by the same clean, eight-way build used for the hardware baseline. The table gives medians, with individual idle CPU measurements in parentheses. Tracing was disabled and the Vulkan loader was absent before the first open. Build CPU measures the monitoring process during the build.
+
+| Tray mode | Idle CPU ms/s | Idle RSS | Idle voluntary switches/s | Build CPU ms/s | Build RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Hardware | 1.00 (1.01, 0.74, 1.00) | 9.77 MiB | 6.00 | 0.75 | 9.77 MiB |
+| Hardware and workloads | 7.96 (8.64, 5.54, 7.96) | 10.57 MiB | 6.00 | 4.43 | 10.68 MiB |
+
+The workload scans added 6.96 CPU ms/s to the median idle result and 0.80 MiB to early RSS. Workload capture stays opt-in to preserve the default 2 CPU ms/s tray budget. Process churn and permissions affect scan cost and coverage. Timing on this workstation includes other desktop activity.
+
+In a pseudo-terminal, one shell launched two simultaneous `cmake --build` processes and a standalone Clang invocation. Each Ninja runner started the same unfamiliar CPU worker in its own process group. A transient user service ran concurrently. A reader first requested the archive after both builds exited. Five scans remained at 17 seconds. Each worker had measured CPU and retained its own CMake PID through its Ninja parent. The independent compiler and the user service retained separate identities. A worker creating another process group inside an observed job keeps that job's ancestry. Workers missed entirely between scans can appear only in aggregate counters.
