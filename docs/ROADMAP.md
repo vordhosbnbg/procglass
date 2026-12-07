@@ -18,6 +18,8 @@ Translate the concept into shared colors and layout measurements for the whole U
 
 **Concept generated 2026-12-07.** The [ImageGen reference](design/oled-concept.png) pairs a hardware overview with its Settings dialog. Adopt the inset header, aligned chart and legend columns, charcoal separators, teal primary traces, lavender secondary traces and amber pressure. The illustrative readings and comparison series in the concept do not define new metrics. The implemented sliders, source measurements and 100 ms default remain authoritative.
 
+**Palette verified 2026-12-07 in 0.6.17.** The desktop uses charcoal window and popup surfaces, near-black plotting areas, teal primary measurements, lavender secondary measurements, amber pressure and a pale aqua focus outline. Light mode has its own surface and ink values. Shared padding, cell spacing, control borders, rounding and hit padding scale with the layout. The appearance fixture checks normal and muted text at 4.5:1 or better on window, popup, control, selected, hover and active backgrounds in both palettes. Both Clang presets passed all 19 tests. The two themes were also rendered in a native Plasma Wayland replay. Responsive chart and Settings layouts and the final visual review remain open.
+
 ## Exploration
 
 ### R-011 · Arm a bounded high-resolution Linux capture

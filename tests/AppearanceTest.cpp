@@ -20,6 +20,19 @@ bool legible(const PlotPalette& p) {
     }
     return true;
 }
+bool textContrast() {
+    const auto& style = ImGui::GetStyle();
+    for (auto surface : {ImGuiCol_WindowBg, ImGuiCol_PopupBg, ImGuiCol_FrameBg, ImGuiCol_TitleBgActive, ImGuiCol_Header,
+                         ImGuiCol_ButtonHovered}) {
+        const auto bg = luminance(ImGui::ColorConvertFloat4ToU32(style.Colors[surface]));
+        for (auto text : {ImGuiCol_Text, ImGuiCol_TextDisabled}) {
+            const auto ink = luminance(ImGui::ColorConvertFloat4ToU32(style.Colors[text]));
+            if ((std::max(bg, ink) + .05) / (std::min(bg, ink) + .05) < 4.5)
+                return false;
+        }
+    }
+    return true;
+}
 } // namespace
 int main() {
     ImGui::CreateContext();
@@ -29,15 +42,16 @@ int main() {
     appearance.apply(true);
     const auto bright = appearance.palette().background;
     const auto padding = ImGui::GetStyle().FramePadding;
-    if (!appearance.light() || !legible(appearance.palette()) || ImGui::GetStyle().FontScaleDpi != 1.5f)
+    if (!appearance.light() || !legible(appearance.palette()) || !textContrast() ||
+        ImGui::GetStyle().FontScaleDpi != 1.5f)
         return 1;
     appearance.setDesktop(true, 0.f);
     if (appearance.scale() != 1.5f || appearance.pending())
         return 1;
     appearance.choose(ThemeChoice::dark);
     appearance.apply();
-    if (appearance.light() || !legible(appearance.palette()) || appearance.palette().background == bright ||
-        ImGui::GetStyle().FramePadding.y != padding.y)
+    if (appearance.light() || !legible(appearance.palette()) || !textContrast() ||
+        appearance.palette().background == bright || ImGui::GetStyle().FramePadding.y != padding.y)
         return 1;
     appearance.setDesktop(false, 1.f);
     appearance.setDesktop(true, 1.f);
@@ -53,7 +67,7 @@ int main() {
     appearance.apply();
     const auto& style = ImGui::GetStyle();
     if (std::abs(style.FontScaleMain * style.FontScaleDpi - 2.25f) > .001f ||
-        style.WindowPadding.x != std::trunc(ImGuiStyle{}.WindowPadding.x * 1.5f * 1.25f))
+        style.WindowPadding.x != std::trunc(16.f * 1.5f * 1.25f))
         return 1;
     const auto spacing = style.WindowPadding.x;
     appearance.setScales(125, 100);
@@ -62,7 +76,7 @@ int main() {
         return 1;
     appearance.setScales(100, 100);
     appearance.apply(true);
-    if (style.WindowPadding.x != ImGuiStyle{}.WindowPadding.x * 1.5f || style.FontScaleMain != 1.f)
+    if (style.WindowPadding.x != 16.f * 1.5f || style.FontScaleMain != 1.f)
         return 1;
     Appearance motion;
     if (!motion.animateTransitions)
