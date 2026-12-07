@@ -24,6 +24,8 @@ Both Clang presets passed 25/25. A running Wayland client followed a 60→120 Hz
 
 **Integrated replay, 0.8.31.** A mapped Vulkan window followed a live 60→119.85 Hz virtual-output change, with 132 and 263 distinct times in consecutive 2.2-second intervals. An eased zoom reversed in flight. Pinned, minimized and restored stationary windows submitted zero frames in their measurement intervals. With transitions disabled, 22 samples produced 22 positions. With an opaque fullscreen cover, all 240 submissions in two seconds still received positive presentation feedback. A capture verified the covering pixels. This is the outstanding KWin visibility case.
 
+**Physical pacing, 0.8.31.** In six seconds of real Linux collection at 100 ms, the shipping Vulkan window presented 711 distinct positions from 716 submissions on the 119.88 Hz display. Presentation spacing was 8.343 ms median and 8.431 ms p95. Fifty-three of 59 complete sample periods showed 12 distinct positions. All 656 scroll-only paints had zero ImGui layouts, plot scans, chart tessellations and history uploads. Tray and minimized each collected 30 samples in three seconds and submitted zero frames. A separate collector-stall probe held one hardware read for two seconds. The chart stopped at the last known capture time and resumed on publication, with zero submissions during the stationary part of the stall.
+
 ## Exploration
 
 ### R-011 · Arm a bounded high-resolution Linux capture
