@@ -4,6 +4,54 @@ Updated 2026-12-07. The default executable records a CPU tray graph and four syn
 
 Stable IDs survive reordering. **Pending** items describe the implementation path. **Exploration** items preserve a question, its prerequisites, and the evidence needed to adopt a solution. Move an item to **In progress** when work begins and to **Done** after its acceptance checks pass. Record the date, preset, checks run, and outstanding platform limits. Keep long results in a linked report when needed. Run `python3 tools/checkRoadmap.py` after moving or adding items.
 
+## Pending
+
+### R-023 · Toggle a stacked per-core CPU history in Settings
+
+Add a **Stack CPU by core** checkbox to Settings. Start with the existing aggregate CPU row. When checked, draw one band per Linux logical CPU (`cpuN` in `/proc/stat`) on the same timeline. The stack height represents busy time as a percentage of total machine capacity. On a four-CPU machine, one fully busy CPU occupies about 25% of the chart. Identify each CPU and its own utilization on hover. Keep the CPU pressure band separate. Use stable CPU IDs across hotplug and leave missing intervals visible as gaps. R-014 remains the exploration of a separate grid view.
+
+**Accept when** replay distinguishes one saturated CPU from four CPUs at 25% each, even though both have the same aggregate load. When zooming out, retain a measured stack at a peak timestamp so peaks from different instants cannot add up to a fictitious total. Verify switching views with a pinned interval, a CPU going offline and returning, and the five-minute history bound. Record collection, memory and redraw cost at 100 ms with a representative high CPU count.
+
+### R-024 · Close Settings from an X in the dialog header
+
+Replace the footer **Close** button with a single X at the top right of the Settings dialog. Align it with the title, give it a comfortably sized hit target, a **Close settings** tooltip and visible keyboard focus. Route the X and Escape through the existing close transition and restore focus to the Settings gear.
+
+**Accept when** pointer activation, keyboard activation and Escape dismiss only the dialog. Check both animation modes and the supported UI and font scale limits. The X stays inside the header and the dialog ends after its last setting.
+
+### R-025 · Give chart labels stable positions and show throughput per second
+
+Reserve aligned slots for chart headings, series labels, values, units and scale bounds across hardware and workload plots. Size the layout from the available width, font metrics and supported formats. A changing number or unit must not move its label, a neighboring series or the plot itself. Choose compact or wrapped layouts on resize or scale changes. Keep Hack for numeric readouts.
+
+Use actual elapsed sample time to normalize disk and network counter deltas to rates. Apply the same unit conventions to legends, axes and hover readings. Memory occupancy stays in bytes, CPU utilization in percent and selected-interval transfer totals in bytes. Hardware capture already produces bytes per second, so check the presentation path for double conversion.
+
+**Accept when** switching among `n/a`, zero, multi-digit values and KiB/s or MiB/s leaves label and plot positions fixed at each tested width. A fixture transferring 1 MiB in 100 ms, 10 MiB in one second or 100 MiB in ten seconds must show 10 MiB/s in every case. Exercise a narrow window and independent UI and font scaling.
+
+### R-026 · Pan the shared timeline with a middle-button drag
+
+Press and hold the middle mouse button over a hardware or workload plot to grab its time axis. Dragging right reveals older data, and dragging left reveals newer data. Keep the grabbed timestamp under the pointer at the current zoom, including during rapid reversals. The first movement leaves live following. Clamp at the retained bounds and use the existing follow-live behavior at the newest edge. Direct manipulation should track the pointer in both animation modes.
+
+**Accept when** all synchronized rows move together at short and long zoom spans and a stationary middle click leaves the viewport alone. Verify dragging across a plot boundary, release outside the plot, focus loss and window hide. Preserve any pin, selected interval and workload identity. Exercise left-drag selection, wheel panning and Ctrl+wheel zoom after release.
+
+### R-027 · Deliver a sharp application icon at desktop display sizes
+
+Replace the single 32 × 32 static window icon with artwork that resolves cleanly at both small and high-DPI sizes. Retain the recognizable lens and trace. Derive appropriately sized representations from a scalable or high-resolution master and supply them to SDL and desktop integration wherever the application icon is displayed. The panel's live CPU history remains a distinct graphic.
+
+**Accept when** the mark reads clearly at 16–32 logical pixels and has smooth edges at task-switcher size. Inspect the actual Plasma window or title bar, task switcher and launcher at 100%, 150% and 200% where supported. Verify which asset the shell selects and check installation or lookup paths so a sharp source cannot silently fall back to the old bitmap.
+
+### R-028 · Add a custom title bar with native window actions
+
+Give the main window a ProcGlass-drawn title bar with app identity and distinct minimize, maximize/restore and close buttons. Use SDL and compositor window actions for movement, edge resizing and window state. Keep interactive controls out of the draggable region. Reflect state changes initiated by Plasma, including maximizing by double-click or window-manager shortcut. Route close through the existing tray-aware close path.
+
+**Accept when** dragging, resizing, minimizing, maximizing, restoring and closing work in a native Plasma Wayland session. Check tiled, restored and maximized geometry, fractional scaling, hit targets, keyboard access and hover/focus feedback. Closing to the tray and reopening must preserve capture and selection. Check the X11 backend where available and record any backend-specific limits.
+
+### R-029 · Design and implement an OLED dark theme from an ImageGen concept
+
+Use ImageGen to produce a high-fidelity ProcGlass concept before implementing the visual redesign. Show the real hardware overview and Settings dialog, including the title-bar controls, fixed legend positions and stacked CPU option from R-023 through R-028. Keep the concept in the project as the visual reference. Use deep black for large surfaces, subtle tonal separation, legible secondary text and restrained accents that distinguish measurements, pressure, selection and focus.
+
+Translate the concept into shared colors and layout measurements for the whole UI. Cover typography, chart grids and fills, inspectors, workload tracks, tables, dialogs, sliders, checkboxes, menus, tooltips and window controls. Define consistent outer insets, row gaps, baseline alignment, hit padding and icon offsets. Use the existing Inter and Hack fonts and carry the spacing through both UI and font scaling. Apply the OLED palette in Dark mode and when System resolves to dark. Keep Light mode usable with the revised components.
+
+**Accept when** live and replay screenshots of the overview, an inspected workload and Settings can be compared with the concept at normal and fractional scale. Check narrow and wide layouts, text contrast, graph gaps, selected and disabled states, keyboard focus, and both animation modes. Look for clipped content, uneven gutters, crowded hit targets and unnecessarily bright surfaces. Record the display and scaling used for review, including whether a physical OLED panel was available.
+
 ## Exploration
 
 ### R-011 · Arm a bounded high-resolution Linux capture
