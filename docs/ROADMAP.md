@@ -12,14 +12,6 @@ Add a **Stack CPU by core** checkbox to Settings. Start with the existing aggreg
 
 **Accept when** replay distinguishes one saturated CPU from four CPUs at 25% each, even though both have the same aggregate load. When zooming out, retain a measured stack at a peak timestamp so peaks from different instants cannot add up to a fictitious total. Verify switching views with a pinned interval, a CPU going offline and returning, and the five-minute history bound. Record collection, memory and redraw cost at 100 ms with a representative high CPU count.
 
-### R-025 · Give chart labels stable positions and show throughput per second
-
-Reserve aligned slots for chart headings, series labels, values, units and scale bounds across hardware and workload plots. Size the layout from the available width, font metrics and supported formats. A changing number or unit must not move its label, a neighboring series or the plot itself. Choose compact or wrapped layouts on resize or scale changes. Keep Hack for numeric readouts.
-
-Use actual elapsed sample time to normalize disk and network counter deltas to rates. Apply the same unit conventions to legends, axes and hover readings. Memory occupancy stays in bytes, CPU utilization in percent and selected-interval transfer totals in bytes. Hardware capture already produces bytes per second, so check the presentation path for double conversion.
-
-**Accept when** switching among `n/a`, zero, multi-digit values and KiB/s or MiB/s leaves label and plot positions fixed at each tested width. A fixture transferring 1 MiB in 100 ms, 10 MiB in one second or 100 MiB in ten seconds must show 10 MiB/s in every case. Exercise a narrow window and independent UI and font scaling.
-
 ### R-027 · Deliver a sharp application icon at desktop display sizes
 
 Replace the single 32 × 32 static window icon with artwork that resolves cleanly at both small and high-DPI sizes. Retain the recognizable lens and trace. Derive appropriately sized representations from a scalable or high-resolution master and supply them to SDL and desktop integration wherever the application icon is displayed. The panel's live CPU history remains a distinct graphic.
@@ -87,6 +79,16 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-025 · Give chart labels stable positions and show throughput per second
+
+Reserve aligned slots for chart headings, series labels, values, units and scale bounds across hardware and workload plots. Size the layout from the available width, font metrics and supported formats. A changing number or unit must not move its label, a neighboring series or the plot itself. Choose compact or wrapped layouts on resize or scale changes. Keep Hack for numeric readouts.
+
+Use actual elapsed sample time to normalize disk and network counter deltas to rates. Apply the same unit conventions to legends, axes and hover readings. Memory occupancy stays in bytes, CPU utilization in percent and selected-interval transfer totals in bytes. Hardware capture already produces bytes per second, so check the presentation path for double conversion.
+
+**Accept when** switching among `n/a`, zero, multi-digit values and KiB/s or MiB/s leaves label and plot positions fixed at each tested width. A fixture transferring 1 MiB in 100 ms, 10 MiB in one second or 100 MiB in ten seconds must show 10 MiB/s in every case. Exercise a narrow window and independent UI and font scaling.
+
+**Completed 2026-12-07 in 0.6.10.** Hardware and workload legends share fixed label, numeric and unit columns and wrap according to width and font metrics. The Linux capture fixture produced exactly 10 MiB/s for disk and network at all three intervals. The ImGui fixture checked rendered label and unit positions for missing, zero, KiB/s and MiB/s readings at three widths and independent scales. In native Plasma replay, the disk Read and network Receive and Transmit labels stayed at the same screenshot coordinates through a burst. The 430-pixel window wrapped the pressure legend onto its own line. Both Clang presets passed all 17 tests.
 
 ### R-026 · Pan the shared timeline with a middle-button drag
 

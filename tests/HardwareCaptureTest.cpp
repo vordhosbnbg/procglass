@@ -8,6 +8,21 @@ using namespace procglass;
 using namespace std::chrono_literals;
 
 int main() {
+    // The same disk and network throughput must survive every sampling cadence.
+    for (auto elapsed : {100ms, 1000ms, 10000ms}) {
+        HardwareReading before;
+        before.disk = DeviceCounters{1, 0, 0};
+        before.network = DeviceCounters{2, 0, 0};
+        auto after = before;
+        constexpr std::uint64_t rate = 10 * 1024 * 1024;
+        const auto bytes = rate * elapsed.count() / 1000;
+        after.disk->read = after.disk->written = bytes / 512;
+        after.network->read = after.network->written = bytes;
+        const auto interval = hardwareInterval(0ms, elapsed, before, after);
+        for (auto metric : {Metric::diskRead, Metric::diskWrite, Metric::receive, Metric::transmit})
+            if (interval.measured[metric] != rate)
+                return 1;
+    }
     constexpr auto gib = 1024.0 * 1024 * 1024;
     const auto fraction = hardwareInterval(4s, 4100ms, replayHardware(4s), replayHardware(4100ms));
     const auto full = hardwareInterval(0s, 10s, replayHardware(0s), replayHardware(10s));

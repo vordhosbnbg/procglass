@@ -1,5 +1,5 @@
 #include "app/WorkloadTrackView.hpp"
-#include "app/MetricFormat.hpp"
+#include "app/ChartReadouts.hpp"
 #include "app/Typography.hpp"
 #include <cmath>
 #include <cstdio>
@@ -129,8 +129,14 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
     const unsigned rows = process ? 3 : 2;
     const auto origin = ImGui::GetCursorScreenPos();
     const float width = std::max(1.f, ImGui::GetContentRegionAvail().x), line = ImGui::GetTextLineHeight();
-    const float rowHeight = line * 3.4f;
-    ImGui::InvisibleButton("Workload history", {width, rows * rowHeight + line}, ImGuiButtonFlags_EnableNav);
+    const ChartReadouts readouts(width, 2);
+    const auto rowHeight = [&](unsigned row) {
+        return line * (2.4f + readouts.headingLines() + readouts.legendLines(row == 1 ? 2 : 1));
+    };
+    float trackHeight = rowHeight(0) + rowHeight(1);
+    if (rows == 3)
+        trackHeight += rowHeight(2);
+    ImGui::InvisibleButton("Workload history", {width, trackHeight}, ImGuiButtonFlags_EnableNav);
     plotMin_ = ImGui::GetItemRectMin();
     plotMax_ = ImGui::GetItemRectMax();
     const bool hovered = ImGui::IsItemHovered();
@@ -148,13 +154,13 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
     const auto inspected = hover.value_or(cursor);
     const auto* at = tracks_.at(inspected);
     auto* draw = ImGui::GetWindowDrawList();
+    float y = origin.y;
     for (unsigned row = 0; row < rows; ++row) {
         const auto m = first[row];
         const bool io = m == WorkMetric::reads;
         const auto unit = m == WorkMetric::cpu ? Unit::cores : (io ? Unit::bytesPerSecond : Unit::bytes);
-        const float y = origin.y + row * rowHeight + (row > 1 ? line : 0);
-        const float captionHeight = io ? 2 * line : line;
-        const float top = y + captionHeight + 2, bottom = y + rowHeight + (io ? line : 0) - 4;
+        const float legendY = y + readouts.headingLines() * line;
+        const float top = legendY + readouts.legendLines(io ? 2 : 1) * line + 2, bottom = y + rowHeight(row) - 4;
         double max = 0;
         for (const auto& span : tracks_.spans())
             if (span.begin < viewport.end && span.end > viewport.begin) {
@@ -167,23 +173,11 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
             const auto v = at ? (*at)[metric] : WorkValue{};
             return formatValue(v.reported ? v.sum : noReading, unit);
         };
-        const auto axis = formatValue(limit, unit);
-        const float axisX = origin.x + width - valueTextWidth(axis.data());
-        draw->PushClipRect({origin.x, y}, {std::max(origin.x, axisX - 4), top}, true);
-        const auto textColor = ImGui::GetColorU32(ImGuiCol_Text);
-        draw->AddText({origin.x, y}, textColor, names[row]);
-        if (!io)
-            drawValue({origin.x + ImGui::CalcTextSize(names[row]).x + line, y}, textColor, reading(m).data());
-        draw->PopClipRect();
-        drawValue({axisX, y}, ImGui::GetColorU32(ImGuiCol_TextDisabled), axis.data());
-        if (io) {
-            ValueFont values;
-            char reads[80], writes[80];
-            std::snprintf(reads, sizeof reads, "Read %s", reading(m).data());
-            std::snprintf(writes, sizeof writes, "Write %s", reading(WorkMetric::writes).data());
-            draw->AddText({origin.x, y + line}, tint(palette.primary), reads);
-            draw->AddText({origin.x + ImGui::CalcTextSize(reads).x + line, y + line}, tint(palette.secondary), writes);
-        }
+        readouts.heading({origin.x, y}, names[row], formatValue(limit, unit));
+        readouts.entry({origin.x, legendY}, 0, io ? "Read" : (m == WorkMetric::cpu ? "Running" : "Resident"),
+                       reading(m), tint(palette.primary));
+        if (io)
+            readouts.entry({origin.x, legendY}, 1, "Write", reading(WorkMetric::writes), tint(palette.secondary));
         draw->PushClipRect({origin.x, top}, {origin.x + width, bottom}, true);
         draw->AddRectFilled({origin.x, top}, {origin.x + width, bottom}, tint(palette.background));
         const auto grid = timeGridSpacing(viewport.end - viewport.begin);
@@ -211,6 +205,7 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
         if (hover)
             draw->AddLine({xAt(inspected), top}, {xAt(inspected), bottom}, ImGui::GetColorU32(ImGuiCol_Text));
         draw->PopClipRect();
+        y += rowHeight(row);
     }
     {
         ValueFont values;

@@ -1,5 +1,5 @@
 #include "app/HardwareTimeline.hpp"
-#include "app/MetricFormat.hpp"
+#include "app/ChartReadouts.hpp"
 #include "app/Typography.hpp"
 #include <imgui.h>
 
@@ -112,15 +112,15 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
     const auto origin = ImGui::GetCursorScreenPos();
     const float line = ImGui::GetTextLineHeight();
     const float width = std::max(1.f, ImGui::GetContentRegionAvail().x);
-    const int legendLines = width < line * 22 ? 3 : (width < line * 37 ? 2 : 1);
+    const ChartReadouts readouts(width, 3);
     const float detailLines = contributors_.detailOpen() && inspection_ == Inspection::contributors ? 28.f : 16.f;
     const float inspectorLines =
         reservedLines_.approach(view_.selection() ? detailLines : 4.5, now, appearance_.animateTransitions);
-    const float rowHeight = std::max(line * (2.9f + legendLines),
+    const float rowHeight = std::max(line * (1.9f + readouts.headingLines() + readouts.legendLines(3)),
                                      (ImGui::GetContentRegionAvail().y - inspectorLines * line - 12) / rows.size());
     const auto plotOffset = [&](unsigned row) {
         const auto entries = 1 + int(rows[row].second != absent) + int(rows[row].stall != absent);
-        return (1 + std::min(entries, legendLines)) * line + 2;
+        return (readouts.headingLines() + readouts.legendLines(entries)) * line + 2;
     };
     const float bottom = origin.y + rows.size() * rowHeight;
     if (ImGui::Shortcut(ImGuiKey_F6, ImGuiInputFlags_RouteGlobal) || restorePlotFocus_) {
@@ -241,7 +241,6 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
         const auto value = [&](Metric m) { return sample ? sample->measured[m] : noReading; };
         auto* draw = ImGui::GetWindowDrawList();
         const auto textColor = ImGui::GetColorU32(ImGuiCol_Text);
-        const auto muted = ImGui::GetColorU32(ImGuiCol_TextDisabled);
         for (unsigned i = 0; i < rows.size(); ++i) {
             const auto& row = rows[i];
             const float top = origin.y + i * rowHeight;
@@ -252,25 +251,11 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
                                                                : "machine";
             char heading[384];
             std::snprintf(heading, sizeof heading, "%s   %s", row.name, *source ? source : "no device");
-            char axis[64];
-            std::snprintf(axis, sizeof axis, "0 - %s", maxLabel.data());
-            const auto maxWidth = valueTextWidth(axis);
-            draw->PushClipRect({origin.x, top}, {origin.x + width - maxWidth - 6, top + line}, true);
-            draw->AddText({origin.x, top}, textColor, heading);
-            draw->PopClipRect();
-            drawValue({origin.x + width - maxWidth, top}, muted, axis);
-            float legendX = origin.x, legendY = top + line;
+            readouts.heading({origin.x, top}, heading, maxLabel);
+            int column = 0;
             auto legend = [&](const char* name, Metric m, Unit unit, ImU32 color) {
-                const auto formatted = formatValue(value(m), unit);
-                const float valueOffset = ImGui::CalcTextSize(name).x + style.ItemInnerSpacing.x;
-                const float length = valueOffset + valueTextWidth(formatted.data());
-                if (legendX > origin.x && legendX + length > origin.x + width) {
-                    legendX = origin.x;
-                    legendY += line;
-                }
-                draw->AddText({legendX, legendY}, color, name);
-                drawValue({legendX + valueOffset, legendY}, color, formatted.data());
-                legendX += length + line;
+                readouts.entry({origin.x, top + readouts.headingLines() * line}, column++, name,
+                               formatValue(value(m), unit), color);
             };
             legend(row.firstLabel, row.first, row.unit, colors.primary);
             if (row.second != absent)

@@ -13,7 +13,7 @@ Label formatValue(double value, Unit unit) {
     else if (unit == Unit::seconds || unit == Unit::coreSeconds)
         std::snprintf(label.data(), label.size(), "%.3f %s", value, unit == Unit::seconds ? "s" : "core-s");
     else {
-        constexpr std::array units{"B", "KiB", "MiB", "GiB", "TiB", "PiB"};
+        constexpr std::array units{"B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB", "ZiB"};
         std::size_t i = 0;
         while (std::abs(value) >= 1024 && i + 1 < units.size()) {
             value /= 1024;

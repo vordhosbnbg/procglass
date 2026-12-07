@@ -1,3 +1,4 @@
+#include "app/ChartReadouts.hpp"
 #include "app/HardwareTimeline.hpp"
 
 #include <imgui.h>
@@ -5,6 +6,52 @@
 
 #include <chrono>
 #include <cstdio>
+
+bool stableChartReadouts(float width, int uiScale, int fontScale) {
+    using namespace procglass;
+    Appearance appearance;
+    appearance.animateTransitions = false;
+    appearance.setScales(uiScale, fontScale);
+    appearance.apply(true);
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos({0, 0});
+    ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
+    ImGui::Begin("Chart layout fixture");
+    const ChartReadouts layout(width, 3);
+    const auto origin = ImGui::GetCursorScreenPos();
+    auto* draw = ImGui::GetWindowDrawList();
+    // Read the actual text vertices. Track the first glyph of each label and of the
+    // throughput unit (the last five glyphs for both KiB/s and MiB/s).
+    ImVec2 read{}, write{}, unit{};
+    bool stable = true;
+    for (double rate : {noReading, 0., 4096., 78.25 * 1024 * 1024}) {
+        const auto start = draw->VtxBuffer.Size;
+        layout.entry(origin, 0, "Read", formatValue(rate, Unit::bytesPerSecond), IM_COL32_WHITE);
+        const auto next = draw->VtxBuffer.Size;
+        layout.entry(origin, 1, "Write", formatValue(rate, Unit::bytesPerSecond), IM_COL32_WHITE);
+        if (next <= start || draw->VtxBuffer.Size <= next) {
+            stable = false;
+            break;
+        }
+        const auto r = draw->VtxBuffer[start].pos, w = draw->VtxBuffer[next].pos;
+        if (std::isnan(rate)) {
+            read = r;
+            write = w;
+        } else if (r.x != read.x || r.y != read.y || w.x != write.x || w.y != write.y)
+            stable = false;
+        // The last four glyphs are the identical suffix "iB/s".
+        if (rate >= 4096.) {
+            const auto u = draw->VtxBuffer[next - 16].pos;
+            if (rate == 4096.)
+                unit = u;
+            else if (u.x != unit.x || u.y != unit.y)
+                stable = false;
+        }
+    }
+    ImGui::End();
+    ImGui::Render();
+    return stable;
+}
 
 bool closeSettingsAtScale(int uiScale, int fontScale) {
     procglass::SettingsDialog dialog;
@@ -279,6 +326,8 @@ int main() {
                 std::fprintf(stderr, "Settings header close failed at %d%% UI and %d%% font\n", ui, font);
                 return 1;
             }
+    if (!stableChartReadouts(610, 100, 100) || !stableChartReadouts(300, 75, 150) || !stableChartReadouts(340, 175, 75))
+        return 1;
     ImGui::DestroyContext();
     return 0;
 }
