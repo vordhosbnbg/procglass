@@ -1,0 +1,135 @@
+# ProcGlass roadmap
+
+Updated 2026-12-07. The repository builds a headless CPU sampler and replay. The first desktop milestone is a quiet CPU history icon on Plasma that opens the same history in a hardware timeline. [Build and run](../README.md) · [Ownership decision](architecture/0001-history-and-presentation.md)
+
+Stable IDs survive reordering. **Pending** items describe the implementation path. **Exploration** items preserve a question, its prerequisites, and the evidence needed to adopt a solution. Move an item to **In progress** when work begins and to **Done** after its acceptance checks pass. Record the date, preset, checks run, and outstanding platform limits. Keep long results in a linked report when needed. Run `python3 tools/checkRoadmap.py` after moving or adding items.
+
+## Pending
+
+### R-002 · Prove the Plasma tray and desktop lifecycle
+
+**Depends on** R-001. **Area** Linux desktop. Start here using the deterministic fixture.
+
+Rasterize one CPU history sparkline on the CPU, using a fixed 0–100% scale and a short rolling window. Keep it legible and quiet at panel size. Try the pinned SDL in-memory StatusNotifierItem pixmap path. Define Open, close-to-tray, and explicit Quit behavior. Handle an unavailable or restarted tray host so the program remains reachable.
+
+**Accept when** a real Plasma Wayland panel displays the advancing fixture at normal and fractional scale, activation opens a normally decorated window, hiding/reopening it preserves history, and Quit releases the tray item. A cold tray-only start creates no Vulkan device. Record the backend, menu and activation behavior, and whether X11/Xwayland was exercised. The pinned SDL Unix code can poll with an active tray and can use a finer polling fallback without a usable window. Measure wakeups before and after the first window opens. Evaluate a second user-selected icon only if a separate resource merits persistent panel space. Compare a D-Bus readiness-driven tray adapter if those results compromise idle cost.
+
+### R-003 · Keep real CPU history while the window is closed
+
+**Depends on** R-001. **Area** Collector and history. The one-shot `--sample` already reads aggregate CPU. Turn that path into a resident producer.
+
+Start with approximately one reading per second and five minutes of in-memory history as tunable prototype values. Derive a reading from the actual monotonic interval. Keep acquisition independent of painting and share the same history with the tray and window. Specify baseline, late sample, suspend/resume, reset, retention, and orderly shutdown behavior. Use owning data at the handoff so the producer can keep sampling while a consumer reads.
+
+**Accept when** a recorded counter sequence and the equivalent live sequence use the same conversion path. Tests cover gaps, reset, eviction, and a delayed consumer. A burst collected with the window hidden is visible after reopening. Normal collection runs as an ordinary user.
+
+### R-004 · Open, scrub, and pin the CPU timeline
+
+**Depends on** R-002, R-003. **Area** UI and renderer.
+
+Use SDL3, Dear ImGui, and Vulkan via volk. Start with standard window decorations and one hardware row. A shared time cursor reads the CPU track, dragging selects a time range, and clicking pins an instant while collection continues. Show duration, CPU units, and coverage. Keep the selection anchored to capture time as live data arrives. Define what the user sees when selected history expires. Lay out in logical pixels and draw at the framebuffer’s density.
+
+**Accept when** replay and live inputs use the same widget, a user can find a finished build’s CPU burst after opening from the tray, and an intentional recording gap is visible. Exercise hide/restore, resize, fractional scaling, and shutdown. A hidden window submits zero main-window frames. An input event can redraw promptly between sample ticks.
+
+### R-005 · Establish the cost of leaving ProcGlass running
+
+**Depends on** R-002 for the initial tray measurement and R-004 for the complete baseline. **Area** Performance and validation.
+
+Use a repeatable Release workload with ProcGlass absent, sampler only, tray only before first open, tray after hiding a rendered window, visible idle, and active scrubbing. Separate timing runs from instrumented diagnostics. Record observation duration, sample cadence, retained history, revision, compiler, host, backend, and repetitions. Include an idle desktop and a parallel build.
+
+**Accept when** results report process CPU time, resident memory, wakeups, frame submissions, GPU activity where measurable, and build duration. Report unavailable counters explicitly. Use measurements to select the tray implementation and set background budgets. Repeat with process attribution and optional collectors as they land. Keep machine-specific performance thresholds out of correctness tests.
+
+### R-006 · Give the main window a stable hardware overview
+
+**Depends on** R-003, R-004. **Area** Linux telemetry and UI.
+
+Place CPU, memory, disk, and network on fixed rows sharing a time axis. Give each a meaningful unit and scale. Retain short peaks when compressing history to display pixels. Distinguish available memory from resident usage, reads from writes, and receive from transmit. Make device/interface selection explicit to avoid counting both a disk and its partitions or virtual and physical interfaces together. Use counter deltas from `/proc/diskstats` and per-interface network statistics. Where Linux supplies `/proc/pressure/{cpu,memory,io}`, show how much interval time tasks spent waiting alongside utilization.
+
+**Accept when** a busy disk with little waiting and a lower-throughput disk with I/O stalls are visually distinguishable. Fixtures cover counter reset, unavailable pressure, and device changes. Hover aligns all rows at the same time. Twenty simultaneous workloads still leave the top-level overview readable.
+
+### R-007 · Explain a selected interval and what persisted
+
+**Depends on** R-004, R-006. **Area** History queries and interaction.
+
+Compute summaries appropriate to each metric. A throughput integrates to bytes, CPU time accumulates to core-seconds when available, and a gauge such as resident RAM has a start, peak, end, and net change. Report observed coverage. Offer comparison with the immediately preceding equal-length interval when available. Keep machine-normalized CPU percentage and work measured in core-seconds clearly labeled.
+
+**Accept when** a replay with a short peak, partial overlap, missing baseline, and retained memory produces hand-checkable results. The pin and interval survive new samples and changing the resource in focus. A zoomed-out peak remains discoverable, and zooming into sampled data respects its original resolution.
+
+### R-008 · Retain workload identity and historical attribution
+
+**Depends on** R-003, R-005. **Area** Linux process and service collection.
+
+Capture enough identity at observation time to inspect a process after exit. Within a boot, distinguish PID reuse with start time. Preserve observed parentage, executable identity and relevant invocation context when accessible. Use systemd unit or application metadata for names where available. Keep separate invocations under a shared shell distinct. Build a lane from observed ancestry such as `cmake → ninja → clang++`. Use the real executable name for unfamiliar tools. Role dictionaries and compiler-flag classifiers are outside the design.
+
+Measure the cost and coverage of periodic process scans versus cgroup v2 `cpu.stat` and `io.stat`. Aggregate each unit once, accounting for descendants and nested groups. Keep inaccessible counters, reparented children, and workers missed between reads visible as attribution limits. Keep aggregate system counters available even if a process disappears during collection.
+
+**Accept when** two concurrent builds in the same terminal, a standalone compiler, and an unrelated service produce distinct, inspectable histories. Repeat with an unfamiliar executable and simulated PID reuse. Show a completed process under its captured identity and explain a lane’s grouping on demand. Record overhead with attribution enabled and disabled.
+
+### R-009 · Expand a resource into contributors and synchronized workload tracks
+
+**Depends on** R-006, R-007, R-008. **Area** Presentation.
+
+Selecting a resource and interval reveals how its work was distributed before opening any process lane. Let the user follow a dominant branch or inspect a diffuse workload. Rank by the selected resource’s interval contribution. Keep rows stable while scrubbing. Repeated observed siblings within one job can collapse into a row and expand to individual observations. Keep history gaps and unattributed work visible.
+
+Opening a workload shows the available CPU, storage, memory and GPU measures aligned in time. Encode magnitude with a continuous trace, gauge, or timed span suited to each measure. Render sampled workers at observed resolution. Give each row its unit and distinguish workload activity from machine-wide context.
+
+**Accept when** a fixture with one dominant job and another with twenty near-equal contributors are both readable without expanding twenty rows. Changing from CPU to disk updates the ranking for the same selection. An expanding or exiting process and a fresh sample leave the user’s selected lane and cursor stable.
+
+### R-010 · Make the desktop view usable across scale and appearance changes
+
+**Depends on** R-004. **Area** UI and platform.
+
+Provide semantic light/dark colors for surfaces, text, grid, focus, selection, and resource series. Prefer the system appearance with an explicit override. Keep color meanings stable across hardware and workload views, including measurement gaps. Define keyboard equivalents for time selection, pinning and zoom. Treat the window icon, title bar, and dynamic panel graph as distinct surfaces.
+
+**Accept when** switching theme preserves the selection and focus, keyboard-only inspection works, and text, graphs, and the tray remain legible on the reference Plasma desktop at multiple scales. Check real window-manager drag, snapping, maximize/restore, system menu, and close-to-tray. Revisit an app-drawn caption only if header controls justify the native integration work.
+
+## Exploration
+
+### R-011 · Arm a bounded high-resolution Linux capture
+
+**Depends on** R-005, R-008. **Area** Tracing. Decide which additional detail is affordable during a bounded recording.
+
+Prototype a userspace recorder using existing Linux tracing facilities. Evaluate Perfetto/ftrace for process fork, exec, exit, scheduler switches and wakeups, and block request issue/completion. Buffer timestamped events independently of UI refresh. Freeze recent history after a hitch. Give the trace explicit limits and lost-event markers. Keep the desktop unprivileged and isolate any required permissions in an optional recorder. Consider eBPF aggregation only if measured event volume justifies another backend.
+
+**Decision evidence** Align a real parallel build’s rolling one-second CPU history with its thread execution slices. Check short-lived workers, time running versus runnable, clock alignment, raw-buffer retention, lost events and wall-time overhead. Distinguish cached file reads from device I/O and check attribution across asynchronous writeback. Verify ordinary monitoring still works when recording permission is unavailable. The UI must identify which detail was recorded before the incident.
+
+### R-012 · Establish which allocation, DRAM, and GPU tracks are defensible
+
+**Depends on** R-005, R-009. **Area** Optional collectors.
+
+Evaluate resident-memory snapshots separately from allocation traffic. A game can reuse an arena with little change in resident memory. Try scoped allocator hooks, a profiler, or application counters for allocation/free events. Memory-controller bandwidth often describes a machine or socket. Expose per-workload DRAM reads only with supported attribution. Probe per-client DRM engine counters in `/proc/<pid>/fdinfo` and NVIDIA NVML process utilization according to the host driver. Distinguish sampled engine utilization from GPU command duration.
+
+**Decision evidence** Document scope, units, cadence, overhead, permissions, and fallback per source. Exercise allocation churn with stable residency, then a sustained resident increase. On a supported GPU, inspect a burst and idle interval without counting duplicated client handles twice. Disable unsupported tracks or identify their broader scope. Include driver and device details in the result.
+
+### R-013 · Follow application events through a scene load or build
+
+**Depends on** R-011, R-012. **Area** Instrumentation and UX.
+
+Use an opt-in instrumented fixture with named events and correlation IDs. For a scene load, align asset read, CPU decode, allocations and residency, GPU upload, and the first frame that uses the asset. Consider Perfetto track-event flows and calibrated Vulkan timestamps. For a build, follow an observed source/object through compile and link. Keep names and relationships supplied by the workload distinct from events that merely overlap in time.
+
+**Decision evidence** Select a span to see work done and memory retained afterward. Zoom from several seconds down to recorded operations with the selected event anchored. Follow one asset across tracks and show a wait dependency only when the capture establishes it. An uninstrumented program remains useful via its hardware/resource tracks.
+
+### R-014 · Evaluate a core view and recurring bursts
+
+**Depends on** R-006, R-007. **Area** Visual exploration.
+
+Try a per-core history grid for the case where one saturated core resembles a small load spread across the machine. Try selecting a burst and finding similar intervals in retained history, then checking which observed workloads recur. Keep both interactions optional so they can be evaluated against the simple hardware overview.
+
+**Decision evidence** Use fixtures with equal aggregate CPU and different core distributions, and periodic bursts with one longer outlier. Check that the displays reveal the difference at a glance and quantify the query and rendering cost. Label pattern similarity separately from process identity.
+
+### R-015 · Qualify delivery and preserve a path to other desktops
+
+**Depends on** R-004, R-005. **Area** Build, release and portability.
+
+Test a clean Linux build, the headless configuration, and the packaged executable with its desktop entry, icons, and dependency notices. Establish a small hosted correctness job and diagnostic sanitizer presets as the collector becomes concurrent. Record actual native Wayland versus X11/Xwayland validation, and distinguish real panel checks from headless fixtures. Keep persistent preferences and platform paths owned by the desktop layer.
+
+**Decision evidence** A clean checkout builds after the documented bootstrap, configuration/build can run offline, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
+
+## Done
+
+### R-001 · Initialize the project and its first headless build
+
+**Completed 2026-12-07.** Added the C++23 CMake/Ninja skeleton, Debug and Release presets, portable bounded CPU history, Linux aggregate-counter reader, and the `procglass` executable with `--replay`, `--sample`, and `--version`. SDL3, Dear ImGui and volk have exact upstream revisions and SHA-256 archive digests. Source acquisition is explicit. Added contributor guidance and the ownership decision.
+
+**Acceptance** The first-party tests exercise interval coverage, unequal durations, clipping, gaps, eviction, CPU counter reset and Linux accounting. Replay runs through the executable without a display and returns 50.0% over 3000 of 4000 ms. Native window and tray validation belongs to R-002 and R-004.
+
+**Verification** On Arch Linux x86-64, Clang 23.1.5 Debug and Release each passed `core.cpu-history`, `linux.cpu-counters`, and `app.replay`. GCC 16.2.1 passed both library tests with `PROCGLASS_BUILD_APP=OFF`. A clean source export fetched and verified all three archives, rebuilt the Debug executable, and passed all three tests with the display environment unset. An offline bootstrap also succeeded from the archive cache alone. The live `--sample` command read host CPU counters. Roadmap ID/reference checks, Markdown links, formatting, and whitespace checks passed.

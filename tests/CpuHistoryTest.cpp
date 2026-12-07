@@ -1,0 +1,36 @@
+#include "core/CpuHistory.hpp"
+
+#include <chrono>
+#include <cmath>
+#include <iostream>
+#include <limits>
+
+using namespace std::chrono_literals;
+
+int main() {
+    procglass::CpuHistory history(2);
+    if (!history.append({0ms, 1000ms, 0.0}) || !history.append({1500ms, 3500ms, 0.75})) {
+        std::cerr << "Valid history with a gap was rejected\n";
+        return 1;
+    }
+    const auto full = history.summarize(0ms, 3500ms);
+    const auto cut = history.summarize(500ms, 2000ms);
+    if (full.covered != 3000ms || full.meanBusyFraction != 0.5 || cut.covered != 1000ms ||
+        cut.meanBusyFraction != 0.375 || history.summarize(1000ms, 1500ms).meanBusyFraction ||
+        history.summarize(0ms, 1000ms).meanBusyFraction != 0.0) {
+        std::cerr << "Duration-weighted CPU averages, gaps, or half-open interval boundaries are wrong\n";
+        return 1;
+    }
+    if (history.append({3000ms, 4000ms, 0.2}) || history.append({4000ms, 4000ms, 0.2}) ||
+        history.append({3500ms, 4000ms, std::numeric_limits<double>::quiet_NaN()}) ||
+        history.append({3500ms, 4000ms, 1.1}) || history.summarize(0ms, 3500ms).covered != 3000ms) {
+        std::cerr << "Invalid sample changed history\n";
+        return 1;
+    }
+    if (!history.append({3500ms, 3600ms, 1.0}) || history.summarize(0ms, 1500ms).meanBusyFraction ||
+        history.summarize(0ms, 4000ms).covered != 2100ms) {
+        std::cerr << "Eviction did not preserve the newest intervals\n";
+        return 1;
+    }
+    return 0;
+}
