@@ -1,0 +1,42 @@
+#include "collect/linux/HardwareCounters.hpp"
+
+#include <chrono>
+
+int main() {
+    using namespace std::chrono_literals;
+    using namespace procglass;
+    constexpr auto disk = "8 1 sda1 12 0 999 3 10 0 299 0\n"
+                          "8 0 sda 11 0 1000 3 15 0 500 0 0 100 0\n"
+                          "8 16 sdb 9 0 5000 0 2 0 4 0";
+    const auto first = diskCounters(disk, "sda");
+    const auto last = diskCounters("8 0 sda 12 0 1100 4 3 0 700 5", "sda");
+    if (!first || !last || diskCounters(disk, "sd") || diskCounters("8 0 sda 1 0 2 0 2", "sda"))
+        return 1;
+    const auto rate = transferRates(*first, *last, 500ms, 512);
+    if (!rate || rate->readBytesPerSecond != 102400 || rate->writtenBytesPerSecond != 204800)
+        return 1;
+    auto replaced = *last;
+    ++replaced.generation;
+    const auto otherDisk = diskCounters(disk, "sdb");
+    if (!otherDisk || transferRates(*first, replaced, 1s, 512) || transferRates(*last, *first, 1s, 512) ||
+        transferRates(*first, *otherDisk, 1s, 512))
+        return 1;
+    constexpr auto interfaces = "Inter-| Receive | Transmit\n lo: 800 2 0 0 0 0 0 0 800 2 0 0 0 0 0 0\n"
+                                "  enp3s0: 140 4 0 0 0 0 0 0 240 3 0 0 0 0 0 0\n";
+    const auto net = networkCounters(interfaces, "enp3s0", 3);
+    const auto newInterface = networkCounters(interfaces, "enp3s0", 5);
+    if (!net || !newInterface || net->read != 140 || net->written != 240 || transferRates(*net, *newInterface, 1s, 1) ||
+        networkCounters(interfaces, "enp3", 3) || networkCounters(interfaces, "lo", 0))
+        return 1;
+    const auto memory = memoryReading("Cached: 32 kB\nMemTotal: 1000 kB\nMemAvailable: 600 kB\nAnonPages: 350 kB\n");
+    if (!memory || memory->totalBytes != 1024000 || memory->availableBytes != 614400 ||
+        memory->anonymousResidentBytes != 358400 || memoryReading("MemTotal: 1000 kB\nMemFree: 600 kB\n") ||
+        memoryReading("MemTotal: 1000 B\nMemAvailable: 2 kB\nAnonPages: 1 kB\n"))
+        return 1;
+    const auto psi = pressureMicros("full avg10=0 total=300\nsome avg10=9.9 total=123456\n");
+    if (psi != 123456 || pressureMicros("full total=500") || pressureMicros("some total=broken") ||
+        stallFraction(100, 250100, 500ms) != 0.5 || stallFraction(5, 0, 1s) || stallFraction(0, 5000000, 1s) ||
+        stallFraction(0, 0, 1s) != 0.0)
+        return 1;
+    return 0;
+}

@@ -14,6 +14,8 @@ Place CPU, memory, disk, and network on fixed rows sharing a time axis. Give eac
 
 **Accept when** a busy disk with little waiting and a lower-throughput disk with I/O stalls are visually distinguishable. Fixtures cover counter reset, unavailable pressure, and device changes. Hover aligns all rows at the same time. Twenty simultaneous workloads still leave the top-level overview readable.
 
+**Progress, 2026-12-07.** Added parsers for a named disk, a named interface, available and anonymous resident memory, and system-wide pressure stall totals. All eight Debug and Release CTests passed. The new hardware-counter fixture covers units, elapsed time, resets, replacement identity, absent pressure and partition exclusion. An ordinary-user probe matched the kernel sector, byte and stall totals on the reference host. The next increment connects these readings to retained history and the fixed rows. [Block accounting](https://docs.kernel.org/block/stat.html) · [Memory fields](https://docs.kernel.org/filesystems/proc.html) · [Interface counters](https://docs.kernel.org/networking/statistics.html) · [Pressure counters](https://docs.kernel.org/accounting/psi.html)
+
 ## Pending
 
 ### R-007 · Explain a selected interval and what persisted
