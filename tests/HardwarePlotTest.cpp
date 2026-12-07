@@ -25,4 +25,18 @@ int main() {
     auto zoomed = plot.spans(Metric::diskRead);
     if (zoomed.size() != 3 || zoomed[1].first != 40 || zoomed[1].past != 60 || !history.at(22500ms) || history.at(35s))
         return 1;
+    TimelineView view;
+    view.pin(22s, 45s);
+    view.zoomByWheel(1.5, .25, 80s, 0ms, 1, true);
+    for (double now : {1., 1.04, 1.09, 1.17}) {
+        view.advanceZoom(80s, 0ms, now, true);
+        const auto range = view.visibleRange(80s, 0ms);
+        plot.prepare(history, 80s, range, 600);
+        const auto column = (35s - range.begin) * 600 / view.duration();
+        for (const auto& span : plot.spans(Metric::diskRead))
+            if (span.first <= column && column < span.past)
+                return 1;
+        if (plot.peak(Metric::diskRead) != 64000000 || view.selection()->begin != 22s)
+            return 1;
+    }
 }

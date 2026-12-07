@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/CpuHistory.hpp"
+#include <variant>
 
 namespace procglass {
 struct TimeRange {
@@ -24,13 +25,15 @@ class TimelineView {
         zoom_.reset();
         right_.reset();
     }
+    void easeNavigationFrom(TimeRange previous, Milliseconds latest, Milliseconds oldest, double now, bool animate);
+    [[nodiscard]] Milliseconds targetDuration() const;
     void setDuration(Milliseconds duration);
     void zoomByWheel(double delta, double fraction, Milliseconds latest, Milliseconds oldest, double now, bool animate);
     bool advanceZoom(Milliseconds latest, Milliseconds oldest, double now, bool animate);
     [[nodiscard]] bool zooming() const {
         return zoom_.has_value();
     }
-    void pan(Milliseconds by, Milliseconds latest, Milliseconds oldest);
+    void pan(Milliseconds by, Milliseconds latest, Milliseconds oldest, double now = 0, bool animate = false);
     void pin(Milliseconds time, Milliseconds right);
     void extend(Milliseconds time);
     void clearSelection() {
@@ -38,12 +41,20 @@ class TimelineView {
     }
 
   private:
-    struct Zoom {
-        double start, target, time, anchor, fraction;
+    struct PointerAnchor {
+        double captureTime, fraction;
         bool allowStartupPadding;
+    };
+    struct RightEdgeMotion {
+        Milliseconds start, target;
+    };
+    struct Zoom {
+        double start, target, time;
         bool followEdge;
+        std::variant<PointerAnchor, RightEdgeMotion> placement;
     };
     std::optional<Zoom> zoom_;
+    double zoomRemainder_{};
     Milliseconds duration_{std::chrono::seconds(30)};
     std::optional<Milliseconds> right_;
     std::optional<Milliseconds> anchor_;

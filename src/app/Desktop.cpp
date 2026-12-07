@@ -247,15 +247,13 @@ class Desktop {
         }
         if (redraw && visible_) {
             paint();
-            if (!failed_ && timeline_.appearance().pending())
-                paint();
         } else if (releaseRenderer_ && renderer_) {
             timeline_.finishDrag();
             submittedBeforeClose_ += renderer_->submittedFrames();
             renderer_.reset();
             releaseRenderer_ = false;
         }
-        const bool active = visible_ && !failed_ && timeline_.animating();
+        const bool active = visible_ && !failed_ && (timeline_.animating() || retryPresentation_);
         if (active && !animationSource_)
             animationSource_ = g_timeout_add(
                 16,
@@ -290,22 +288,33 @@ class Desktop {
             g_main_loop_quit(loop_);
             return;
         }
-        timeline_.appearance().apply();
-        const auto frame = renderer_->beginFrame();
-        if (!frame) {
-            std::fprintf(stderr, "ProcGlass desktop: %.*s\n", static_cast<int>(frame.error().size()),
-                         frame.error().data());
-            failed_ = true;
-            g_main_loop_quit(loop_);
-            return;
+        // Resolve discrete input before submission. A second layout can consume focus
+        // restoration or a preference change without presenting the obsolete state.
+        for (int pass = 0; pass < 2; ++pass) {
+            const double now = g_get_monotonic_time() / 1000000.;
+            timeline_.appearance().apply(false, now);
+            const auto frame = renderer_->beginFrame();
+            if (!frame) {
+                std::fprintf(stderr, "ProcGlass desktop: %.*s\n", static_cast<int>(frame.error().size()),
+                             frame.error().data());
+                failed_ = true;
+                g_main_loop_quit(loop_);
+                return;
+            }
+            if (!*frame) {
+                retryPresentation_ = false;
+                return;
+            }
+            timeline_.draw(snapshot_.hardware, snapshot_.end, snapshot_.devices,
+                           workloadReplay_ ? &workloadReplay_->history() : workloads_.get(), now);
+            if (pass || (!timeline_.layoutChanged() && !timeline_.appearance().pending()))
+                break;
+            ImGui::EndFrame();
         }
-        if (!*frame)
-            return;
-        timeline_.draw(snapshot_.hardware, snapshot_.end, snapshot_.devices,
-                       workloadReplay_ ? &workloadReplay_->history() : workloads_.get());
         const auto before = renderer_->submittedFrames();
         if (renderer_->present()) {
-            if (traceFrames_ && renderer_->submittedFrames() != before)
+            retryPresentation_ = renderer_->submittedFrames() == before;
+            if (traceFrames_ && !retryPresentation_)
                 trace("frame");
             return;
         }
@@ -320,7 +329,8 @@ class Desktop {
             "procglass %s us=%" PRId64 " frames=%" PRIu64
             " visible=%d renderer=%d capture_ms=%ld from_ms=%ld to_ms=%ld lane_id=%" PRIu64 " member_id=%" PRIu64
             " theme=%d light=%d plot_focus=%d resource=%d zoom_ms=%ld scale_milli=%d "
-            "settings=%d settings_focus=%d ui_pct=%d font_pct=%d animate=%d moving=%d left_ms=%ld follow=%d\n",
+            "settings=%d settings_focus=%d ui_pct=%d font_pct=%d animate=%d moving=%d left_ms=%ld follow=%d "
+            "dialog_alpha=%d scroll_y=%d\n",
             event, g_get_monotonic_time(), submittedBeforeClose_ + (renderer_ ? renderer_->submittedFrames() : 0),
             visible_, bool(renderer_), snapshot_.end.count(), selected ? selected->begin.count() : -1L,
             selected ? selected->end.count() : -1L, timeline_.selectedLane().serial, timeline_.selectedMember().serial,
@@ -330,7 +340,8 @@ class Desktop {
             timeline_.settings().buttonFocused(), timeline_.appearance().uiPercent(),
             timeline_.appearance().fontPercent(), timeline_.appearance().animateTransitions, timeline_.animating(),
             timeline_.view().visibleRange(snapshot_.end, std::max(Milliseconds{0}, snapshot_.end - 5min)).begin.count(),
-            timeline_.view().following());
+            timeline_.view().following(), static_cast<int>(timeline_.settings().opacity() * 1000),
+            static_cast<int>(timeline_.scrollY()));
     }
 
     DesktopSource source_;
@@ -353,7 +364,7 @@ class Desktop {
     bool visible_{};
     bool failed_{};
     bool traceFrames_{};
-    bool releaseRenderer_{};
+    bool releaseRenderer_{}, retryPresentation_{};
     std::uint64_t submittedBeforeClose_{};
 };
 } // namespace

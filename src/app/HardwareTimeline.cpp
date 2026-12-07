@@ -54,8 +54,25 @@ void paintSeries(const HardwarePlot& plot, Metric metric, double limit, ImVec2 o
 }
 } // namespace
 
+HardwareTimeline::InspectorState HardwareTimeline::inspectorState() const {
+    return {inspection_,
+            focus_,
+            bool(view_.selection()),
+            contributors_.detailOpen(),
+            contributors_.expanded(),
+            workloadInspector_.groups(),
+            inspector_.comparing(),
+            contributors_.selectedLane(),
+            contributors_.selectedMember(),
+            contributors_.expandedMember(),
+            workloadInspector_.selected()};
+}
 void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, const DeviceNames& devices,
-                            const WorkloadHistory* workloads) {
+                            const WorkloadHistory* workloads, double now) {
+    const auto initialMode = appearance_.animateTransitions;
+    const auto initialInspector = inspectorState();
+    const bool settingsWasOpen = settings_.open();
+    layoutChanged_ = false;
     const auto oldest = std::max(0ms, end - 5min);
     const auto* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(viewport->WorkPos);
@@ -78,25 +95,33 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
         return ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize(label).x;
     };
     sameLineIfFits(radioWidth("30 s"), gearX);
-    if (ImGui::RadioButton("30 s", view_.duration() == 30s))
-        view_.setDuration(30s);
+    const auto navigate = [&](auto change) {
+        const auto previous = view_.visibleRange(end, oldest);
+        change();
+        view_.easeNavigationFrom(previous, end, oldest, now, appearance_.animateTransitions);
+    };
+    const auto preset = [&](Milliseconds span) { navigate([&] { view_.setDuration(span); }); };
+    const auto follow = [&] { navigate([&] { view_.follow(); }); };
+    if (ImGui::RadioButton("30 s", view_.targetDuration() == 30s))
+        preset(30s);
     sameLineIfFits(radioWidth("5 min"), gearX);
-    if (ImGui::RadioButton("5 min", view_.duration() == 5min))
-        view_.setDuration(5min);
+    if (ImGui::RadioButton("5 min", view_.targetDuration() == 5min))
+        preset(5min);
     if (!view_.following()) {
         sameLineIfFits(ImGui::CalcTextSize("Follow live").x + 2 * style.FramePadding.x, gearX);
         if (ImGui::SmallButton("Follow live"))
-            view_.follow();
+            follow();
     }
-    settings_.draw({gearX, toolbar.y}, appearance_);
+    settings_.draw({gearX, toolbar.y}, appearance_, now);
     const auto origin = ImGui::GetCursorScreenPos();
     const float line = ImGui::GetTextLineHeight();
     const float width = std::max(1.f, ImGui::GetContentRegionAvail().x);
     const int legendLines = width < line * 22 ? 3 : (width < line * 37 ? 2 : 1);
-    const float inspectorLines = contributors_.detailOpen() && inspection_ == Inspection::contributors ? 28.f : 16.f;
-    const float rowHeight = std::max(
-        line * (2.9f + legendLines),
-        (ImGui::GetContentRegionAvail().y - (view_.selection() ? inspectorLines : 4.5f) * line - 12) / rows.size());
+    const float detailLines = contributors_.detailOpen() && inspection_ == Inspection::contributors ? 28.f : 16.f;
+    const float inspectorLines =
+        reservedLines_.approach(view_.selection() ? detailLines : 4.5, now, appearance_.animateTransitions);
+    const float rowHeight = std::max(line * (2.9f + legendLines),
+                                     (ImGui::GetContentRegionAvail().y - inspectorLines * line - 12) / rows.size());
     const auto plotOffset = [&](unsigned row) {
         const auto entries = 1 + int(rows[row].second != absent) + int(rows[row].stall != absent);
         return (1 + std::min(entries, legendLines)) * line + 2;
@@ -113,13 +138,13 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
     const auto wheel = ImGui::GetIO().MouseWheel;
     if (hovered)
         ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
-    const double now = ImGui::GetTime();
     const auto trackAnchor = contributors_.takeZoomAnchor();
     const auto relative = std::clamp((mouse.x - origin.x) / width, 0.f, 1.f);
     if (!dragging_ && wheel != 0 && ImGui::GetIO().KeyCtrl && (hovered || trackAnchor)) {
         view_.zoomByWheel(wheel, hovered ? relative : *trackAnchor, end, oldest, now, appearance_.animateTransitions);
     } else if (hovered && !dragging_ && wheel != 0 && !ImGui::GetIO().KeyCtrl)
-        view_.pan(Milliseconds{static_cast<Milliseconds::rep>(-wheel * view_.duration().count() / 5)}, end, oldest);
+        view_.pan(Milliseconds{static_cast<Milliseconds::rep>(-wheel * view_.duration().count() / 5)}, end, oldest, now,
+                  appearance_.animateTransitions);
     view_.advanceZoom(end, oldest, now, appearance_.animateTransitions);
     auto range = view_.visibleRange(end, oldest);
     const auto xAt = [&](Milliseconds t) {
@@ -153,12 +178,12 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
         if (resourceStep)
             focus_ = static_cast<Resource>(std::clamp(static_cast<int>(focus_) + resourceStep, 0, 3));
         if (ImGui::Shortcut(ImGuiKey_Z))
-            view_.setDuration(view_.duration() == 30s ? 5min : 30s);
+            preset(view_.targetDuration() == 30s ? 5min : 30s);
         if (ImGui::Shortcut(ImGuiKey_End))
-            view_.follow();
+            follow();
         const int page = int(pressed(ImGuiKey_PageDown)) - int(pressed(ImGuiKey_PageUp));
         if (page)
-            view_.pan(page * view_.duration() * 4 / 5, end, oldest);
+            view_.pan(page * view_.duration() * 4 / 5, end, oldest, now, appearance_.animateTransitions);
         range = view_.visibleRange(end, oldest);
         if (ImGui::Shortcut(ImGuiKey_Space)) {
             if (view_.selection())
@@ -277,6 +302,12 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
                 ImGui::Text(hovered ? "Inspect %.3f s" : "Pinned %.3f s", inspected.count() / 1000.0);
         }
     }
+    const auto inspector = inspectorState();
+    if (displayedInspector_ && inspector != *displayedInspector_)
+        inspectorOpacity_.snap(.25);
+    displayedInspector_ = inspector;
+    const auto opacity = inspectorOpacity_.approach(1, now, appearance_.animateTransitions);
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, static_cast<float>(opacity));
     if (selected) {
         const char* resourceNames[]{"CPU", "Memory", "Disk", "Network"};
         int resourceIndex = static_cast<int>(focus_);
@@ -318,6 +349,10 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
         }
     } else
         ImGui::TextDisabled("Hover to inspect, drag to select, scroll to look back, or Ctrl+scroll to zoom.");
+    ImGui::PopStyleVar();
+    layoutChanged_ = inspectorState() != initialInspector || initialMode != appearance_.animateTransitions ||
+                     settings_.needsFocus() || (!appearance_.animateTransitions && settingsWasOpen != settings_.open());
+    scrollY_ = ImGui::GetScrollY();
     paintRows(hover.value_or(selected ? cursor_ : range.end - 1ms));
     if (plotFocused_ && ImGui::GetIO().NavVisible)
         ImGui::TextWrapped("Arrows inspect   Shift+arrows select time   Space pins   Z zooms   Tab moves focus");

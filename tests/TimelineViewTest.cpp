@@ -56,6 +56,26 @@ bool continuousZoom() {
     if (!v.following() || v.visibleRange(411s, 111s).end != 411s ||
         v.duration().count() != std::lround(300000 / std::sqrt(2.)))
         return false;
+    for (bool animated : {true, false}) {
+        procglass::TimelineView touch;
+        touch.setDuration(1234ms);
+        for (int tick = 0; tick < 10; ++tick) {
+            touch.zoomByWheel(.001, .5, 80s, 0ms, tick, animated);
+            touch.advanceZoom(80s, 0ms, tick + .2, animated);
+        }
+        if (touch.duration() != 1232ms)
+            return false;
+    }
+    procglass::TimelineView pages;
+    pages.pan(-10s, 100s, 0ms, 1, true);
+    pages.pan(-10s, 100s, 0ms, 1, true);
+    pages.advanceZoom(101s, 0ms, 1.04, true);
+    const auto intermediate = pages.visibleRange(101s, 0ms).end;
+    if (intermediate <= 80s || intermediate >= 100s)
+        return false;
+    pages.advanceZoom(102s, 0ms, 1.05, false);
+    if (pages.visibleRange(102s, 0ms).end != 80s || pages.zooming())
+        return false;
     procglass::TimelineView startup;
     startup.pin(8s, 9s);
     startup.zoomByWheel(1, .8, 14s, 0ms, 1, true);

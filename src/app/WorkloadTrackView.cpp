@@ -90,7 +90,8 @@ void WorkloadTrackView::chooseMember(const WorkloadHistory& work) {
 }
 std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work, TimeRange viewport,
                                                     TimeRange selection, Milliseconds cursor,
-                                                    std::optional<Milliseconds>& hover, const PlotPalette& colors) {
+                                                    std::optional<Milliseconds>& hover, const PlotPalette& palette) {
+    const auto tint = [](ImU32 c) { return ImGui::GetColorU32(c); };
     using namespace std::chrono_literals;
     if (!work.contains(lane_)) {
         ImGui::TextUnformatted("Selected workload has expired.");
@@ -178,14 +179,14 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
             char reads[80], writes[80];
             std::snprintf(reads, sizeof reads, "Read %s", reading(m).data());
             std::snprintf(writes, sizeof writes, "Write %s", reading(WorkMetric::writes).data());
-            draw->AddText({origin.x, y + line}, colors.primary, reads);
-            draw->AddText({origin.x + ImGui::CalcTextSize(reads).x + line, y + line}, colors.secondary, writes);
+            draw->AddText({origin.x, y + line}, tint(palette.primary), reads);
+            draw->AddText({origin.x + ImGui::CalcTextSize(reads).x + line, y + line}, tint(palette.secondary), writes);
         }
         draw->PushClipRect({origin.x, top}, {origin.x + width, bottom}, true);
-        draw->AddRectFilled({origin.x, top}, {origin.x + width, bottom}, colors.background);
+        draw->AddRectFilled({origin.x, top}, {origin.x + width, bottom}, tint(palette.background));
         const auto grid = timeGridSpacing(viewport.end - viewport.begin);
         for (auto tick = (viewport.begin / grid) * grid; tick < viewport.end; tick += grid)
-            draw->AddLine({xAt(tick), top}, {xAt(tick), bottom}, colors.grid);
+            draw->AddLine({xAt(tick), top}, {xAt(tick), bottom}, tint(palette.grid));
         auto series = [&](WorkMetric metric, ImU32 color, bool fill) {
             for (const auto& span : tracks_.spans()) {
                 const auto& v = span[metric];
@@ -194,17 +195,17 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
                 const float l = xAt(span.begin), r = xAt(span.end);
                 const float valueY = bottom - 1 - static_cast<float>(v.sum / limit) * (bottom - top - 2);
                 if (fill)
-                    draw->AddRectFilled({l, valueY}, {r, bottom}, (color & 0xffffff) | (64u << 24));
+                    draw->AddRectFilled({l, valueY}, {r, bottom}, (color & 0xffffff) | (((color >> 24) / 4u) << 24));
                 draw->AddLine({l, valueY}, {r, valueY}, color, 1.5f);
                 if (v.reported < v.expected)
-                    draw->AddLine({l, top + 1}, {r, top + 1}, colors.pressure);
+                    draw->AddLine({l, top + 1}, {r, top + 1}, tint(palette.pressure));
             }
         };
-        series(m, colors.primary, true);
+        series(m, tint(palette.primary), true);
         if (io)
-            series(WorkMetric::writes, colors.secondary, false);
-        draw->AddRectFilled({xAt(selection.begin), top}, {xAt(selection.end), bottom}, colors.selectionFill);
-        draw->AddLine({xAt(cursor), top}, {xAt(cursor), bottom}, colors.selectionEdge);
+            series(WorkMetric::writes, tint(palette.secondary), false);
+        draw->AddRectFilled({xAt(selection.begin), top}, {xAt(selection.end), bottom}, tint(palette.selectionFill));
+        draw->AddLine({xAt(cursor), top}, {xAt(cursor), bottom}, tint(palette.selectionEdge));
         if (hover)
             draw->AddLine({xAt(inspected), top}, {xAt(inspected), bottom}, ImGui::GetColorU32(ImGuiCol_Text));
         draw->PopClipRect();

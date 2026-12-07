@@ -23,6 +23,7 @@ int main() {
             return 1;
     }
     procglass::HardwareTimeline timeline;
+    timeline.appearance().animateTransitions = false;
     auto frame = [&](procglass::Milliseconds end) {
         ImGui::NewFrame();
         timeline.draw(history, end, {});
@@ -82,6 +83,7 @@ int main() {
         return 1;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     procglass::HardwareTimeline keyboard;
+    keyboard.appearance().animateTransitions = false;
     auto nextFrame = [&] {
         ImGui::NewFrame();
         keyboard.draw(history, 60s, {});
@@ -129,6 +131,36 @@ int main() {
         return 1;
     key(ImGuiKey_Space);
     if (keyboard.view().selection())
+        return 1;
+    keyboard.appearance().animateTransitions = true;
+    const auto motionFrame = [&](double now) {
+        keyboard.appearance().apply(false, now);
+        ImGui::NewFrame();
+        keyboard.draw(history, 60s, {}, nullptr, now);
+        ImGui::Render();
+    };
+    io.AddMousePosEvent(619, 17);
+    motionFrame(2);
+    io.AddMouseButtonEvent(0, true);
+    motionFrame(2.01);
+    io.AddMouseButtonEvent(0, false);
+    motionFrame(2.02);
+    motionFrame(2.07);
+    const auto opening = keyboard.settings().opacity();
+    if (!keyboard.settings().open() || opening <= 0 || opening >= 1)
+        return 1;
+    io.AddKeyEvent(ImGuiKey_Escape, true);
+    motionFrame(2.08);
+    io.AddKeyEvent(ImGuiKey_Escape, false);
+    motionFrame(2.11);
+    if (!keyboard.settings().moving() || keyboard.settings().opacity() >= opening)
+        return 1;
+    keyboard.appearance().animateTransitions = false;
+    motionFrame(2.12);
+    if (keyboard.animating() || keyboard.settings().open() || keyboard.settings().opacity() != 0)
+        return 1;
+    motionFrame(2.13);
+    if (!keyboard.settings().buttonFocused())
         return 1;
     ImGui::DestroyContext();
     return 0;

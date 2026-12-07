@@ -12,6 +12,12 @@ class ContributorView {
     std::optional<double> takeZoomAnchor() {
         return details_.takeZoomAnchor();
     }
+    [[nodiscard]] bool expanded() const {
+        return expanded_;
+    }
+    [[nodiscard]] SubjectRef expandedMember() const {
+        return details_.expandedMember();
+    }
     [[nodiscard]] bool detailOpen() const {
         return detailOpen_;
     }

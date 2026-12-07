@@ -24,6 +24,7 @@ bool legible(const PlotPalette& p) {
 int main() {
     ImGui::CreateContext();
     Appearance appearance;
+    appearance.animateTransitions = false;
     appearance.setDesktop(true, 1.5f);
     appearance.apply(true);
     const auto bright = appearance.palette().background;
@@ -62,6 +63,27 @@ int main() {
     appearance.setScales(100, 100);
     appearance.apply(true);
     if (style.WindowPadding.x != ImGuiStyle{}.WindowPadding.x * 1.5f || style.FontScaleMain != 1.f)
+        return 1;
+    Appearance motion;
+    if (!motion.animateTransitions)
+        return 1;
+    motion.apply(true, 5.);
+    const auto dark = motion.palette().background;
+    motion.choose(ThemeChoice::light);
+    motion.apply(false, 5.);
+    if (!motion.moving() || motion.palette().background != dark)
+        return 1;
+    motion.apply(false, 5.04);
+    const auto middle = motion.palette().background;
+    if (middle == dark || middle == bright)
+        return 1;
+    motion.choose(ThemeChoice::dark);
+    motion.apply(false, 5.04);
+    if (motion.palette().background != middle)
+        return 1;
+    motion.animateTransitions = false;
+    motion.apply(false, 5.05);
+    if (motion.moving() || motion.palette().background != dark)
         return 1;
     ImGui::DestroyContext();
 }

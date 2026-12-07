@@ -4,18 +4,6 @@ Updated 2026-12-07. The default executable records a CPU tray graph and four syn
 
 Stable IDs survive reordering. **Pending** items describe the implementation path. **Exploration** items preserve a question, its prerequisites, and the evidence needed to adopt a solution. Move an item to **In progress** when work begins and to **Done** after its acceptance checks pass. Record the date, preset, checks run, and outstanding platform limits. Keep long results in a linked report when needed. Run `python3 tools/checkRoadmap.py` after moving or adding items.
 
-## In progress
-
-### R-020 · Control all visual transitions with one animation checkbox
-
-**Depends on** R-017. **Area** Motion and desktop rendering.
-
-Add a single **Animate transitions** checkbox to Settings, enabled by default. Every ProcGlass-drawn transition between visual states uses this preference, including zoom, opening or closing a dialog, switching themes or views, and expanding a contributor. Enabled transitions ease to their destination. Disabled transitions show their final state on the first redraw. Animate presentation while preserving recorded values, timestamps and gaps.
-
-**Accept when** the same actions reach the same final viewport, selection and keyboard focus in both modes. Turn the checkbox off during an active transition and verify that it settles immediately. Exercise a zoom reversal and a dialog open/close in quick succession. Request animation frames only while a visible transition is active. Check frame diagnostics after it settles and verify zero hidden-window submissions.
-
-**First increment 2026-12-07.** Settings exposes the default-enabled preference. The shared viewport obeys it and requests a visible GLib frame source only during motion. The remaining work covers the other presentation transitions, first-redraw settling and native lifecycle checks.
-
 ## Exploration
 
 ### R-011 · Arm a bounded high-resolution Linux capture
@@ -60,6 +48,18 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 
 ## Done
 
+### R-020 · Control all visual transitions with one animation checkbox
+
+**Depends on** R-017. **Area** Motion and desktop rendering.
+
+Add a single **Animate transitions** checkbox to Settings, enabled by default. Every ProcGlass-drawn transition between visual states uses this preference, including zoom, opening or closing a dialog, switching themes or views, and expanding a contributor. Enabled transitions ease to their destination. Disabled transitions show their final state on the first redraw. Animate presentation while preserving recorded values, timestamps and gaps.
+
+**Accept when** the same actions reach the same final viewport, selection and keyboard focus in both modes. Turn the checkbox off during an active transition and verify that it settles immediately. Exercise a zoom reversal and a dialog open/close in quick succession. Request animation frames only while a visible transition is active. Check frame diagnostics after it settles and verify zero hidden-window submissions.
+
+**Completed 2026-12-07.** The session-wide preference defaults to on. The desktop uses a 160 ms cubic ease-out for chart navigation, dialog visibility, theme colors, scale changes and inspector transitions. Capture values, timestamps and workload identities stay in history coordinates. Independent clock tests cover retargeting from a displayed state, a gap and peak through intermediate zoom frames, and settling an interrupted transition on the first redraw.
+
+On Arch Linux with a nested Plasma Wayland session and native compositor input, a quick Escape reversed the opening Settings dialog and returned focus to its gear. Disabling motion during a theme change cleared active motion on the first submitted frame with the checkbox off. The same notch reached 25.227 s in both modes. Reopening the contributor detail showed the same worker and 7.999–8.999 s selection in 11 submitted frames with easing and one with instant changes. No animation redraw occurred during a settled 400 ms pause between samples. Hiding during an active zoom held the submission count at 181 across two sampling intervals and released the renderer. All 17 Clang Debug and Release tests and all nine GCC headless tests passed. R-016 and R-020 complete the timeline interaction and motion group in version 0.6.0.
+
 ### R-016 · Zoom the shared timeline smoothly with Ctrl+Scroll
 
 **Depends on** R-004, R-009, R-010. **Area** Timeline interaction.
@@ -70,7 +70,7 @@ Keep the capture time under the pointer at the same horizontal position on every
 
 **Accept when** fractional input produces distinct settled durations within the same whole second. With a deterministic clock, one wheel notch produces intermediate eased viewports and settles at the same target as instant mode. Reverse direction mid-animation over an off-center replay peak and verify its screen position, the pin and the selection through new samples. Check wheel and touchpad input, a recording gap and both limits on Plasma. Ctrl+Scroll over a plot consumes the gesture so the window stays in place.
 
-**Viewport model verified 2026-12-07.** The Debug preset passed all 17 tests. A deterministic clock exercised intermediate and reversed gestures at a 27% anchor, new samples during a pinned selection, cumulative notches, retained-history limits, and settled spans of 12.375 and 12.411 seconds. Desktop input and frame scheduling are the next increment.
+**Viewport model verified 2026-12-07.** The Debug preset passed all 17 tests. A deterministic clock exercised intermediate and reversed gestures at a 27% anchor, new samples during a pinned selection, cumulative notches, retained-history limits, and settled spans of 12.375 and 12.411 seconds. Repeated deltas smaller than a single millisecond also accumulate in both motion modes.
 
 **Desktop verification 2026-12-07.** All 17 Clang Debug and Release tests passed. On native Plasma Wayland, a discrete notch took a 30.000 s hardware plot through intermediate spans to 25.227 s. Continuous-axis input produced 29.331 and 29.279 s on the selected CMake worker. The off-center capture point remained within 5 ms across 39 submitted frames including a rapid reversal, with the same worker and interval. A regression test covers reversing with blank startup time visible. Replay showed the CPU gap during zoom, both 1 s and 5 min limits, both presets, unmodified scrolling and resumption of live following at the custom span.
 

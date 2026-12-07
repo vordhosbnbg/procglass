@@ -10,7 +10,7 @@ namespace procglass {
 class HardwareTimeline {
   public:
     void draw(const HardwareHistory& history, Milliseconds end, const DeviceNames& devices,
-              const WorkloadHistory* workloads = nullptr);
+              const WorkloadHistory* workloads = nullptr, double now = ImGui::GetTime());
     Appearance& appearance() {
         return appearance_;
     }
@@ -24,7 +24,14 @@ class HardwareTimeline {
         return settings_;
     }
     [[nodiscard]] bool animating() const {
-        return view_.zooming();
+        return view_.zooming() || appearance_.moving() || settings_.moving() || inspectorOpacity_.moving() ||
+               reservedLines_.moving();
+    }
+    [[nodiscard]] bool layoutChanged() const {
+        return layoutChanged_;
+    }
+    [[nodiscard]] float scrollY() const {
+        return scrollY_;
     }
     void finishDrag() {
         restorePlotFocus_ = plotFocused_ && ImGui::GetIO().NavVisible;
@@ -56,8 +63,19 @@ class HardwareTimeline {
     ContributorView contributors_;
     enum class Inspection { interval, contributors, observed };
     Inspection inspection_{Inspection::contributors};
+    struct InspectorState {
+        Inspection inspection;
+        Resource focus;
+        bool selected, detail, expanded, groups, comparing;
+        SubjectRef lane, member, siblings, observed;
+        bool operator==(const InspectorState&) const = default;
+    };
+    [[nodiscard]] InspectorState inspectorState() const;
+    std::optional<InspectorState> displayedInspector_;
+    EasedValue inspectorOpacity_{1}, reservedLines_{4.5};
+    bool layoutChanged_{};
     bool dragging_{};
-    float dragX_{};
+    float dragX_{}, scrollY_{};
     Milliseconds cursor_{};
 };
 } // namespace procglass

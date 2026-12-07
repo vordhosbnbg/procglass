@@ -1,4 +1,5 @@
 #pragma once
+#include "app/Easing.hpp"
 #include <imgui.h>
 
 namespace procglass {
@@ -19,7 +20,10 @@ class Appearance {
     }
     void setDesktop(bool light, float logicalScale);
     void choose(ThemeChoice value);
-    void apply(bool freshContext = false);
+    void apply(bool freshContext = false, double now = 0);
+    [[nodiscard]] bool moving() const {
+        return themeMix_.moving() || layoutScale_.moving() || textScale_.moving();
+    }
     [[nodiscard]] ThemeChoice choice() const {
         return choice_;
     }
@@ -36,7 +40,9 @@ class Appearance {
 
   private:
     ThemeChoice choice_{};
-    bool systemLight_{}, dirty_{true}, appliedLight_{};
+    bool systemLight_{}, dirty_{true};
+    EasedValue themeMix_, layoutScale_{1}, textScale_{1};
+    PlotPalette colors_{};
     float scale_{1};
     int uiPercent_{100}, fontPercent_{100};
 };

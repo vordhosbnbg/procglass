@@ -5,6 +5,9 @@
 namespace procglass {
 class IntervalInspector {
   public:
+    [[nodiscard]] bool comparing() const {
+        return comparing_;
+    }
     void draw(const HardwareHistory& history, TimeRange selection, Milliseconds latest, Resource resource);
 
   private:

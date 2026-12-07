@@ -11,6 +11,9 @@ class WorkloadTrackView {
     [[nodiscard]] std::optional<Milliseconds> draw(const WorkloadHistory& work, TimeRange viewport, TimeRange selection,
                                                    Milliseconds cursor, std::optional<Milliseconds>& hover,
                                                    const PlotPalette& colors);
+    [[nodiscard]] SubjectRef expandedMember() const {
+        return expanded_;
+    }
     [[nodiscard]] SubjectRef member() const {
         return member_;
     }

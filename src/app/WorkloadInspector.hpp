@@ -6,6 +6,12 @@ namespace procglass {
 class WorkloadInspector {
   public:
     void draw(const WorkloadHistory& history, TimeRange selection);
+    [[nodiscard]] SubjectRef selected() const {
+        return selected_;
+    }
+    [[nodiscard]] bool groups() const {
+        return groups_;
+    }
     void restoreSelection() {
         revealSelection_ = true;
     }
