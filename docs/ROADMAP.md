@@ -4,6 +4,16 @@ Updated 2026-12-07. The default executable records a CPU tray graph and four syn
 
 Stable IDs survive reordering. **Pending** items describe the implementation path. **Exploration** items preserve a question, its prerequisites, and the evidence needed to adopt a solution. Move an item to **In progress** when work begins and to **Done** after its acceptance checks pass. Record the date, preset, checks run, and outstanding platform limits. Keep long results in a linked report when needed. Run `python3 tools/checkRoadmap.py` after moving or adding items.
 
+## Pending
+
+### R-016 · Zoom the shared timeline with Ctrl+Scroll
+
+**Depends on** R-004, R-009, R-010. **Area** Timeline interaction.
+
+Over a hardware or workload plot, Ctrl+scroll up zooms in and Ctrl+scroll down zooms out. Change the visible duration proportionally, from one second to five minutes, and handle fractional touchpad input as well as wheel notches. Keep the capture time under the pointer at the same horizontal position across all tracks, clamping at the history boundaries. Zooming into past activity pauses live following. **Follow live** resumes at the chosen zoom. Plain scrolling keeps its existing behavior, and the 30-second and five-minute presets remain available through the buttons and **Z**.
+
+**Accept when** a user can point at an off-center replay peak, zoom in several steps and back out, and keep the peak under the pointer in both the hardware and workload views. A pinned instant or selected interval keeps its capture timestamps as new samples arrive. Check both zoom limits, a recording gap, and wheel and fractional-scroll input on Plasma. A Ctrl+Scroll gesture over a plot changes the time scale without also scrolling the window.
+
 ## Exploration
 
 ### R-011 · Arm a bounded high-resolution Linux capture
