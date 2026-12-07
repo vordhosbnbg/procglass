@@ -162,6 +162,7 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
                                               duration - 1)};
     const auto inspected = hover.value_or(cursor);
     const auto* at = tracks_.at(inspected);
+    const auto visible = plot_.prepare(tracks_.history(), viewport, peakLabels != 0, process);
     auto* draw = ImGui::GetWindowDrawList();
     float y = origin.y;
     for (unsigned row = 0; row < rows; ++row) {
@@ -171,15 +172,7 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
         const float legendY = y + (readouts.wide() ? 0 : readouts.headingLines() * line);
         const float top = y + readouts.plotTop(io ? 2 : 1),
                     bottom = y + rowHeight(row) - (readouts.wide() ? line * .5f : 4);
-        FrameWork::scan();
-        double max = 0;
-        for (auto part : tracks_.history().intervals())
-            for (const auto& span : part)
-                if (span.begin < viewport.end && span.end > viewport.begin) {
-                    max = std::max(max, span[m].sum);
-                    if (io)
-                        max = std::max(max, span[WorkMetric::writes].sum);
-                }
+        const auto max = io ? std::max(plot_.maximum(m), plot_.maximum(WorkMetric::writes)) : plot_.maximum(m);
         const auto limit = std::exp2(std::ceil(std::log2(std::max(max, 1.))));
         const auto value = [&](WorkMetric metric) {
             const auto v = at ? (*at)[metric] : WorkValue{};
@@ -201,10 +194,10 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
         auto series = [&](WorkMetric metric, ImU32 color, bool fill) {
             TraceChartVertices trace(draw->VtxBuffer.Size);
             FrameWork::scan();
-            for (auto part : tracks_.history().intervals())
+            for (auto part : visible.parts)
                 for (const auto& span : part) {
                     const auto& v = span[metric];
-                    if (!v.reported || span.begin >= viewport.end || span.end <= viewport.begin)
+                    if (!v.reported)
                         continue;
                     const float l = xAt(span.begin), r = xAt(span.end);
                     const float valueY = bottom - 1 - static_cast<float>(v.sum / limit) * (bottom - top - 2);
@@ -222,25 +215,12 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
         draw->AddRectFilled({xAt(selection.begin), top}, {xAt(selection.end), bottom}, tint(palette.selectionFill));
         draw->AddLine({xAt(cursor), top}, {xAt(cursor), bottom}, tint(palette.selectionEdge));
         if (peakLabels) {
-            ChartPeaks primary, secondary;
-            auto peaks = [&](WorkMetric metric, ChartPeaks& output) {
-                FrameWork::scan();
-                PeakFinder finder(viewport, output);
-                for (auto part : tracks_.history().intervals())
-                    for (const auto& frame : part) {
-                        const auto& v = frame[metric];
-                        finder.observe(frame.begin, frame.end, v.reported ? v.sum : noReading);
-                    }
-                finder.finish();
-            };
-            peaks(m, primary);
-            if (io)
-                peaks(WorkMetric::writes, secondary);
             const std::array labels{
-                PeakSeries{primary, io ? "Read" : names[row], unit, limit, tint(palette.primary), top, bottom},
-                PeakSeries{secondary, "Write", unit, limit, tint(palette.secondary), top, bottom}};
-            drawPeakLabels(viewport, {plotMin_.x, top}, {plotMax_.x, bottom}, labels, peakLabels,
-                           hover ? std::optional<float>(xAt(inspected)) : std::nullopt);
+                PeakSeries{plot_.peaks(m), io ? "Read" : names[row], unit, limit, tint(palette.primary), top, bottom},
+                PeakSeries{plot_.peaks(WorkMetric::writes), "Write", unit, limit, tint(palette.secondary), top,
+                           bottom}};
+            drawPeakLabels(viewport, {plotMin_.x, top}, {plotMax_.x, bottom}, std::span(labels).first(io ? 2 : 1),
+                           peakLabels, hover ? std::optional<float>(xAt(inspected)) : std::nullopt);
         }
         if (hover)
             draw->AddLine({xAt(inspected), top}, {xAt(inspected), bottom}, ImGui::GetColorU32(ImGuiCol_Text));

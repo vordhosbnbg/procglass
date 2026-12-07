@@ -1,5 +1,5 @@
 #pragma once
-#include "app/HardwarePeaks.hpp"
+#include "app/RecordedPeaks.hpp"
 #include "core/CpuStackHistory.hpp"
 #include "core/HardwareHistory.hpp"
 
@@ -54,7 +54,7 @@ class HardwarePlot {
     struct Series {
         PlotDeque<PlotSpan> spans;
         PlotDeque<Maximum> maxima;
-        HardwarePeaks peaks;
+        RecordedPeaks peaks;
         PlotSpan openGroup{};
         const void* ring{};
         std::uint64_t source{}, first{}, last{};

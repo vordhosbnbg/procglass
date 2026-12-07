@@ -43,6 +43,9 @@ class CpuStackHistory {
     [[nodiscard]] std::uint64_t identity() const {
         return frames_.identity();
     }
+    [[nodiscard]] auto intervals(Milliseconds begin, Milliseconds end) const {
+        return frames_.intervals(begin, end);
+    }
     [[nodiscard]] const CpuStackFrame* at(Milliseconds time) const {
         return frames_.at(time);
     }

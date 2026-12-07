@@ -1,8 +1,8 @@
-#include "app/HardwarePeaks.hpp"
+#include "app/RecordedPeaks.hpp"
 #include <bit>
 
 namespace procglass {
-void HardwarePeaks::append(std::uint64_t event, Milliseconds begin, Milliseconds end, double value, std::size_t limit) {
+void RecordedPeaks::append(std::uint64_t event, Milliseconds begin, Milliseconds end, double value, std::size_t limit) {
     if (!runs_.empty() && runs_.back().end == begin && runs_.back().value == value) {
         runs_.back().end = end;
         runs_.back().last = event;
@@ -10,7 +10,7 @@ void HardwarePeaks::append(std::uint64_t event, Milliseconds begin, Milliseconds
         runs_.pushBack({begin, end, value, event, event}, limit);
 }
 
-void HardwarePeaks::expire(std::uint64_t first, Milliseconds begin) {
+void RecordedPeaks::expire(std::uint64_t first, Milliseconds begin) {
     while (!runs_.empty() && runs_.front().last < first) {
         runs_.popFront();
         ++base_;
@@ -21,7 +21,7 @@ void HardwarePeaks::expire(std::uint64_t first, Milliseconds begin) {
     }
 }
 
-void HardwarePeaks::consider(PlotParts<Run> runs, std::size_t i, unsigned series, ChartPeaks& peaks) {
+void RecordedPeaks::consider(PlotParts<Run> runs, std::size_t i, unsigned series, ChartPeaks& peaks) {
     const auto& run = runs[i];
     if (run.value <= 0)
         return;
@@ -34,7 +34,7 @@ void HardwarePeaks::consider(PlotParts<Run> runs, std::size_t i, unsigned series
         peaks.add({run.begin, run.value, run.value, series});
 }
 
-const ChartPeaks& HardwarePeaks::block(PlotParts<Run> runs, std::size_t i, unsigned series) {
+const ChartPeaks& RecordedPeaks::block(PlotParts<Run> runs, std::size_t i, unsigned series) {
     const auto needed = runs.size() / blockSize + 2;
     if (blocks_.size() < needed)
         blocks_.resize(std::bit_ceil(needed));
@@ -49,7 +49,7 @@ const ChartPeaks& HardwarePeaks::block(PlotParts<Run> runs, std::size_t i, unsig
     return entry.peaks;
 }
 
-void HardwarePeaks::select(TimeRange range, unsigned series, bool dirtyHead, std::uint64_t dirtyTail) {
+void RecordedPeaks::select(TimeRange range, unsigned series, bool dirtyHead, std::uint64_t dirtyTail) {
     const auto runs = runs_.view();
     const auto lower = [&](Milliseconds t) -> std::size_t {
         std::size_t offset = 0;

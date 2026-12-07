@@ -8,7 +8,7 @@
 namespace procglass {
 // Index equal-valued runs in capture time. Each input contributes at most its start and an observed
 // gauge endpoint. Only the leading and trailing runs can change after the index has been published.
-class HardwarePeaks {
+class RecordedPeaks {
   public:
     [[nodiscard]] const ChartPeaks& labels() const {
         return labels_;
@@ -18,7 +18,8 @@ class HardwarePeaks {
             *this = {};
     }
 
-    template <class T> void prepare(const IntervalRing<T>& ring, Metric metric, std::size_t slot, TimeRange range) {
+    template <class T, class Read>
+    void prepare(const IntervalRing<T>& ring, TimeRange range, unsigned series, Read read) {
         const PlotParts full{ring.intervals()};
         if (full.empty()) {
             reset();
@@ -52,19 +53,18 @@ class HardwarePeaks {
                     work->peakReadings += full.size() - from;
                 for (auto i = from; i < full.size(); ++i) {
                     const auto& item = full[i];
-                    const double value = item.value(metric, slot);
+                    const auto [value, endpoint] = read(item);
                     if (!std::isfinite(value))
                         continue;
                     const auto id = (start + i) * 2;
                     append(id, item.begin, item.end, value, ring.capacity() * 2);
-                    const double endpoint = item.endValue(metric, slot);
                     if (std::isfinite(endpoint) && endpoint != value)
                         append(id + 1, item.end, item.end, endpoint, ring.capacity() * 2);
                 }
                 synced_ = finish;
             }
         }
-        select(range, static_cast<unsigned>(metric), dirtyHead, dirtyTail);
+        select(range, series, dirtyHead, dirtyTail);
     }
 
   private:

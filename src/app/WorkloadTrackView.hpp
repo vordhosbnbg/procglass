@@ -1,8 +1,8 @@
 #pragma once
 #include "app/Appearance.hpp"
 #include "app/TimelineView.hpp"
+#include "app/WorkloadPlot.hpp"
 #include "core/WorkloadRanking.hpp"
-#include "core/WorkloadTracks.hpp"
 
 namespace procglass {
 struct PlotHit {
@@ -26,6 +26,7 @@ class WorkloadTrackView {
   private:
     void chooseMember(const WorkloadHistory& work);
     WorkloadTracks tracks_;
+    WorkloadPlot plot_;
     HoverContributors hoverRanking_;
     SubjectRef lane_, member_, expanded_;
     ImVec2 plotMin_{}, plotMax_{};

@@ -60,6 +60,10 @@ In consecutive Release runs of the 13-series fixture with labels, median prepara
 
 A Release fixture ran 1,536 process observations every four seconds across 64 jobs with five minutes retained. Median CPU time over seven runs of 100 advances fell from 176.46 to 12.08 µs for preparing the selected job and from 395.60 to 34.29 µs for publishing an owned snapshot. Both checksums agreed. Debug and Release passed 23/23, including a 240-scan comparison with a freshly prepared lane, exact record-visit counts, independent reader lag and wrap, partial-frame forks, member discovery and a service-boundary change. Native KWin Wayland replay opened the workload lane and verified its contributor tooltip. Workload chart maxima, peak labels and GPU drawing remain outstanding.
 
+**Workload plot queries, 0.8.9.** New lane spans update a four-metric maximum tree. A viewport query reads the covered tree nodes and draws only intersecting intervals. Workload and hardware charts now share the recorded-peak index. Missing workload readings terminate a run and partial coverage keeps its own marker. Changing lane or member resets the indexes. A 76-frame lane uses 8,192 bytes for the maximum tree, allocated when first viewed. Peak indexes are capped by the lane history and released when labels are disabled.
+
+The Release fixture queried four series over a 30-second window eight times per added four-second scan. With 76 retained frames, median preparation fell from 1.52 to 0.37 µs across seven runs of 1,000 advances with equal checksums. Both presets passed 24/24. A 500-advance differential test checked gaps, partial/missing readings, capture wrap, capacity changes, resets, overlapping and empty viewports, and label/metric toggles. Repeated viewport queries after a sample consumed zero raw peak readings and issued zero preparation scans. The test passed AddressSanitizer and UndefinedBehaviorSanitizer. Native Wayland replay verified contributor hover in the lane. The immediate-mode drawing pass still emits vertices for each visible workload series.
+
 ## Exploration
 
 ### R-011 · Arm a bounded high-resolution Linux capture

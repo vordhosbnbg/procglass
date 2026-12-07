@@ -5,16 +5,6 @@
 
 namespace procglass {
 namespace {
-template <class History> auto visibleParts(const History& history, TimeRange range) {
-    auto parts = history.intervals();
-    for (auto& part : parts) {
-        const auto first =
-            std::partition_point(part.begin(), part.end(), [&](const auto& i) { return i.end <= range.begin; });
-        const auto past = std::partition_point(first, part.end(), [&](const auto& i) { return i.begin < range.end; });
-        part = {first, past};
-    }
-    return parts;
-}
 Milliseconds bucketWidth(TimeRange range, int pixels) {
     return std::max(Milliseconds{1}, (range.end - range.begin) / std::clamp(pixels, 1, 2048));
 }
@@ -87,7 +77,7 @@ void CpuStackPlot::advanceFront(const CpuStackHistory& history, const CpuStackFr
 }
 
 void CpuStackPlot::prepare(const CpuStackHistory& history, TimeRange range, int pixels) {
-    const auto visible = visibleParts(history, range);
+    const auto visible = history.intervals(range.begin, range.end);
     const auto& leading = visible[0].empty() ? visible[1] : visible[0];
     const auto& trailing = visible[1].empty() ? visible[0] : visible[1];
     if (leading.empty()) {
@@ -273,7 +263,7 @@ void HardwarePlot::Series::update(const IntervalRing<T>& input, PlotParts<T> vis
 
 void HardwarePlot::prepare(const HardwareHistory& history, TimeRange range, int pixels, std::size_t gpuSlot,
                            std::size_t ioSlot, std::uint32_t metrics, bool markPeaks) {
-    const auto aggregate = PlotParts{visibleParts(history, range)};
+    const auto aggregate = PlotParts{history.intervals(range.begin, range.end)};
     const auto width = bucketWidth(range, pixels);
     for (unsigned m = 0; m < series_.size(); ++m) {
         const auto bit = 1u << m;
@@ -293,12 +283,14 @@ void HardwarePlot::prepare(const HardwareHistory& history, TimeRange range, int 
                     if constexpr (std::is_same_v<std::decay_t<decltype(ring)>, IntervalRing<HardwareInterval>>)
                         return aggregate;
                     else
-                        return PlotParts{visibleParts(ring, range)};
+                        return PlotParts{ring.intervals(range.begin, range.end)};
                 }();
                 const auto adapter = metric == Metric::gpuBusy ? gpuSlot : 0;
                 series.update(ring, visible, metric, adapter, width);
                 if (markPeaks && metric != Metric::ramTotal && metric != Metric::vramTotal)
-                    series.peaks.prepare(ring, metric, adapter, range);
+                    series.peaks.prepare(ring, range, m, [&](const auto& item) {
+                        return std::pair{item.value(metric, adapter), item.endValue(metric, adapter)};
+                    });
                 else
                     series.peaks.reset();
             },

@@ -119,6 +119,16 @@ template <class Interval> class IntervalRing {
         const auto tail = std::min(count_, slots.size() - first_);
         return {slots.subspan(first_, tail), slots.first(count_ - tail)};
     }
+    [[nodiscard]] auto intervals(Milliseconds begin, Milliseconds end) const {
+        auto parts = intervals();
+        for (auto& part : parts) {
+            const auto first =
+                std::partition_point(part.begin(), part.end(), [&](const auto& i) { return i.end <= begin; });
+            const auto past = std::partition_point(first, part.end(), [&](const auto& i) { return i.begin < end; });
+            part = {first, past};
+        }
+        return parts;
+    }
     [[nodiscard]] const Interval* at(Milliseconds time) const {
         for (auto part : intervals()) {
             auto it =
