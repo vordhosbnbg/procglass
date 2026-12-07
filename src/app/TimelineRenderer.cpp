@@ -1,4 +1,5 @@
 #include "app/TimelineRenderer.hpp"
+#include "app/Typography.hpp"
 
 #include <SDL3/SDL_vulkan.h>
 #include <imgui_impl_sdl3.h>
@@ -110,7 +111,8 @@ bool TimelineRenderer::initialize(SDL_Window* window) {
     ImGui::CreateContext();
     ImGui::GetIO().IniFilename = nullptr;
     ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-    ImGui::GetIO().Fonts->AddFontDefaultVector();
+    if (!loadDesktopFonts())
+        return SDL_SetError("Could not initialize the bundled desktop fonts");
     if (!(sdlBackend_ = ImGui_ImplSDL3_InitForVulkan(window)))
         return false;
     ImGui_ImplVulkan_InitInfo backend{};

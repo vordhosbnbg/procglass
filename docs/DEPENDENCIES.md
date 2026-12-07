@@ -1,12 +1,16 @@
 # Build dependencies
 
-ProcGlass uses the Git SHA-1 object format. Each ProcGlass commit records the exact commits for its three desktop dependencies as Git submodules under `external/`. Their public upstream URLs are in [.gitmodules](../.gitmodules). Run `git submodule status --cached` to see the recorded revisions.
+ProcGlass uses the Git SHA-1 object format. Each ProcGlass commit records the exact commits for its desktop dependencies as Git submodules under `external/`. Their public upstream URLs are in [.gitmodules](../.gitmodules). Run `git submodule status --cached` to see the recorded revisions.
 
 | Source | Role in ProcGlass | Upstream license |
 | --- | --- | --- |
 | [SDL3](https://github.com/libsdl-org/SDL/tree/7071efb6a3a4b3a63d6a1a46516d846ae088ee2c) | Static desktop window, input, and platform integration. This development snapshot includes an in-memory StatusNotifierItem pixmap backend for the Plasma tray experiment. | zlib, `LICENSE.txt` |
 | [Dear ImGui](https://github.com/ocornut/imgui/tree/b61e56346a92cfcaf1f43a545ca37b0b32239654) | Core widgets and SDL3/Vulkan backends, pinned to v1.92.8-docking. The timeline can draw its own geometry within the window. | MIT, `LICENSE.txt` |
 | [volk](https://github.com/zeux/volk/tree/916c68bc71a4ea519ed0f20e8975c7a74fc77a2c) | Static Vulkan function loader used by the ImGui Vulkan backend. Vulkan headers, the runtime loader, and GPU drivers come from the host. | MIT, `LICENSE.md` |
+| [Inter 4.1](https://github.com/rsms/inter/tree/e3a3d4c57d5ecc01453a575621882a384c1995a3) | Bundled interface face from `docs/font-files/InterVariable.ttf`. | SIL Open Font License 1.1, `LICENSE.txt`. |
+| [Hack 3.003](https://github.com/source-foundry/Hack/tree/b47d21f808fbf4784565feccde2213ef2af924b3) | Bundled technical face from `build/ttf/Hack-Regular.ttf`. | MIT and Bitstream Vera notices, `LICENSE.md`. |
+
+Dear ImGui’s offline font tool compresses both original files into the executable. Opening the desktop initializes the font atlas. Closing to the tray releases it. Distribute the generated `licenses/inter.txt` and `licenses/hack.txt` alongside the executable.
 
 The Linux desktop links against the host GLib/GIO session-bus API and Wayland/X11 client libraries for native input readiness. CMake discovers these through pkg-config. The optional native Plasma smoke check uses Python GObject bindings (Arch package `python-gobject`).
 

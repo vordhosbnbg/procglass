@@ -1,5 +1,6 @@
 #include "app/WorkloadTrackView.hpp"
 #include "app/MetricFormat.hpp"
+#include "app/Typography.hpp"
 #include <cmath>
 #include <cstdio>
 #include <imgui.h>
@@ -33,6 +34,7 @@ void WorkloadTrackView::chooseMember(const WorkloadHistory& work) {
         ImGui::SetKeyboardFocusHere();
         focusMember_ = false;
     }
+    ValueFont values;
     if (!ImGui::BeginCombo("##Workload member", member_.serial ? (name[0] ? name.data() : "Expired identity") : whole))
         return;
     if (ImGui::Selectable(whole, !member_.serial))
@@ -88,8 +90,11 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
     }
     const auto& lane = work.metadata(lane_.slot);
     const bool process = lane.kind == SubjectKind::process;
-    ImGui::Text("%s   /   observed %.1f to %.1f s", memberLabel(lane).data(), lane.first.count() / 1000.,
-                lane.last.count() / 1000.);
+    {
+        ValueFont values;
+        ImGui::Text("%s   /   observed %.1f to %.1f s", memberLabel(lane).data(), lane.first.count() / 1000.,
+                    lane.last.count() / 1000.);
+    }
     tracks_.prepare(work, lane_, member_);
     chooseMember(work);
     tracks_.prepare(work, lane_, member_);
@@ -99,6 +104,7 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
     }
     if (member_.serial) {
         const auto& member = work.metadata(member_.slot);
+        ValueFont values;
         char observed[80];
         std::snprintf(observed, sizeof observed, "Observed %.1f to %.1f s", member.first.count() / 1000.,
                       member.last.count() / 1000.);
@@ -146,18 +152,17 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
             const auto v = at ? (*at)[metric] : WorkValue{};
             return formatValue(v.reported ? v.sum : noReading, unit);
         };
-        char label[256];
-        if (io)
-            std::snprintf(label, sizeof label, "%s", names[row]);
-        else
-            std::snprintf(label, sizeof label, "%s   %s", names[row], reading(m).data());
-        auto axis = formatValue(limit, unit);
-        const float axisX = origin.x + width - ImGui::CalcTextSize(axis.data()).x;
+        const auto axis = formatValue(limit, unit);
+        const float axisX = origin.x + width - valueTextWidth(axis.data());
         draw->PushClipRect({origin.x, y}, {std::max(origin.x, axisX - 4), top}, true);
-        draw->AddText({origin.x, y}, ImGui::GetColorU32(ImGuiCol_Text), label);
+        const auto textColor = ImGui::GetColorU32(ImGuiCol_Text);
+        draw->AddText({origin.x, y}, textColor, names[row]);
+        if (!io)
+            drawValue({origin.x + ImGui::CalcTextSize(names[row]).x + line, y}, textColor, reading(m).data());
         draw->PopClipRect();
-        draw->AddText({axisX, y}, ImGui::GetColorU32(ImGuiCol_TextDisabled), axis.data());
+        drawValue({axisX, y}, ImGui::GetColorU32(ImGuiCol_TextDisabled), axis.data());
         if (io) {
+            ValueFont values;
             char reads[80], writes[80];
             std::snprintf(reads, sizeof reads, "Read %s", reading(m).data());
             std::snprintf(writes, sizeof writes, "Write %s", reading(WorkMetric::writes).data());
@@ -192,11 +197,14 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
             draw->AddLine({xAt(inspected), top}, {xAt(inspected), bottom}, ImGui::GetColorU32(ImGuiCol_Text));
         draw->PopClipRect();
     }
-    ImGui::TextDisabled("%.1f to %.1f s   /   inspect %.3f s", viewport.begin.count() / 1000.,
-                        viewport.end.count() / 1000., inspected.count() / 1000.);
-    if (at && (*at)[WorkMetric::cpu].expected)
-        ImGui::TextDisabled("CPU measured for %u of %u observed members.", (*at)[WorkMetric::cpu].reported,
-                            (*at)[WorkMetric::cpu].expected);
+    {
+        ValueFont values;
+        ImGui::TextDisabled("%.1f to %.1f s   /   inspect %.3f s", viewport.begin.count() / 1000.,
+                            viewport.end.count() / 1000., inspected.count() / 1000.);
+        if (at && (*at)[WorkMetric::cpu].expected)
+            ImGui::TextDisabled("CPU measured for %u of %u observed members.", (*at)[WorkMetric::cpu].reported,
+                                (*at)[WorkMetric::cpu].expected);
+    }
     ImGui::TextWrapped(
         "%s GPU counters were not captured.",
         process ? "Task I/O includes waited-for children. Shared pages can occur in multiple RSS readings."

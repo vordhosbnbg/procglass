@@ -16,14 +16,6 @@ Keep the capture time under the pointer at the same horizontal position on every
 
 **Accept when** fractional input produces distinct settled durations within the same whole second. With a deterministic clock, one wheel notch produces intermediate eased viewports and settles at the same target as instant mode. Reverse direction mid-animation over an off-center replay peak and verify its screen position, the pin and the selection through new samples. Check wheel and touchpad input, a recording gap and both limits on Plasma. Ctrl+Scroll over a plot consumes the gesture so the window stays in place.
 
-### R-018 · Use bundled Inter and Hack throughout the desktop UI
-
-**Depends on** R-010. **Area** Typography and desktop dependencies.
-
-Import pinned Inter and Hack font assets through the project's offline dependency workflow and ship the corresponding license notices. Use Inter for interface text, including controls, headings, dialogs and explanatory labels. Use Hack for aligned measurements, timestamps, axis values, PIDs and command lines. Apply the same roles to custom-drawn charts, inspectors, lists and tooltips. Load the fonts when the desktop renderer needs them.
-
-**Accept when** a build with both assets present configures offline and displays both families on a system where neither is installed. Inspect both themes at normal and fractional display scale. Verify that changing digits stay aligned, units and glyphs are legible, and both fonts render correctly after closing to the tray and reopening.
-
 ### R-019 · Add independent global UI and font scale sliders
 
 **Depends on** R-017, R-018. **Area** Desktop layout and accessibility.
@@ -83,6 +75,16 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-018 · Use bundled Inter and Hack throughout the desktop UI
+
+**Depends on** R-010. **Area** Typography and desktop dependencies.
+
+Import pinned Inter and Hack font assets through the project's offline dependency workflow and ship the corresponding license notices. Use Inter for interface text, including controls, headings, dialogs and explanatory labels. Use Hack for aligned measurements, timestamps, axis values, PIDs and command lines. Apply the same roles to custom-drawn charts, inspectors, lists and tooltips. Load the fonts when the desktop renderer needs them.
+
+**Accept when** a build with both assets present configures offline and displays both families on a system where neither is installed. Inspect both themes at normal and fractional display scale. Verify that changing digits stay aligned, units and glyphs are legible, and both fonts render correctly after closing to the tray and reopening.
+
+**Completed 2026-12-07.** Inter 4.1 and Hack 3.003 are pinned submodules. Their compressed faces are embedded in the executable and loaded on renderer creation. The build carries both upstream notices. A fresh Clang Release configure and build succeeded with networking disabled. Both preset suites passed all 17 CTests. The typography test verifies proportional interface text, equal-width technical text, and recreation of the atlas. A native Plasma run used an empty fontconfig inventory. Light and dark captures at 100% and 150% showed Inter controls and Hack readings, axis values, and worker PIDs. Closing and reopening recreated both faces with the same worker and interval. [Pinned sources and notices](DEPENDENCIES.md)
 
 ### R-017 · Open a dedicated Settings dialog from the top-right gear
 

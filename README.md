@@ -14,7 +14,7 @@ Drag across a plot to inspect its interval. The inspector integrates transfer ra
 
 Press **F6** to focus the hardware timeline. **Space** pins the latest visible instant or clears a selection. **Left/Right** move the pin by one second, **Shift+Left/Right** extend a selection, and **Up/Down** change resource. **Z** switches between 30 seconds and five minutes, **Page Up/Down** pan, and **End** resumes following live data. **Tab** moves through the inspectors. **Enter** opens a contributor or its member selector, and **Backspace** returns from its tracks to the selected contributor.
 
-The window follows the desktop color scheme. Open the **Settings** gear at the top right and use **Theme** for a light or dark override during the current session, or **Ctrl+T** to switch while keeping keyboard focus. The same colors identify each metric across hardware and workload tracks. Unmeasured time stays blank. The native title bar uses a static lens icon, while the panel icon shows recent CPU activity.
+The window uses bundled Inter for controls and labels and Hack for measurements, timestamps and commands. It follows the desktop color scheme. Open the **Settings** gear at the top right and use **Theme** for a light or dark override during the current session, or **Ctrl+T** to switch while keeping keyboard focus. The same colors identify each metric across hardware and workload tracks. Unmeasured time stays blank. The native title bar uses a static lens icon, while the panel icon shows recent CPU activity.
 
 ## Build on Linux
 
@@ -59,7 +59,7 @@ For frame diagnostics, launch the desktop with `PROCGLASS_TRACE_FRAMES=1`. Stand
 | `src/app/` | The executable, desktop lifecycle, Plasma tray, and timeline renderer. |
 | `tests/` | Headless tests of the production libraries. CTest also exercises the replay through the executable. |
 | `cmake/` | Desktop dependency targets and build options. |
-| `external/` | Pinned Git submodules for SDL3, Dear ImGui, and volk. |
+| `external/` | Pinned Git submodules for SDL3, Dear ImGui, volk, Inter and Hack. |
 
 To work on the history or Linux collector without fetching desktop sources, use a separate build directory.
 

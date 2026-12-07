@@ -1,5 +1,6 @@
 #include "app/WorkloadInspector.hpp"
 #include "app/MetricFormat.hpp"
+#include "app/Typography.hpp"
 #include <imgui.h>
 
 #include <cmath>
@@ -41,9 +42,12 @@ void WorkloadInspector::drawIdentity(const WorkloadHistory& history, SubjectSlot
     const auto& identity = history.metadata(slot);
     ImGui::Separator();
     if (identity.kind == SubjectKind::process) {
-        ImGui::Text("PID %u  /  start %llu ticks  /  observed %.1f to %.1f s", identity.process.pid,
-                    static_cast<unsigned long long>(identity.process.started), identity.first.count() / 1000.,
-                    identity.last.count() / 1000.);
+        {
+            ValueFont values;
+            ImGui::Text("PID %u  /  start %llu ticks  /  observed %.1f to %.1f s", identity.process.pid,
+                        static_cast<unsigned long long>(identity.process.started), identity.first.count() / 1000.,
+                        identity.last.count() / 1000.);
+        }
         std::array<SubjectSlot, 64> ancestry;
         std::size_t count = 0;
         for (auto s = slot; s != noSubject && count < ancestry.size(); s = history.metadata(s).parent) {
@@ -52,14 +56,18 @@ void WorkloadInspector::drawIdentity(const WorkloadHistory& history, SubjectSlot
                 break;
         }
         ImGui::TextUnformatted("Job");
-        for (auto i = count; i > 0; --i) {
-            ImGui::SameLine();
-            const auto part = history.metadata(ancestry[i - 1]).name();
-            ImGui::Text("%.*s%s", int(part.size()), part.data(), i > 1 ? "  >" : "");
+        {
+            ValueFont values;
+            for (auto i = count; i > 0; --i) {
+                ImGui::SameLine();
+                const auto part = history.metadata(ancestry[i - 1]).name();
+                ImGui::Text("%.*s%s", int(part.size()), part.data(), i > 1 ? "  >" : "");
+            }
         }
         ImGui::TextWrapped("Grouped at the %s.", reason(history.metadata(identity.lane).boundary));
         if (identity.reparented)
             ImGui::TextWrapped("Parent changed during capture. The job uses the original observed ancestry.");
+        ValueFont values;
         if (!identity.executable.empty())
             ImGui::TextWrapped("%s%s", identity.executable.c_str(), identity.executableClipped ? " [clipped]" : "");
         std::array<char, 385> command{};
@@ -70,11 +78,15 @@ void WorkloadInspector::drawIdentity(const WorkloadHistory& history, SubjectSlot
         }
         if (size)
             ImGui::TextWrapped("%s%s", command.data(), identity.argumentsClipped ? " [clipped]" : "");
-    } else
+    } else {
+        ValueFont values;
         ImGui::Text("Cgroup inode %llu  /  observed %.1f to %.1f s", static_cast<unsigned long long>(identity.groupId),
                     identity.first.count() / 1000., identity.last.count() / 1000.);
-    if (!identity.cgroup.empty())
+    }
+    if (!identity.cgroup.empty()) {
+        ValueFont values;
         ImGui::TextWrapped("%s", identity.cgroup.c_str());
+    }
 }
 void WorkloadInspector::draw(const WorkloadHistory& history, TimeRange selection) {
     const auto* frame = lastObservation(history, selection);
@@ -82,7 +94,10 @@ void WorkloadInspector::draw(const WorkloadHistory& history, TimeRange selection
         ImGui::TextUnformatted("No workload observation covers this time.");
         return;
     }
-    ImGui::Text("Last overlapping scan  %.2f to %.2f s", frame->begin.count() / 1000., frame->end.count() / 1000.);
+    {
+        ValueFont values;
+        ImGui::Text("Last overlapping scan  %.2f to %.2f s", frame->begin.count() / 1000., frame->end.count() / 1000.);
+    }
     bool changed = ImGui::Checkbox("Cgroups", &groups_);
     ImGui::SameLine();
     ImGui::SetNextItemWidth(-1);
@@ -114,34 +129,37 @@ void WorkloadInspector::draw(const WorkloadHistory& history, TimeRange selection
     }
     bool openedIdentity = false;
     if (ImGui::BeginListBox("##Observed identities", {-1, ImGui::GetTextLineHeightWithSpacing() * 5.5f})) {
-        ImGuiListClipper clip;
-        clip.Begin(static_cast<int>(rows_.size()));
-        if (reveal >= 0)
-            clip.IncludeItemByIndex(reveal);
-        while (clip.Step())
-            for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) {
-                const auto& m = history.metadata(rows_[i]);
-                const auto name = m.name(), unit = m.unit();
-                char label[1300];
-                if (groups_)
-                    std::snprintf(label, sizeof label, "%s", m.cgroup.c_str());
-                else
-                    std::snprintf(label, sizeof label, "%u   %.*s   %.*s", m.process.pid, int(name.size()), name.data(),
-                                  int(unit.size()), unit.empty() ? "" : unit.data());
-                ImGui::PushID(int(m.ref.slot));
-                if (ImGui::Selectable("##identity", selected_ == m.ref)) {
-                    openedIdentity = selected_ != m.ref;
-                    selected_ = m.ref;
-                    selectedSample_ =
-                        std::ranges::find(frame->samples, m.ref.slot, &WorkSample::subject) - frame->samples.begin();
+        {
+            ValueFont values;
+            ImGuiListClipper clip;
+            clip.Begin(static_cast<int>(rows_.size()));
+            if (reveal >= 0)
+                clip.IncludeItemByIndex(reveal);
+            while (clip.Step())
+                for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) {
+                    const auto& m = history.metadata(rows_[i]);
+                    const auto name = m.name(), unit = m.unit();
+                    char label[1300];
+                    if (groups_)
+                        std::snprintf(label, sizeof label, "%s", m.cgroup.c_str());
+                    else
+                        std::snprintf(label, sizeof label, "%u   %.*s   %.*s", m.process.pid, int(name.size()),
+                                      name.data(), int(unit.size()), unit.empty() ? "" : unit.data());
+                    ImGui::PushID(int(m.ref.slot));
+                    if (ImGui::Selectable("##identity", selected_ == m.ref)) {
+                        openedIdentity = selected_ != m.ref;
+                        selected_ = m.ref;
+                        selectedSample_ = std::ranges::find(frame->samples, m.ref.slot, &WorkSample::subject) -
+                                          frame->samples.begin();
+                    }
+                    // Draw metadata as literal text, including process names containing ImGui ID markers.
+                    ImGui::SameLine();
+                    ImGui::TextUnformatted(label);
+                    if (i == reveal)
+                        ImGui::SetScrollHereY(.5f);
+                    ImGui::PopID();
                 }
-                // Draw metadata as literal text, including process names containing ImGui ID markers.
-                ImGui::SameLine();
-                ImGui::TextUnformatted(label);
-                if (i == reveal)
-                    ImGui::SetScrollHereY(.5f);
-                ImGui::PopID();
-            }
+        }
         ImGui::EndListBox();
     }
     if (history.contains(selected_)) {
@@ -151,6 +169,7 @@ void WorkloadInspector::draw(const WorkloadHistory& history, TimeRange selection
         if (selectedSample_ >= frame->samples.size()) {
             ImGui::TextUnformatted("Selected identity was absent from this scan.");
         } else {
+            ValueFont values;
             const auto& row = frame->samples[selectedSample_];
             const bool process = history.metadata(selected_.slot).kind == SubjectKind::process;
             if (std::isfinite(row.cpuCores))

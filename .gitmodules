@@ -10,3 +10,11 @@
 	path = external/volk
 	url = https://github.com/zeux/volk.git
 	shallow = true
+[submodule "external/inter"]
+	path = external/inter
+	url = https://github.com/rsms/inter.git
+	shallow = true
+[submodule "external/hack"]
+	path = external/hack
+	url = https://github.com/source-foundry/Hack.git
+	shallow = true

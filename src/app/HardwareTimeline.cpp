@@ -1,5 +1,6 @@
 #include "app/HardwareTimeline.hpp"
 #include "app/MetricFormat.hpp"
+#include "app/Typography.hpp"
 #include <imgui.h>
 
 #include <cmath>
@@ -205,22 +206,22 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
             std::snprintf(heading, sizeof heading, "%s   %s", row.name, *source ? source : "no device");
             char axis[64];
             std::snprintf(axis, sizeof axis, "0 - %s", maxLabel.data());
-            const auto maxWidth = ImGui::CalcTextSize(axis).x;
+            const auto maxWidth = valueTextWidth(axis);
             draw->PushClipRect({origin.x, top}, {origin.x + width - maxWidth - 6, top + line}, true);
             draw->AddText({origin.x, top}, textColor, heading);
             draw->PopClipRect();
-            draw->AddText({origin.x + width - maxWidth, top}, muted, axis);
+            drawValue({origin.x + width - maxWidth, top}, muted, axis);
             float legendX = origin.x, legendY = top + line;
             auto legend = [&](const char* name, Metric m, Unit unit, ImU32 color) {
                 const auto formatted = formatValue(value(m), unit);
-                char text[96];
-                std::snprintf(text, sizeof text, "%s %s", name, formatted.data());
-                const float length = ImGui::CalcTextSize(text).x;
+                const float valueOffset = ImGui::CalcTextSize(name).x + style.ItemInnerSpacing.x;
+                const float length = valueOffset + valueTextWidth(formatted.data());
                 if (legendX > origin.x && legendX + length > origin.x + width) {
                     legendX = origin.x;
                     legendY += line;
                 }
-                draw->AddText({legendX, legendY}, color, text);
+                draw->AddText({legendX, legendY}, color, name);
+                drawValue({legendX + valueOffset, legendY}, color, formatted.data());
                 legendX += length + line;
             };
             legend(row.firstLabel, row.first, row.unit, colors.primary);
@@ -258,15 +259,18 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
             draw->PopClipRect();
         }
     };
-    ImGui::TextDisabled("%.1f to %.1f s since capture", range.begin.count() / 1000.0, range.end.count() / 1000.0);
-    if (hovered || selected) {
-        ImGui::SameLine();
-        if (inspected < 0ms)
-            ImGui::TextUnformatted("Before capture");
-        else if (!observation)
-            ImGui::Text("No observation at %.3f s", inspected.count() / 1000.0);
-        else
-            ImGui::Text(hovered ? "Inspect %.3f s" : "Pinned %.3f s", inspected.count() / 1000.0);
+    {
+        ValueFont values;
+        ImGui::TextDisabled("%.1f to %.1f s since capture", range.begin.count() / 1000.0, range.end.count() / 1000.0);
+        if (hovered || selected) {
+            ImGui::SameLine();
+            if (inspected < 0ms)
+                ImGui::TextUnformatted("Before capture");
+            else if (!observation)
+                ImGui::Text("No observation at %.3f s", inspected.count() / 1000.0);
+            else
+                ImGui::Text(hovered ? "Inspect %.3f s" : "Pinned %.3f s", inspected.count() / 1000.0);
+        }
     }
     if (selected) {
         const char* resourceNames[]{"CPU", "Memory", "Disk", "Network"};

@@ -1,5 +1,6 @@
 #include "app/IntervalInspector.hpp"
 #include "app/MetricFormat.hpp"
+#include "app/Typography.hpp"
 #include <cmath>
 #include <imgui.h>
 namespace procglass {
@@ -94,19 +95,23 @@ void IntervalInspector::prepare(const HardwareHistory& history, TimeRange select
 void IntervalInspector::draw(const HardwareHistory& history, TimeRange selection, Milliseconds latest,
                              Resource resource) {
     const auto duration = selection.end - selection.begin;
-    if (duration.count() == 0) {
-        const auto* observed = history.at(selection.begin);
-        if (observed)
-            ImGui::TextWrapped("Pinned at %.3f s. Sample interval %.3f to %.3f s.", selection.begin.count() / 1000.,
-                               observed->begin.count() / 1000., observed->end.count() / 1000.);
-        else
-            ImGui::Text("No observation at %.3f s", selection.begin.count() / 1000.);
-        return;
+    {
+        ValueFont values;
+        if (duration.count() == 0) {
+            const auto* observed = history.at(selection.begin);
+            if (observed)
+                ImGui::TextWrapped("Pinned at %.3f s. Sample interval %.3f to %.3f s.", selection.begin.count() / 1000.,
+                                   observed->begin.count() / 1000., observed->end.count() / 1000.);
+            else
+                ImGui::Text("No observation at %.3f s", selection.begin.count() / 1000.);
+            return;
+        }
+        ImGui::Text("Selected %.3f to %.3f s  (%.3f s)", selection.begin.count() / 1000., selection.end.count() / 1000.,
+                    duration.count() / 1000.);
     }
-    ImGui::Text("Selected %.3f to %.3f s  (%.3f s)", selection.begin.count() / 1000., selection.end.count() / 1000.,
-                duration.count() / 1000.);
     ImGui::Checkbox("Compare previous interval", &comparing_);
     if (comparing_) {
+        ValueFont values;
         ImGui::SameLine();
         ImGui::TextDisabled("%.3f to %.3f s", (selection.begin - duration).count() / 1000.,
                             selection.begin.count() / 1000.);
@@ -134,9 +139,12 @@ void IntervalInspector::draw(const HardwareHistory& history, TimeRange selection
             const auto v = result(s, measure.statistic);
             if (!std::isfinite(v))
                 ImGui::TextDisabled("Endpoint unavailable");
-            else
+            else {
+                ValueFont values;
                 ImGui::TextUnformatted(formatValue(v, measure.unit).data());
+            }
             if (s.covered != duration) {
+                ValueFont values;
                 ImGui::TextDisabled("%.3f s observed", s.covered.count() / 1000.);
             }
         };
