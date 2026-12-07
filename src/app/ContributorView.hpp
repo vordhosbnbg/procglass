@@ -5,10 +5,15 @@
 namespace procglass {
 class ContributorView {
   public:
-    [[nodiscard]] std::optional<Milliseconds>
-    draw(const WorkloadHistory& work, const HardwareHistory& hardware, Milliseconds latest, TimeRange selection,
-         TimeRange viewport, Milliseconds cursor, Resource resource, bool dragging, std::optional<Milliseconds>& hover,
-         const PlotPalette& colors, int peakLabels, int hoverContributors, ChartPainter* painter = nullptr);
+    [[nodiscard]] std::optional<Milliseconds> draw(const WorkloadHistory& work, const HardwareHistory& hardware,
+                                                   Milliseconds latest, TimeRange selection, TimeRange viewport,
+                                                   Milliseconds cursor, Resource resource, bool dragging,
+                                                   std::optional<Milliseconds>& hover, const PlotPalette& colors,
+                                                   int peakLabels, int hoverContributors,
+                                                   ChartPainter* painter = nullptr, bool retain = false);
+    WorkloadTrackView& tracks() {
+        return details_;
+    }
     std::optional<PlotHit> takePlotHit() {
         return details_.takePlotHit();
     }

@@ -9,7 +9,8 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
                                                   Milliseconds latest, TimeRange selection, TimeRange viewport,
                                                   Milliseconds cursor, Resource resource, bool dragging,
                                                   std::optional<Milliseconds>& hover, const PlotPalette& colors,
-                                                  int peakLabels, int hoverContributors, ChartPainter* painter) {
+                                                  int peakLabels, int hoverContributors, ChartPainter* painter,
+                                                  bool retain) {
     if (detailResource_ != resource)
         detailOpen_ = false;
     if (detailOpen_) {
@@ -19,7 +20,7 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
             restoreRowFocus_ = ImGui::GetIO().NavVisible;
         } else
             return details_.draw(work, viewport, selection, cursor, hover, colors, peakLabels, hoverContributors,
-                                 painter);
+                                 painter, retain);
     }
     if (resource == Resource::network) {
         ImGui::TextWrapped("Network traffic is measured at the interface. Workload counters are unavailable.");

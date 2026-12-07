@@ -110,7 +110,7 @@ class HardwareTimeline {
         std::uint64_t scan{}, publication{};
         std::uint64_t stackSource{}, coreSample{};
         Milliseconds coreTime{};
-        int row{-1};
+        ContributorScope scope{};
         std::optional<unsigned> core;
         bool reading{};
 

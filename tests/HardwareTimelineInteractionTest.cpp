@@ -1,4 +1,5 @@
 #include "app/ChartReadouts.hpp"
+#include "app/FrameWork.hpp"
 #include "app/HardwareTimeline.hpp"
 
 #include <imgui.h>
@@ -323,7 +324,12 @@ bool middlePan(const procglass::HardwareHistory& history, bool animate) {
 }
 
 struct TestPainter final : procglass::ChartPainter {
-    unsigned stacks{};
+    unsigned stacks{}, workloadDraws{};
+    bool queueWorkload(const procglass::IntervalRing<procglass::WorkSpan>&, procglass::PlotParts<procglass::WorkSpan>,
+                       procglass::WorkMetric, procglass::TimeRange, procglass::WorkloadStyle, ImDrawList&) override {
+        ++workloadDraws;
+        return true;
+    }
     bool queueStack(const procglass::CpuStackPlot&, const procglass::CpuStackHistory&, procglass::TimeRange,
                     procglass::StackStyle, ImDrawList&) override {
         ++stacks;
@@ -740,6 +746,128 @@ bool retainedPointer() {
     return !publication(400s);
 }
 
+bool retainedDetail() {
+    using namespace procglass;
+    using namespace std::chrono_literals;
+    HardwareTimeline timeline;
+    timeline.appearance().animateTransitions = false;
+    timeline.appearance().apply(true);
+    WorkloadHistory work;
+    HardwareHistory history(64);
+    HardwareInterval machine{0s, 60s, {}};
+    machine.measured[Metric::cpu] = .5;
+    machine.measured[Metric::cores] = 4;
+    if (!history.append(machine))
+        return false;
+    SubjectSlot job = noSubject, worker = noSubject;
+    for (int i = 0; i < 8; ++i) {
+        if (i == 5)
+            continue;
+        work.beginFrame(30s + i * 4s, 34s + i * 4s);
+        if (!i) {
+            job = work.create(SubjectKind::process, noSubject, LaneBoundary::root);
+            worker = work.create(SubjectKind::process, job, LaneBoundary::inherited);
+            work.metadata(job).command = "build";
+            work.metadata(worker).command = "compiler";
+        }
+        work.record({job, .25, 3000. * i, 2000., 2.e6});
+        work.record({worker, double(i + 1), noReading, noReading, 1.e6 * i});
+    }
+    DeviceNames devices;
+    ChartLayer layer;
+    TestPainter painter;
+    auto& io = ImGui::GetIO();
+    const auto full = [&](bool retain = true) {
+        ImGui::NewFrame();
+        layer.clear();
+        timeline.draw(history, 60s, devices, &work, 12., nullptr, 0, &painter, retain ? &layer : nullptr);
+        ImGui::Render();
+    };
+    const auto settle = [&](ImVec2 xy, bool retain = true) {
+        io.AddMousePosEvent(xy.x, xy.y);
+        for (int i = 0; i < 4; ++i)
+            full(retain);
+    };
+    const ImVec2 away{-FLT_MAX, -FLT_MAX};
+    settle(away, false);
+    auto* host = ImGui::FindWindowByName("Hardware history");
+    ImGui::SetScrollY(host, 0);
+    full(false);
+    const auto cpu = plottedRow(timeline, 0);
+    settle(ImTrunc(cpu.GetCenter()), false);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    full(false);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    settle(away, false);
+    if (!timeline.view().selection())
+        return false;
+    ImGui::SetScrollY(host, host->ScrollMax.y);
+    full(false);
+    ImGuiWindow* child = nullptr;
+    for (auto* window : ImGui::GetCurrentContext()->Windows)
+        if (window->Active && window->ChildId == host->GetID("##Contributors"))
+            child = window;
+    if (!child)
+        return false;
+    ImGui::ActivateItemByID(ImHashStr("##lane", 0, child->GetID(int(job))));
+    settle(away, false);
+    if (timeline.selectedLane() != work.metadata(job).ref)
+        return false;
+    ImGui::SetScrollY(host, host->ScrollMax.y);
+    full(false);
+    const auto running = plottedRow(timeline, 0), storage = plottedRow(timeline, 1);
+    const auto at = [](ImRect plot, float fraction) {
+        return ImTrunc({plot.Min.x + plot.GetWidth() * fraction, plot.GetCenter().y});
+    };
+    settle(at(running, .12f));
+    settle(at(running, .16f));
+    const auto move = [&](ImVec2 point) {
+        return timeline.drawMotion(history, 60s, 12., painter, layer, &work, nullptr, point);
+    };
+    const auto compare = [&](ImVec2 point) {
+        const auto frame = ImGui::GetFrameCount();
+        const auto before = painter.workloadDraws;
+        FrameWork counters;
+        FrameWork::current = &counters;
+        const bool updated = move(point);
+        FrameWork::current = nullptr;
+        if (!updated || before + 4 != painter.workloadDraws || ImGui::GetFrameCount() != frame || !layer.tooltip ||
+            counters.plotScans || counters.tessellations || counters.workloadReadings)
+            return false;
+        const auto plots = vertices(layer.plots), numbers = vertices(layer.numbers), popup = vertices(layer.inspection);
+        const auto pos = layer.tooltipOffset;
+        io.AddMousePosEvent(point.x, point.y);
+        full();
+        return layer.tooltip && pos.x == layer.tooltipOffset.x && pos.y == layer.tooltipOffset.y &&
+               sameVertices(layer.plots, plots) && sameVertices(layer.numbers, numbers) &&
+               sameVertices(layer.inspection, popup);
+    };
+    if (!compare(at(storage, .42f)) || !compare(at(running, .81f)))
+        return false;
+    const auto rev = layer.numberRevision();
+    if (!move(at(running, .82f)) || rev != layer.numberRevision())
+        return false;
+    // The missing workload scan removes a coverage line, changing the window's scroll extent.
+    if (move(at(running, .73f)))
+        return false;
+    settle(at(running, .73f));
+    if (!compare(at(storage, .74f)))
+        return false;
+    settle(at(running, .38f));
+    io.AddMouseButtonEvent(ImGuiMouseButton_Middle, true);
+    full();
+    const auto right = timeline.displayedRange().end;
+    if (!timeline.panning() || !compare(at(running, .44f)) || timeline.displayedRange().end >= right)
+        return false;
+    io.AddMouseButtonEvent(ImGuiMouseButton_Middle, false);
+    full();
+    work.beginFrame(62s, 66s);
+    const bool catalogChanged = !timeline.drawMotion(history, 66s, 12., painter, layer, &work, nullptr, {}, &devices);
+    ImGui::SetScrollY(host, 0);
+    settle(away, false);
+    return catalogChanged;
+}
+
 bool retainedPublication() {
     using namespace procglass;
     using namespace std::chrono_literals;
@@ -1095,9 +1223,14 @@ int main() {
     const bool retained = retainedOverview(history);
     const bool hoverMatches = retainedHover();
     const bool pointerMatches = retainedPointer();
+    const bool detailMatches = retainedDetail();
     const bool published = retainedPublication();
     const bool observationsStable = pinnedObservations();
     ImGui::DestroyContext();
+    if (!detailMatches) {
+        std::fputs("Expanded workload charts diverged from a fresh inspection frame\n", stderr);
+        return 1;
+    }
     if (!published) {
         std::fputs("A newly published reading or device layout was stale\n", stderr);
         return 1;

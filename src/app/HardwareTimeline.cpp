@@ -199,6 +199,8 @@ void HardwareTimeline::drawNumbers(ChartLayer& layer) {
             if (pane.legends[i].font)
                 pane.legends[i].draw(layer.numbers, formatValue(pane.readings[i], i == 2 ? Unit::percent : row.unit));
     }
+    if (contributors_.tracks().retained())
+        contributors_.tracks().drawNumbers(layer.numbers);
     layer.end(layer.numbers);
 }
 
@@ -213,17 +215,18 @@ bool HardwareTimeline::updateTooltip(ChartLayer& layer, const DeviceNames& devic
     };
     if (hover.row < 0)
         return hide();
-    const auto& pane = motion_.rows[hover.row];
-    const auto graph = pane.graph;
-    const auto bottom = pane.max.y - pane.band;
-    const bool cores =
-        motion_.stacked && graph.resource == Resource::cpu && hover.pointer.y < bottom && bottom - pane.min.y > 1;
+    const auto& tracks = contributors_.tracks();
+    const auto* pane = tracks.hovered() ? nullptr : &motion_.rows[hover.row];
+    const auto bottom = pane ? pane->max.y - pane->band : 0.f;
+    const bool cores = pane && motion_.stacked && pane->graph.resource == Resource::cpu && hover.pointer.y < bottom &&
+                       bottom - pane->min.y > 1;
     if (!cores && !count)
         return hide();
     TooltipInput input{};
-    input.row = hover.row;
+    input.scope = pane ? contributorScope(pane->graph, devices) : tracks.scope(hover.row);
     input.workloads = count ? workloads : nullptr;
-    input.reading = count && hasChartReading(graph.resource, pane.readings);
+    input.reading =
+        count && (pane ? hasChartReading(pane->graph.resource, pane->readings) : tracks.hasReading(hover.row));
     const auto* frame = input.workloads && input.reading ? workloads->at(time) : nullptr;
     if (frame) {
         input.scan = frame->id;
@@ -239,7 +242,7 @@ bool HardwareTimeline::updateTooltip(ChartLayer& layer, const DeviceNames& devic
                 hover.tooltip->coreSample == input.coreSample && hover.coreY == hover.pointer.y)
                 input.core = hover.tooltip->core;
             else
-                input.core = coreAt(*span, *stacks, bottom - pane.min.y, bottom - hover.pointer.y);
+                input.core = coreAt(*span, *stacks, bottom - pane->min.y, bottom - hover.pointer.y);
             hover.coreY = hover.pointer.y;
         }
     }
@@ -247,8 +250,8 @@ bool HardwareTimeline::updateTooltip(ChartLayer& layer, const DeviceNames& devic
         if (cores)
             writeCpuStack(out, span, *stacks, input.core, appearance_.palette(), 1.f, time);
         if (count)
-            writeContributors(out, workloads, time, contributorScope(graph, devices), hoverRanking_, count,
-                              input.reading, unavailableAttribution(graph.resource));
+            writeContributors(out, workloads, time, input.scope, hoverRanking_, count, input.reading,
+                              unavailableAttribution(input.scope.resource));
     };
     const auto previousSize = hover.size;
     if (hover.tooltip != input) {
@@ -302,9 +305,15 @@ void HardwareTimeline::drawLayer(TimeRange range, ChartPainter& painter, ChartLa
         drawTicks(layer.plots, *motion_.face, motion_.line, first.min.x, first.max.x - first.min.x, motion_.tickY,
                   range, motion_.muted);
     layer.plots.AddText(motion_.face, motion_.line, motion_.footer, motion_.muted, captureLabel);
-    if (hover || selection)
-        layer.plots.AddText(motion_.face, motion_.line, motion_.caption.pos, ImGui::GetColorU32(ImGuiCol_Text),
-                            inspectionText(hover.value_or(cursor_), observed, hover.has_value()).data());
+    const auto& tracks = contributors_.tracks();
+    const auto hardwareHover = tracks.hovered() ? std::nullopt : hover;
+    if (hardwareHover || selection)
+        layer.plots.AddText(
+            motion_.face, motion_.line, motion_.caption.pos, ImGui::GetColorU32(ImGuiCol_Text),
+            inspectionText(hardwareHover.value_or(cursor_), observed, hardwareHover.has_value()).data());
+    if (tracks.retained() && selection)
+        tracks.drawPlots(layer.plots, painter, range, *selection, cursor_, hover, appearance_.palette(),
+                         settings_.preferences.peakLabels);
     layer.end(layer.plots);
 }
 
@@ -329,23 +338,31 @@ bool HardwareTimeline::drawMotion(const HardwareHistory& history, Milliseconds c
     if (selection && publishedDevices &&
         (!pinnedRows_ || pinInputs(history, captured, stacks, workloads) != pinnedInputs_))
         return false;
+    auto& tracks = contributors_.tracks();
     auto& hoverLayout = motion_.hover;
     if (pointer) {
         if (!hoverLayout || !ImRect(hoverLayout->hitMin, hoverLayout->hitMax).Contains(*pointer) ||
             ImGui::GetCurrentContext()->NavHighlightItemUnderNav ||
             (ImGui::GetIO().MouseDown[ImGuiMouseButton_Middle] && !grab_))
             return false;
-        const auto& first = motion_.rows.front();
-        hoverLayout->fraction = (pointer->x - first.min.x) / (first.max.x - first.min.x);
         hoverLayout->pointer = *pointer;
-        hoverLayout->row = -1;
-        for (unsigned i = 0; i < motion_.count; ++i) {
-            const auto& pane = motion_.rows[i];
-            if (ImRect(pane.sourceHint).Contains(*pointer))
-                return false; // ImGui owns the tooltip for a truncated device name.
-            if (pointer->y >= pane.min.y && pointer->y < pane.max.y) {
-                hoverLayout->row = static_cast<int>(i);
-                break;
+        if (tracks.hovered()) {
+            const auto row = tracks.rowAt(*pointer);
+            if (!row)
+                return false;
+            hoverLayout->row = *row;
+        } else {
+            const auto& first = motion_.rows.front();
+            hoverLayout->fraction = (pointer->x - first.min.x) / (first.max.x - first.min.x);
+            hoverLayout->row = -1;
+            for (unsigned i = 0; i < motion_.count; ++i) {
+                const auto& pane = motion_.rows[i];
+                if (ImRect(pane.sourceHint).Contains(*pointer))
+                    return false; // ImGui owns the tooltip for a truncated device name.
+                if (pointer->y >= pane.min.y && pointer->y < pane.max.y) {
+                    hoverLayout->row = static_cast<int>(i);
+                    break;
+                }
             }
         }
     }
@@ -360,7 +377,10 @@ bool HardwareTimeline::drawMotion(const HardwareHistory& history, Milliseconds c
             return false; // The toolbar gains or loses its Follow live button.
     }
     const auto range = view_.visibleRange(end, oldest);
-    const auto hover = motion_.hover ? std::optional{inspectedTime(range, motion_.hover->fraction)} : std::nullopt;
+    std::optional<Milliseconds> hover;
+    if (hoverLayout)
+        hover = tracks.hovered() ? tracks.timeAt(range, hoverLayout->pointer.x)
+                                 : inspectedTime(range, hoverLayout->fraction);
     if (motion_.stacked)
         stackPlot_.prepare(*stacks, range, motion_.pixels, view_.zooming());
     const auto* texture = ImGui::GetIO().Fonts->TexData;
@@ -376,7 +396,9 @@ bool HardwareTimeline::drawMotion(const HardwareHistory& history, Milliseconds c
     }
     const auto time = hover.value_or(selection ? cursor_ : range.end - 1ms);
     const auto* sample = history.at(time);
-    bool numbersChanged = false;
+    bool numbersChanged = tracks.retained() && tracks.refresh(range, time, settings_.preferences.peakLabels);
+    if (tracks.retained() && !tracks.coverageFits())
+        return false; // Adding or removing the coverage line changes the scrollable window height.
     const auto same = [](double a, double b) { return a == b || (std::isnan(a) && std::isnan(b)); };
     for (unsigned i = 0; i < motion_.count; ++i) {
         auto& pane = motion_.rows[i];
@@ -397,7 +419,8 @@ bool HardwareTimeline::drawMotion(const HardwareHistory& history, Milliseconds c
         return false;
     if (numbersChanged)
         drawNumbers(layer);
-    drawLayer(range, painter, layer, label.data(), hover, sample != nullptr, stacks);
+    const bool captionObserved = tracks.hovered() ? history.at(cursor_) != nullptr : sample != nullptr;
+    drawLayer(range, painter, layer, label.data(), hover, captionObserved, stacks);
     // ImGui publishes newly allocated atlas textures at EndFrame. A new glyph can grow the
     // atlas while shaping an updated reading. Rebuild the window against that atlas before submission.
     if (texture != ImGui::GetIO().Fonts->TexData)
@@ -526,6 +549,8 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
     const auto previousSize = motion_.hover ? motion_.hover->size : ImVec2{};
     motion_.count = pinnedRows_ = 0;
     motion_.hover.reset();
+    auto& tracks = contributors_.tracks();
+    tracks.resetLayout();
     const auto initialMode = appearance_.animateTransitions;
     const auto initialInspector = inspectorState();
     const bool settingsWasOpen = settings_.open();
@@ -755,16 +780,13 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
     const float rowTop = origin.y + pointerRow * rowHeight;
     const bool overPlot = hovered && mouse.y >= rowTop + plotOffset(pointerRow) &&
                           mouse.y < rowTop + rowHeight - (readouts.wide() ? line * .5f : 5);
-    // The expanded workload charts share the hover timestamp and own additional Vulkan draw commands.
-    const bool detailCharts =
-        selected && workloads && inspection_ == Inspection::contributors && contributors_.detailOpen();
     const bool retain = layer && painter && (!rowHovered || hovered) &&
                         (!overPlot || (ImGui::GetIO().MouseSource != ImGuiMouseSource_TouchScreen &&
                                        !ImGui::GetCurrentContext()->NavHighlightItemUnderNav)) &&
-                        !detailCharts && !dragging_ && showFollow == !view_.following() && !settings_.open() &&
-                        !settings_.moving() && !appearance_.moving() && !inspectorOpacity_.moving() &&
-                        !reservedLines_.moving() && !stackMix_.moving() &&
-                        !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) && !ImGui::IsAnyItemActive();
+                        !dragging_ && showFollow == !view_.following() && !settings_.open() && !settings_.moving() &&
+                        !appearance_.moving() && !inspectorOpacity_.moving() && !reservedLines_.moving() &&
+                        !stackMix_.moving() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) &&
+                        !ImGui::IsAnyItemActive();
     motion_.body = ImGui::GetFont();
     motion_.face = &valueTypeface();
     motion_.line = line;
@@ -951,9 +973,10 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
             if (ImGui::RadioButton("Observed workloads", inspection_ == Inspection::observed))
                 inspection_ = Inspection::observed;
             if (inspection_ == Inspection::contributors) {
-                if (const auto time = contributors_.draw(
-                        *workloads, history, captured, *selected, range, cursor_, focus_, dragging_, hover, colors,
-                        settings_.preferences.peakLabels, settings_.preferences.hoverContributors, painter)) {
+                if (const auto time =
+                        contributors_.draw(*workloads, history, captured, *selected, range, cursor_, focus_, dragging_,
+                                           hover, colors, settings_.preferences.peakLabels,
+                                           settings_.preferences.hoverContributors, painter, retain && opacity == 1.)) {
                     cursor_ = *time;
                     if (ImGui::GetIO().KeyShift)
                         view_.extend(cursor_);
@@ -975,14 +998,23 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
                      initialMode != appearance_.animateTransitions || settings_.needsFocus() ||
                      (!appearance_.animateTransitions && settingsWasOpen != settings_.open());
     scrollY_ = ImGui::GetScrollY();
+    if (tracks.retained() && tracks.hovered()) {
+        const auto bounds = tracks.hitBounds();
+        motion_.hover = PlotLayout::Hover{.row = tracks.rowAt(mouse).value_or(-1),
+                                          .hitMin = {bounds.x, bounds.y},
+                                          .hitMax = {bounds.z, bounds.w},
+                                          .pointer = mouse,
+                                          .size = previousSize,
+                                          .direction = previousDirection};
+    }
     paintRows(hover.value_or(selected ? cursor_ : range.end - 1ms));
     if (retain) {
         drawNumbers(*layer);
         drawLayer(range, *painter, *layer, captureLabel.data(), hover, observation != nullptr, stacks);
-        if (hover && !updateTooltip(*layer, devices, workloads, stacks, *hover, true))
+        if (hover && motion_.hover && !updateTooltip(*layer, devices, workloads, stacks, *hover, true))
             motion_.count = 0;
-        if ((!hovered && ImGui::IsAnyItemHovered()) || ImGui::IsAnyItemActive() ||
-            ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))
+        if ((tracks.hovered() && !tracks.retained()) || (!hovered && !tracks.hovered() && ImGui::IsAnyItemHovered()) ||
+            ImGui::IsAnyItemActive() || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))
             motion_.count = 0;
     }
     const auto pendingLayout = [](const ImGuiWindow* window) {
@@ -1001,7 +1033,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
     pinShowsWorkloads_ = (hover && settings_.preferences.hoverContributors) ||
                          (selected && supportsWorkloads() && inspection_ != Inspection::interval);
     if (painter && !view_.following() && !animating() && !layoutChanged_ && !dragging_ && !settings_.open() &&
-        !ImGui::IsAnyItemActive() && (rowHovered || !ImGui::IsAnyItemHovered()) &&
+        !ImGui::IsAnyItemActive() && (rowHovered || tracks.hovered() || !ImGui::IsAnyItemHovered()) &&
         !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) && !context.NavMoveSubmitted &&
         std::ranges::none_of(context.Windows, pendingLayout)) {
         pinnedRows_ = rowCount;
