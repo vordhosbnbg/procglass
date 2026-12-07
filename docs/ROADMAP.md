@@ -16,6 +16,8 @@ Measure the cost and coverage of periodic process scans versus cgroup v2 `cpu.st
 
 **Accept when** two concurrent builds in the same terminal, a standalone compiler, and an unrelated service produce distinct, inspectable histories. Repeat with an unfamiliar executable and simulated PID reuse. Show a completed process under its captured identity and explain a lane’s grouping on demand. Record overhead with attribution enabled and disabled.
 
+**Source comparison, 2026-12-07.** Added bounded process and cgroup v2 readers and a Release measurement probe. The three-run median at 1 Hz was 17.57 CPU ms/s for process identity, invocation and counters, and 4.47 CPU ms/s for cgroup CPU and selected-device I/O. Only the root cgroup exported I/O on this host. Three workers exited between process observations in 128 ms while their scope retained the CPU increment. The Linux fixture covers PID reuse, an unfamiliar executable, inaccessible counters, clipped arguments and nested group identity. All twelve Debug and Release CTests passed. The resident attribution policy, historical grouping, descendant accounting and enabled/disabled desktop comparison remain open. [Measurements and source coverage](performance/attribution.md)
+
 ## Pending
 
 ### R-009 · Expand a resource into contributors and synchronized workload tracks

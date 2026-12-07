@@ -1,0 +1,144 @@
+#include "collect/linux/ProcessScan.hpp"
+#include "collect/linux/ProcFiles.hpp"
+#include <array>
+#include <dirent.h>
+#include <limits>
+
+namespace procglass {
+std::optional<ProcessStat> parseProcessStat(std::string_view row) {
+    const auto pid = proc::number<std::uint32_t>(proc::field(row));
+    const auto first = row.find_first_not_of(" \t");
+    const auto last = row.rfind(')');
+    if (!pid || !*pid || first == row.npos || row[first] != '(' || last == row.npos || last <= first)
+        return {};
+    ProcessStat result;
+    result.key.pid = *pid;
+    result.command = row.substr(first + 1, last - first - 1);
+    row.remove_prefix(last + 1);
+    if (proc::field(row).size() != 1)
+        return {};
+    const auto parent = proc::number<std::uint32_t>(proc::field(row));
+    const auto group = proc::number<std::uint32_t>(proc::field(row));
+    const auto session = proc::number<std::uint32_t>(proc::field(row));
+    const auto tty = proc::number<std::int64_t>(proc::field(row));
+    if (!parent || !group || !session || !tty)
+        return {};
+    result.parent = *parent;
+    result.group = *group;
+    result.session = *session;
+    result.terminal = *tty;
+    for (int i = 8; i < 14; ++i)
+        proc::field(row);
+    const auto user = proc::number<std::uint64_t>(proc::field(row));
+    const auto system = proc::number<std::uint64_t>(proc::field(row));
+    for (int i = 16; i < 22; ++i)
+        proc::field(row);
+    const auto started = proc::number<std::uint64_t>(proc::field(row));
+    proc::field(row);
+    const auto resident = proc::number<std::int64_t>(proc::field(row));
+    if (!user || !system || !started || !resident || *system > std::numeric_limits<std::uint64_t>::max() - *user)
+        return {};
+    result.cpuTicks = *user + *system;
+    result.key.started = *started;
+    result.residentPages = *resident;
+    return result;
+}
+std::optional<ProcessIo> parseProcessIo(std::string_view rows) {
+    std::optional<std::uint64_t> reads, writes;
+    while (!rows.empty()) {
+        const auto name = proc::field(rows);
+        const auto value = proc::field(rows);
+        if (name == "read_bytes:")
+            reads = proc::number<std::uint64_t>(value);
+        else if (name == "write_bytes:")
+            writes = proc::number<std::uint64_t>(value);
+    }
+    if (!reads || !writes)
+        return {};
+    return ProcessIo{*reads, *writes};
+}
+std::string_view unifiedCgroup(std::string_view rows) {
+    while (!rows.empty()) {
+        const auto n = rows.find('\n');
+        const auto line = rows.substr(0, n);
+        if (line.starts_with("0::/"))
+            return line.substr(3);
+        rows.remove_prefix(n == rows.npos ? rows.size() : n + 1);
+    }
+    return {};
+}
+
+ProcessScan::ProcessScan(const char* root) : root_(root), pageSize_(sysconf(_SC_PAGESIZE)) {
+    slots_.reserve(limit);
+}
+bool ProcessScan::sample() {
+    used_ = 0;
+    coverage_ = {};
+    DIR* dir = opendir(root_.c_str());
+    if (!dir)
+        return false;
+    std::array<char, 4097> scratch;
+    bool complete = true;
+    for (;;) {
+        errno = 0;
+        const auto* entry = readdir(dir);
+        if (!entry) {
+            complete = errno == 0;
+            break;
+        }
+        auto pid = proc::number<std::uint32_t>(entry->d_name);
+        if (!pid || !*pid)
+            continue;
+        ++coverage_.discovered;
+        if (used_ == limit) {
+            ++coverage_.overflow;
+            continue;
+        }
+        // Holding this directory fd prevents a later file lookup from referring to a reused PID.
+        const int task = openat(dirfd(dir), entry->d_name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+        if (task < 0) {
+            ++coverage_.missed;
+            continue;
+        }
+        const auto statText = proc::readFile(task, "stat", scratch);
+        const auto stat = statText && !statText->clipped ? parseProcessStat(statText->text) : std::nullopt;
+        if (!stat || stat->key.pid != *pid) {
+            ++coverage_.missed;
+            close(task);
+            continue;
+        }
+        if (used_ == slots_.size())
+            slots_.emplace_back();
+        auto& dst = slots_[used_++];
+        dst.key = stat->key;
+        dst.parent = stat->parent;
+        dst.group = stat->group;
+        dst.session = stat->session;
+        dst.terminal = stat->terminal;
+        dst.cpuTicks = stat->cpuTicks;
+        dst.command.assign(stat->command.substr(0, 63));
+        dst.residentBytes.reset();
+        if (stat->residentPages >= 0 && pageSize_ > 0 &&
+            static_cast<std::uint64_t>(stat->residentPages) <= std::numeric_limits<std::uint64_t>::max() / pageSize_)
+            dst.residentBytes = static_cast<std::uint64_t>(stat->residentPages) * pageSize_;
+        const auto io = proc::readFile(task, "io", std::span(scratch).first(513));
+        dst.io = io && !io->clipped ? parseProcessIo(io->text) : std::nullopt;
+        if (!dst.io)
+            ++coverage_.missingIo;
+        const auto group = proc::readFile(task, "cgroup", std::span(scratch).first(1025));
+        dst.cgroup = group && !group->clipped ? unifiedCgroup(group->text) : std::string_view{};
+        if (dst.cgroup.empty())
+            ++coverage_.missingGroup;
+        constexpr size_t exeLimit = 512;
+        const auto len = readlinkat(task, "exe", scratch.data(), exeLimit + 1);
+        dst.executableClipped = len > static_cast<ssize_t>(exeLimit);
+        dst.executable.assign(scratch.data(), len < 0 ? 0 : std::min(static_cast<size_t>(len), exeLimit));
+        const auto cmd = proc::readFile(task, "cmdline", std::span(scratch).first(385));
+        dst.arguments = cmd ? cmd->text : std::string_view{};
+        dst.argumentsClipped = cmd && cmd->clipped;
+        close(task);
+    }
+    closedir(dir);
+    return complete;
+}
+} // namespace procglass
