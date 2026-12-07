@@ -138,6 +138,7 @@ class HardwareTimeline {
             ImVec2 hitMin{}, hitMax{};
             ImVec2 pointer{}, size{}, placedAt{};
             float coreY{};
+            bool nativeTooltip{};
             ImGuiDir direction{ImGuiDir_None};
             std::optional<TooltipInput> tooltip{};
         };

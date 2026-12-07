@@ -255,6 +255,8 @@ bool HardwareTimeline::updateTooltip(ChartLayer& layer, const DeviceNames& devic
     };
     const auto previousSize = hover.size;
     if (hover.tooltip != input) {
+        if (!fullFrame && hover.nativeTooltip)
+            return false; // Reflow the clipped ImGui window when its inspection text changes.
         TooltipText out(layer.inspection, *motion_.body, *motion_.face, motion_.line);
         write(out);
         hover.size = out.finish();
@@ -272,8 +274,9 @@ bool HardwareTimeline::updateTooltip(ChartLayer& layer, const DeviceNames& devic
             TooltipText out;
             write(out);
             ImGui::EndTooltip();
+            hover.nativeTooltip = true;
         }
-        return false;
+        return hover.nativeTooltip;
     }
     ImRect extent{viewport->Pos, {viewport->Pos.x + viewport->Size.x, viewport->Pos.y + viewport->Size.y}};
     extent.Expand({-padding.x, -padding.y});
@@ -342,7 +345,8 @@ bool HardwareTimeline::drawMotion(const HardwareHistory& history, Milliseconds c
     auto& hoverLayout = motion_.hover;
     if (pointer) {
         // ImGui places native hints and owns the transition to the next widget.
-        if (ImGui::GetCurrentContext()->TooltipPreviousWindow || !hoverLayout ||
+        const auto& context = *ImGui::GetCurrentContext();
+        if (!context.OpenPopupStack.empty() || context.TooltipPreviousWindow || !hoverLayout ||
             !ImRect(hoverLayout->hitMin, hoverLayout->hitMax).Contains(*pointer) ||
             ImGui::GetCurrentContext()->NavHighlightItemUnderNav ||
             (ImGui::GetIO().MouseDown[ImGuiMouseButton_Middle] && !grab_))
@@ -547,6 +551,19 @@ HardwareTimeline::InspectorState HardwareTimeline::inspectorState() const {
 void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds captured, const DeviceNames& devices,
                             const WorkloadHistory* workloads, double now, const CpuStackHistory* stacks,
                             float titleHeight, ChartPainter* painter, ChartLayer* layer) {
+    const auto& context = *ImGui::GetCurrentContext();
+    const auto topPopup = [&] {
+        return context.OpenPopupStack.empty() ? ImGuiID{} : context.OpenPopupStack.back().PopupId;
+    };
+    const ImGuiID initialPopup = topPopup();
+    const auto popupChanging = [&] {
+        if (topPopup() != initialPopup)
+            return true;
+        if (context.OpenPopupStack.empty())
+            return false;
+        const auto& top = context.OpenPopupStack.back();
+        return !top.Window || top.Window->Appearing || top.OpenFrameCount >= context.FrameCount - 1;
+    };
     const auto previousDirection = motion_.hover ? motion_.hover->direction : ImGuiDir_None;
     const auto previousSize = motion_.hover ? motion_.hover->size : ImVec2{};
     motion_.count = pinnedRows_ = 0;
@@ -782,16 +799,13 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
     const float rowTop = origin.y + pointerRow * rowHeight;
     const bool overPlot = hovered && mouse.y >= rowTop + plotOffset(pointerRow) &&
                           mouse.y < rowTop + rowHeight - (readouts.wide() ? line * .5f : 5);
-    const auto& context = *ImGui::GetCurrentContext();
-    const bool settledDialog = settingsWasOpen && settings_.open() && settings_.opacity() == 1. &&
-                               !settings_.moving() && context.OpenPopupStack.Size == 1;
-    const auto otherPopup = [&] { return context.OpenPopupStack.Size > (settledDialog ? 1 : 0); };
     const bool retain = layer && painter &&
                         (!overPlot || (ImGui::GetIO().MouseSource != ImGuiMouseSource_TouchScreen &&
                                        !ImGui::GetCurrentContext()->NavHighlightItemUnderNav)) &&
                         !dragging_ && showFollow == !view_.following() && !settings_.moving() &&
                         !settings_.needsFocus() && !appearance_.moving() && !inspectorOpacity_.moving() &&
-                        !reservedLines_.moving() && !stackMix_.moving() && !otherPopup() && !ImGui::IsAnyItemActive();
+                        !reservedLines_.moving() && !stackMix_.moving() && !popupChanging() &&
+                        !ImGui::IsAnyItemActive();
     motion_.body = ImGui::GetFont();
     motion_.face = &valueTypeface();
     motion_.line = line;
@@ -1021,7 +1035,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
         drawLayer(range, *painter, *layer, captureLabel.data(), hover, observation != nullptr, stacks);
         if (hover && motion_.hover && !updateTooltip(*layer, devices, workloads, stacks, *hover, true))
             motion_.count = 0;
-        if ((tracks.hovered() && !tracks.retained()) || waitingForHint || ImGui::IsAnyItemActive() || otherPopup())
+        if ((tracks.hovered() && !tracks.retained()) || waitingForHint || ImGui::IsAnyItemActive() || popupChanging())
             motion_.count = 0;
     }
     const auto pendingLayout = [](const ImGuiWindow* window) {
@@ -1035,15 +1049,16 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
         return window->Active && (window->HiddenFramesCannotSkipItems > 0 || fitting ||
                                   window->ScrollTarget.x != FLT_MAX || window->ScrollTarget.y != FLT_MAX);
     };
-    if (motion_.count && (((overPlot || selected || settledDialog || context.TooltipPreviousWindow) &&
+    if (motion_.count && (((overPlot || selected || !context.OpenPopupStack.empty() || context.TooltipPreviousWindow) &&
                            std::ranges::any_of(context.Windows, pendingLayout)) ||
                           context.NavMoveSubmitted || context.NavHighlightActivatedTimer > 0))
         motion_.count = 0;
     pinShowsWorkloads_ = (hover && settings_.preferences.hoverContributors) ||
                          (selected && supportsWorkloads() && inspection_ != Inspection::interval);
     if (painter && !view_.following() && !animating() && !layoutChanged_ && !dragging_ &&
-        (!settledDialog || motion_.count) && !settings_.needsFocus() && !ImGui::IsAnyItemActive() && !waitingForHint &&
-        !otherPopup() && !context.NavMoveSubmitted && std::ranges::none_of(context.Windows, pendingLayout)) {
+        (context.OpenPopupStack.empty() || motion_.count) && !settings_.needsFocus() && !ImGui::IsAnyItemActive() &&
+        !waitingForHint && !popupChanging() && !context.NavMoveSubmitted &&
+        std::ranges::none_of(context.Windows, pendingLayout)) {
         pinnedRows_ = rowCount;
         pinnedInputs_ = pinInputs(history, captured, stacks, workloads);
     }

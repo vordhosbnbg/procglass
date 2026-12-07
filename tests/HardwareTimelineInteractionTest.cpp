@@ -616,10 +616,14 @@ bool retainedHover() {
     const auto shortHit = ImTrunc(plottedRow(timeline, 0).GetCenter());
     io.AddMousePosEvent(shortHit.x, shortHit.y);
     settle(50s);
-    const bool native = !layer.tooltip && ImGui::GetCurrentContext()->TooltipPreviousWindow && !motion(50020ms);
+    const auto* clipped = ImGui::GetCurrentContext()->TooltipPreviousWindow;
+    const bool native = !layer.tooltip && clipped && motion(50020ms) && !move({shortHit.x + 1, shortHit.y});
+    const auto clippedPlots = vertices(layer.plots);
+    full(50020ms);
+    const bool matches = sameVertices(layer.plots, clippedPlots);
     io.DisplaySize = originalSize;
     full(50s);
-    return native;
+    return native && matches;
 }
 
 bool retainedPointer() {
@@ -914,6 +918,23 @@ bool retainedSettings() {
         full(50s);
     auto* dialog = ImGui::FindWindowByName("Settings###Settings dialog");
     if (!dialog || !dialog->Active || !timeline.settings().open())
+        return false;
+    ImGui::ActivateItemByID(dialog->GetID("##Theme"));
+    for (int i = 0; i < 10; ++i)
+        full(50s);
+    auto& popups = ImGui::GetCurrentContext()->OpenPopupStack;
+    if (popups.Size != 2 || !popups.back().Window)
+        return false;
+    const auto menu = vertices(*popups.back().Window->DrawList);
+    if (!timeline.drawMotion(history, 50050ms, ImGui::GetTime(), painter, layer))
+        return false;
+    full(50050ms);
+    if (popups.Size != 2 || !sameVertices(*popups.back().Window->DrawList, menu))
+        return false;
+    ImGui::ActivateItemByID(ImHashStr("System", 0, popups.back().Window->GetID(0)));
+    for (int i = 0; i < 25; ++i)
+        full(50s);
+    if (popups.Size != 1 || !timeline.settings().open())
         return false;
     const auto controls = vertices(*dialog->DrawList);
     const auto frame = ImGui::GetFrameCount();
