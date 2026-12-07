@@ -8,10 +8,50 @@
 #include <chrono>
 #include <cstdio>
 
+bool cachedChartGlyphs() {
+    using namespace procglass;
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos({0, 0});
+    ImGui::SetNextWindowSize({580, 280});
+    ImGui::Begin("Chart glyph fixture");
+    auto& draw = *ImGui::GetWindowDrawList();
+    auto& font = *ImGui::GetFont();
+    constexpr char text[] = "Disk read 21.3 MiB/s";
+    const auto color = IM_COL32(112, 145, 161, 206);
+    ChartGlyphs glyphs;
+    bool ok = true;
+    for (float em : {13.f, 18.75f}) {
+        glyphs.invalidate();
+        for (ImVec2 pos : {ImVec2{18.25f, 60.f}, ImVec2{25.9f, 60.f}, ImVec2{-12.f, 51.f}, ImVec2{35.f, 140.f}}) {
+            draw.PushClipRect({22.f, 50.f}, {135.f, 125.f});
+            const int start = draw.VtxBuffer.Size;
+            draw.AddText(&font, em, pos, color, text);
+            const int middle = draw.VtxBuffer.Size;
+            FrameWork work{};
+            FrameWork::current = &work;
+            glyphs.draw(draw, font, em, pos, color, text);
+            FrameWork::current = nullptr;
+            ok &= draw.VtxBuffer.Size - middle == middle - start && work.glyphRuns == (pos.x == 18.25f);
+            for (int i = 0; ok && i < middle - start; ++i) {
+                const auto& a = draw.VtxBuffer[start + i];
+                const auto& b = draw.VtxBuffer[middle + i];
+                ok &= a.uv.x == b.uv.x && a.uv.y == b.uv.y && a.col == b.col && std::abs(a.pos.x - b.pos.x) < .001f &&
+                      std::abs(a.pos.y - b.pos.y) < .001f;
+            }
+            draw.PopClipRect();
+        }
+    }
+    ImGui::End();
+    ImGui::Render();
+    return ok;
+}
+
 bool cachedPeakLabels() {
     using namespace procglass;
     using namespace std::chrono_literals;
     ImGui::NewFrame();
+    ImGui::SetNextWindowSize({640, 220});
+    ImGui::SetNextWindowPos({0, 0});
     ImGui::Begin("Peak annotation fixture");
     ChartPeaks busy, stall;
     busy.add({12s, .75, .75});
@@ -1352,7 +1392,7 @@ int main() {
     motionIo.DisplaySize = {1100, 800};
     motionIo.IniFilename = nullptr;
     motionIo.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
-    const bool peaksMatch = cachedPeakLabels();
+    const bool peaksMatch = cachedChartGlyphs() && cachedPeakLabels();
     const bool retained = retainedOverview(history);
     const bool hoverMatches = retainedHover();
     const bool pointerMatches = retainedPointer();

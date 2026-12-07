@@ -39,6 +39,7 @@ PeakLabelCache::Label& PeakLabelCache::prepareLabel(unsigned slot, const PeakSer
             ++work->peakFormats;
     }
     if (changed || label.font != &font || label.em != em || label.density != font.CurrentRasterizerDensity) {
+        label.glyphs.invalidate();
         label.font = &font;
         label.em = em;
         label.density = font.CurrentRasterizerDensity;
@@ -67,7 +68,7 @@ void PeakLabelCache::draw(ImDrawList& draw, ImFont& font, float em, TimeRange ra
         const float x =
             min.x + (max.x - min.x) * double((peak.time - range.begin).count()) / (range.end - range.begin).count();
         const float y = s.bottom - 1 - std::clamp(peak.score, 0., 1.) * (s.bottom - s.top - 1);
-        const auto& label = prepareLabel(slot++, s, peak.value, font, em);
+        auto& label = prepareLabel(slot++, s, peak.value, font, em);
         const float w = label.width + 2 * pad, h = em + 2 * pad;
         if (w > max.x - min.x || h > max.y - min.y)
             continue;
@@ -107,7 +108,13 @@ void PeakLabelCache::draw(ImDrawList& draw, ImFont& font, float em, TimeRange ra
         draw.AddLine({x, y}, {std::clamp(x, box.a.x, box.b.x), std::clamp(y, box.a.y, box.b.y)}, s.color);
         draw.AddCircleFilled({x, y}, pad, s.color, 8);
         draw.AddRectFilled(box.a, box.b, background, pad);
-        draw.AddText(&font, em, {box.a.x + pad, box.a.y + pad}, ImGui::GetColorU32(ImGuiCol_Text), label.text.data());
+        label.glyphs.draw(draw, font, em, {box.a.x + pad, box.a.y + pad}, ImGui::GetColorU32(ImGuiCol_Text),
+                          label.text.data());
+    }
+    if (auto* work = FrameWork::current) {
+        work->peakCacheBytes += sizeof(*this);
+        for (const auto& label : labels_)
+            work->peakCacheBytes += label.glyphs.reservedBytes();
     }
 }
 } // namespace procglass

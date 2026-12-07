@@ -1,4 +1,5 @@
 #pragma once
+#include "app/ChartGlyphs.hpp"
 #include "app/ChartPeaks.hpp"
 #include "app/MetricFormat.hpp"
 #include "app/Typography.hpp"
@@ -43,6 +44,7 @@ class PeakLabelCache {
         Unit unit{};
         double value{};
         std::array<char, 96> text{};
+        ChartGlyphs glyphs;
         ImFont* font{};
         float em{}, density{}, width{};
     };

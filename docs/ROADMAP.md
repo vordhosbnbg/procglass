@@ -30,6 +30,8 @@ On the physical 120 Hz display, use presentation feedback to verify that live fo
 
 **Ranking and text widths, 0.9.1.** Each hardware or workload row now compares its visible candidates and scales before ranking. A measurement is formatted when its value, unit or series name changes. Font size and raster density also invalidate the measured width. A focused test compares cached and fresh vertices across motion, cursor movement, rescaling, equal peaks and a newly missing series. Clang Debug and Release passed 25/25. In matched six-row Release runs on private 119.85 Hz KWin, mean overlay CPU fell from 73.0 to 59.1 µs across 1,320 animation-only frames per version. Mean whole-paint CPU was 392.1 and 392.2 µs respectively. Glyph geometry and label placement still run on each frame.
 
+**Peak glyph runs, 0.9.2.** A visible label retains its glyph bounds and UVs at a local origin. Scroll frames reuse them with ImGui’s pixel snapping and clip rules. Font, density, text or atlas changes rebuild the run. The trace reports generated runs and the storage used by drawn rows. Each chart can hold three runs of at most 95 glyphs each. Clang Debug and Release passed 25/25, including comparisons with ImGui text at two sizes, fractional positions and partial or complete clipping. Each unchanged run shaped once and reused its quads at the remaining positions. Placement and native image qualification remain open.
+
 ## Exploration
 
 ### R-011 · Arm a bounded high-resolution Linux capture
