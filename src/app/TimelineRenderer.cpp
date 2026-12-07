@@ -1,4 +1,5 @@
 #include "app/TimelineRenderer.hpp"
+#include "app/FrameWork.hpp"
 #include "app/Typography.hpp"
 
 #include <SDL3/SDL_vulkan.h>
@@ -148,6 +149,8 @@ std::expected<bool, std::string_view> TimelineRenderer::beginFrame() {
     ImGui_ImplVulkan_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
+    if (FrameWork::current)
+        ++FrameWork::current->layouts;
     return true;
 }
 
@@ -184,7 +187,10 @@ bool TimelineRenderer::present() {
     const VkClearValue clear{};
     pass.pClearValues = &clear;
     vkCmdBeginRenderPass(frame.command, &pass, VK_SUBPASS_CONTENTS_INLINE);
-    ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), frame.command);
+    auto* data = ImGui::GetDrawData();
+    ImGui_ImplVulkan_RenderDrawData(data, frame.command);
+    if (auto* work = FrameWork::current)
+        work->geometryBytes += data->TotalVtxCount * sizeof(ImDrawVert) + data->TotalIdxCount * sizeof(ImDrawIdx);
     vkCmdEndRenderPass(frame.command);
     if (!checked(vkEndCommandBuffer(frame.command), "end frame"))
         return false;
@@ -202,6 +208,8 @@ bool TimelineRenderer::present() {
         !checked(vkQueueSubmit(queue_, 1, &submit, frame.fence), "submit"))
         return false;
     ++submittedFrames_;
+    if (FrameWork::current)
+        ++FrameWork::current->submissions;
     VkPresentInfoKHR present{};
     present.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
     present.waitSemaphoreCount = 1;
@@ -210,6 +218,8 @@ bool TimelineRenderer::present() {
     present.pSwapchains = &target_.handle;
     present.pImageIndices = &imageIndex;
     const auto result = vkQueuePresentKHR(queue_, &present);
+    if (FrameWork::current && (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR))
+        ++FrameWork::current->presents;
     target_.next = (target_.next + 1) % target_.acquired.size();
     rebuild_ = acquired == VK_SUBOPTIMAL_KHR || result == VK_SUBOPTIMAL_KHR || result == VK_ERROR_OUT_OF_DATE_KHR;
     return result == VK_SUBOPTIMAL_KHR || result == VK_ERROR_OUT_OF_DATE_KHR || checked(result, "present");

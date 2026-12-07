@@ -2,6 +2,7 @@
 #include "app/ChartReadouts.hpp"
 #include "app/ContributorTooltip.hpp"
 #include "app/CpuStackView.hpp"
+#include "app/FrameWork.hpp"
 #include "app/PeakLabels.hpp"
 #include "app/Typography.hpp"
 #include <imgui.h>
@@ -46,6 +47,7 @@ void paintSeries(const HardwarePlot& plot, TimeRange range, Metric metric, doubl
     if (!std::isfinite(limit) || limit <= 0)
         return;
     auto* draw = ImGui::GetWindowDrawList();
+    TraceChartVertices trace(draw->VtxBuffer.Size);
     const double pixelsPerMs = double(width) / (range.end - range.begin).count();
     const float bottom = origin.y + height;
     color = (color & ~IM_COL32_A_MASK) | (static_cast<ImU32>(255 * opacity) << IM_COL32_A_SHIFT);

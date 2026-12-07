@@ -101,6 +101,11 @@ def exerciseTray(executable, live, trace):
         call(service, path, ITEM, "Activate", "(ii)", (0, 0))
         state = waitFor(windowInfo)
         assert state["width"] > 0 and state["height"] > 0
+
+        def submittedWork():
+            work = lastEvent("work")
+            return work if work.get("submissions") == "1" and work.get("presents_queued") == "1" else None
+        waitFor(submittedWork)
         def windowAction(action, observed):
             with tempfile.TemporaryDirectory() as tmp:
                 script = Path(tmp, "window.js")

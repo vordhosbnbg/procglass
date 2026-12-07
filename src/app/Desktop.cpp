@@ -1,4 +1,5 @@
 #include "app/Desktop.hpp"
+#include "app/FrameWork.hpp"
 #include "app/HardwareTimeline.hpp"
 #include "app/PlasmaTray.hpp"
 #include "app/TimelineRenderer.hpp"
@@ -12,6 +13,7 @@
 #include "collect/linux/WorkloadReplay.hpp"
 #include "core/WorkloadHistory.hpp"
 #include <imgui_impl_sdl3.h>
+#include <imgui_internal.h>
 
 #include <SDL3/SDL.h>
 #include <X11/Xlib.h>
@@ -27,6 +29,14 @@
 namespace procglass {
 namespace {
 using namespace std::chrono_literals;
+enum FrameCause : unsigned {
+    hardwareChange = 1,
+    workloadChange = 2,
+    animationTick = 4,
+    pointerInput = 8,
+    otherInput = 16,
+    windowChange = 32
+};
 class Desktop {
   public:
     explicit Desktop(DesktopSource source)
@@ -167,7 +177,7 @@ class Desktop {
         if (hardwareChanged)
             updateTray();
         if (window_)
-            pumpEvents(true);
+            pumpEvents(hardwareChanged ? hardwareChange : workloadChange);
     }
 
     bool openWindow() {
@@ -206,7 +216,7 @@ class Desktop {
         if (!SDL_ShowWindow(window_) || !SDL_RaiseWindow(window_))
             return reportSdlFailure();
         releaseRenderer_ = false;
-        pumpEvents(true);
+        pumpEvents(windowChange);
         return !failed_;
     }
 
@@ -274,11 +284,17 @@ class Desktop {
         releaseRenderer_ = true;
     }
 
-    void pumpEvents(bool redraw = false) {
+    void pumpEvents(unsigned causes = 0) {
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
-            if (renderer_ && ImGui_ImplSDL3_ProcessEvent(&event))
-                redraw = true;
+            if (renderer_ && ImGui_ImplSDL3_ProcessEvent(&event)) {
+                if (event.type >= SDL_EVENT_MOUSE_MOTION && event.type <= SDL_EVENT_MOUSE_WHEEL)
+                    causes |= pointerInput;
+                else if (event.type >= SDL_EVENT_WINDOW_FIRST && event.type <= SDL_EVENT_WINDOW_LAST)
+                    causes |= windowChange;
+                else
+                    causes |= otherInput;
+            }
             if (customBar_ && windowMove_->available() &&
                 windowMove_->handle(event, titleBar_, timeline_.settings().open()))
                 applyWindowAction(WindowAction::toggleMaximize);
@@ -315,7 +331,7 @@ class Desktop {
             case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
             case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
                 refreshAppearance();
-                redraw = true;
+                causes |= windowChange;
                 break;
             }
         }
@@ -335,11 +351,15 @@ class Desktop {
             }
             if (snapshot_.end != previousEnd)
                 updateTray();
-            redraw = true;
+            causes |= windowChange;
         }
         visible_ = canPaint;
-        if (redraw && visible_)
-            paint();
+        if (causes && visible_) {
+            if (traceFrames_)
+                paintTraced(causes);
+            else
+                paint();
+        }
         if (releaseRenderer_ && renderer_) {
             visible_ = false;
             timeline_.finishDrag();
@@ -361,7 +381,7 @@ class Desktop {
             animationSource_ = g_timeout_add(
                 delay,
                 [](gpointer data) -> gboolean {
-                    static_cast<Desktop*>(data)->pumpEvents(true);
+                    static_cast<Desktop*>(data)->pumpEvents(animationTick);
                     return G_SOURCE_CONTINUE;
                 },
                 this);
@@ -379,6 +399,27 @@ class Desktop {
             return reportSdlFailure();
         timeline_.appearance().apply(true);
         return true;
+    }
+
+    void paintTraced(unsigned causes) {
+        const auto start = g_get_monotonic_time();
+        const auto range = timeline_.displayedRange();
+        const auto allocations = [] {
+            const auto* context = ImGui::GetCurrentContext();
+            return context ? context->DebugAllocInfo.TotalAllocCount : 0;
+        };
+        const int before = allocations();
+        FrameWork work;
+        FrameWork::current = &work;
+        paint();
+        FrameWork::current = nullptr;
+        std::fprintf(stderr,
+                     "procglass work us=%" PRId64 " duration_us=%" PRId64 " causes=%u moved=%d "
+                     "plot_scans=%u tessellations=%u chart_vertices=%u layouts=%u geometry_bytes=%zu "
+                     "imgui_allocs=%d submissions=%u presents_queued=%u\n",
+                     start, g_get_monotonic_time() - start, causes, timeline_.displayedRange().begin != range.begin,
+                     work.plotScans, work.tessellations, work.chartVertices, work.layouts, work.geometryBytes,
+                     allocations() - before, work.submissions, work.presents);
     }
 
     void paint() {

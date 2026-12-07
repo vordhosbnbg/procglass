@@ -1,4 +1,5 @@
 #include "app/CpuStackView.hpp"
+#include "app/FrameWork.hpp"
 #include "app/Typography.hpp"
 #include <cmath>
 
@@ -42,6 +43,7 @@ void drawCpuStack(const CpuStackPlot& plot, const CpuStackHistory& history, Time
     const std::array palette{alpha(colors.primary, .9f), alpha(colors.secondary, .85f), alpha(colors.primary, .51f),
                              alpha(colors.secondary, .54f)};
     auto* draw = ImGui::GetWindowDrawList();
+    TraceChartVertices trace(draw->VtxBuffer.Size);
     const float bottom = origin.y + size.y;
     const float density = ImGui::GetIO().DisplayFramebufferScale.y;
     const float scaleX = size.x / (range.end - range.begin).count();

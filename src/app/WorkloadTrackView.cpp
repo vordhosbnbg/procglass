@@ -1,6 +1,7 @@
 #include "app/WorkloadTrackView.hpp"
 #include "app/ChartReadouts.hpp"
 #include "app/ContributorTooltip.hpp"
+#include "app/FrameWork.hpp"
 #include "app/PeakLabels.hpp"
 #include "app/Typography.hpp"
 #include <cmath>
@@ -168,6 +169,7 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
         const float legendY = y + (readouts.wide() ? 0 : readouts.headingLines() * line);
         const float top = y + readouts.plotTop(io ? 2 : 1),
                     bottom = y + rowHeight(row) - (readouts.wide() ? line * .5f : 4);
+        FrameWork::scan();
         double max = 0;
         for (const auto& span : tracks_.spans())
             if (span.begin < viewport.end && span.end > viewport.begin) {
@@ -194,6 +196,8 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
         drawChartGrid({plotMin_.x, top}, {plotMax_.x, bottom}, bottom, viewport, tint(palette.background),
                       tint(palette.grid));
         auto series = [&](WorkMetric metric, ImU32 color, bool fill) {
+            TraceChartVertices trace(draw->VtxBuffer.Size);
+            FrameWork::scan();
             for (const auto& span : tracks_.spans()) {
                 const auto& v = span[metric];
                 if (!v.reported || span.begin >= viewport.end || span.end <= viewport.begin)
@@ -215,6 +219,7 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
         if (peakLabels) {
             ChartPeaks primary, secondary;
             auto peaks = [&](WorkMetric metric, ChartPeaks& output) {
+                FrameWork::scan();
                 PeakFinder finder(viewport, output);
                 for (const auto& frame : tracks_.spans()) {
                     const auto& v = frame[metric];

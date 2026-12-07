@@ -6,12 +6,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
-### R-038 · Measure the work done on each kind of frame
-
-**Depends on** R-005. Establish a repeatable Release baseline for the 120 Hz rendering milestone, R-038 through R-043. Start with the six-row overview at 1200 × 820, a 30-second window, 100 ms hardware sampling, one peak label and a stationary pointer. Include a deterministic replay with steps, a brief peak and a gap. R-005 records the existing 60 Hz baseline of 16 Vulkan draws and about 0.88 MiB of geometry copied per frame.
-
-**Accept when** a trace distinguishes sample arrival, scroll-only motion, pointer inspection and layout change. Count history scans, chart tessellations, history/geometry upload bytes, ImGui layout passes, submissions and presentations. Record allocations after warm-up. Measure CPU in separate uninstrumented runs. Repeat a pinned view, live follow, scrubbing and tray-only capture so costs moved to another mode remain visible.
-
 ### R-039 · Update chart spans and joins as samples arrive
 
 **Depends on** R-038. Append changed readings with their capture-time bounds. Update the newest chart span, its join with the previous span, and any affected peak or pixel bucket. Evict expired history and invalidate the affected series when its source, axis or level of detail changes. For a 900-pixel plot covering 30 seconds, one 100 ms sample ordinarily adds just three pixels of history. Batch contiguous staircase geometry and fills, splitting at gaps. Compare the earlier one-polyline-per-run prototype with the existing 1.3-pixel antialiased steps, including the corners.
@@ -43,6 +37,14 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 **Accept when** a matched run on the physical 120 Hz display records ProcGlass and KWin CPU separately and combined, GPU time where available, memory, wakeups, frame spacing, dropped presentations and input-to-visible latency. Include live sample and overlay updates, pinned idle, zoom, hover and minimize. Compare captured pixels at fractional motion, arbitrary zoom and fractional scale. Report virtual-output results separately and identify unavailable counters. Keep retained Vulkan as the portable default. Decide whether an optional compositor path earns its memory and input-latency costs from the measurements, and record that decision with the milestone results.
 
 ## In progress
+
+### R-038 · Measure the work done on each kind of frame
+
+**Depends on** R-005. Establish a repeatable Release baseline for the 120 Hz rendering milestone, R-038 through R-043. Start with the six-row overview at 1200 × 820, a 30-second window, 100 ms hardware sampling, one peak label and a stationary pointer. Include a deterministic replay with steps, a brief peak and a gap. R-005 records the existing 60 Hz baseline of 16 Vulkan draws and about 0.88 MiB of geometry copied per frame.
+
+**Accept when** a trace distinguishes sample arrival, scroll-only motion, pointer inspection and layout change. Count history scans, chart tessellations, history/geometry upload bytes, ImGui layout passes, submissions and presentations. Record allocations after warm-up. Measure CPU in separate uninstrumented runs. Repeat a pinned view, live follow, scrubbing and tray-only capture so costs moved to another mode remain visible.
+
+**In progress, 0.8.2.** The opt-in work trace counts plot preparation scans, series tessellations, generated chart vertices, ImGui layout passes and allocations, geometry upload bytes, submissions and accepted presentation requests per paint attempt. On a warmed 60 Hz live overview the median animation-only attempt performed zero plot scans, tessellated 13 series and uploaded 906,768 bytes. A stationary pin still performed 26 scans and one layout per hardware sample. The closed tray produced zero paint attempts. Both Clang presets passed all 23 CTests. Compositor presentation feedback and the allocation baseline outside ImGui remain to be verified.
 
 ## Exploration
 

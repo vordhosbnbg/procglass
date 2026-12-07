@@ -1,4 +1,5 @@
 #include "app/HardwarePlot.hpp"
+#include "app/FrameWork.hpp"
 
 #include <cmath>
 
@@ -37,6 +38,7 @@ void CpuStackPlot::prepare(const CpuStackHistory& history, TimeRange range, int 
     firstBegin_ = first.front().begin;
     bucket_ = bucket;
     spans_.clear();
+    FrameWork::scan();
     for (auto part : parts)
         for (const auto& frame : part) {
             if (spans_.empty() || spans_.back().end != frame.begin || frame.end - frame.begin > bucket ||
@@ -84,6 +86,7 @@ void HardwarePlot::prepare(const HardwareHistory& history, Milliseconds latest, 
         if (!(metrics & (1u << m)) || (metric >= Metric::gpuBusy && gpuSlot >= GpuPercentages::capacity))
             continue;
         if (markPeaks && metric != Metric::ramTotal && metric != Metric::vramTotal) {
+            FrameWork::scan();
             PeakFinder finder(range, recorded_[m], m);
             history.forMetric(
                 metric, gpuSlot,
@@ -116,6 +119,7 @@ void HardwarePlot::prepare(const HardwareHistory& history, Milliseconds latest, 
                 series.push_back(group);
         };
         auto collect = [&](const auto& visible) {
+            FrameWork::scan();
             for (auto part : visible) {
                 for (const auto& item : part) {
                     const auto value = item.value(metric, gpuSlot);
