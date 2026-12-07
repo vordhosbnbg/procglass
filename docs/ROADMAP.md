@@ -18,6 +18,8 @@ Opening a workload shows the available CPU, storage, memory and GPU measures ali
 
 **Interval ranking, 2026-12-07.** Live workload capture and desktop replay rank CPU by observed invocation in core-seconds, disk by service or scope in selected-device bytes, and observed process RSS by its time-weighted contribution. The first five rows and the combined remainder are visible without expanding the list. Complete machine coverage permits an explicit unattributed residual or measurement excess. Rankings stay on the last completed selection during a drag. In the 20-job replay, the first 20 seconds favor one build on CPU and another scope on disk. The next 20 seconds share CPU evenly. A fixed half-core input ranked 2.4 core-seconds for the build in an eight-second selection, 3.16 attributed and 4.0 machine total. A later selection returned 20 equal contributions. All 14 Clang Debug and Release CTests passed. A comparison with a desktop list's identity-based selection confirmed that a rank change must preserve the selected identity. Synchronized workload tracks, sibling expansion and selection checks across exit remain open.
 
+**Plasma replay check, 2026-12-07.** At 4–8 seconds, the CMake invocation accounted for 1.812 of 2.386 attributed core-seconds. Changing the resource at the same pin placed the second scope first with 73.7 MiB of selected-device transfers. At 24–28 seconds, the five visible rows each showed 5% of attributed CPU and the remaining fifteen together showed 75%. Both distributions were visible in the unexpanded window. The selected capture time survived close-to-tray and reopening on KWin/Xwayland.
+
 ## Pending
 
 ### R-010 · Make the desktop view usable across scale and appearance changes
