@@ -179,11 +179,18 @@ void SettingsDialog::draw(ImVec2 buttonPosition, Appearance& appearance, double 
         ImGui::Text("%.1f s", samplingInterval_.duration().count() / 1000.);
     }
     ImGui::Separator();
-    row("Peak labels");
-    ImGui::SetNextItemWidth(-1);
-    if (ImGui::SliderInt("##Peak labels", &preferences.peakLabels, 0, 3, "%d", ImGuiSliderFlags_NoInput))
-        preferencesChanged_ = true;
-    ImGui::SetItemTooltip("Maximum number of recorded peaks to label on each chart.");
+    auto countSlider = [&](const char* label, int& count, const char* hint) {
+        row(label);
+        ImGui::PushID(label);
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::SliderInt("##Count", &count, 0, 3, "%d", ImGuiSliderFlags_NoInput))
+            preferencesChanged_ = true;
+        ImGui::SetItemTooltip("%s", hint);
+        ImGui::PopID();
+    };
+    countSlider("Peak labels", preferences.peakLabels, "Maximum number of recorded peaks to label on each chart.");
+    countSlider("Hover contributors", preferences.hoverContributors,
+                "Show ranked contributors from the workload scan under the pointer.");
     ImGui::Separator();
     if (checkbox("Minimize to tray on close", preferences.minimizeToTrayOnClose))
         preferencesChanged_ = true;

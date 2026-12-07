@@ -30,12 +30,13 @@ int main() {
         return 1;
     for (int count = 0; count <= 3; ++count) {
         custom.peakLabels = count;
+        custom.hoverContributors = 3 - count;
         if (!savePreferences(path, custom) || loadPreferences(path) != custom)
             return 1;
     }
     for (auto invalid : {"-1", "4", "bad"}) {
-        std::ofstream(path) << "[Graphs]\nPeakLabels=" << invalid << '\n';
-        if (loadPreferences(path).peakLabels != DesktopPreferences{}.peakLabels)
+        std::ofstream(path) << "[Graphs]\nPeakLabels=" << invalid << "\nHoverContributors=" << invalid << '\n';
+        if (loadPreferences(path) != DesktopPreferences{})
             return 1;
     }
     custom.graphs.rows->clear();

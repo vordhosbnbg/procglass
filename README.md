@@ -21,6 +21,8 @@ The **VRAM** graph uses the same adapter selector. Hover or pin to read used vid
 
 Drag across a plot to inspect its interval. The inspector integrates transfer rates to bytes, shows machine CPU percentage and work in core-seconds excluding stolen CPU time, and reports memory at the start, peak, end and net change. Click another row heading or use the resource selector to keep the same time range. **Compare previous interval** uses the immediately preceding range of equal length. Partially covered values include their observed duration. A pinned instant shows the bounds of its original sample.
 
+**Settings → Hover contributors** shows up to three recorded contributors under the pointer. The tooltip names the covering four-second workload scan. CPU values are in cores, RAM is observed task RSS, and storage is read plus write throughput. Choose zero to hide the ranking.
+
 **Settings → Peak labels** marks up to three visible peaks per chart. The default is one. Each label shows the series and its recorded value. A flat summit gets one marker at its first sample. On charts with different scales, the highest fraction of each series’ axis ranks first.
 
 Choose **Edit graphs** to change the overview. **+** lists the available devices. Drag a row by its handle to reorder it, or use **−** to remove it. **Done editing** returns to the timeline. ProcGlass saves the order and tracks the selected devices while the window is closed. A GPU or VRAM row bound to **GPU adapter selector** keeps the available adapters ready to switch. A row bound to a named adapter tracks that device.

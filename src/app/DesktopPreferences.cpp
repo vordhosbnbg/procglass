@@ -19,10 +19,14 @@ DesktopPreferences loadPreferences(const fs::path& path) {
     };
     read("MinimizeToTrayOnClose", preferences.minimizeToTrayOnClose);
     read("StartMinimizedInTray", preferences.startMinimizedInTray);
-    g_autoptr(GError) countError = nullptr;
-    const auto count = g_key_file_get_integer(file, "Graphs", "PeakLabels", &countError);
-    if (!countError && count >= 0 && count <= 3)
-        preferences.peakLabels = count;
+    const auto readCount = [&](const char* key, int& value) {
+        g_autoptr(GError) error = nullptr;
+        const auto count = g_key_file_get_integer(file, "Graphs", key, &error);
+        if (!error && count >= 0 && count <= 3)
+            value = count;
+    };
+    readCount("PeakLabels", preferences.peakLabels);
+    readCount("HoverContributors", preferences.hoverContributors);
     if (g_key_file_has_key(file, "Graphs", "Rows", nullptr)) {
         gsize count{};
         g_autoptr(GError) error = nullptr;
@@ -58,6 +62,7 @@ bool savePreferences(const fs::path& path, const DesktopPreferences& preferences
     g_key_file_set_boolean(file, "Desktop", "MinimizeToTrayOnClose", preferences.minimizeToTrayOnClose);
     g_key_file_set_boolean(file, "Desktop", "StartMinimizedInTray", preferences.startMinimizedInTray);
     g_key_file_set_integer(file, "Graphs", "PeakLabels", preferences.peakLabels);
+    g_key_file_set_integer(file, "Graphs", "HoverContributors", preferences.hoverContributors);
     if (preferences.graphs.rows) {
         std::array<std::string, GraphLayout::limit> encoded;
         std::array<const char*, GraphLayout::limit> list{};

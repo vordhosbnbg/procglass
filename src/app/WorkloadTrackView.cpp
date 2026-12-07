@@ -1,5 +1,6 @@
 #include "app/WorkloadTrackView.hpp"
 #include "app/ChartReadouts.hpp"
+#include "app/ContributorTooltip.hpp"
 #include "app/PeakLabels.hpp"
 #include "app/Typography.hpp"
 #include <cmath>
@@ -92,7 +93,7 @@ void WorkloadTrackView::chooseMember(const WorkloadHistory& work) {
 std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work, TimeRange viewport,
                                                     TimeRange selection, Milliseconds cursor,
                                                     std::optional<Milliseconds>& hover, const PlotPalette& palette,
-                                                    int peakLabels) {
+                                                    int peakLabels, int hoverContributors) {
     const auto tint = [](ImU32 c) { return ImGui::GetColorU32(c); };
     using namespace std::chrono_literals;
     if (!work.contains(lane_)) {
@@ -233,6 +234,12 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
         if (hover)
             draw->AddLine({xAt(inspected), top}, {xAt(inspected), bottom}, ImGui::GetColorU32(ImGuiCol_Text));
         draw->PopClipRect();
+        if (hoverContributors && hovered && mouse.y >= top && mouse.y < bottom)
+            drawContributorTooltip(
+                &work, inspected,
+                {io ? Resource::disk : (m == WorkMetric::cpu ? Resource::cpu : Resource::memory), lane_, member_},
+                hoverRanking_, hoverContributors,
+                at && ((*at)[m].reported || (io && (*at)[WorkMetric::writes].reported)));
         y += rowHeight(row);
     }
     {

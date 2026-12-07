@@ -1,5 +1,6 @@
 #include "app/HardwareTimeline.hpp"
 #include "app/ChartReadouts.hpp"
+#include "app/ContributorTooltip.hpp"
 #include "app/CpuStackView.hpp"
 #include "app/PeakLabels.hpp"
 #include "app/Typography.hpp"
@@ -401,6 +402,21 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
             if (hover)
                 draw->AddLine({xAt(*hover), plotTop}, {xAt(*hover), plotEnd}, textColor);
             draw->PopClipRect();
+            if (settings_.preferences.hoverContributors && hovered && mouse.y >= plotTop && mouse.y < plotEnd) {
+                const auto resource = visible[i].resource;
+                const char* unavailable = nullptr;
+                if (resource == Resource::network)
+                    unavailable = "Per-interface process traffic unavailable";
+                if (usesGpuAdapter(resource))
+                    unavailable = "Per-process GPU counters unavailable";
+                if (resource == Resource::disk &&
+                    (slot >= devices.disks.size() || devices.disks[slot].name != devices.disk))
+                    unavailable = "No cgroup counters for this disk";
+                drawContributorTooltip(
+                    workloads, time, {resource}, hoverRanking_, settings_.preferences.hoverContributors,
+                    std::isfinite(value(row.first)) || (row.second != absent && std::isfinite(value(row.second))),
+                    unavailable);
+            }
         }
     };
     {
@@ -512,9 +528,9 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
             if (ImGui::RadioButton("Observed workloads", inspection_ == Inspection::observed))
                 inspection_ = Inspection::observed;
             if (inspection_ == Inspection::contributors) {
-                if (const auto time =
-                        contributors_.draw(*workloads, history, captured, *selected, range, cursor_, focus_, dragging_,
-                                           hover, colors, settings_.preferences.peakLabels)) {
+                if (const auto time = contributors_.draw(
+                        *workloads, history, captured, *selected, range, cursor_, focus_, dragging_, hover, colors,
+                        settings_.preferences.peakLabels, settings_.preferences.hoverContributors)) {
                     cursor_ = *time;
                     if (ImGui::GetIO().KeyShift)
                         view_.extend(cursor_);

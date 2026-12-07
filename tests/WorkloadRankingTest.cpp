@@ -55,6 +55,37 @@ int main() {
     }
     if (!worker.serial)
         return 1;
+    HoverContributors hover;
+    const auto* burst = work.at(10s);
+    const auto* diffuse = work.at(27s);
+    if (!burst || !diffuse || burst->begin != 8s || burst->end != 12s || work.at(12s)->begin != 12s || work.at(40s))
+        return 1;
+    const auto& cpu = hover.prepare(work, *burst, {Resource::cpu});
+    for (unsigned count = 0; count <= 3; ++count)
+        if (!cpu.measured || cpu.rows(count).size() != count ||
+            (count && (cpu.rows(count)[0].subject != build.subject || std::abs(cpu.rows(count)[0].amount - .3) > 1e-8)))
+            return 1;
+    const auto evenlyShared = hover.prepare(work, *diffuse, {Resource::cpu}).rows(3);
+    if (evenlyShared.size() != 3 || !(evenlyShared[0].subject.serial < evenlyShared[1].subject.serial) ||
+        std::abs(evenlyShared[0].amount - .02) > 1e-8)
+        return 1;
+    const auto io = hover.prepare(work, *burst, {Resource::disk}).rows(1);
+    if (io.size() != 1 || io.front().subject != unit)
+        return 1;
+    const auto workerCpu = hover.prepare(work, *burst, {Resource::cpu, build.subject, worker}).rows(3);
+    if (workerCpu.size() != 1 || workerCpu.front().subject != worker ||
+        std::abs(workerCpu.front().amount - .075) > 1e-8)
+        return 1;
+    if (hover.prepare(work, *diffuse, {Resource::cpu, build.subject, worker}).measured)
+        return 1;
+    const auto taskIo = hover.prepare(work, *burst, {Resource::disk, build.subject}).rows(3);
+    if (taskIo.size() != 1 || taskIo.front().subject != build.subject)
+        return 1;
+    WorkloadHistory gaps;
+    gaps.beginFrame(1s, 4s);
+    gaps.beginFrame(8s, 12s);
+    if (gaps.at(4s) || gaps.at(7s) || !gaps.at(8s))
+        return 1;
     tracks.prepare(work, build.subject, worker);
     if (!tracks.at(10s) || std::abs((*tracks.at(10s))[WorkMetric::cpu].sum - .075) > 1e-8 ||
         (*tracks.at(7s))[WorkMetric::cpu].reported || (*tracks.at(14s))[WorkMetric::cpu].expected || tracks.at(40s))

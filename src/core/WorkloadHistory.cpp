@@ -30,6 +30,17 @@ WorkloadHistory::WorkloadHistory() {
     // Grow the catalog on discovery. Spare slots retain their bounded strings for future identities.
     free_.reserve(catalogLimit);
 }
+const WorkFrame* WorkloadHistory::at(Milliseconds time) const {
+    std::size_t lo = 0, hi = count_;
+    while (lo < hi) {
+        const auto mid = lo + (hi - lo) / 2;
+        if (frame(mid).end <= time)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return lo < count_ && frame(lo).begin <= time ? &frame(lo) : nullptr;
+}
 SubjectSlot WorkloadHistory::owningUnit(SubjectSlot group) const {
     for (; group != noSubject; group = metadata(group).parent) {
         const auto& path = metadata(group).cgroup;

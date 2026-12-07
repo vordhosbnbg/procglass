@@ -78,6 +78,7 @@ class WorkloadHistory {
     [[nodiscard]] const WorkFrame& frame(std::size_t chronological) const {
         return frames_[(first_ + chronological) % frameLimit];
     }
+    [[nodiscard]] const WorkFrame* at(Milliseconds time) const;
     WorkCoverage& coverage() {
         return frames_[current_].coverage;
     }

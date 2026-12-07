@@ -9,7 +9,7 @@ class ContributorView {
                                                    Milliseconds latest, TimeRange selection, TimeRange viewport,
                                                    Milliseconds cursor, Resource resource, bool dragging,
                                                    std::optional<Milliseconds>& hover, const PlotPalette& colors,
-                                                   int peakLabels);
+                                                   int peakLabels, int hoverContributors);
     std::optional<PlotHit> takePlotHit() {
         return details_.takePlotHit();
     }

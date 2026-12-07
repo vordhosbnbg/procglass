@@ -8,6 +8,34 @@ struct Contribution {
     double amount{};
 };
 
+struct ContributorList {
+    void add(Contribution contribution);
+    [[nodiscard]] std::span<const Contribution> rows(unsigned limit) const {
+        return std::span(ranked).first(std::min(count, limit));
+    }
+    std::array<Contribution, 3> ranked{};
+    unsigned count{};
+    bool measured{};
+};
+struct ContributorScope {
+    Resource resource{};
+    SubjectRef lane{}, member{};
+    bool operator==(const ContributorScope&) const = default;
+};
+// The cache belongs to the displayed history. Pointer motion inside one scan reuses its result.
+class HoverContributors {
+  public:
+    const ContributorList& prepare(const WorkloadHistory& work, const WorkFrame& frame, ContributorScope scope);
+
+  private:
+    const WorkloadHistory* history_{};
+    std::uint64_t revision_{};
+    Milliseconds end_{};
+    ContributorScope scope_;
+    ContributorList list_;
+    std::vector<double> totals_;
+};
+
 // CPU ranks observed job families in core-seconds. Disk ranks units in selected-device bytes.
 // RSS is a time-weighted observed sum of task RSS and can count shared pages more than once.
 class WorkloadRanking {

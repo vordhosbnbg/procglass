@@ -15,7 +15,73 @@ double measurement(const WorkSample& sample, Resource resource) {
         return noReading;
     }
 }
+SubjectSlot owner(const WorkloadHistory& work, SubjectSlot slot, Resource resource) {
+    const auto& m = work.metadata(slot);
+    if (!m.ref.serial)
+        return noSubject;
+    if (resource == Resource::disk && m.kind == SubjectKind::cgroup)
+        return work.owningUnit(slot);
+    if (resource != Resource::disk && m.kind == SubjectKind::process)
+        return m.lane;
+    return noSubject;
+}
+bool ranksBefore(const Contribution& a, const Contribution& b) {
+    return a.amount != b.amount ? a.amount > b.amount : a.subject.serial < b.subject.serial;
+}
 } // namespace
+void ContributorList::add(Contribution item) {
+    if (!std::isfinite(item.amount))
+        return;
+    measured = true;
+    if (item.amount <= 0)
+        return;
+    const auto pos = std::lower_bound(ranked.begin(), ranked.begin() + count, item, ranksBefore);
+    if (pos == ranked.end())
+        return;
+    count = std::min<unsigned>(count + 1, ranked.size());
+    std::move_backward(pos, ranked.begin() + count - 1, ranked.begin() + count);
+    *pos = item;
+}
+const ContributorList& HoverContributors::prepare(const WorkloadHistory& work, const WorkFrame& frame,
+                                                  ContributorScope scope) {
+    if (history_ == &work && revision_ == work.revision() && end_ == frame.end && scope_ == scope)
+        return list_;
+    history_ = &work;
+    revision_ = work.revision();
+    end_ = frame.end;
+    scope_ = scope;
+    list_ = {};
+    const bool scoped = scope.lane.serial;
+    if (scoped && (!work.contains(scope.lane) || (scope.member.serial && !work.contains(scope.member))))
+        return list_;
+    if (!scoped)
+        totals_.assign(work.slots(), noReading);
+    for (const auto& sample : frame.samples) {
+        const auto& m = work.metadata(sample.subject);
+        const auto amount = measurement(sample, scope.resource);
+        if (!std::isfinite(amount))
+            continue;
+        if (scoped) {
+            if (m.kind != work.metadata(scope.lane.slot).kind ||
+                (m.kind == SubjectKind::process ? m.lane : work.owningUnit(sample.subject)) != scope.lane.slot ||
+                (scope.member.serial && m.ref != scope.member))
+                continue;
+            // Job I/O includes waited-for children, so only the root accounts for whole-job storage.
+            if (scope.resource == Resource::disk && m.kind == SubjectKind::process && !scope.member.serial &&
+                m.ref != scope.lane)
+                continue;
+            list_.add({m.ref, amount});
+        } else {
+            const auto lane = owner(work, sample.subject, scope.resource);
+            if (lane != noSubject)
+                totals_[lane] = std::fmax(0., totals_[lane]) + amount;
+        }
+    }
+    if (!scoped)
+        for (SubjectSlot slot = 0; slot < totals_.size(); ++slot)
+            list_.add({work.metadata(slot).ref, totals_[slot]});
+    return list_;
+}
 
 void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory& hardware, Milliseconds latest,
                               Milliseconds from, Milliseconds to, Resource resource) {
@@ -29,13 +95,9 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
     requestedTo_ = to;
     resource_ = resource;
     if (from == to) {
-        for (std::size_t n = 0; n < work.frameCount(); ++n) {
-            const auto& f = work.frame(n);
-            if (f.begin <= from && from < f.end) {
-                from = f.begin;
-                to = f.end;
-                break;
-            }
+        if (const auto* frame = work.at(from)) {
+            from = frame->begin;
+            to = frame->end;
         }
         if (from == to)
             if (const auto* interval = hardware.at(from)) {
@@ -51,15 +113,8 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
     ranked_.clear();
     if (rebuildOwners) {
         owners_.assign(work.slots(), noSubject);
-        for (SubjectSlot slot = 0; slot < work.slots(); ++slot) {
-            const auto& m = work.metadata(slot);
-            if (!m.ref.serial)
-                continue;
-            if (resource == Resource::disk && m.kind == SubjectKind::cgroup)
-                owners_[slot] = work.owningUnit(slot);
-            else if (resource != Resource::disk && m.kind == SubjectKind::process)
-                owners_[slot] = m.lane;
-        }
+        for (SubjectSlot slot = 0; slot < work.slots(); ++slot)
+            owners_[slot] = procglass::owner(work, slot, resource);
     }
     totals_.assign(work.slots(), 0);
     if (to <= from || resource == Resource::network || usesGpuAdapter(resource))
@@ -89,9 +144,7 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
         ranked_.push_back({work.metadata(slot).ref, amount});
         attributed_ += amount;
     }
-    std::ranges::sort(ranked_, [](const Contribution& a, const Contribution& b) {
-        return a.amount != b.amount ? a.amount > b.amount : a.subject.serial < b.subject.serial;
-    });
+    std::ranges::sort(ranked_, ranksBefore);
     if (resource == Resource::cpu || resource == Resource::disk) {
         const auto summary =
             summarizeHardware(hardware, resource == Resource::cpu ? Metric::cores : Metric::diskRead, from, to);

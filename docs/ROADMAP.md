@@ -6,13 +6,15 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
+## In progress
+
 ### R-036 · Show up to three contributors on chart hover
 
 Add a persistent integer **Hover contributors** setting from 0 through 3. On each main-window chart, resolve the resource, device or workload and time under the pointer. List up to the configured count in descending order, with an observed identity and a contribution in meaningful units. Reuse the CPU, RAM and device-scoped storage ranking in R-009. For Network, GPU and VRAM, use attributable counters for the displayed device where available. Document coverage and show a concise unavailable state when attribution is unsupported, disabled or missing. Clearly identify the covering workload scan interval when its cadence is coarser than the hardware chart.
 
 **Accept when** moving across two known bursts changes the ranking at the correct historical interval, switching devices changes the ranking source, and gaps never reuse the last list. Exercise all four counts, ties, fewer contributors than requested and a workload that has already exited. At zero, skip the hover ranking query. Preserve the existing value and per-core tooltips, and check pointer latency on a busy replay.
 
-## In progress
+**Verified 2026-12-07 in 0.7.14.** The independent, persistent slider defaults to three. Moving across CPU, RAM, startup disk and workload tracks uses the covering four-second scan. A whole process job ranks the root for storage, where task counters include waited-for children. A scoped CPU track can still identify a worker that has exited. Measured zero, unavailable counters, missing scans and disabled capture have distinct presentations. At zero the UI bypasses the query. Both Clang presets passed all 23 tests, including all counts, ties, exact boundaries, gaps and expired-worker observations. In private Plasma, hovering CPU showed the replay’s cmake family and rate, moving before capture cleared it, and live hardware-only mode identified disabled workload capture. On a 2,048-task, 75-frame Release replay, 20,000 pointer queries averaged 0.024 µs within a scan and 21.01 µs crossing a scan boundary. Device-specific attribution work continues.
 
 ## Exploration
 
