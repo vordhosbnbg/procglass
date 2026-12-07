@@ -29,6 +29,8 @@ class Desktop {
     explicit Desktop(DesktopSource source)
         : source_(source), loop_(g_main_loop_new(nullptr, false)), tray_(graph_, onTrayAction, this) {}
     ~Desktop() {
+        if (animationSource_)
+            g_source_remove(animationSource_);
         if (sampleSource_)
             g_source_remove(sampleSource_);
         if (displaySource_)
@@ -253,6 +255,19 @@ class Desktop {
             renderer_.reset();
             releaseRenderer_ = false;
         }
+        const bool active = visible_ && !failed_ && timeline_.animating();
+        if (active && !animationSource_)
+            animationSource_ = g_timeout_add(
+                16,
+                [](gpointer data) -> gboolean {
+                    static_cast<Desktop*>(data)->pumpEvents(true);
+                    return G_SOURCE_CONTINUE;
+                },
+                this);
+        else if (!active && animationSource_) {
+            g_source_remove(animationSource_);
+            animationSource_ = 0;
+        }
     }
 
     static bool reportSdlFailure() {
@@ -300,20 +315,22 @@ class Desktop {
 
     void trace(const char* event) const {
         const auto selected = timeline_.view().selection();
-        std::fprintf(stderr,
-                     "procglass %s us=%" PRId64 " frames=%" PRIu64
-                     " visible=%d renderer=%d capture_ms=%ld from_ms=%ld to_ms=%ld lane_id=%" PRIu64
-                     " member_id=%" PRIu64 " theme=%d light=%d plot_focus=%d resource=%d zoom_ms=%ld scale_milli=%d "
-                                           "settings=%d settings_focus=%d ui_pct=%d font_pct=%d\n",
-                     event, g_get_monotonic_time(),
-                     submittedBeforeClose_ + (renderer_ ? renderer_->submittedFrames() : 0), visible_, bool(renderer_),
-                     snapshot_.end.count(), selected ? selected->begin.count() : -1L,
-                     selected ? selected->end.count() : -1L, timeline_.selectedLane().serial,
-                     timeline_.selectedMember().serial, static_cast<int>(timeline_.appearance().choice()),
-                     timeline_.appearance().light(), timeline_.plotFocused(), static_cast<int>(timeline_.focus()),
-                     timeline_.view().duration().count(), static_cast<int>(timeline_.appearance().scale() * 1000),
-                     timeline_.settings().open(), timeline_.settings().buttonFocused(),
-                     timeline_.appearance().uiPercent(), timeline_.appearance().fontPercent());
+        std::fprintf(
+            stderr,
+            "procglass %s us=%" PRId64 " frames=%" PRIu64
+            " visible=%d renderer=%d capture_ms=%ld from_ms=%ld to_ms=%ld lane_id=%" PRIu64 " member_id=%" PRIu64
+            " theme=%d light=%d plot_focus=%d resource=%d zoom_ms=%ld scale_milli=%d "
+            "settings=%d settings_focus=%d ui_pct=%d font_pct=%d animate=%d moving=%d left_ms=%ld follow=%d\n",
+            event, g_get_monotonic_time(), submittedBeforeClose_ + (renderer_ ? renderer_->submittedFrames() : 0),
+            visible_, bool(renderer_), snapshot_.end.count(), selected ? selected->begin.count() : -1L,
+            selected ? selected->end.count() : -1L, timeline_.selectedLane().serial, timeline_.selectedMember().serial,
+            static_cast<int>(timeline_.appearance().choice()), timeline_.appearance().light(), timeline_.plotFocused(),
+            static_cast<int>(timeline_.focus()), timeline_.view().duration().count(),
+            static_cast<int>(timeline_.appearance().scale() * 1000), timeline_.settings().open(),
+            timeline_.settings().buttonFocused(), timeline_.appearance().uiPercent(),
+            timeline_.appearance().fontPercent(), timeline_.appearance().animateTransitions, timeline_.animating(),
+            timeline_.view().visibleRange(snapshot_.end, std::max(Milliseconds{0}, snapshot_.end - 5min)).begin.count(),
+            timeline_.view().following());
     }
 
     DesktopSource source_;
@@ -332,6 +349,7 @@ class Desktop {
     HardwareTimeline timeline_;
     guint sampleSource_{};
     guint displaySource_{};
+    guint animationSource_{};
     bool visible_{};
     bool failed_{};
     bool traceFrames_{};

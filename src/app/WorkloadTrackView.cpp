@@ -18,6 +18,14 @@ std::array<char, 128> memberLabel(const SubjectInfo& m) {
 }
 } // namespace
 
+// Input addresses the plot in the last displayed layout. Consume its bounds once,
+// so a collapsed, expired or scrolled-away track cannot capture a later gesture.
+std::optional<double> WorkloadTrackView::takeZoomAnchor() {
+    const auto left = plotMin_.x, width = plotMax_.x - left;
+    const bool hit = width > 0 && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(plotMin_, plotMax_);
+    plotMax_ = plotMin_;
+    return hit ? std::optional<double>{(ImGui::GetIO().MousePos.x - left) / width} : std::nullopt;
+}
 void WorkloadTrackView::open(SubjectRef lane) {
     focusMember_ = ImGui::GetIO().NavVisible;
     if (lane_ == lane)
@@ -122,7 +130,11 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
     const float width = std::max(1.f, ImGui::GetContentRegionAvail().x), line = ImGui::GetTextLineHeight();
     const float rowHeight = line * 3.4f;
     ImGui::InvisibleButton("Workload history", {width, rows * rowHeight + line}, ImGuiButtonFlags_EnableNav);
+    plotMin_ = ImGui::GetItemRectMin();
+    plotMax_ = ImGui::GetItemRectMax();
     const bool hovered = ImGui::IsItemHovered();
+    if (hovered && ImGui::GetIO().KeyCtrl)
+        ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
     const auto duration = (viewport.end - viewport.begin).count();
     auto xAt = [&](Milliseconds t) { return origin.x + width * (t - viewport.begin).count() / duration; };
     const auto mouse = ImGui::GetIO().MousePos;
@@ -171,7 +183,7 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
         }
         draw->PushClipRect({origin.x, top}, {origin.x + width, bottom}, true);
         draw->AddRectFilled({origin.x, top}, {origin.x + width, bottom}, colors.background);
-        const auto grid = viewport.end - viewport.begin <= 30s ? 5s : 60s;
+        const auto grid = timeGridSpacing(viewport.end - viewport.begin);
         for (auto tick = (viewport.begin / grid) * grid; tick < viewport.end; tick += grid)
             draw->AddLine({xAt(tick), top}, {xAt(tick), bottom}, colors.grid);
         auto series = [&](WorkMetric metric, ImU32 color, bool fill) {

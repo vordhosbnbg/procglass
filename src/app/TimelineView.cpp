@@ -5,6 +5,14 @@
 namespace procglass {
 using namespace std::chrono_literals;
 
+Milliseconds timeGridSpacing(Milliseconds duration) {
+    constexpr Milliseconds steps[]{100ms, 200ms, 500ms, 1s, 2s, 5s, 10s, 15s, 30s, 60s};
+    for (auto step : steps)
+        if (duration <= step * 6)
+            return step;
+    return steps[std::size(steps) - 1];
+}
+
 TimeRange TimelineView::visibleRange(Milliseconds latest, Milliseconds oldest) const {
     // A pin made during startup may have blank time to its left. Preserve its screen position.
     const auto firstRight = oldest == 0ms ? 0ms : std::min(latest, oldest + duration_);
@@ -41,7 +49,7 @@ void TimelineView::zoomByWheel(double delta, double fraction, Milliseconds lates
                  now,
                  range.begin.count() + current * fraction,
                  fraction,
-                 std::min(oldest, range.begin),
+                 oldest == 0ms && range.begin < 0ms,
                  following() && fraction == 1.};
     advanceZoom(latest, oldest, now, animate);
 }
@@ -56,8 +64,12 @@ bool TimelineView::advanceZoom(Milliseconds latest, Milliseconds oldest, double 
     if (z.followEdge)
         right_.reset();
     else {
-        const auto anchored = Milliseconds{std::lround(z.anchor + (1. - z.fraction) * duration_.count())};
-        right_ = std::clamp(anchored, std::min(latest, (oldest == 0ms ? z.earliest : oldest) + duration_), latest);
+        // A pointer over startup padding has no capture timestamp. Bring the first
+        // retained sample under it without jumping on the first animated frame.
+        const double anchor = std::lerp(z.anchor, std::max(z.anchor, double(oldest.count())), progress);
+        const auto anchored = Milliseconds{std::lround(anchor + (1. - z.fraction) * duration_.count())};
+        right_ = std::clamp(
+            anchored, z.allowStartupPadding && oldest == 0ms ? 0ms : std::min(latest, oldest + duration_), latest);
     }
     if (progress >= 1.)
         zoom_.reset();

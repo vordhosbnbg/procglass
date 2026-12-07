@@ -9,6 +9,9 @@ class ContributorView {
                                                    Milliseconds latest, TimeRange selection, TimeRange viewport,
                                                    Milliseconds cursor, Resource resource, bool dragging,
                                                    std::optional<Milliseconds>& hover, const PlotPalette& colors);
+    std::optional<double> takeZoomAnchor() {
+        return details_.takeZoomAnchor();
+    }
     [[nodiscard]] bool detailOpen() const {
         return detailOpen_;
     }

@@ -8,6 +8,8 @@ struct TimeRange {
     Milliseconds end{};
 };
 
+Milliseconds timeGridSpacing(Milliseconds duration);
+
 class TimelineView {
   public:
     [[nodiscard]] TimeRange visibleRange(Milliseconds latest, Milliseconds oldest) const;
@@ -38,7 +40,7 @@ class TimelineView {
   private:
     struct Zoom {
         double start, target, time, anchor, fraction;
-        Milliseconds earliest;
+        bool allowStartupPadding;
         bool followEdge;
     };
     std::optional<Zoom> zoom_;

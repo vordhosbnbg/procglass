@@ -14,6 +14,8 @@ Drag across a plot to inspect its interval. The inspector integrates transfer ra
 
 Press **F6** to focus the hardware timeline. **Space** pins the latest visible instant or clears a selection. **Left/Right** move the pin by one second, **Shift+Left/Right** extend a selection, and **Up/Down** change resource. **Z** switches between 30 seconds and five minutes, **Page Up/Down** pan, and **End** resumes following live data. **Tab** moves through the inspectors. **Enter** opens a contributor or its member selector, and **Backspace** returns from its tracks to the selected contributor.
 
+Hold **Ctrl** and scroll up over a hardware or workload chart to zoom in at the pointer. Scroll down with Ctrl to zoom out. Wheel and touchpad gestures share a continuous range from one second to five minutes. **Follow live** keeps the chosen span. The **30 s** and **5 min** buttons and **Z** still select presets.
+
 The window uses bundled Inter for controls and labels and Hack for measurements, timestamps and commands. It follows the desktop color scheme. Open the **Settings** gear at the top right and use **Theme** for a light or dark override during the current session, or **Ctrl+T** to switch while keeping keyboard focus. In Settings, **UI scale** sizes the layout and its text, and **Font scale** further adjusts both font families. Each slider uses the desktop-derived size as 100%. The same colors identify each metric across hardware and workload tracks. Unmeasured time stays blank. The native title bar uses a static lens icon, while the panel icon shows recent CPU activity.
 
 ## Build on Linux

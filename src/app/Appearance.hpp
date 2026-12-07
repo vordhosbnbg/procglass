@@ -9,6 +9,7 @@ struct PlotPalette {
 class Appearance {
   public:
     static constexpr int minimumPercent = 75, maximumPercent = 200;
+    bool animateTransitions{true};
     void setScales(int ui, int font);
     [[nodiscard]] int uiPercent() const {
         return uiPercent_;

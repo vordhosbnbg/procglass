@@ -4,7 +4,7 @@ Updated 2026-12-07. The default executable records a CPU tray graph and four syn
 
 Stable IDs survive reordering. **Pending** items describe the implementation path. **Exploration** items preserve a question, its prerequisites, and the evidence needed to adopt a solution. Move an item to **In progress** when work begins and to **Done** after its acceptance checks pass. Record the date, preset, checks run, and outstanding platform limits. Keep long results in a linked report when needed. Run `python3 tools/checkRoadmap.py` after moving or adding items.
 
-## Pending
+## In progress
 
 ### R-020 · Control all visual transitions with one animation checkbox
 
@@ -14,19 +14,7 @@ Add a single **Animate transitions** checkbox to Settings, enabled by default. E
 
 **Accept when** the same actions reach the same final viewport, selection and keyboard focus in both modes. Turn the checkbox off during an active transition and verify that it settles immediately. Exercise a zoom reversal and a dialog open/close in quick succession. Request animation frames only while a visible transition is active. Check frame diagnostics after it settles and verify zero hidden-window submissions.
 
-## In progress
-
-### R-016 · Zoom the shared timeline smoothly with Ctrl+Scroll
-
-**Depends on** R-004, R-009, R-010. **Area** Timeline interaction.
-
-Over a hardware or workload plot, Ctrl+scroll up zooms in and Ctrl+scroll down zooms out. Accept arbitrary visible durations between one second and five minutes at the timeline's timestamp precision. A gesture can settle at 12.375 seconds. Apply fractional scroll deltas proportionally throughout the range. With **Animate transitions** enabled (R-020), ease from the displayed viewport to the target over time. Further input, including a direction reversal, retargets from the currently displayed viewport. With the checkbox off, apply the same target immediately.
-
-Keep the capture time under the pointer at the same horizontal position on every frame across all tracks, clamping at history boundaries. Zooming into past activity pauses live following. **Follow live** resumes at the chosen zoom. Plain scrolling keeps its existing behavior. The 30-second and five-minute buttons and **Z** remain shortcuts to those presets.
-
-**Accept when** fractional input produces distinct settled durations within the same whole second. With a deterministic clock, one wheel notch produces intermediate eased viewports and settles at the same target as instant mode. Reverse direction mid-animation over an off-center replay peak and verify its screen position, the pin and the selection through new samples. Check wheel and touchpad input, a recording gap and both limits on Plasma. Ctrl+Scroll over a plot consumes the gesture so the window stays in place.
-
-**Viewport model verified 2026-12-07.** The Debug preset passed all 17 tests. A deterministic clock exercised intermediate and reversed gestures at a 27% anchor, new samples during a pinned selection, cumulative notches, retained-history limits, and settled spans of 12.375 and 12.411 seconds. Desktop input and frame scheduling are the next increment.
+**First increment 2026-12-07.** Settings exposes the default-enabled preference. The shared viewport obeys it and requests a visible GLib frame source only during motion. The remaining work covers the other presentation transitions, first-redraw settling and native lifecycle checks.
 
 ## Exploration
 
@@ -71,6 +59,20 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-016 · Zoom the shared timeline smoothly with Ctrl+Scroll
+
+**Depends on** R-004, R-009, R-010. **Area** Timeline interaction.
+
+Over a hardware or workload plot, Ctrl+scroll up zooms in and Ctrl+scroll down zooms out. Accept arbitrary visible durations between one second and five minutes at the timeline's timestamp precision. A gesture can settle at 12.375 seconds. Apply fractional scroll deltas proportionally throughout the range. With **Animate transitions** enabled (R-020), ease from the displayed viewport to the target over time. Further input, including a direction reversal, retargets from the currently displayed viewport. With the checkbox off, apply the same target immediately.
+
+Keep the capture time under the pointer at the same horizontal position on every frame across all tracks, clamping at history boundaries. Zooming into past activity pauses live following. **Follow live** resumes at the chosen zoom. Plain scrolling keeps its existing behavior. The 30-second and five-minute buttons and **Z** remain shortcuts to those presets.
+
+**Accept when** fractional input produces distinct settled durations within the same whole second. With a deterministic clock, one wheel notch produces intermediate eased viewports and settles at the same target as instant mode. Reverse direction mid-animation over an off-center replay peak and verify its screen position, the pin and the selection through new samples. Check wheel and touchpad input, a recording gap and both limits on Plasma. Ctrl+Scroll over a plot consumes the gesture so the window stays in place.
+
+**Viewport model verified 2026-12-07.** The Debug preset passed all 17 tests. A deterministic clock exercised intermediate and reversed gestures at a 27% anchor, new samples during a pinned selection, cumulative notches, retained-history limits, and settled spans of 12.375 and 12.411 seconds. Desktop input and frame scheduling are the next increment.
+
+**Desktop verification 2026-12-07.** All 17 Clang Debug and Release tests passed. On native Plasma Wayland, a discrete notch took a 30.000 s hardware plot through intermediate spans to 25.227 s. Continuous-axis input produced 29.331 and 29.279 s on the selected CMake worker. The off-center capture point remained within 5 ms across 39 submitted frames including a rapid reversal, with the same worker and interval. A regression test covers reversing with blank startup time visible. Replay showed the CPU gap during zoom, both 1 s and 5 min limits, both presets, unmodified scrolling and resumption of live following at the custom span.
 
 ### R-019 · Add independent global UI and font scale sliders
 

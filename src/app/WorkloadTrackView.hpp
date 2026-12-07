@@ -6,6 +6,7 @@
 namespace procglass {
 class WorkloadTrackView {
   public:
+    [[nodiscard]] std::optional<double> takeZoomAnchor();
     void open(SubjectRef lane);
     [[nodiscard]] std::optional<Milliseconds> draw(const WorkloadHistory& work, TimeRange viewport, TimeRange selection,
                                                    Milliseconds cursor, std::optional<Milliseconds>& hover,
@@ -18,6 +19,7 @@ class WorkloadTrackView {
     void chooseMember(const WorkloadHistory& work);
     WorkloadTracks tracks_;
     SubjectRef lane_, member_, expanded_;
+    ImVec2 plotMin_{}, plotMax_{};
     bool focusMember_{};
 };
 } // namespace procglass

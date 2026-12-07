@@ -56,6 +56,14 @@ bool continuousZoom() {
     if (!v.following() || v.visibleRange(411s, 111s).end != 411s ||
         v.duration().count() != std::lround(300000 / std::sqrt(2.)))
         return false;
+    procglass::TimelineView startup;
+    startup.pin(8s, 9s);
+    startup.zoomByWheel(1, .8, 14s, 0ms, 1, true);
+    startup.advanceZoom(14s, 0ms, 1.06, true);
+    startup.zoomByWheel(-1, .8, 14s, 0ms, 1.06, true);
+    startup.advanceZoom(15s, 0ms, 1.24, true);
+    if (std::abs(startup.visibleRange(15s, 0ms).begin.count() + .8 * startup.duration().count() - 3000) > 1)
+        return false;
     v.zoomByWheel(.1, x, 411s, 111s, 8, false);
     return !v.following();
 }

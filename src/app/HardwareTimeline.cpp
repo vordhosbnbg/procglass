@@ -113,13 +113,18 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
     const auto wheel = ImGui::GetIO().MouseWheel;
     if (hovered)
         ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
-    if (hovered && !dragging_ && wheel != 0)
+    const double now = ImGui::GetTime();
+    const auto trackAnchor = contributors_.takeZoomAnchor();
+    const auto relative = std::clamp((mouse.x - origin.x) / width, 0.f, 1.f);
+    if (!dragging_ && wheel != 0 && ImGui::GetIO().KeyCtrl && (hovered || trackAnchor)) {
+        view_.zoomByWheel(wheel, hovered ? relative : *trackAnchor, end, oldest, now, appearance_.animateTransitions);
+    } else if (hovered && !dragging_ && wheel != 0 && !ImGui::GetIO().KeyCtrl)
         view_.pan(Milliseconds{static_cast<Milliseconds::rep>(-wheel * view_.duration().count() / 5)}, end, oldest);
+    view_.advanceZoom(end, oldest, now, appearance_.animateTransitions);
     auto range = view_.visibleRange(end, oldest);
     const auto xAt = [&](Milliseconds t) {
         return origin.x + width * (t - range.begin).count() / view_.duration().count();
     };
-    const float relative = std::clamp((mouse.x - origin.x) / width, 0.f, 1.f);
     const auto pointerTime =
         range.begin + Milliseconds{std::min(view_.duration().count() - 1,
                                             static_cast<Milliseconds::rep>(relative * view_.duration().count()))};
@@ -232,7 +237,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
             const float plotTop = top + plotOffset(i), plotEnd = top + rowHeight - 5;
             const float band = row.stall == absent ? 0 : std::clamp(rowHeight * .15f, 6.f, 14.f);
             draw->AddRectFilled({origin.x, plotTop}, {origin.x + width, plotEnd}, colors.background);
-            const Milliseconds grid = view_.duration() <= 30s ? 5s : 60s;
+            const Milliseconds grid = timeGridSpacing(view_.duration());
             for (auto tick = (range.begin / grid) * grid; tick < range.end; tick += grid) {
                 if (tick >= range.begin)
                     draw->AddLine({xAt(tick), plotTop}, {xAt(tick), plotEnd}, colors.grid);
@@ -312,7 +317,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
                 inspector_.draw(history, *selected, end, focus_);
         }
     } else
-        ImGui::TextDisabled("Hover to inspect, drag to select, or scroll over the plots to look back.");
+        ImGui::TextDisabled("Hover to inspect, drag to select, scroll to look back, or Ctrl+scroll to zoom.");
     paintRows(hover.value_or(selected ? cursor_ : range.end - 1ms));
     if (plotFocused_ && ImGui::GetIO().NavVisible)
         ImGui::TextWrapped("Arrows inspect   Shift+arrows select time   Space pins   Z zooms   Tab moves focus");

@@ -23,6 +23,9 @@ class HardwareTimeline {
     [[nodiscard]] const SettingsDialog& settings() const {
         return settings_;
     }
+    [[nodiscard]] bool animating() const {
+        return view_.zooming();
+    }
     void finishDrag() {
         restorePlotFocus_ = plotFocused_ && ImGui::GetIO().NavVisible;
         dragging_ = false;

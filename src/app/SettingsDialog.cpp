@@ -72,6 +72,7 @@ void SettingsDialog::draw(ImVec2 buttonPosition, Appearance& appearance) {
     slider("UI scale", ui);
     slider("Font scale", font);
     appearance.setScales(ui, font);
+    ImGui::Checkbox("Animate transitions", &appearance.animateTransitions);
     if (ImGui::Button("Close") || (ImGui::IsWindowFocused() && ImGui::Shortcut(ImGuiKey_Escape))) {
         ImGui::CloseCurrentPopup();
         open_ = false;
