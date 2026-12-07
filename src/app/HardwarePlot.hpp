@@ -35,6 +35,7 @@ class HardwarePlot {
     void prepare(const HardwareHistory& history, TimeRange range, int pixels, std::size_t gpuSlot = 0,
                  std::size_t ioSlot = primaryIoDevice, std::uint32_t metrics = UINT32_MAX, bool markPeaks = false,
                  ChartCapture capture = ChartCapture::visible);
+    void refreshPinnedPeaks(const HardwareHistory& history, TimeRange range, std::size_t gpuSlot, std::size_t ioSlot);
     [[nodiscard]] const ChartPeaks& recordedPeaks(Metric metric) const {
         return series_[static_cast<unsigned>(metric)].peaks.labels();
     }

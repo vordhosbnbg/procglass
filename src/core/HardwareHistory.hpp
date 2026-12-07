@@ -107,11 +107,13 @@ struct GpuAdapter {
     std::string label; // Includes the PCI address to distinguish identical models.
     bool hasUtilization{};
     std::string id{};
+    bool operator==(const GpuAdapter&) const = default;
 };
 enum class DeviceKind { disk, partition, virtualDisk, interface, virtualInterface };
 struct IoDevice {
     std::string name, id;
     DeviceKind kind{};
+    bool operator==(const IoDevice&) const = default;
 };
 struct DeviceNames {
     static constexpr std::size_t maxIoDevices = 32;
@@ -119,6 +121,7 @@ struct DeviceNames {
     std::string network;
     std::vector<GpuAdapter> gpus{};
     std::vector<IoDevice> disks{}, interfaces{};
+    bool operator==(const DeviceNames&) const = default;
 };
 
 inline constexpr std::size_t primaryIoDevice = DeviceNames::maxIoDevices;

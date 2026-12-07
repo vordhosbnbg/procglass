@@ -472,9 +472,15 @@ class Desktop {
         }
         const auto captured = std::max(snapshot_.end, latestWorkload());
         const auto& io = ImGui::GetIO();
-        if (causes == animationTick && !titleBar_.moving() && !timeline_.appearance().pending() &&
-            ImGui::GetCurrentContext()->InputEventsQueue.empty() &&
-            std::ranges::none_of(io.KeysData, &ImGuiKeyData::Down) && renderer_->beginMotion() &&
+        const bool quiet = !titleBar_.moving() && !timeline_.appearance().pending() &&
+                           ImGui::GetCurrentContext()->InputEventsQueue.empty() &&
+                           std::ranges::none_of(io.KeysData, &ImGuiKeyData::Down);
+        if (!(causes & ~(hardwareChange | workloadChange)) && quiet && !retryPresentation_ &&
+            !renderer_->needsRebuild() &&
+            timeline_.pinUnchanged(snapshot_.hardware, captured, snapshot_.devices, workloadHistory(),
+                                   &snapshot_.stacks))
+            return;
+        if (causes == animationTick && quiet && renderer_->beginMotion() &&
             timeline_.drawMotion(snapshot_.hardware, captured, g_get_monotonic_time() / 1000000., renderer_->charts(),
                                  renderer_->layer())) {
             present(WindowAction::none);

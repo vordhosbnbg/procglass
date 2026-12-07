@@ -18,6 +18,33 @@ class RecordedPeaks {
             *this = {};
     }
 
+    // The caller has already checked that the same observations cover the fixed viewport.
+    // Only its neighbouring runs can still change a label when history advances outside it.
+    template <class T> bool settled(const IntervalRing<T>& ring, TimeRange range) const {
+        const PlotParts full{ring.intervals()};
+        if (full.empty())
+            return !synced_;
+        const auto first = ring.serialOf(full[0]);
+        const auto past = first + full.size();
+        if (!queried_ || synced_ < first || synced_ >= past)
+            return false;
+        const auto runs = runs_.view();
+        if (first != oldest_ || full[0].begin != oldestBegin_) {
+            // The predecessor must survive clipping and keep its start outside the viewport.
+            if (from_ == base_ || full[0].begin >= std::min(range.begin, runs[from_ - base_ - 1].end))
+                return false;
+        }
+        if (synced_ + 1 == past)
+            return true;
+        const auto observedEnd = full[synced_ - first].end;
+        if (observedEnd < range.end)
+            return false;
+        if (runs.empty())
+            return true;
+        const auto& tail = runs[runs.size() - 1];
+        return tail.end < observedEnd || tail.begin < range.begin || tail.begin >= range.end;
+    }
+
     template <class T, class Read>
     void prepare(const IntervalRing<T>& ring, TimeRange range, unsigned series, Read read) {
         const PlotParts full{ring.intervals()};

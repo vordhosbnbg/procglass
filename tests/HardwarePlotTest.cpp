@@ -435,6 +435,41 @@ bool indexedPeaks() {
     return compare({0ms, time + 1ms}, 1);
 }
 
+bool settledPinnedPeaks() {
+    // At every iteration the observations inside the pin stay fixed. New neighbours
+    // and clipped or evicted predecessors may still alter the first or last summit.
+    constexpr auto mask =
+        (1u << static_cast<unsigned>(Metric::usedRam)) | (1u << static_cast<unsigned>(Metric::gpuBusy));
+    for (unsigned seed = 0; seed < 24; ++seed) {
+        HardwareHistory history(64);
+        HardwarePlot pinned, full;
+        const auto append = [&](unsigned i) {
+            HardwareInterval item{i * 10ms, (i + 1) * 10ms, {}};
+            const auto v = (i + seed) % 17;
+            item.measured[Metric::usedRam] = v < 6 ? 8. : v == 6 ? noReading : (i * 3 + seed) % 11;
+            item.usedRamAtEnd = (i + seed) % 9 ? item.measured[Metric::usedRam] : 19.;
+            item.gpu.percent[0] = v < 10 ? 13 : v == 10 ? GpuPercentages::missing : (i * 7) % 100;
+            return history.append(item);
+        };
+        for (unsigned i = 0; i < 100; ++i)
+            if (!append(i))
+                return false;
+        const TimeRange range{(74 + seed % 8) * 10ms, (100 - seed % 9) * 10ms};
+        pinned.prepare(history, range, 90, 0, primaryIoDevice, mask, true, ChartCapture::pinned);
+        for (unsigned i = 100; i < 134; ++i) {
+            if (!append(i))
+                return false;
+            history.discardBefore((i - 63) * 10ms + 3ms);
+            full.prepare(history, range, 90, 0, primaryIoDevice, mask, true);
+            pinned.refreshPinnedPeaks(history, range, 0, primaryIoDevice);
+            for (const auto metric : {Metric::usedRam, Metric::gpuBusy})
+                if (!std::ranges::equal(pinned.recordedPeaks(metric).entries(), full.recordedPeaks(metric).entries()))
+                    return false;
+        }
+    }
+    return true;
+}
+
 bool pinnedPeakAtLiveEdge() {
     HardwareHistory history(6);
     HardwarePlot plot;
@@ -490,7 +525,8 @@ int main() {
     if (!preloadedMotion())
         return 1;
     if (!simultaneousPeaks() || !slidingStacks() || !clippedStackJoin() || !stackAppendWork() || !separateDevices() ||
-        !recordedPeaks() || !slidingScalarSpans() || !scalarAppendWork() || !indexedPeaks() || !pinnedPeakAtLiveEdge())
+        !recordedPeaks() || !slidingScalarSpans() || !scalarAppendWork() || !indexedPeaks() ||
+        !pinnedPeakAtLiveEdge() || !settledPinnedPeaks())
         return 1;
     HardwareHistory history(300);
     for (int i = 0; i < 80; ++i) {

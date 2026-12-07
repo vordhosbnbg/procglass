@@ -180,3 +180,21 @@ The compositor fixture read the same type of input at its next batch, shifted th
 With the pointer stationary over a live chart, ProcGlass presented 359 positions in three seconds and KWin discarded one submission. All 330 animation-only paints ran a full layout. Pinning the chart at one position presented 30 frames in three seconds. These are targets for the interactive and stationary paths.
 
 Keep the portable Vulkan renderer as the default. The twelve-crop FIFO batch introduces up to 124 ms of measured input delay even with its pixels already prepared. The four-crop prototype illustrates a lower client CPU budget for steady motion. Adoption still requires a matched footprint, equivalent live sample and overlay updates, and pixel comparisons at arbitrary zoom and fractional scale on the physical output.
+
+## Stationary pins
+
+Version 0.8.17 keeps the last presented pin on screen between visible changes. On a data notification the desktop checks the viewport, inspector range, selected device streams, per-core samples and device labels before entering ImGui or acquiring a swapchain image. The inspector can include the preceding comparison interval or the entire workload scan covering a selected point. A workload scan can change the contributor catalog, so a new scan still refreshes a pin showing workload information. Input, presentation retries, unfinished layout, settings and animation continue through the ordinary paint path.
+
+The pin remembers the identity, first and last serials, and clipped leading timestamp of each relevant interval slice. Storage has one slot per configured graph, up to 32, plus the hardware and stack slots and a copy of the device names. A frozen range can still lose a peak when a later sample exceeds a plateau that began inside the pin. The peak indexes recheck unresolved neighbours and compare the ranked labels. A settled summit requires no further sample reads until retention can affect its predecessor.
+
+| Three seconds pinned, physical 119.88 Hz with tracing | 0.8.16 | 0.8.17 |
+| --- | ---: | ---: |
+| Hardware sample notifications | 30 | 30 |
+| Window presentations | 30 | 0 |
+| ProcGlass CPU, one core = 100% | 2.81% | 1.48% |
+| ProcGlass voluntary context switches per second | 302 | 64 |
+| KWin CPU | 11.39% | 11.33% |
+
+The repeat used the same six-row overview and window-local input probe as the physical latency test. Its 30 pin checks took a median of 22 µs and read one new value across the peak indexes. All eight subsequent keyboard pin movements reached presentation, with a median of 17.06 ms from software input. Live following presented 241 distinct positions in two seconds. All 221 animation-only paints recorded zero layouts, plot scans, chart tessellations and history uploads.
+
+On the isolated virtual 119.85 Hz workload, one untraced observation per binary measured 2.39% and 1.13% ProcGlass CPU at the stationary pin. Voluntary switches fell from 273 to 65 per second. Closed-tray CPU measured 1.30% and 1.36%. In the separate traced run, 51 pinned notifications produced zero submissions or layouts and read one peak value. The baseline trace had 50 layouts, 50 submissions and 600 peak readings. Native workload replay also exercised a stationary hover, minimize, restore and return to live. The minimized window submitted zero frames during 20 hardware samples and restoration preserved the selection.

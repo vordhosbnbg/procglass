@@ -19,6 +19,8 @@ class HardwareTimeline {
               ChartLayer* layer = nullptr);
     bool drawMotion(const HardwareHistory& history, Milliseconds captured, double now, ChartPainter& painter,
                     ChartLayer& layer);
+    bool pinUnchanged(const HardwareHistory& history, Milliseconds captured, const DeviceNames& devices,
+                      const WorkloadHistory* workloads, const CpuStackHistory* stacks);
     Appearance& appearance() {
         return appearance_;
     }
@@ -36,6 +38,7 @@ class HardwareTimeline {
         return plotFocused_;
     }
     void setPreferences(const DesktopPreferences& preferences) {
+        pinnedRows_ = 0;
         settings_.preferences = preferences;
     }
     [[nodiscard]] const SettingsDialog& settings() const {
@@ -49,6 +52,8 @@ class HardwareTimeline {
         return displayedRange_;
     }
     void releaseHardwarePlots() {
+        pinnedRows_ = 0;
+        pinnedDevices_ = {};
         for (auto& plot : plots_)
             plot = {};
         stackPlot_ = {};
@@ -104,6 +109,26 @@ class HardwareTimeline {
         ImFont* face{};
         ImU32 muted{};
     } motion_;
+    struct Slice {
+        const void* ring{};
+        std::uint64_t identity{}, first{}, last{};
+        Milliseconds begin{};
+        bool operator==(const Slice&) const = default;
+    };
+    struct PinInputs {
+        Slice hardware, stacks;
+        std::array<Slice, GraphLayout::limit> devices{};
+        const WorkloadHistory* workloads{};
+        std::uint64_t workFrame{};
+        bool selectionExpired{};
+        bool operator==(const PinInputs&) const = default;
+    };
+    PinInputs pinInputs(const HardwareHistory& history, Milliseconds captured, const CpuStackHistory* stacks,
+                        const WorkloadHistory* workloads) const;
+    PinInputs pinnedInputs_;
+    DeviceNames pinnedDevices_;
+    unsigned pinnedRows_{};
+    bool pinShowsWorkloads_{};
     void paintPlot(ImDrawList& draw, unsigned i, const PlotRow& pane, TimeRange range, ChartPainter* painter,
                    std::optional<TimeRange> selection = {}, std::optional<Milliseconds> hover = {},
                    const CpuStackHistory* stacks = nullptr, float stackOpacity = 0);

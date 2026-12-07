@@ -70,7 +70,9 @@ In the 60 Hz native six-row run, all 254 animation-only attempts performed zero 
 
 **Mapped plot uploads, 0.8.16.** Moving annotations use a persistently mapped buffer per swapchain image. The acquired image fence protects the next write. The virtual 119.85 Hz Release run presented 600 distinct positions in five seconds and performed zero new mappings in the measured window. The median animation-frame upload was 25,032 bytes. Both Clang presets passed 25/25, and all eight fractional-motion and fallback image comparisons matched. Whole-process live CPU readings still overlap. [Buffer budget and timings](performance/chart-rendering.md#mapped-plot-uploads)
 
-The remaining upload is primarily moving plot annotations. Hovered charts, contributor inspection, stacked CPU and open dialogs still take the full UI path. Further work includes updating inspection as time moves beneath a stationary pointer and avoiding redraws for new samples outside a stationary pin.
+**Stationary pins, 0.8.17.** A data notification leaves the last frame on screen when the pinned observations, inspector inputs and ranked peak labels are unchanged. A late reading can still change a labelled summit from outside the viewport. The physical 119.88 Hz run collected 30 hardware samples in three seconds with zero pinned submissions, down from 30. Traced ProcGlass CPU fell from 2.81% to 1.48% of one core. Untraced virtual KWin runs measured 2.39% before and 1.13% after. Both Clang presets passed 25/25, including comparisons with fresh peak selection, a delayed VRAM observation, stacked CPU data, workload coverage and retention clipping. Native replay preserved the pin over minimize and restore. [Measurements and invalidation rules](performance/chart-rendering.md#stationary-pins)
+
+The remaining upload is primarily moving plot annotations. A pointer over a moving timeline still triggers the full layout, as do contributor inspection, stacked CPU while following and open dialogs. Make the tooltip and readouts follow the inspected time independently of window layout.
 
 ### R-042 · Pace moving charts to the active display and sleep when stationary
 

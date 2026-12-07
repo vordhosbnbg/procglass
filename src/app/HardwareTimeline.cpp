@@ -7,6 +7,7 @@
 #include "app/Staircase.hpp"
 #include "app/Typography.hpp"
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include <cmath>
 #include <cstdio>
@@ -41,6 +42,17 @@ double axisLimit(const HardwarePlot& plot, const Row& row) {
         return plot.peak(Metric::ramTotal);
     const auto peak = std::fmax(plot.peak(row.first), plot.peak(row.second));
     return std::isfinite(peak) ? std::exp2(std::ceil(std::log2(std::max(1.0, peak)))) : noReading;
+}
+
+std::array<PeakSeries, 3> peakSeries(const HardwarePlot& plot, const Row& row, double limit, const PlotPalette& colors,
+                                     float plotTop, float plotEnd, float band) {
+    static constexpr ChartPeaks empty;
+    return std::array{PeakSeries{plot.recordedPeaks(row.first), row.firstLabel, row.unit, limit, colors.primary,
+                                 plotTop, plotEnd - band},
+                      PeakSeries{row.second == absent ? empty : plot.recordedPeaks(row.second), row.secondLabel,
+                                 row.unit, limit, colors.secondary, plotTop, plotEnd - band},
+                      PeakSeries{row.stall == absent ? empty : plot.recordedPeaks(row.stall), "Stall", Unit::percent, 1,
+                                 colors.pressure, plotEnd - band + 1, plotEnd}};
 }
 
 void paintSeries(ImDrawList& draw, ChartPainter* painter, unsigned slot, HardwarePlot& plot, TimeRange range,
@@ -133,13 +145,7 @@ void HardwareTimeline::paintPlot(ImDrawList& draw, unsigned i, const PlotRow& pa
                      colors.selectionEdge);
     }
     if (settings_.preferences.peakLabels) {
-        static constexpr ChartPeaks empty;
-        const std::array series{PeakSeries{plot.recordedPeaks(row.first), row.firstLabel, row.unit, limit,
-                                           colors.primary, plotTop, plotEnd - band},
-                                PeakSeries{row.second == absent ? empty : plot.recordedPeaks(row.second),
-                                           row.secondLabel, row.unit, limit, colors.secondary, plotTop, plotEnd - band},
-                                PeakSeries{row.stall == absent ? empty : plot.recordedPeaks(row.stall), "Stall",
-                                           Unit::percent, 1, colors.pressure, plotEnd - band + 1, plotEnd}};
+        const auto series = peakSeries(plot, row, limit, colors, plotTop, plotEnd, band);
         drawPeakLabels(draw, *motion_.face, motion_.line, range, {plotX, plotTop}, {plotX + plotWidth, plotEnd}, series,
                        settings_.preferences.peakLabels, hover ? std::optional<float>(xAt(*hover)) : std::nullopt);
     }
@@ -218,6 +224,98 @@ bool HardwareTimeline::drawMotion(const HardwareHistory& history, Milliseconds c
     return true;
 }
 
+HardwareTimeline::PinInputs HardwareTimeline::pinInputs(const HardwareHistory& history, Milliseconds captured,
+                                                        const CpuStackHistory* stacks,
+                                                        const WorkloadHistory* workloads) const {
+    PinInputs inputs;
+    inputs.workloads = workloads;
+    if (!pinShowsWorkloads_)
+        workloads = nullptr;
+    auto bounds = displayedRange_;
+    if (const auto selection = view_.selection()) {
+        const auto duration = selection->end - selection->begin;
+        const auto oldest = std::max(0ms, captured - 5min);
+        inputs.selectionExpired =
+            oldest > 0ms && (duration == 0ms ? selection->end < oldest : selection->end <= oldest);
+        bounds.begin = std::min(bounds.begin, selection->begin - (inspector_.comparing() ? duration : 0ms));
+        // The cursor can sit on the right endpoint of an interval selection.
+        bounds.end = std::max(bounds.end, selection->end + 1ms);
+        if (workloads && duration == 0ms) {
+            if (const auto* frame = workloads->at(selection->begin)) {
+                bounds.begin = std::min(bounds.begin, frame->begin);
+                bounds.end = std::max(bounds.end, frame->end);
+            }
+        }
+    }
+    inputs.workFrame = workloads ? workloads->latestFrameId() : 0;
+    // Records are immutable between append and eviction except for clipping the first begin.
+    // These keys detect changes throughout the queried slice, including wrap and source replacement.
+    const auto slice = [&](const auto& ring) {
+        Slice key{&ring, ring.identity()};
+        const PlotParts parts{ring.intervals(bounds.begin, bounds.end)};
+        if (!parts.empty()) {
+            const auto& first = parts[0];
+            if constexpr (requires { first.serial; })
+                key.first = first.serial;
+            else
+                key.first = ring.serialOf(first);
+            key.last = key.first + parts.size() - 1;
+            key.begin = first.begin;
+        }
+        return key;
+    };
+    inputs.hardware = slice(history);
+    for (unsigned i = 0; i < pinnedRows_; ++i) {
+        const auto graph = motion_.rows[i].graph;
+        if (graph.resource == Resource::cpu && settings_.stackCpuByCore() && stacks)
+            inputs.stacks = slice(*stacks);
+        if (graph.resource == Resource::vram || graph.resource == Resource::disk ||
+            graph.resource == Resource::network) {
+            history.forMetric(
+                rows[static_cast<unsigned>(graph.resource)].first, graph.slot,
+                [&](const auto& ring) {
+                    if constexpr (std::is_same_v<std::decay_t<decltype(ring)>, IntervalRing<HardwareInterval>>)
+                        inputs.devices[i] = inputs.hardware;
+                    else
+                        inputs.devices[i] = slice(ring);
+                },
+                ioSlot(graph));
+        }
+    }
+    return inputs;
+}
+
+bool HardwareTimeline::pinUnchanged(const HardwareHistory& history, Milliseconds captured, const DeviceNames& devices,
+                                    const WorkloadHistory* workloads, const CpuStackHistory* stacks) {
+    if (!pinnedRows_ || devices != pinnedDevices_)
+        return false;
+    const auto range = view_.visibleRange(captured, std::max(0ms, captured - 5min));
+    if (range.begin != displayedRange_.begin || range.end != displayedRange_.end ||
+        pinInputs(history, captured, stacks, workloads) != pinnedInputs_)
+        return false;
+    // A later reading outside the pin can settle a plateau whose summit is still on screen.
+    const auto count = settings_.preferences.peakLabels;
+    if (count) {
+        for (unsigned i = 0; i < pinnedRows_; ++i) {
+            const auto& pane = motion_.rows[i];
+            const auto& row = rows[static_cast<unsigned>(pane.graph.resource)];
+            auto& plot = plots_[i];
+            const auto ranked = [&] {
+                return rankPeakLabels(
+                    peakSeries(plot, row, pane.axis, appearance_.palette(), pane.min.y, pane.max.y, pane.band));
+            };
+            const auto before = ranked();
+            plot.refreshPinnedPeaks(history, range, pane.graph.slot, ioSlot(pane.graph));
+            const auto after = ranked();
+            if (!std::ranges::equal(before.entries(count), after.entries(count))) {
+                pinnedRows_ = 0;
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 HardwareTimeline::InspectorState HardwareTimeline::inspectorState() const {
     return {inspection_,
             focus_,
@@ -234,7 +332,7 @@ HardwareTimeline::InspectorState HardwareTimeline::inspectorState() const {
 void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds captured, const DeviceNames& devices,
                             const WorkloadHistory* workloads, double now, const CpuStackHistory* stacks,
                             float titleHeight, ChartPainter* painter, ChartLayer* layer) {
-    motion_.count = 0;
+    motion_.count = pinnedRows_ = 0;
     const auto initialMode = appearance_.animateTransitions;
     const auto initialInspector = inspectorState();
     const bool settingsWasOpen = settings_.open();
@@ -597,6 +695,12 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
     displayedInspector_ = inspector;
     const auto opacity = inspectorOpacity_.approach(1, now, appearance_.animateTransitions);
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, static_cast<float>(opacity));
+    const auto supportsWorkloads = [&] {
+        const auto graph = visible[focusIndex_];
+        return !usesGpuAdapter(graph.resource) &&
+               (graph.resource != Resource::disk ||
+                (graph.slot < devices.disks.size() && devices.disks[graph.slot].name == devices.disk));
+    };
     if (selected) {
         ImGui::SetNextItemWidth(std::min(width, ImGui::GetFontSize() * 10.f));
         if (ImGui::BeginCombo("##Inspected resource", rowAt(focusIndex_).name)) {
@@ -620,9 +724,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
             ImGui::TextUnformatted("Selection precedes capture");
         else if ((point ? selected->end < oldest : selected->end <= oldest) && oldest > 0ms)
             ImGui::TextUnformatted("Selection outside retained history");
-        else if (!workloads || usesGpuAdapter(focus_) ||
-                 (focus_ == Resource::disk && (visible[focusIndex_].slot >= devices.disks.size() ||
-                                               devices.disks[visible[focusIndex_].slot].name != devices.disk)))
+        else if (!workloads || !supportsWorkloads())
             inspector_.draw(history, *selected, captured, focus_, visible[focusIndex_].slot, ioSlotAt(focusIndex_));
         else {
             const auto radioWidth = [&](const char* label) {
@@ -668,6 +770,23 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
         if (ImGui::IsAnyItemHovered() || ImGui::IsAnyItemActive() ||
             ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))
             motion_.count = 0;
+    }
+    const auto pendingLayout = [](const ImGuiWindow* window) {
+        return window->Active &&
+               (window->HiddenFramesCannotSkipItems > 0 || window->AutoFitFramesX > 0 || window->AutoFitFramesY > 0 ||
+                window->ScrollTarget.x != FLT_MAX || window->ScrollTarget.y != FLT_MAX);
+    };
+    const auto& context = *ImGui::GetCurrentContext();
+    if (painter && !view_.following() && !animating() && !layoutChanged_ && !dragging_ && !grab_ && !settings_.open() &&
+        !ImGui::IsAnyItemActive() && (rowHovered || !ImGui::IsAnyItemHovered()) &&
+        !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) && !context.NavMoveSubmitted &&
+        std::ranges::none_of(context.Windows, pendingLayout)) {
+        pinnedRows_ = rowCount;
+        pinShowsWorkloads_ = (hover && settings_.preferences.hoverContributors) ||
+                             (selected && supportsWorkloads() && inspection_ != Inspection::interval);
+        if (pinnedDevices_ != devices)
+            pinnedDevices_ = devices;
+        pinnedInputs_ = pinInputs(history, captured, stacks, workloads);
     }
     if (plotFocused_ && ImGui::GetIO().NavVisible)
         ImGui::TextWrapped("Arrows inspect   Shift+arrows select time   Space pins   Z zooms   Tab moves focus");

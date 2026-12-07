@@ -8,6 +8,11 @@ namespace {
 Milliseconds bucketWidth(TimeRange range, int pixels) {
     return std::max(Milliseconds{1}, (range.end - range.begin) / std::clamp(pixels, 1, 2048));
 }
+template <class T>
+void preparePeaks(RecordedPeaks& peaks, const IntervalRing<T>& ring, TimeRange range, Metric metric, std::size_t slot) {
+    peaks.prepare(ring, range, static_cast<unsigned>(metric),
+                  [&](const auto& item) { return std::pair{item.value(metric, slot), item.endValue(metric, slot)}; });
+}
 } // namespace
 
 void CpuStackPlot::append(const CpuStackFrame& frame) {
@@ -300,9 +305,7 @@ void HardwarePlot::prepare(const HardwareHistory& history, TimeRange range, int 
                 } else
                     series.captured.reset();
                 if (markPeaks && metric != Metric::ramTotal && metric != Metric::vramTotal)
-                    series.peaks.prepare(ring, range, m, [&](const auto& item) {
-                        return std::pair{item.value(metric, adapter), item.endValue(metric, adapter)};
-                    });
+                    preparePeaks(series.peaks, ring, range, metric, adapter);
                 else
                     series.peaks.reset();
             },
@@ -311,5 +314,22 @@ void HardwarePlot::prepare(const HardwareHistory& history, TimeRange range, int 
             series = {};
     }
     metrics_ = metrics;
+}
+
+void HardwarePlot::refreshPinnedPeaks(const HardwareHistory& history, TimeRange range, std::size_t gpuSlot,
+                                      std::size_t ioSlot) {
+    for (unsigned m = 0; m < series_.size(); ++m) {
+        const auto metric = static_cast<Metric>(m);
+        auto& series = series_[m];
+        if (!(metrics_ & (1u << m)) || !series.ring || metric == Metric::ramTotal || metric == Metric::vramTotal)
+            continue;
+        history.forMetric(
+            metric, gpuSlot,
+            [&](const auto& ring) {
+                if (!series.peaks.settled(ring, range))
+                    preparePeaks(series.peaks, ring, range, metric, series.slot);
+            },
+            ioSlot);
+    }
 }
 } // namespace procglass

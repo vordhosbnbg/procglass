@@ -8,6 +8,7 @@ struct ChartPeak {
     Milliseconds time{};
     double value{}, score{};
     unsigned series{};
+    bool operator==(const ChartPeak&) const = default;
 };
 class ChartPeaks {
   public:

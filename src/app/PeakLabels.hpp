@@ -13,10 +13,7 @@ struct PeakSeries {
     ImU32 color;
     float top, bottom;
 };
-inline void drawPeakLabels(ImDrawList& draw, ImFont& font, float em, TimeRange range, ImVec2 min, ImVec2 max,
-                           std::span<const PeakSeries> series, unsigned count, std::optional<float> cursor = {}) {
-    if (!count || max.x <= min.x || max.y <= min.y)
-        return;
+inline ChartPeaks rankPeakLabels(std::span<const PeakSeries> series) {
     ChartPeaks ranked;
     for (unsigned i = 0; i < series.size(); ++i) {
         const auto& s = series[i];
@@ -28,6 +25,13 @@ inline void drawPeakLabels(ImDrawList& draw, ImFont& font, float em, TimeRange r
             ranked.add(p);
         }
     }
+    return ranked;
+}
+inline void drawPeakLabels(ImDrawList& draw, ImFont& font, float em, TimeRange range, ImVec2 min, ImVec2 max,
+                           std::span<const PeakSeries> series, unsigned count, std::optional<float> cursor = {}) {
+    if (!count || max.x <= min.x || max.y <= min.y)
+        return;
+    const auto ranked = rankPeakLabels(series);
     const float pad = std::max(2.f, em * .15f), gap = std::max(3.f, em * .28f);
     struct Box {
         ImVec2 a, b;

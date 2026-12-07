@@ -322,14 +322,139 @@ bool middlePan(const procglass::HardwareHistory& history, bool animate) {
            selection->end == pin->end;
 }
 
+struct TestPainter final : procglass::ChartPainter {
+    bool queue(unsigned, procglass::ChartSpans&, procglass::ChartSpans&, procglass::TimeRange, procglass::ChartStyle,
+               ImDrawList&) override {
+        return true;
+    }
+};
+
+bool pinnedObservations() {
+    using namespace procglass;
+    using namespace std::chrono_literals;
+    HardwareHistory history(64);
+    auto sample = [&](Milliseconds begin, Milliseconds end, double busy) {
+        HardwareInterval interval{begin, end, {}};
+        interval.measured[Metric::cpu] = busy;
+        return history.append(interval);
+    };
+    if (!sample(0s, 57s, .1) || !sample(57s, 60s, .7))
+        return false;
+    DeviceNames devices;
+    devices.gpus.push_back({"GPU 0", true, "slot-0"});
+    HardwareTimeline timeline;
+    timeline.appearance().animateTransitions = false;
+    timeline.appearance().apply(true);
+    TestPainter painter;
+    CpuStackHistory stacks(64);
+    WorkloadHistory* workloads = nullptr;
+    auto& io = ImGui::GetIO();
+    const auto frame = [&](Milliseconds end) {
+        ImGui::NewFrame();
+        timeline.draw(history, end, devices, workloads, 12., &stacks, 0, &painter);
+        ImGui::Render();
+    };
+    const auto unchanged = [&](Milliseconds end) {
+        return timeline.pinUnchanged(history, end, devices, workloads, &stacks);
+    };
+    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    frame(60s);
+    frame(60s);
+    if (unchanged(60s))
+        return false;
+    const auto point = plottedRow(timeline, 0).GetCenter();
+    io.AddMousePosEvent(point.x, point.y);
+    frame(60s);
+    io.AddMouseButtonEvent(0, true);
+    frame(60s);
+    io.AddMouseButtonEvent(0, false);
+    frame(60s);
+    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    frame(60s);
+    frame(60s);
+    if (!timeline.view().selection() || !unchanged(60s))
+        return false;
+    // The highest visible run originally ended at the live edge. A new, higher
+    // neighbour starts outside the pin and disqualifies that labelled summit.
+    const auto frozenVertices = [] {
+        const auto& vertices = ImGui::FindWindowByName("Hardware history")->DrawList->VtxBuffer;
+        return std::vector<ImDrawVert>(vertices.begin(), vertices.end());
+    };
+    const auto summit = frozenVertices();
+    if (!sample(60s, 61s, .95) || unchanged(61s))
+        return false;
+    frame(61s);
+    const auto settled = frozenVertices();
+    const auto sameVertices = [](const auto& a, const auto& b) {
+        return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(ImDrawVert)) == 0;
+    };
+    if (sameVertices(summit, settled))
+        return false;
+    for (auto end = 62s; end <= 67s; end += 1s) {
+        if (!sample(end - 1s, end, .3) || !unchanged(end))
+            return false;
+    }
+    frame(67s);
+    if (!sameVertices(settled, frozenVertices()))
+        return false;
+    // A delayed device observation lands inside the frozen viewport.
+    history.observeVram(0, 40s, 45s, {1024, 4096}, {2048, 4096});
+    if (unchanged(67s))
+        return false;
+    frame(67s);
+    if (!unchanged(67s))
+        return false;
+    devices.gpus[0].label = "Changed device";
+    if (unchanged(67s))
+        return false;
+    frame(67s);
+    ImGui::ActivateItemByID(ImGui::FindWindowByName("Hardware history")->GetID("Settings"));
+    frame(67s);
+    frame(67s);
+    auto* dialog = ImGui::FindWindowByName("Settings###Settings dialog");
+    if (!dialog || !timeline.settings().open())
+        return false;
+    ImGui::ActivateItemByID(ImHashStr("##Enabled", 0, dialog->GetID("Stack CPU by core")));
+    frame(67s);
+    ImGui::ActivateItemByID(dialog->GetID("×###Close settings"));
+    frame(67s);
+    frame(67s);
+    frame(67s);
+    if (!timeline.settings().stackCpuByCore() || timeline.settings().open())
+        return false;
+    const std::array<std::uint8_t, 2> cores{150, 100};
+    if (!unchanged(67s) || !stacks.append(40s, 41s, cores) || unchanged(67s))
+        return false;
+    frame(67s);
+    if (!unchanged(67s) || !stacks.append(68s, 69s, cores) || !unchanged(69s))
+        return false;
+    // A point ranks the complete workload observation that covers it. Its machine
+    // total can still change after the end of the plotted window.
+    WorkloadHistory work;
+    work.beginFrame(30s, 72s);
+    workloads = &work;
+    if (unchanged(72s))
+        return false;
+    frame(72s);
+    frame(72s);
+    if (!unchanged(72s) || !sample(67s, 68s, .1) || unchanged(72s))
+        return false;
+    workloads = nullptr;
+    frame(72s);
+    frame(72s);
+    // Trim an existing visible interval without appending, then clamp the
+    // window as the five-minute retention boundary passes its pinned edge.
+    history.discardBefore(58s);
+    if (unchanged(72s))
+        return false;
+    frame(72s);
+    return unchanged(73s) && !unchanged(340s);
+}
+
 bool retainedOverview(const procglass::HardwareHistory& history) {
     using namespace procglass;
     using namespace std::chrono_literals;
-    struct Painter final : ChartPainter {
-        bool queue(unsigned, ChartSpans&, ChartSpans&, TimeRange, ChartStyle, ImDrawList&) override {
-            return true;
-        }
-    } painter;
+    TestPainter painter;
     HardwareTimeline timeline;
     timeline.appearance().apply(true);
     ChartLayer layer;
@@ -582,7 +707,12 @@ int main() {
     motionIo.IniFilename = nullptr;
     motionIo.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
     const bool retained = retainedOverview(history);
+    const bool observationsStable = pinnedObservations();
     ImGui::DestroyContext();
+    if (!observationsStable) {
+        std::fputs("Pinned view missed a visible change or rejected a stable interval\n", stderr);
+        return 1;
+    }
     if (!retained) {
         std::fputs("Retained viewport or readout disagrees with a fresh layout\n", stderr);
         return 1;
