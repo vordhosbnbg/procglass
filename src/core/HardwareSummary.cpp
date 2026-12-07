@@ -19,7 +19,9 @@ MetricSummary summarizeHardware(const HardwareHistory& history, Metric metric, M
                 summary.start = value;
             double last = value;
             if (past == it->end) {
-                if (metric == Metric::available)
+                if (metric == Metric::usedRam)
+                    last = it->usedRamAtEnd;
+                else if (metric == Metric::available)
                     last = it->availableAtEnd;
                 else if (metric == Metric::residentAnon)
                     last = it->residentAtEnd;

@@ -18,8 +18,7 @@ struct Row {
 };
 constexpr std::array<Row, 4> rows{
     {{"CPU", "Busy", "", Metric::cpu, absent, Metric::cpuStall, Unit::percent},
-     {"Memory", "Available", "Anon resident", Metric::available, Metric::residentAnon, Metric::memoryStall,
-      Unit::bytes},
+     {"Memory", "Used RAM", "Anon resident", Metric::usedRam, Metric::residentAnon, Metric::memoryStall, Unit::bytes},
      {"Disk", "Read", "Write", Metric::diskRead, Metric::diskWrite, Metric::ioStall, Unit::bytesPerSecond},
      {"Network", "Receive", "Transmit", Metric::receive, Metric::transmit, absent, Unit::bytesPerSecond}}};
 

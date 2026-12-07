@@ -123,6 +123,12 @@ HardwareInterval hardwareInterval(Milliseconds begin, Milliseconds end, const Ha
     HardwareInterval interval{begin, end, {}};
     auto& values = interval.measured;
     if (before.memory && after.memory) {
+        const auto& start = *before.memory;
+        const auto& finish = *after.memory;
+        if (start.availableBytes <= start.totalBytes && finish.availableBytes <= finish.totalBytes) {
+            values[Metric::usedRam] = start.totalBytes - start.availableBytes;
+            interval.usedRamAtEnd = finish.totalBytes - finish.availableBytes;
+        }
         values[Metric::available] = before.memory->availableBytes;
         values[Metric::residentAnon] = before.memory->anonymousResidentBytes;
         values[Metric::ramTotal] = before.memory->totalBytes;

@@ -48,14 +48,6 @@ Add a single **Animate transitions** checkbox to Settings, enabled by default. E
 
 **Accept when** the same actions reach the same final viewport, selection and keyboard focus in both modes. Turn the checkbox off during an active transition and verify that it settles immediately. Exercise a zoom reversal and a dialog open/close in quick succession. Request animation frames only while a visible transition is active. Check frame diagnostics after it settles and verify zero hidden-window submissions.
 
-### R-021 · Show used RAM as the primary Memory chart series
-
-**Depends on** R-006, R-007. **Area** Linux memory telemetry and presentation.
-
-Lead the machine Memory row with **Used RAM**. Define it on Linux as `MemTotal - MemAvailable` from the same observation in `/proc/meminfo`, expressed in bytes. Label the primary trace, hover reading and interval summary consistently. Compute used RAM per observation before reducing it to a peak or a start/end change. Keep available RAM identifiable in interval details, and label anonymous resident pages and per-process RSS separately.
-
-**Accept when** a replay with 16 GiB total and available RAM falling from 10 GiB to 7 GiB shows used RAM rising from 6 GiB to 9 GiB. Hover and the interval inspector agree on a 9 GiB peak and a +3 GiB change. Verify the live chart against the corresponding kernel readings. Missing inputs or an available value above total leave a gap in the used series.
-
 ## Exploration
 
 ### R-011 · Arm a bounded high-resolution Linux capture
@@ -99,6 +91,16 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-021 · Show used RAM as the primary Memory chart series
+
+**Depends on** R-006, R-007. **Area** Linux memory telemetry and presentation.
+
+Lead the machine Memory row with **Used RAM**. Define it on Linux as `MemTotal - MemAvailable` from the same observation in `/proc/meminfo`, expressed in bytes. Label the primary trace, hover reading and interval summary consistently. Compute used RAM per observation before reducing it to a peak or a start/end change. Keep available RAM identifiable in interval details, and label anonymous resident pages and per-process RSS separately.
+
+**Accept when** a replay with 16 GiB total and available RAM falling from 10 GiB to 7 GiB shows used RAM rising from 6 GiB to 9 GiB. Hover and the interval inspector agree on a 9 GiB peak and a +3 GiB change. Verify the live chart against the corresponding kernel readings. Missing inputs or an available value above total leave a gap in the used series.
+
+**Completed 2026-12-07.** Used RAM is calculated separately for each pair of total and available readings, including the end of a selected interval. In the native Plasma Wayland replay, the 2.999–7.999 s selection showed 6.0 GiB at the start, 9.0 GiB at the peak and end, and a 3.0 GiB increase. Hover at 5.482 s showed 9.0 GiB. The live chart showed 9.1 GiB while its traced kernel reads yielded 9.07–9.08 GiB before display rounding. The capture test covers missing and inconsistent inputs. All 16 Clang Debug and Release CTests passed.
 
 ### R-010 · Make the desktop view usable across scale and appearance changes
 

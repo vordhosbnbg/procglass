@@ -1,4 +1,6 @@
 #include "collect/linux/CpuRecorder.hpp"
+#include "collect/linux/HardwareReplay.hpp"
+#include "core/HardwareSummary.hpp"
 #include <chrono>
 #include <cmath>
 
@@ -6,6 +8,20 @@ using namespace procglass;
 using namespace std::chrono_literals;
 
 int main() {
+    constexpr auto gib = 1024.0 * 1024 * 1024;
+    HardwareHistory replay(8);
+    for (int i = 0; i < 7; ++i)
+        if (!replay.append(hardwareInterval(i * 1s, (i + 1) * 1s, replayHardware(i), replayHardware(i + 1))))
+            return 1;
+    const auto used = summarizeHardware(replay, Metric::usedRam, 2s, 5s);
+    if (replay.at(5500ms)->measured[Metric::usedRam] != 9 * gib || used.start != 6 * gib || used.end != 9 * gib ||
+        used.peak != 9 * gib || used.end - used.start != 3 * gib)
+        return 1;
+    auto invalid = replayHardware(5);
+    invalid.memory->availableBytes = invalid.memory->totalBytes + 1;
+    if (std::isfinite(hardwareInterval(4s, 5s, replayHardware(4), invalid).measured[Metric::usedRam]) ||
+        std::isfinite(hardwareInterval(5s, 6s, {}, replayHardware(6)).measured[Metric::usedRam]))
+        return 1;
     CpuCapture capture({"diskA", "ethA"}, 100);
     HardwareReading a;
     a.memory = MemoryReading{8192, 4096, 2048};

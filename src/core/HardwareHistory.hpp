@@ -11,6 +11,7 @@ enum class Metric : unsigned {
     cpu,
     cores,
     cpuStall,
+    usedRam,
     available,
     residentAnon,
     ramTotal,
@@ -38,6 +39,7 @@ struct HardwareInterval {
     Milliseconds begin{}, end{};
     HardwareValues measured;
     // Gauges hold the observed start value until the next sample. Keep the actual reading at the right boundary.
+    double usedRamAtEnd{noReading};
     double availableAtEnd{noReading};
     double residentAtEnd{noReading};
 };

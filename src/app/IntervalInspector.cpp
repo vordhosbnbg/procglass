@@ -13,7 +13,11 @@ struct Measure {
 constexpr Measure cpu[]{{"Machine CPU mean", Metric::cpu, Unit::percent, Measure::mean},
                         {"CPU work", Metric::cores, Unit::coreSeconds, Measure::integral},
                         {"System CPU stall", Metric::cpuStall, Unit::seconds, Measure::integral}};
-constexpr Measure memory[]{{"Anon resident at start", Metric::residentAnon, Unit::bytes, Measure::start},
+constexpr Measure memory[]{{"Used RAM at start", Metric::usedRam, Unit::bytes, Measure::start},
+                           {"Used RAM peak", Metric::usedRam, Unit::bytes, Measure::peak},
+                           {"Used RAM at end", Metric::usedRam, Unit::bytes, Measure::end},
+                           {"Used RAM change", Metric::usedRam, Unit::bytes, Measure::change},
+                           {"Anon resident at start", Metric::residentAnon, Unit::bytes, Measure::start},
                            {"Anon resident peak", Metric::residentAnon, Unit::bytes, Measure::peak},
                            {"Anon resident at end", Metric::residentAnon, Unit::bytes, Measure::end},
                            {"Anon resident change", Metric::residentAnon, Unit::bytes, Measure::change},
