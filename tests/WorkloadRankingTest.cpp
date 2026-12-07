@@ -7,7 +7,119 @@
 using namespace procglass;
 using namespace std::chrono_literals;
 
+bool sameSpans(const WorkloadTracks& a, const WorkloadTracks& b) {
+    auto left = a.history().intervals(), right = b.history().intervals();
+    if (left[0].size() + left[1].size() != right[0].size() + right[1].size())
+        return false;
+    for (auto part : left)
+        for (const auto& span : part) {
+            const auto* expected = b.at(span.begin);
+            if (!expected || expected->begin != span.begin || expected->end != span.end)
+                return false;
+            for (unsigned m = 0; m < span.values.size(); ++m) {
+                const auto& x = span.values[m];
+                const auto& y = expected->values[m];
+                if (x.sum != y.sum || x.reported != y.reported || x.expected != y.expected)
+                    return false;
+            }
+        }
+    return true;
+}
+
+bool delayedPublication() {
+    WorkloadHistory writer, reader;
+    SubjectSlot process{};
+    for (int i = 0; i < 100; ++i) {
+        writer.beginFrame(i * 4s, (i + 1) * 4s);
+        if (!i)
+            process = writer.create(SubjectKind::process, noSubject, LaneBoundary::root);
+        writer.record({process, double(i), 0, 1, 100});
+        if (!i && writer.publishTo(reader) != 1)
+            return false;
+    }
+    if (!reader.at(1s) || writer.at(1s) || writer.publishTo(reader) != writer.frameCount())
+        return false;
+    auto latest = reader.at(399s);
+    if (!latest || latest->samples.front().cpuCores != 99 || reader.at(1s))
+        return false;
+    writer.record({process, 100., 0, 1, 100});
+    writer.record({Resource::disk, 0, {}});
+    writer.coverage().missedProcesses = 3;
+    if (writer.publishTo(reader) != 1)
+        return false;
+    latest = reader.at(399s);
+    if (latest->samples.size() != 2 || latest->devices.size() != 1 || latest->coverage.missedProcesses != 3)
+        return false;
+    reader.record({process, 77., 0, 1, 100});
+    writer.record({process, 44., 0, 1, 100});
+    return writer.publishTo(reader) == 3 && reader.at(399s)->samples.back().cpuCores == 44;
+}
+
+bool incrementalTracks() {
+    WorkloadHistory producer, published;
+    WorkloadTracks live;
+    SubjectSlot job{}, member{}, unit{}, child{};
+    Milliseconds time{};
+    for (int i = 0; i < 240; ++i) {
+        const auto begin = time + (i % 17 == 0 ? 370ms : 0ms);
+        time = begin + (i % 11 == 0 ? 4500ms : 3300ms);
+        producer.beginFrame(begin, time);
+        if (!i) {
+            job = producer.create(SubjectKind::process, noSubject, LaneBoundary::root);
+            member = producer.create(SubjectKind::process, job, LaneBoundary::inherited);
+            unit = producer.create(SubjectKind::cgroup, noSubject, LaneBoundary::unit);
+            producer.metadata(unit).cgroup = "/compile.service";
+            child = producer.create(SubjectKind::cgroup, unit, LaneBoundary::inherited);
+            producer.metadata(child).cgroup = "/compile.service/workers";
+        }
+        producer.record({job, (i % 7) / 8., 3, 7, 1300});
+        producer.record({member, i % 4 == 0 ? noReading : .25, 5, 11, 2200});
+        producer.record({unit, i % 11 == 0 ? noReading : .75, 4, 9, noReading});
+        producer.record({child, .125, 1, 2, noReading});
+        if (i % 21 == 0) {
+            auto transient = producer.create(SubjectKind::process, job, LaneBoundary::inherited);
+            producer.record({transient, .9, 1, 1, 100});
+        }
+        const auto copied = producer.publishTo(published);
+        if (copied != producer.frame(producer.frameCount() - 1).samples.size() || producer.publishTo(published) != 0 ||
+            published.frame(0).samples.data() == producer.frame(0).samples.data())
+            return false;
+        const auto lane = published.metadata(job).ref;
+        const auto visits = live.prepare(published, lane);
+        if (visits != published.frame(published.frameCount() - 1).samples.size() || live.prepare(published, lane))
+            return false;
+        WorkloadTracks reference;
+        reference.prepare(published, lane);
+        if (!sameSpans(live, reference))
+            return false;
+    }
+    const auto unitRef = producer.metadata(unit).ref;
+    live.prepare(producer, unitRef);
+    // Changing the unit boundary of a retained subject invalidates its historical lane sums.
+    producer.metadata(child).cgroup = "/compile.service/child.scope";
+    producer.beginFrame(time, time + 4s);
+    producer.record({unit, .5, 1, 2, noReading});
+    producer.record({child, .25, 3, 4, noReading});
+    if (live.prepare(producer, unitRef) <= 2)
+        return false;
+    WorkloadTracks reference;
+    reference.prepare(producer, unitRef);
+    if (!sameSpans(live, reference))
+        return false;
+    // Forks can edit an already published scan at identical timestamps and observation counts.
+    WorkloadHistory a = producer, b = producer;
+    a.record({unit, 1., 2, 1, noReading});
+    b.record({unit, 3., 2, 1, noReading});
+    live.prepare(a, unitRef);
+    live.prepare(b, unitRef);
+    reference.prepare(b, unitRef);
+    const auto* tail = live.at(time + 1ms);
+    return tail && (*tail)[WorkMetric::cpu].sum == 3.5 && sameSpans(live, reference);
+}
+
 int main() {
+    if (!incrementalTracks() || !delayedPublication())
+        return 1;
     WorkloadReplay fixture;
     HardwareHistory hardware(60);
     for (unsigned t = 0; t <= 40; ++t) {
@@ -120,7 +232,7 @@ int main() {
         (*tracks.at(10s))[WorkMetric::resident].reported || (*tracks.at(10s))[WorkMetric::cpu].sum <= 0)
         return 1;
     tracks.prepare(work, unit, worker);
-    if (!tracks.spans().empty())
+    if (!tracks.history().intervals()[0].empty())
         return 1;
     ranking.prepare(work, hardware, 40s, 21s, 39s, Resource::cpu);
     if (ranking.rows().size() != 20 || ranking.machine() != 9)

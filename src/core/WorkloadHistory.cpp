@@ -1,9 +1,16 @@
 #include "core/WorkloadHistory.hpp"
+#include <atomic>
 
 namespace procglass {
 namespace {
 std::string_view basename(std::string_view path) {
     return path.substr(path.rfind('/') + 1);
+}
+template <class T> void copySuffix(const std::vector<T>& source, std::vector<T>& destination) {
+    if (source.size() <= destination.size())
+        destination.resize(source.size());
+    else
+        destination.insert(destination.end(), source.begin() + destination.size(), source.end());
 }
 } // namespace
 std::string_view SubjectInfo::name() const {
@@ -29,6 +36,37 @@ std::string_view SubjectInfo::unit() const {
 WorkloadHistory::WorkloadHistory() {
     // Grow the catalog on discovery. Spare slots retain their bounded strings for future identities.
     free_.reserve(catalogLimit);
+}
+unsigned WorkloadHistory::publishTo(WorkloadHistory& destination) const {
+    if (this == &destination)
+        return 0;
+    destination.subjects_ = subjects_;
+    destination.references_ = references_;
+    destination.free_ = free_;
+    unsigned copied = 0;
+    for (std::size_t i = 0; i < frames_.size(); ++i) {
+        const auto& src = frames_[i];
+        auto& dst = destination.frames_[i];
+        if (src.id != dst.id) {
+            dst = src;
+            copied += static_cast<unsigned>(src.samples.size());
+        } else {
+            // Same scan, possibly clipped, expired or published while still growing.
+            copied += static_cast<unsigned>(src.samples.size() - std::min(src.samples.size(), dst.samples.size()));
+            copySuffix(src.samples, dst.samples);
+            copySuffix(src.devices, dst.devices);
+            dst.begin = src.begin;
+            dst.end = src.end;
+            dst.coverage = src.coverage;
+        }
+    }
+    destination.first_ = first_;
+    destination.count_ = count_;
+    destination.current_ = current_;
+    destination.revision_ = revision_;
+    destination.nextSerial_ = nextSerial_;
+    destination.writer_.owned = false;
+    return copied;
 }
 const WorkFrame* WorkloadHistory::at(Milliseconds time) const {
     std::size_t lo = 0, hi = count_;
@@ -69,6 +107,11 @@ void WorkloadHistory::removeOldest() {
     first_ = (first_ + 1) % frameLimit;
     --count_;
 }
+void WorkloadHistory::identifyFrame() {
+    static std::atomic_uint64_t next{1};
+    frames_[current_].id = next.fetch_add(1, std::memory_order_relaxed);
+    writer_.owned = true;
+}
 void WorkloadHistory::beginFrame(Milliseconds begin, Milliseconds end) {
     const auto cutoff = end - retention;
     while (count_ && (frame(0).end <= cutoff || count_ == frameLimit))
@@ -76,6 +119,7 @@ void WorkloadHistory::beginFrame(Milliseconds begin, Milliseconds end) {
     current_ = (first_ + count_) % frameLimit;
     ++count_;
     auto& latest = frames_[current_];
+    identifyFrame();
     latest.begin = std::max(begin, cutoff);
     latest.end = end;
     latest.coverage = {};
@@ -119,8 +163,11 @@ SubjectSlot WorkloadHistory::create(SubjectKind kind, SubjectSlot parent, LaneBo
 void WorkloadHistory::record(DeviceContributors contributors) {
     auto& devices = frames_[current_].devices;
     // At most one ranked summary per disk and two per graphics adapter in a scan.
-    if (devices.size() < DeviceNames::maxIoDevices + 2 * GpuPercentages::capacity)
+    if (devices.size() < DeviceNames::maxIoDevices + 2 * GpuPercentages::capacity) {
+        if (!writer_.owned)
+            identifyFrame();
         devices.push_back(std::move(contributors));
+    }
 }
 void WorkloadHistory::record(WorkSample sample) {
     if (sample.subject == noSubject)
@@ -130,6 +177,8 @@ void WorkloadHistory::record(WorkSample sample) {
         ++f.coverage.omitted;
         return;
     }
+    if (!writer_.owned)
+        identifyFrame();
     ++references_[sample.subject];
     subjects_[sample.subject].last = f.end;
     f.samples.push_back(sample);

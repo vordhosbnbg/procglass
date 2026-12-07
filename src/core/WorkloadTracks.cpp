@@ -10,21 +10,27 @@ void WorkValue::add(double reading) {
         sum += reading;
     }
 }
-void WorkloadTracks::groupMembers(const WorkloadHistory& work, SubjectSlot lane) {
+bool WorkloadTracks::groupMembers(const WorkloadHistory& work, SubjectSlot lane) {
     members_.clear();
     groups_.clear();
-    inLane_.assign(work.slots(), 0);
+    inLane_.resize(work.slots());
     const auto kind = work.metadata(lane).kind;
+    bool regrouped = false;
+    std::uint64_t highest = 0;
     for (SubjectSlot slot = 0; slot < work.slots(); ++slot) {
         const auto& m = work.metadata(slot);
-        if (!m.ref.serial || m.kind != kind)
-            continue;
-        const auto owner = kind == SubjectKind::process ? m.lane : work.owningUnit(slot);
-        if (owner == lane) {
-            inLane_[slot] = 1;
+        bool included = false;
+        if (m.ref.serial && m.kind == kind)
+            included = (kind == SubjectKind::process ? m.lane : work.owningUnit(slot)) == lane;
+        // A newly discovered or recycled identity cannot change the sums of any retained older scan.
+        if (m.ref.serial && m.ref.serial <= highestSubject_ && included != bool(inLane_[slot]))
+            regrouped = true;
+        highest = std::max(highest, m.ref.serial);
+        inLane_[slot] = included;
+        if (included)
             members_.push_back(slot);
-        }
     }
+    highestSubject_ = highest;
     // A clipped or inaccessible executable cannot establish that two workers ran the same file.
     const auto key = [&](SubjectSlot slot) {
         const auto& m = work.metadata(slot);
@@ -43,29 +49,60 @@ void WorkloadTracks::groupMembers(const WorkloadHistory& work, SubjectSlot lane)
         else
             ++groups_.back().count;
     }
+    return regrouped;
 }
-void WorkloadTracks::prepare(const WorkloadHistory& work, SubjectRef lane, SubjectRef member) {
-    const bool rebuild = revision_ != work.revision() || lane_ != lane;
-    if (!rebuild && member_ == member)
-        return;
+unsigned WorkloadTracks::prepare(const WorkloadHistory& work, SubjectRef lane, SubjectRef member) {
+    const auto count = work.frameCount();
+    const auto* latest = count ? &work.frame(count - 1) : nullptr;
+    const auto id = latest ? latest->id : 0;
+    const auto samples = latest ? latest->samples.size() : 0;
+    const bool sameLane = lane_ == lane;
+    const bool sameSelection = sameLane && member_ == member;
+    if (sameSelection && id == latestId_ && samples == latestSamples_)
+        return 0;
+
+    // Revisions count capture frames. The unique frame ID verifies that two equal revisions
+    // really overlap, including when a different capture is published into the same snapshot.
+    const auto added = work.revision() - revision_;
+    auto next = std::size_t{0};
+    if (sameSelection && valid_ && added < count) {
+        const auto& previous = work.frame(count - 1 - added);
+        if (previous.id == latestId_ && previous.samples.size() == latestSamples_)
+            next = count - added;
+    }
+    const bool catalogChanged = !sameLane || id != latestId_ || samples != latestSamples_;
     revision_ = work.revision();
+    latestId_ = id;
+    latestSamples_ = samples;
     lane_ = lane;
     member_ = member;
-    count_ = 0;
+    valid_ = false;
     if (!work.contains(lane)) {
         members_.clear();
         groups_.clear();
-        return;
+        spans_.clear();
+        return 0;
     }
-    if (rebuild)
-        groupMembers(work, lane.slot);
-    if (member.serial && (!work.contains(member) || !inLane_[member.slot]))
-        return;
+    if (catalogChanged && groupMembers(work, lane.slot))
+        next = 0;
+    if (member.serial && (!work.contains(member) || !inLane_[member.slot])) {
+        spans_.clear();
+        return 0;
+    }
+    if (next)
+        spans_.discardBefore(work.frame(0).begin);
+    else {
+        spans_.clear();
+        spans_.ensureCapacity(WorkloadHistory::frameLimit);
+    }
+    valid_ = true;
+    unsigned visited = 0;
     const bool processes = work.metadata(lane.slot).kind == SubjectKind::process;
-    for (std::size_t n = 0; n < work.frameCount(); ++n) {
+    for (std::size_t n = next; n < count; ++n) {
         const auto& frame = work.frame(n);
         if (frame.end <= frame.begin)
             continue;
+        visited += static_cast<unsigned>(frame.samples.size());
         WorkSpan span{frame.begin, frame.end, {}};
         for (const auto& sample : frame.samples) {
             if (!inLane_[sample.subject] || (member.serial && sample.subject != member.slot))
@@ -80,13 +117,8 @@ void WorkloadTracks::prepare(const WorkloadHistory& work, SubjectRef lane, Subje
                 v[static_cast<unsigned>(WorkMetric::writes)].add(sample.writeRate);
             }
         }
-        spans_[count_++] = span;
+        (void)spans_.append(span);
     }
-}
-const WorkSpan* WorkloadTracks::at(Milliseconds time) const {
-    const auto data = spans();
-    const auto it =
-        std::partition_point(data.begin(), data.end(), [&](const WorkSpan& span) { return span.end <= time; });
-    return it != data.end() && it->begin <= time ? &*it : nullptr;
+    return visited;
 }
 } // namespace procglass

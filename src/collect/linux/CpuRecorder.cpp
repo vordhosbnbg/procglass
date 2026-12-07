@@ -334,8 +334,8 @@ bool CpuRecorder::readLatest(CpuSnapshot& destination, bool includeHardware, Wor
     }
     std::lock_guard lock(mutex_);
     capture_.snapshot().publishTo(destination, includeHardware);
-    if (workloads && workloads_ && workloads->revision() != workloads_->capture.history().revision())
-        *workloads = workloads_->capture.history();
+    if (workloads && workloads_ && workloads->latestFrameId() != workloads_->capture.history().latestFrameId())
+        workloads_->capture.history().publishTo(*workloads);
     return !failed_;
 }
 } // namespace procglass

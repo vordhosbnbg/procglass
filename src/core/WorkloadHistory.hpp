@@ -63,6 +63,7 @@ struct WorkCoverage {
     bool processScan{}, groupScan{};
 };
 struct WorkFrame {
+    std::uint64_t id{};
     Milliseconds begin{}, end{};
     WorkCoverage coverage;
     std::vector<WorkSample> samples;
@@ -74,6 +75,11 @@ class WorkloadHistory {
     static constexpr unsigned catalogLimit = 6144, frameLimit = 76, samplesPerFrame = 3072;
     static constexpr Milliseconds retention = std::chrono::minutes(5);
     WorkloadHistory();
+    // Publish owned frame storage. Returns the number of numeric sample records copied.
+    unsigned publishTo(WorkloadHistory& destination) const;
+    [[nodiscard]] std::uint64_t latestFrameId() const {
+        return count_ ? frames_[current_].id : 0;
+    }
     void beginFrame(Milliseconds begin, Milliseconds end);
     // A created subject must receive an observation in the current frame.
     [[nodiscard]] SubjectSlot create(SubjectKind kind, SubjectSlot parent, LaneBoundary boundary);
@@ -101,6 +107,8 @@ class WorkloadHistory {
     }
     [[nodiscard]] const WorkFrame* at(Milliseconds time) const;
     WorkCoverage& coverage() {
+        if (!writer_.owned)
+            identifyFrame();
         return frames_[current_].coverage;
     }
     [[nodiscard]] std::uint64_t revision() const {
@@ -108,6 +116,17 @@ class WorkloadHistory {
     }
 
   private:
+    // Copies can share the identity of a completed scan. Editing the copied scan forks it.
+    struct ActiveWriter {
+        bool owned{};
+        ActiveWriter() = default;
+        ActiveWriter(const ActiveWriter&) {}
+        ActiveWriter& operator=(const ActiveWriter&) {
+            owned = false;
+            return *this;
+        }
+    } writer_;
+    void identifyFrame();
     void removeOldest();
     void release(SubjectSlot slot);
     std::vector<SubjectInfo> subjects_;

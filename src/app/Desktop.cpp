@@ -416,10 +416,12 @@ class Desktop {
         std::fprintf(stderr,
                      "procglass work us=%" PRId64 " duration_us=%" PRId64 " causes=%u moved=%d "
                      "plot_scans=%u tessellations=%u chart_vertices=%u layouts=%u geometry_bytes=%zu "
-                     "imgui_allocs=%d submissions=%u presents_queued=%u scalar_readings=%zu peak_readings=%zu\n",
+                     "imgui_allocs=%d submissions=%u presents_queued=%u scalar_readings=%zu peak_readings=%zu "
+                     "workload_readings=%zu\n",
                      start, g_get_monotonic_time() - start, causes, timeline_.displayedRange().begin != range.begin,
                      work.plotScans, work.tessellations, work.chartVertices, work.layouts, work.geometryBytes,
-                     allocations() - before, work.submissions, work.presents, work.scalarReadings, work.peakReadings);
+                     allocations() - before, work.submissions, work.presents, work.scalarReadings, work.peakReadings,
+                     work.workloadReadings);
     }
 
     void paint() {

@@ -22,11 +22,14 @@ struct SiblingGroup {
 // Numeric spans retain capture resolution. Catalog indices belong to the same history revision.
 class WorkloadTracks {
   public:
-    void prepare(const WorkloadHistory& work, SubjectRef lane, SubjectRef member = {});
-    [[nodiscard]] std::span<const WorkSpan> spans() const {
-        return {spans_.data(), count_};
+    // Returns the number of process or cgroup sample records visited.
+    unsigned prepare(const WorkloadHistory& work, SubjectRef lane, SubjectRef member = {});
+    [[nodiscard]] const IntervalRing<WorkSpan>& history() const {
+        return spans_;
     }
-    [[nodiscard]] const WorkSpan* at(Milliseconds time) const;
+    [[nodiscard]] const WorkSpan* at(Milliseconds time) const {
+        return spans_.at(time);
+    }
     [[nodiscard]] std::span<const SiblingGroup> groups() const {
         return groups_;
     }
@@ -35,13 +38,14 @@ class WorkloadTracks {
     }
 
   private:
-    void groupMembers(const WorkloadHistory& work, SubjectSlot lane);
+    bool groupMembers(const WorkloadHistory& work, SubjectSlot lane);
     std::vector<std::uint8_t> inLane_;
     std::vector<SubjectSlot> members_;
     std::vector<SiblingGroup> groups_;
-    std::array<WorkSpan, WorkloadHistory::frameLimit> spans_{};
-    unsigned count_{};
-    std::uint64_t revision_{};
+    IntervalRing<WorkSpan> spans_{0};
+    std::uint64_t revision_{}, latestId_{}, highestSubject_{};
+    std::size_t latestSamples_{};
+    bool valid_{};
     SubjectRef lane_, member_;
 };
 } // namespace procglass

@@ -60,6 +60,11 @@ template <class Interval> class IntervalRing {
     [[nodiscard]] std::uint64_t identity() const {
         return identity_;
     }
+    void clear() {
+        first_ = count_ = 0;
+        appended_ = copiedFrom_ = 0;
+        identity_ = nextIdentity();
+    }
     [[nodiscard]] std::size_t capacity() const {
         return slots_.size();
     }

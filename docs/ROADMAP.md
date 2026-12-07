@@ -56,6 +56,10 @@ In consecutive Release runs of the 13-series fixture with labels, median prepara
 
 **Staircase fidelity, 2026-12-07.** A six-row offscreen GPU comparison found 16,933–22,638 differing RGB pixels out of 864,000 for one joined polyline per run at 1×, and 22,873–22,958 at 1.25× with a noninteger zoom. Reordering the translucent fills alone changed up to 3,192 pixels. Preserve the independent 1.3-unit stroke ends and the per-span paint order when batching. [Fixture, quarter-pixel results and decision](performance/chart-rendering.md#staircase-corners-and-fill-order).
 
+**Workload spans and publication, 0.8.8.** Each scan has an identity shared with its published copy. The recorder publishes the new numeric records and device summaries while keeping independent reader storage. The lane cache retains up to 76 capture-time spans (6,080 bytes on x86-64) and handles expiration by clipping or advancing the oldest interval. A missed scan catches up from the overlapping frame or rebuilds on a replaced stream. Changing member, lane or the ownership of a retained subject recalculates the affected view. Coverage counts and the boundary for process I/O accounting are preserved. Lane aggregation is dormant without an open workload detail view.
+
+A Release fixture ran 1,536 process observations every four seconds across 64 jobs with five minutes retained. Median CPU time over seven runs of 100 advances fell from 176.46 to 12.08 µs for preparing the selected job and from 395.60 to 34.29 µs for publishing an owned snapshot. Both checksums agreed. Debug and Release passed 23/23, including a 240-scan comparison with a freshly prepared lane, exact record-visit counts, independent reader lag and wrap, partial-frame forks, member discovery and a service-boundary change. Native KWin Wayland replay opened the workload lane and verified its contributor tooltip. Workload chart maxima, peak labels and GPU drawing remain outstanding.
+
 ## Exploration
 
 ### R-011 · Arm a bounded high-resolution Linux capture

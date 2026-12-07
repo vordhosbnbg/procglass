@@ -108,9 +108,11 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
         ImGui::TextWrapped("%s   /   observed %.1f to %.1f s", memberLabel(lane).data(), lane.first.count() / 1000.,
                            lane.last.count() / 1000.);
     }
-    tracks_.prepare(work, lane_, member_);
+    unsigned visited = tracks_.prepare(work, lane_, member_);
     chooseMember(work);
-    tracks_.prepare(work, lane_, member_);
+    visited += tracks_.prepare(work, lane_, member_);
+    if (auto* trace = FrameWork::current)
+        trace->workloadReadings += visited;
     if (member_.serial && !work.contains(member_)) {
         ImGui::TextUnformatted("Selected identity has expired.");
         return {};
@@ -171,12 +173,13 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
                     bottom = y + rowHeight(row) - (readouts.wide() ? line * .5f : 4);
         FrameWork::scan();
         double max = 0;
-        for (const auto& span : tracks_.spans())
-            if (span.begin < viewport.end && span.end > viewport.begin) {
-                max = std::max(max, span[m].sum);
-                if (io)
-                    max = std::max(max, span[WorkMetric::writes].sum);
-            }
+        for (auto part : tracks_.history().intervals())
+            for (const auto& span : part)
+                if (span.begin < viewport.end && span.end > viewport.begin) {
+                    max = std::max(max, span[m].sum);
+                    if (io)
+                        max = std::max(max, span[WorkMetric::writes].sum);
+                }
         const auto limit = std::exp2(std::ceil(std::log2(std::max(max, 1.))));
         const auto value = [&](WorkMetric metric) {
             const auto v = at ? (*at)[metric] : WorkValue{};
@@ -198,18 +201,20 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
         auto series = [&](WorkMetric metric, ImU32 color, bool fill) {
             TraceChartVertices trace(draw->VtxBuffer.Size);
             FrameWork::scan();
-            for (const auto& span : tracks_.spans()) {
-                const auto& v = span[metric];
-                if (!v.reported || span.begin >= viewport.end || span.end <= viewport.begin)
-                    continue;
-                const float l = xAt(span.begin), r = xAt(span.end);
-                const float valueY = bottom - 1 - static_cast<float>(v.sum / limit) * (bottom - top - 2);
-                if (fill)
-                    draw->AddRectFilled({l, valueY}, {r, bottom}, (color & 0xffffff) | (((color >> 24) / 4u) << 24));
-                draw->AddLine({l, valueY}, {r, valueY}, color, 1.5f);
-                if (v.reported < v.expected)
-                    draw->AddLine({l, top + 1}, {r, top + 1}, tint(palette.pressure));
-            }
+            for (auto part : tracks_.history().intervals())
+                for (const auto& span : part) {
+                    const auto& v = span[metric];
+                    if (!v.reported || span.begin >= viewport.end || span.end <= viewport.begin)
+                        continue;
+                    const float l = xAt(span.begin), r = xAt(span.end);
+                    const float valueY = bottom - 1 - static_cast<float>(v.sum / limit) * (bottom - top - 2);
+                    if (fill)
+                        draw->AddRectFilled({l, valueY}, {r, bottom},
+                                            (color & 0xffffff) | (((color >> 24) / 4u) << 24));
+                    draw->AddLine({l, valueY}, {r, valueY}, color, 1.5f);
+                    if (v.reported < v.expected)
+                        draw->AddLine({l, top + 1}, {r, top + 1}, tint(palette.pressure));
+                }
         };
         series(m, tint(palette.primary), true);
         if (io)
@@ -221,10 +226,11 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
             auto peaks = [&](WorkMetric metric, ChartPeaks& output) {
                 FrameWork::scan();
                 PeakFinder finder(viewport, output);
-                for (const auto& frame : tracks_.spans()) {
-                    const auto& v = frame[metric];
-                    finder.observe(frame.begin, frame.end, v.reported ? v.sum : noReading);
-                }
+                for (auto part : tracks_.history().intervals())
+                    for (const auto& frame : part) {
+                        const auto& v = frame[metric];
+                        finder.observe(frame.begin, frame.end, v.reported ? v.sum : noReading);
+                    }
                 finder.finish();
             };
             peaks(m, primary);
@@ -256,9 +262,8 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
                                 (*at)[WorkMetric::cpu].expected);
     }
     ImGui::TextWrapped(
-        "%s",
-        process ? "Task I/O includes waited-for children. Shared pages can occur in multiple RSS readings."
-                : "Unit storage and CPU exclude separately attributed nested units. Unit RSS was not captured.");
+        "%s", process ? "Task I/O includes waited-for children. Shared pages can occur in multiple RSS readings."
+                      : "Unit storage and CPU exclude separately attributed nested units. Unit RSS was not captured.");
     if (hovered && !ImGui::IsMouseDown(ImGuiMouseButton_Middle) && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
         return inspected;
     return {};
