@@ -9,10 +9,10 @@ CpuHistory::CpuHistory(std::size_t capacity) : slots_(capacity) {}
 
 std::array<std::span<const CpuInterval>, 2> CpuHistory::intervals() const {
     const std::span<const CpuInterval> slots(slots_);
-    if (slots.empty() || count_ < slots.size()) {
-        return {slots.first(std::min(slots.size(), count_)), std::span<const CpuInterval>{}};
-    }
-    return {slots.subspan(next_), slots.first(next_)};
+    if (slots.empty())
+        return {};
+    const auto tail = std::min(count_, slots.size() - first_);
+    return {slots.subspan(first_, tail), slots.first(count_ - tail)};
 }
 
 bool CpuHistory::append(CpuInterval interval) {
@@ -20,15 +20,26 @@ bool CpuHistory::append(CpuInterval interval) {
         !std::isfinite(interval.busyFraction) || interval.busyFraction < 0 || interval.busyFraction > 1) {
         return false;
     }
-    if (count_ && interval.begin < slots_[next_ ? next_ - 1 : slots_.size() - 1].end) {
+    const auto next = (first_ + count_) % slots_.size();
+    if (count_ && interval.begin < slots_[next ? next - 1 : slots_.size() - 1].end)
         return false;
-    }
-    slots_[next_++] = interval;
-    if (next_ == slots_.size()) {
-        next_ = 0;
-    }
-    count_ = std::min(count_ + 1, slots_.size());
+    slots_[next] = interval;
+    if (count_ == slots_.size())
+        first_ = (first_ + 1) % slots_.size();
+    else
+        ++count_;
     return true;
+}
+
+void CpuHistory::discardBefore(Milliseconds cutoff) {
+    if (slots_.empty())
+        return;
+    while (count_ && slots_[first_].end <= cutoff) {
+        first_ = (first_ + 1) % slots_.size();
+        --count_;
+    }
+    if (count_)
+        slots_[first_].begin = std::max(slots_[first_].begin, cutoff);
 }
 
 CpuSummary CpuHistory::summarize(Milliseconds begin, Milliseconds end) const {

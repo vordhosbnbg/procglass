@@ -1,22 +1,10 @@
 # ProcGlass roadmap
 
-Updated 2026-12-07. The repository builds a headless CPU sampler and an interactive Plasma tray replay. The next milestone connects resident live CPU history to that tray and its timeline. [Build and run](../README.md) · [Ownership decision](architecture/0001-history-and-presentation.md)
+Updated 2026-12-07. The default executable records live CPU history for the Plasma tray and Vulkan timeline. The desktop also supports deterministic replay. [Build and run](../README.md) · [Ownership decision](architecture/0001-history-and-presentation.md)
 
 Stable IDs survive reordering. **Pending** items describe the implementation path. **Exploration** items preserve a question, its prerequisites, and the evidence needed to adopt a solution. Move an item to **In progress** when work begins and to **Done** after its acceptance checks pass. Record the date, preset, checks run, and outstanding platform limits. Keep long results in a linked report when needed. Run `python3 tools/checkRoadmap.py` after moving or adding items.
 
 ## In progress
-
-### R-003 · Keep real CPU history while the window is closed
-
-**Depends on** R-001. **Area** Collector and history. The one-shot `--sample` already reads aggregate CPU. Turn that path into a resident producer.
-
-Start with approximately one reading per second and five minutes of in-memory history as tunable prototype values. Derive a reading from the actual monotonic interval. Keep acquisition independent of painting and share the same history with the tray and window. Specify baseline, late sample, suspend/resume, reset, retention, and orderly shutdown behavior. Use owning data at the handoff so the producer can keep sampling while a consumer reads.
-
-Compare the current deque-backed `CpuHistory` with a preallocated circular buffer using the same replay and retention limit. Count steady-state allocations over repeated wraparound. Check that clipped selections and intervals containing gaps produce the same covered duration and weighted mean after eviction. Record the comparison and the storage choice here.
-
-**Storage result, 2026-12-07.** On Arch Linux x86-64, Clang `-O3`, filling 300 slots then running 30,000 append/query pairs counted 1,428 calls to `operator new` with the deque and zero with the preallocated ring. The replay used 750 ms intervals every second, with busy fraction `(sampleIndex % 9) / 8.0`. Each query covered the preceding 3,250 ms through 125 ms into the new sample. Both implementations produced the same total coverage (71,958,000 ms including warm-up) and sum of means (15,147.884253902819). Selected the ring. All three Debug CTests passed, including repeated wraparound and clipped coverage in `core.cpu-history`. Resident sampling and publication are pending.
-
-**Accept when** a recorded counter sequence and the equivalent live sequence use the same conversion path. Tests cover gaps, reset, eviction, and a delayed consumer. A burst collected with the window hidden is visible after reopening. Normal collection runs as an ordinary user.
 
 ### R-004 · Open, scrub, and pin the CPU timeline
 
@@ -26,7 +14,7 @@ Use SDL3, Dear ImGui, and Vulkan via volk. Start with standard window decoration
 
 **Accept when** replay and live inputs use the same widget, a user can find a finished build’s CPU burst after opening from the tray, and an intentional recording gap is visible. Exercise hide/restore, resize, fractional scaling, and shutdown. A hidden window submits zero main-window frames. An input event can redraw promptly between sample ticks.
 
-**Progress, 2026-12-07.** The replay window now uses lazy SDL3/ImGui/Vulkan rendering, anchored drag selection, pinning, and CPU coverage. Live input and the complete interaction and rendering checks remain pending.
+**Progress, 2026-12-07.** The replay window now uses lazy SDL3/ImGui/Vulkan rendering, anchored drag selection, pinning, and CPU coverage. The same widget now receives live input. The complete interaction and rendering checks remain pending.
 
 ## Pending
 
@@ -125,6 +113,22 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-003 · Keep real CPU history while the window is closed
+
+**Depends on** R-001. **Area** Collector and history. The one-shot `--sample` already reads aggregate CPU. Turn that path into a resident producer.
+
+Start with approximately one reading per second and five minutes of in-memory history as tunable prototype values. Derive a reading from the actual monotonic interval. Keep acquisition independent of painting and share the same history with the tray and window. Specify baseline, late sample, suspend/resume, reset, retention, and orderly shutdown behavior. Use owning data at the handoff so the producer can keep sampling while a consumer reads.
+
+Compare the current deque-backed `CpuHistory` with a preallocated circular buffer using the same replay and retention limit. Count steady-state allocations over repeated wraparound. Check that clipped selections and intervals containing gaps produce the same covered duration and weighted mean after eviction. Record the comparison and the storage choice here.
+
+**Storage result, 2026-12-07.** On Arch Linux x86-64, Clang `-O3`, filling 300 slots then running 30,000 append/query pairs counted 1,428 calls to `operator new` with the deque and zero with the preallocated ring. The replay used 750 ms intervals every second, with busy fraction `(sampleIndex % 9) / 8.0`. Each query covered the preceding 3,250 ms through 125 ms into the new sample. Both implementations produced the same total coverage (71,958,000 ms including warm-up) and sum of means (15,147.884253902819). Selected the ring. All three Debug CTests passed, including repeated wraparound and clipped coverage in `core.cpu-history`.
+
+**Accept when** a recorded counter sequence and the equivalent live sequence use the same conversion path. Tests cover gaps, reset, eviction, and a delayed consumer. A burst collected with the window hidden is visible after reopening. Normal collection runs as an ordinary user.
+
+**Completed 2026-12-07.** Live and replay counters now use the same interval conversion. A boot-clock timer wakes an independent collector, which publishes to a preallocated desktop snapshot. A stopped UI can acquire all retained observations on its next read. [Sampling, gaps, retention, and shutdown](architecture/0001-history-and-presentation.md)
+
+**Verification** On Arch Linux, all five Debug CTests passed. `linux.cpu-recorder` exercised a delayed reader, an old snapshot surviving ring reuse, late reads, partial suspend, counter reset, missing data, clipping at the retention boundary, and complete expiration. On Plasma Wayland, `tools/checkPlasmaTray.py --live` verified ordinary-user collection while hidden and reopening. In a separate Xwayland run a parallel build while hidden averaged 55% machine CPU in independent kernel counters. The tray reached 22 of 30 pixels and a capture of the reopened window showed the burst. A post-implementation review of another producer's publication and shutdown path confirmed the reader owns its snapshot and the worker joins before its resources are released.
 
 ### R-002 · Prove the Plasma tray and desktop lifecycle
 

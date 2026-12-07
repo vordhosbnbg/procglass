@@ -2,6 +2,7 @@
 #include "app/CpuTimeline.hpp"
 #include "app/PlasmaTray.hpp"
 #include "app/TimelineRenderer.hpp"
+#include "collect/linux/CpuRecorder.hpp"
 #include <imgui_impl_sdl3.h>
 
 #include <SDL3/SDL.h>
@@ -19,12 +20,14 @@ namespace {
 using namespace std::chrono_literals;
 class Desktop {
   public:
-    Desktop() : loop_(g_main_loop_new(nullptr, false)), tray_(graph_, onTrayAction, this) {}
+    explicit Desktop(DesktopSource source)
+        : source_(source), loop_(g_main_loop_new(nullptr, false)), tray_(graph_, onTrayAction, this) {}
     ~Desktop() {
         if (sampleSource_)
             g_source_remove(sampleSource_);
         if (displaySource_)
             g_source_remove(displaySource_);
+        recorder_.reset();
         renderer_.reset();
         SDL_DestroyWindow(window_);
         SDL_Quit();
@@ -35,16 +38,41 @@ class Desktop {
         SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
         SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
         start_ = std::chrono::steady_clock::now();
-        advanceReplay();
+        if (source_ == DesktopSource::live) {
+            auto result = CpuRecorder::start();
+            if (!result) {
+                std::fprintf(stderr, "ProcGlass recorder: %s\n", result.error().c_str());
+                return 1;
+            }
+            recorder_ = std::move(*result);
+            sampleSource_ = g_unix_fd_add(
+                recorder_->notificationFd(), G_IO_IN,
+                [](gint, GIOCondition, gpointer data) -> gboolean {
+                    auto& self = *static_cast<Desktop*>(data);
+                    if (!self.recorder_->readLatest(self.snapshot_)) {
+                        std::fputs("CPU recorder stopped unexpectedly\n", stderr);
+                        self.failed_ = true;
+                        g_main_loop_quit(self.loop_);
+                    } else
+                        self.updateViews();
+                    return G_SOURCE_CONTINUE;
+                },
+                this);
+            graph_.draw(snapshot_.history, snapshot_.end);
+        } else {
+            replay_ = std::make_unique<CpuCapture>();
+            replay_->observe(0ms, 0ms, fixtureCounters_);
+            advanceReplay();
+            sampleSource_ = g_timeout_add(
+                1000,
+                [](gpointer data) -> gboolean {
+                    static_cast<Desktop*>(data)->advanceReplay();
+                    return G_SOURCE_CONTINUE;
+                },
+                this);
+        }
         if (!tray_.start() && !openWindow())
             return 1;
-        sampleSource_ = g_timeout_add(
-            1000,
-            [](gpointer data) -> gboolean {
-                static_cast<Desktop*>(data)->advanceReplay();
-                return G_SOURCE_CONTINUE;
-            },
-            this);
         g_main_loop_run(loop_);
         return failed_ ? 1 : 0;
     }
@@ -61,31 +89,35 @@ class Desktop {
     }
 
     void advanceReplay() {
-        constexpr std::array<double, 12> levels{0.12, 0.1, 0.17, 0.42, 0.82, 1, 0.74, 0.46, 0.25, 0.18, 0, 0.11};
-        const auto elapsed = std::chrono::steady_clock::now() - start_;
-        const auto tick = std::chrono::duration_cast<std::chrono::seconds>(elapsed);
+        constexpr std::array<unsigned, 12> levels{12, 10, 17, 42, 82, 100, 74, 46, 25, 18, 0, 11};
+        const auto tick = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - start_);
         const auto end = tick + 1s;
-        if (end <= recordedEnd_)
+        if (end <= snapshot_.end)
             return;
-        // An intentional gap every 16 seconds also exercises the panel's missing-data rendering.
         if (tick.count() % 16 != 15) {
-            (void)history_.append({tick, end, levels[tick.count() % levels.size()]});
+            const auto busy = levels[tick.count() % levels.size()];
+            fixtureCounters_.busyTicks += busy;
+            fixtureCounters_.idleTicks += 100 - busy;
         }
-        recordedEnd_ = end;
-        graph_.draw(history_, end);
+        replay_->observe(end, end, fixtureCounters_);
+        snapshot_ = replay_->snapshot();
+        updateViews();
+    }
+
+    void updateViews() {
+        graph_.draw(snapshot_.history, snapshot_.end);
         tray_.publish();
         if (window_)
-            pumpEvents();
-        if (visible_)
-            paint();
+            pumpEvents(true);
     }
 
     bool openWindow() {
         if (!window_) {
             if (!SDL_Init(SDL_INIT_VIDEO))
                 return reportSdlFailure();
-            window_ = SDL_CreateWindow("ProcGlass — CPU replay · last 30 seconds", 540, 200,
-                                       SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+            window_ = SDL_CreateWindow(
+                source_ == DesktopSource::live ? "ProcGlass — Live CPU history" : "ProcGlass — CPU replay", 640, 260,
+                SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
             if (!window_)
                 return reportSdlFailure();
             renderer_ = std::make_unique<TimelineRenderer>();
@@ -146,9 +178,8 @@ class Desktop {
         visible_ = false;
     }
 
-    void pumpEvents() {
+    void pumpEvents(bool redraw = false) {
         SDL_Event event;
-        bool redraw = false;
         while (SDL_PollEvent(&event)) {
             if (ImGui_ImplSDL3_ProcessEvent(&event))
                 redraw = true;
@@ -199,19 +230,22 @@ class Desktop {
         }
         if (!*frame)
             return;
-        timeline_.draw(history_, recordedEnd_);
+        timeline_.draw(snapshot_.history, snapshot_.end);
         if (renderer_->present())
             return;
         failed_ = true;
         g_main_loop_quit(loop_);
     }
 
+    DesktopSource source_;
     GMainLoop* loop_;
-    CpuHistory history_{30};
+    CpuSnapshot snapshot_;
+    std::unique_ptr<CpuRecorder> recorder_;
+    std::unique_ptr<CpuCapture> replay_;
+    CpuCounters fixtureCounters_{};
     TrayGraph graph_;
     PlasmaTray tray_;
     std::chrono::steady_clock::time_point start_;
-    Milliseconds recordedEnd_{};
     SDL_Window* window_{};
     std::unique_ptr<TimelineRenderer> renderer_;
     CpuTimeline timeline_;
@@ -222,8 +256,8 @@ class Desktop {
 };
 } // namespace
 
-int runTrayReplay() {
-    return Desktop{}.run();
+int runDesktop(DesktopSource source) {
+    return Desktop{source}.run();
 }
 
 } // namespace procglass

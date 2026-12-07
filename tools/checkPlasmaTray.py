@@ -1,4 +1,4 @@
-"""Exercise the replay tray on a running Plasma desktop. Requires Python GObject bindings."""
+"""Exercise the ProcGlass tray on a running Plasma desktop. Requires Python GObject bindings."""
 
 import argparse
 from pathlib import Path
@@ -25,7 +25,7 @@ def waitFor(readValue):
     raise RuntimeError(f"Timed out waiting for {readValue.__name__}")
 
 
-def checkTray(executable):
+def checkTray(executable, live):
     bus = Gio.bus_get_sync(Gio.BusType.SESSION)
 
     def call(service, path, interface, method, signature="", values=()):
@@ -38,7 +38,7 @@ def checkTray(executable):
                     (WATCHER, "RegisteredStatusNotifierItems"))[0]
 
     previous = set(registered())
-    app = subprocess.Popen([executable, "--tray-replay"])
+    app = subprocess.Popen([executable] if live else [executable, "--tray-replay"])
     try:
         def ownItem():
             for item in set(registered()) - previous:
@@ -71,7 +71,7 @@ def checkTray(executable):
             matches, = call("org.kde.KWin", "/WindowsRunner", "org.kde.krunner1", "Match",
                             "(s)", ("ProcGlass",))
             for match in matches:
-                if "CPU replay" in match[1]:
+                if ("Live CPU history" if live else "CPU replay") in match[1]:
                     uuid = match[0].partition("_")[2]
                     info, = call("org.kde.KWin", "/KWin", "org.kde.KWin", "getWindowInfo", "(s)", (uuid,))
                     if info.get("pid") == app.pid:
@@ -99,7 +99,7 @@ def checkTray(executable):
         click("Quit")
         assert app.wait(5) == 0
         waitFor(lambda: service + path not in registered())
-        print("Plasma tray replay, activation, close/reopen, advancing hidden history, and Quit passed.")
+        print("Plasma tray, activation, close/reopen, advancing hidden history, and Quit passed.")
     finally:
         if app.poll() is None:
             app.terminate()
@@ -113,4 +113,6 @@ def checkTray(executable):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("executable", type=Path)
-    checkTray(parser.parse_args().executable.resolve())
+    parser.add_argument("--live", action="store_true", help="exercise the resident Linux recorder")
+    args = parser.parse_args()
+    checkTray(args.executable.resolve(), args.live)

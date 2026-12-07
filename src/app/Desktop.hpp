@@ -1,5 +1,6 @@
 #pragma once
 
 namespace procglass {
-int runTrayReplay();
-}
+enum class DesktopSource { live, replay };
+int runDesktop(DesktopSource source);
+} // namespace procglass

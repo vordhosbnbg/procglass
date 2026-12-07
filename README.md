@@ -6,7 +6,7 @@ The main window will let you select a stretch of CPU, memory, disk, or network a
 
 ## What runs today
 
-The executable is `procglass`. It can measure aggregate Linux CPU once, summarize a headless replay, or show deterministic CPU history in the Plasma tray. Activate the tray icon to open the Vulkan timeline. Hover to inspect, click to pin, or drag to select an interval. Close returns to the tray and Quit exits. Continuous live recording is in development. [Development roadmap](docs/ROADMAP.md)
+The executable is `procglass`. Run it with no arguments to record live CPU history in the Plasma tray. It retains up to 300 observations over the last five minutes and displays the latest 30 seconds in the panel. Activate the tray icon to open the Vulkan timeline. Hover to inspect, click to pin, or drag to select an interval. Close returns to the tray and Quit exits. [Development roadmap](docs/ROADMAP.md)
 
 ## Build on Linux
 
@@ -27,6 +27,7 @@ In an existing checkout, run `git submodule update --init --recursive` after pul
 ## Run
 
 ```sh
+./build/linux-clang-debug/procglass
 ./build/linux-clang-debug/procglass --tray-replay
 ./build/linux-clang-debug/procglass --version
 ./build/linux-clang-debug/procglass --replay
