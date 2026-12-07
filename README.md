@@ -12,16 +12,17 @@ The executable is `procglass`. The initial build runs headlessly. It includes a 
 
 Use CMake 3.28 or newer, Ninja, Clang with a C++23 standard library supporting `std::expected`, Vulkan headers and loader, and development packages for the SDL desktop backends. On Arch, the relevant packages include `base-devel`, `clang`, `cmake`, `ninja`, `vulkan-headers`, `vulkan-icd-loader`, `dbus`, `wayland`, `wayland-protocols`, `libxkbcommon`, and `libx11`. SDL reports which desktop backends it detected at configure time. A working GPU or display is unnecessary for the current checks.
 
-From the repository root, prepare the pinned sources once, then configure, build, and test.
+Clone the repository with its pinned desktop dependencies, then configure, build, and test.
 
 ```sh
-cmake -P cmake/Bootstrap.cmake
+git clone --recurse-submodules https://github.com/vordhosbnbg/procglass.git
+cd procglass
 cmake --preset linux-clang-debug
 cmake --build --preset linux-clang-debug
 ctest --preset linux-clang-debug
 ```
 
-The bootstrap downloads three source archives and verifies their SHA-256 digests. It reuses the local cache on subsequent runs. Configure and build operate offline. Use the `linux-clang-release` preset for performance measurements. Each preset has its own directory under `build/`. [Dependency pins and licenses](docs/DEPENDENCIES.md)
+In an existing checkout, run `git submodule update --init --recursive` after pulling changes to dependency pins. The same command initializes a plain clone. Configure and build then operate offline. Use the `linux-clang-release` preset for performance measurements. Each preset has its own directory under `build/`. [Dependency pins and licenses](docs/DEPENDENCIES.md)
 
 ## Run
 
@@ -43,7 +44,8 @@ The live check takes two readings of the aggregate `cpu` row in `/proc/stat`, ab
 | `src/collect/linux/` | Linux counter acquisition and interpretation. The reader accepts a stream so tests can supply fixed kernel data. |
 | `src/app/` | The executable, command dispatch, and future desktop lifecycle. |
 | `tests/` | Headless tests of the production libraries. CTest also exercises the replay through the executable. |
-| `cmake/` | Source pins, explicit bootstrap, and desktop dependency targets. |
+| `cmake/` | Desktop dependency targets and build options. |
+| `external/` | Pinned Git submodules for SDL3, Dear ImGui, and volk. |
 
 To work on the history or Linux collector without fetching desktop sources, use a separate build directory.
 

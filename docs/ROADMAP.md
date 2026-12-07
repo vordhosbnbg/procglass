@@ -122,14 +122,16 @@ Try a per-core history grid for the case where one saturated core resembles a sm
 
 Test a clean Linux build, the headless configuration, and the packaged executable with its desktop entry, icons, and dependency notices. Establish a small hosted correctness job and diagnostic sanitizer presets as the collector becomes concurrent. Record actual native Wayland versus X11/Xwayland validation, and distinguish real panel checks from headless fixtures. Keep persistent preferences and platform paths owned by the desktop layer.
 
-**Decision evidence** A clean checkout builds after the documented bootstrap, configuration/build can run offline, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
+**Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
 
 ### R-001 · Initialize the project and its first headless build
 
-**Completed 2026-12-07.** Added the C++23 CMake/Ninja skeleton, Debug and Release presets, portable bounded CPU history, Linux aggregate-counter reader, and the `procglass` executable with `--replay`, `--sample`, and `--version`. SDL3, Dear ImGui and volk have exact upstream revisions and SHA-256 archive digests. Source acquisition is explicit. Added contributor guidance and the ownership decision.
+**Completed 2026-12-07.** Added the C++23 CMake/Ninja skeleton, Debug and Release presets, portable bounded CPU history, Linux aggregate-counter reader, and the `procglass` executable with `--replay`, `--sample`, and `--version`. Added contributor guidance and the ownership decision.
 
 **Acceptance** The first-party tests exercise interval coverage, unequal durations, clipping, gaps, eviction, CPU counter reset and Linux accounting. Replay runs through the executable without a display and returns 50.0% over 3000 of 4000 ms. Native window and tray validation belongs to R-002 and R-004.
 
-**Verification** On Arch Linux x86-64, Clang 23.1.5 Debug and Release each passed `core.cpu-history`, `linux.cpu-counters`, and `app.replay`. GCC 16.2.1 passed both library tests with `PROCGLASS_BUILD_APP=OFF`. A clean source export fetched and verified all three archives, rebuilt the Debug executable, and passed all three tests with the display environment unset. An offline bootstrap also succeeded from the archive cache alone. The live `--sample` command read host CPU counters. Roadmap ID/reference checks, Markdown links, formatting, and whitespace checks passed.
+**Verification** On Arch Linux x86-64, Clang 23.1.5 Debug and Release each passed `core.cpu-history`, `linux.cpu-counters`, and `app.replay`. GCC 16.2.1 passed both library tests with `PROCGLASS_BUILD_APP=OFF`. The live `--sample` command read host CPU counters. Roadmap ID/reference checks, Markdown links, formatting, and whitespace checks passed.
+
+**Dependency migration, 2026-12-07.** Converted both project commits to Git SHA-1 and replaced the source-archive bootstrap with Git submodules under `external/`. The parent commit pins the same SDL3, Dear ImGui, and volk revisions used for the initial build. The Debug and Release presets each passed all three tests with these submodules. With the submodules absent, desktop configuration printed the Git initialization command and the headless build passed both library tests. [Dependency workflow and licenses](DEPENDENCIES.md)

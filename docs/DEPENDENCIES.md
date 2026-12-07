@@ -1,6 +1,6 @@
 # Build dependencies
 
-[SourcePins.cmake](../cmake/SourcePins.cmake) is the authoritative list of upstream revisions and archive SHA-256 digests. This repository uses the Git SHA-256 object format. An explicit source-archive bootstrap lets it consume upstream SHA-1 revisions and keeps the normal CMake build offline.
+ProcGlass uses the Git SHA-1 object format. Each ProcGlass commit records the exact commits for its three desktop dependencies as Git submodules under `external/`. Their public upstream URLs are in [.gitmodules](../.gitmodules). Run `git submodule status --cached` to see the recorded revisions.
 
 | Source | Role in ProcGlass | Upstream license |
 | --- | --- | --- |
@@ -8,6 +8,6 @@
 | [Dear ImGui](https://github.com/ocornut/imgui/tree/b61e56346a92cfcaf1f43a545ca37b0b32239654) | Core widgets and SDL3/Vulkan backends, pinned to v1.92.8-docking. The timeline can draw its own geometry within the window. | MIT, `LICENSE.txt` |
 | [volk](https://github.com/zeux/volk/tree/916c68bc71a4ea519ed0f20e8975c7a74fc77a2c) | Static Vulkan function loader used by the ImGui Vulkan backend. Vulkan headers, the runtime loader, and GPU drivers come from the host. | MIT, `LICENSE.md` |
 
-`cmake -P cmake/Bootstrap.cmake` prepares sources under the ignored `.deps/` directory. Verified archives are cached in `.deps/downloads/` and can be copied to an offline workstation. Bootstrap serializes writers, extracts into staging, and publishes each completed tree with a digest stamp. Treat the extracted trees as build inputs. If one is edited locally, move it aside and rerun bootstrap to restore the pinned source.
+Use `git clone --recurse-submodules` for a new checkout or `git submodule update --init --recursive` from an existing one. Git fetches the pinned revisions. CMake builds from those local trees and can configure offline. A core-only build with `PROCGLASS_BUILD_APP=OFF` can skip submodule initialization.
 
-When changing a pin, update both its upstream revision and archive digest, retain upstream notices, and run a clean configure/build/CTest cycle. SDL changes also need a native Plasma check of tray activation, icon updates, idle wakeups, and window lifecycle. Distribution work must carry the applicable notices into the package.
+To update a dependency, fetch the chosen upstream tag or commit inside its submodule, check it out, and stage the submodule path in ProcGlass. Update the corresponding link above, retain upstream notices, and run a clean configure/build/CTest cycle. Include the staged revision and documentation in the same commit. SDL changes also need a native Plasma check of tray activation, icon updates, idle wakeups, and window lifecycle. Distribution work must carry the applicable notices into the package.
