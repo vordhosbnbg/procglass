@@ -6,13 +6,55 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
-### R-016 · Zoom the shared timeline with Ctrl+Scroll
+### R-016 · Zoom the shared timeline smoothly with Ctrl+Scroll
 
 **Depends on** R-004, R-009, R-010. **Area** Timeline interaction.
 
-Over a hardware or workload plot, Ctrl+scroll up zooms in and Ctrl+scroll down zooms out. Change the visible duration proportionally, from one second to five minutes, and handle fractional touchpad input as well as wheel notches. Keep the capture time under the pointer at the same horizontal position across all tracks, clamping at the history boundaries. Zooming into past activity pauses live following. **Follow live** resumes at the chosen zoom. Plain scrolling keeps its existing behavior, and the 30-second and five-minute presets remain available through the buttons and **Z**.
+Over a hardware or workload plot, Ctrl+scroll up zooms in and Ctrl+scroll down zooms out. Accept arbitrary visible durations between one second and five minutes at the timeline's timestamp precision. A gesture can settle at 12.375 seconds. Apply fractional scroll deltas proportionally throughout the range. With **Animate transitions** enabled (R-020), ease from the displayed viewport to the target over time. Further input, including a direction reversal, retargets from the currently displayed viewport. With the checkbox off, apply the same target immediately.
 
-**Accept when** a user can point at an off-center replay peak, zoom in several steps and back out, and keep the peak under the pointer in both the hardware and workload views. A pinned instant or selected interval keeps its capture timestamps as new samples arrive. Check both zoom limits, a recording gap, and wheel and fractional-scroll input on Plasma. A Ctrl+Scroll gesture over a plot changes the time scale without also scrolling the window.
+Keep the capture time under the pointer at the same horizontal position on every frame across all tracks, clamping at history boundaries. Zooming into past activity pauses live following. **Follow live** resumes at the chosen zoom. Plain scrolling keeps its existing behavior. The 30-second and five-minute buttons and **Z** remain shortcuts to those presets.
+
+**Accept when** fractional input produces distinct settled durations within the same whole second. With a deterministic clock, one wheel notch produces intermediate eased viewports and settles at the same target as instant mode. Reverse direction mid-animation over an off-center replay peak and verify its screen position, the pin and the selection through new samples. Check wheel and touchpad input, a recording gap and both limits on Plasma. Ctrl+Scroll over a plot consumes the gesture so the window stays in place.
+
+### R-017 · Open a dedicated Settings dialog from the top-right gear
+
+**Depends on** R-010. **Area** Desktop settings and navigation.
+
+Place a keyboard-focusable gear with the accessible name and tooltip **Settings** at the top right of the main window's content area. Move application preferences into the dialog, starting with the existing System, Light and Dark theme selector. Keep inspection actions such as selecting a range and following live data next to the charts. The dialog owns the controls for subsequent preferences in R-019 and R-020.
+
+**Accept when** the gear is reachable by pointer and keyboard in a narrow window at 100% and 150% Plasma scale. Open it from a pinned workload, change the theme, and close with Escape. The dialog closes, the main window stays open, and focus returns to the gear with the same workload and time range selected. Reopening the dialog reflects the active theme, including a change made with Ctrl+T.
+
+### R-018 · Use bundled Inter and Hack throughout the desktop UI
+
+**Depends on** R-010. **Area** Typography and desktop dependencies.
+
+Import pinned Inter and Hack font assets through the project's offline dependency workflow and ship the corresponding license notices. Use Inter for interface text, including controls, headings, dialogs and explanatory labels. Use Hack for aligned measurements, timestamps, axis values, PIDs and command lines. Apply the same roles to custom-drawn charts, inspectors, lists and tooltips. Load the fonts when the desktop renderer needs them.
+
+**Accept when** a build with both assets present configures offline and displays both families on a system where neither is installed. Inspect both themes at normal and fractional display scale. Verify that changing digits stay aligned, units and glyphs are legible, and both fonts render correctly after closing to the tray and reopening.
+
+### R-019 · Add independent global UI and font scale sliders
+
+**Depends on** R-017, R-018. **Area** Desktop layout and accessibility.
+
+Add **UI scale** and **Font scale** sliders to Settings. Show their current percentages and use 100% for the desktop-derived defaults. UI scale changes the whole layout, including its type. Font scale applies an additional multiplier to both font families, with controls and rows accommodating the resulting text size. Apply changes live across the app, including the dialog and custom-drawn charts.
+
+**Accept when** each slider works by pointer and keyboard, alone and in combination. At 125% UI scale and 120% font scale, text is 150% of the desktop-derived size and layout spacing is 125%. Repeat on a 150% Plasma display to catch double scaling. Check text clipping, chart hit testing and the ability to reach both sliders in a narrow window. Returning both sliders to 100% restores the original layout.
+
+### R-020 · Control all visual transitions with one animation checkbox
+
+**Depends on** R-017. **Area** Motion and desktop rendering.
+
+Add a single **Animate transitions** checkbox to Settings, enabled by default. Every ProcGlass-drawn transition between visual states uses this preference, including zoom, opening or closing a dialog, switching themes or views, and expanding a contributor. Enabled transitions ease to their destination. Disabled transitions show their final state on the first redraw. Animate presentation while preserving recorded values, timestamps and gaps.
+
+**Accept when** the same actions reach the same final viewport, selection and keyboard focus in both modes. Turn the checkbox off during an active transition and verify that it settles immediately. Exercise a zoom reversal and a dialog open/close in quick succession. Request animation frames only while a visible transition is active. Check frame diagnostics after it settles and verify zero hidden-window submissions.
+
+### R-021 · Show used RAM as the primary Memory chart series
+
+**Depends on** R-006, R-007. **Area** Linux memory telemetry and presentation.
+
+Lead the machine Memory row with **Used RAM**. Define it on Linux as `MemTotal - MemAvailable` from the same observation in `/proc/meminfo`, expressed in bytes. Label the primary trace, hover reading and interval summary consistently. Compute used RAM per observation before reducing it to a peak or a start/end change. Keep available RAM identifiable in interval details, and label anonymous resident pages and per-process RSS separately.
+
+**Accept when** a replay with 16 GiB total and available RAM falling from 10 GiB to 7 GiB shows used RAM rising from 6 GiB to 9 GiB. Hover and the interval inspector agree on a 9 GiB peak and a +3 GiB change. Verify the live chart against the corresponding kernel readings. Missing inputs or an available value above total leave a gap in the used series.
 
 ## Exploration
 
