@@ -505,3 +505,22 @@ Two Clang Release runs used the virtual 119.85 Hz output, 100 ms hardware replay
 | All zoom submissions / presentations | 24 / 24 | 22 / 22 |
 
 Five layouts in the updated run processed key, wheel or sample events. An immediate follow-up middle drag over the open job presented all 95 paints with zero layouts and history work. A two-second stationary pin submitted no frames. Both Clang presets passed all 25 tests. The scalar test compares each displayed span and its peak against a fresh batch reconstruction through arbitrary zoom widths, a clipped oldest reading, publication, wraparound and the arrival of shorter samples that can share a bucket.
+
+## Four-offset accuracy at arbitrary zoom
+
+The four-offset Wayland prototype previously matched fresh images when the requested displacement fell exactly on a quarter pixel. A 0.8.28 full-window fixture tested positions between those offsets. It used the real Vulkan scalar painter, six hardware charts, grid, readouts, peak labels, a stationary pointer and contributor tooltip. The latest sample advanced by 100 ms between two capture states. The fixture requested displacements corresponding to 0, 8, 17, 42 and 83 ms of motion at 30-second and 17.347-second zoom. The latter is an arbitrary supported zoom duration.
+
+In each pair the reference rendered the requested viewport. The second render kept the same visible observations, fonts, grid and overlays. For chart geometry alone it snapped horizontal displacement to the nearest quarter of a *physical* pixel. For a displacement of x physical pixels the difference was round(4x)/4 − x. This measures the raster-position error in isolation and gives the proposed integer crop its choice of the nearest prepared phase. Both renderers used the same clip and draw order. It costs no FIFO queue latency in this accuracy test.
+
+| Output and raster size | Zoom | Pixels differing by more than two RGB levels, min–max across four off-grid poses |
+| --- | ---: | ---: |
+| Virtual KWin 1×, 1024 × 680 | 30 s | 18,809–19,792 |
+| Virtual KWin 1×, 1024 × 680 | 17.347 s | 9,918–11,899 |
+| Virtual KWin 1.25×, 1280 × 850 | 30 s | 26,909–30,341 |
+| Virtual KWin 1.25×, 1280 × 850 | 17.347 s | 0–18,470 |
+| Physical KWin 2×, 2048 × 1360 | 30 s | 64,247–74,900 |
+| Physical KWin 2×, 2048 × 1360 | 17.347 s | 39,909–42,053 |
+
+All six on-grid control pairs matched exactly. The virtual comparisons used KWin captures of the full application window. The physical run opened a 1024 × 680 window on the 3840 × 2160, 119.88 Hz output and read back its own Vulkan swapchain image before presentation. The physical comparison therefore excludes any subsequent display processing by KWin. The largest channel difference on each output was 234. At 1.25× and the 17.347-second zoom, the 17 ms pose was only 0.004 physical pixels from a prepared offset and stayed within two levels. Its neighbors exceeded the tolerance.
+
+**Decision.** Keep retained Vulkan for arbitrary motion. The four-offset integer-crop scheme loses the accepted chart fidelity between its prepared offsets, even with exact overlays. Its previously measured input queue and memory costs give additional reasons to decline this version. R-043 still calls for a matched physical measurement of the client and KWin with equivalent live sample and overlay preparation. The image experiment establishes the fidelity decision independently of that outstanding cost comparison.

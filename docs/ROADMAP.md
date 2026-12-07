@@ -60,6 +60,8 @@ Both Clang presets passed 25/25. A running Wayland client followed a 60→120 Hz
 
 **Interaction.** Median software-input-to-presentation latency was 18.84 ms for moving a ProcGlass pin and 36.72 ms for the first visible change of an eased zoom. In the prepared-chart fixture, a crop change took 42.94 ms with four crops per batch or 68.84 ms with twelve. The twelve-crop maximum was 124.26 ms. Keep Vulkan as the default. Qualification of an optional path still needs equivalent live updates, coverage of the same pixels and matching output at arbitrary zoom and fractional scale. [Latency method and distributions](performance/chart-rendering.md#interaction-latency)
 
+**Arbitrary motion, 0.8.28.** A full-window Vulkan fixture tested the best case for choosing the nearest of four chart raster offsets while drawing every overlay at the exact requested time. At 2× scale on the physical 119.88 Hz output, all eight off-grid poses exceeded the two-level RGB tolerance. At a 17.347-second zoom the difference affected 39,909–42,053 pixels beyond tolerance per frame. Both on-grid controls matched exactly. Keep the four-offset integer-crop scheme out of the shipping renderer. The integrated physical cost comparison with live sample and overlay preparation remains open. [Full-window phase comparisons](performance/chart-rendering.md#four-offset-accuracy-at-arbitrary-zoom)
+
 ## Exploration
 
 ### R-011 · Arm a bounded high-resolution Linux capture
