@@ -38,6 +38,10 @@ constexpr Measure network[]{{"Bytes received", Metric::receive, Unit::bytes, Mea
                             {"Peak transmit rate", Metric::transmit, Unit::bytesPerSecond, Measure::peak}};
 constexpr Measure gpu[]{{"Mean GPU busy", Metric::gpuBusy, Unit::percent, Measure::mean},
                         {"Peak GPU busy", Metric::gpuBusy, Unit::percent, Measure::peak}};
+constexpr Measure vram[]{{"Used VRAM at start", Metric::vramUsed, Unit::bytes, Measure::start},
+                         {"Used VRAM peak", Metric::vramUsed, Unit::bytes, Measure::peak},
+                         {"Used VRAM at end", Metric::vramUsed, Unit::bytes, Measure::end},
+                         {"Capacity at end", Metric::vramTotal, Unit::bytes, Measure::end}};
 std::span<const Measure> measures(Resource resource) {
     switch (resource) {
     case Resource::cpu:
@@ -50,6 +54,8 @@ std::span<const Measure> measures(Resource resource) {
         return network;
     case Resource::gpu:
         return gpu;
+    case Resource::vram:
+        return vram;
     }
     return {};
 }
@@ -112,6 +118,11 @@ void IntervalInspector::draw(const HardwareHistory& history, TimeRange selection
                 ImGui::Text("No observation at %.3f s", selection.begin.count() / 1000.);
             if (resource == Resource::gpu && observed)
                 ImGui::Text("GPU busy  %s", formatValue(observed->gpu.fraction(gpuSlot), Unit::percent).data());
+            if (resource == Resource::vram && observed)
+                ImGui::Text(
+                    "Used VRAM  %s    Capacity  %s",
+                    formatValue(history.valueAt(Metric::vramUsed, selection.begin, gpuSlot), Unit::bytes).data(),
+                    formatValue(history.valueAt(Metric::vramTotal, selection.begin, gpuSlot), Unit::bytes).data());
             return;
         }
         ImGui::TextWrapped("Selected %.3f to %.3f s  (%.3f s)", selection.begin.count() / 1000.,

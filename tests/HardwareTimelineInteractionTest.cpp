@@ -169,8 +169,8 @@ bool wideChartInput(const procglass::HardwareHistory& history, bool withGpu) {
     };
     using enum procglass::Resource;
     unsigned index = 0;
-    for (auto resource : {cpu, memory, gpu, disk, network}) {
-        if (resource == gpu && !withGpu)
+    for (auto resource : {cpu, memory, gpu, vram, disk, network}) {
+        if (procglass::usesGpuAdapter(resource) && !withGpu)
             continue;
         const auto bounds = plottedRow(timeline, index++);
         click({bounds.Min.x - 20, bounds.GetCenter().y});
@@ -184,8 +184,8 @@ bool wideChartInput(const procglass::HardwareHistory& history, bool withGpu) {
         frame();
     };
     key(ImGuiKey_F6);
-    for (auto resource : {disk, gpu, memory, cpu}) {
-        if (resource == gpu && !withGpu)
+    for (auto resource : {disk, vram, gpu, memory, cpu}) {
+        if (procglass::usesGpuAdapter(resource) && !withGpu)
             continue;
         key(ImGuiKey_UpArrow);
         if (timeline.focus() != resource || !stillPinned())

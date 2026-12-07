@@ -62,7 +62,7 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
         }
     }
     totals_.assign(work.slots(), 0);
-    if (to <= from || resource == Resource::network || resource == Resource::gpu)
+    if (to <= from || resource == Resource::network || usesGpuAdapter(resource))
         return;
     for (std::size_t i = 0; i < work.frameCount(); ++i) {
         const auto& f = work.frame(i);

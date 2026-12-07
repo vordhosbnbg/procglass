@@ -9,7 +9,10 @@
 namespace procglass {
 // A missing metric leaves its own track uncovered. Zero is a valid observation.
 inline constexpr double noReading = std::numeric_limits<double>::quiet_NaN();
-enum class Resource { cpu, memory, disk, network, gpu };
+enum class Resource { cpu, memory, disk, network, gpu, vram };
+constexpr bool usesGpuAdapter(Resource resource) {
+    return resource == Resource::gpu || resource == Resource::vram;
+}
 enum class Metric : unsigned {
     cpu,
     cores,

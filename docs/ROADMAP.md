@@ -1,6 +1,6 @@
 # ProcGlass roadmap
 
-Updated 2026-12-07. The default executable records a CPU tray graph and synchronized CPU, memory, disk, network and per-adapter GPU history for the Vulkan timeline. Opt-in workload capture retains observed processes and service activity. The desktop also supports deterministic replay. [Build and run](../README.md) · [Ownership decision](architecture/0001-history-and-presentation.md)
+Updated 2026-12-07. The default executable records a CPU tray graph and synchronized CPU, RAM, disk, network and per-adapter GPU and VRAM history for the Vulkan timeline. Opt-in workload capture retains observed processes and service activity. The desktop also supports deterministic replay. [Build and run](../README.md) · [Ownership decision](architecture/0001-history-and-presentation.md)
 
 Stable IDs survive reordering. **Pending** items describe the implementation path. **Exploration** items preserve a question, its prerequisites, and the evidence needed to adopt a solution. Move an item to **In progress** when work begins and to **Done** after its acceptance checks pass. Record the date, preset, checks run, and outstanding platform limits. Keep long results in a linked report when needed. Run `python3 tools/checkRoadmap.py` after moving or adding items.
 
@@ -39,14 +39,6 @@ Add a separate persistent integer **Peak labels** setting from 0 through 3. For 
 **Accept when** a replay with isolated spikes, a plateau, equal peaks and a gap produces the expected values and timestamps at both close and wide zoom. Check all four counts, live following, panning, adapter changes, narrow windows and fractional scaling. Labels must remain legible near the plot edges or near one another and leave the hover cursor usable. At zero, skip peak annotation work.
 
 ## In progress
-
-### R-032 · Chart used VRAM for the selected GPU
-
-Add a **VRAM** graph directly below GPU. Show device-reported used video memory in bytes with readable units and the adapter’s reported capacity where available. In the default layout, switching the R-030 GPU selector updates both graphs and their historical readouts at the same instant. Record the driver’s definition of used memory. On integrated GPUs distinguish dedicated VRAM from shared system memory. A missing counter or suspended adapter leaves a gap.
-
-**Accept when** a two-adapter replay with different capacities and memory profiles shows the correct usage, capacity, hover value and selected-interval peak after switching adapters. Exercise measured zero, missing capacity and missing usage independently. Compare a live reading against the driver on available hardware and record coverage for other backends.
-
-**Capture verified 2026-12-07 in 0.7.4.** Each adapter with VRAM observations owns a bounded ring. At 100 ms it retains up to 144,048 bytes per adapter per snapshot. Tray publication skips the hardware rings. A live RTX 3080 Ti reported 3,049 MiB used of 12,288 MiB, within 1 MiB of the next NVIDIA driver query. The Release probe averaged 8.41 µs of CPU time per utilization-only poll and 60.19 µs with VRAM over 2,000 polls each. Both Clang presets passed all 20 tests. Two-adapter replay and the PCI sysfs fixture cover distinct capacities, measured zero, suspended devices, shared-memory counters, independently missing fields, interval boundary peaks and gaps when plotting. Physical AMD and multi-adapter systems were unavailable.
 
 ## Exploration
 
@@ -91,6 +83,16 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-032 · Chart used VRAM for the selected GPU
+
+Add a **VRAM** graph directly below GPU. Show device-reported used video memory in bytes with readable units and the adapter’s reported capacity where available. In the default layout, switching the R-030 GPU selector updates both graphs and their historical readouts at the same instant. Record the driver’s definition of used memory. On integrated GPUs distinguish dedicated VRAM from shared system memory. A missing counter or suspended adapter leaves a gap.
+
+**Accept when** a two-adapter replay with different capacities and memory profiles shows the correct usage, capacity, hover value and selected-interval peak after switching adapters. Exercise measured zero, missing capacity and missing usage independently. Compare a live reading against the driver on available hardware and record coverage for other backends.
+
+**Capture verified 2026-12-07 in 0.7.4.** Each adapter with VRAM observations owns a bounded ring. At 100 ms it retains up to 144,048 bytes per adapter per snapshot. Tray publication skips the hardware rings. A live RTX 3080 Ti reported 3,049 MiB used of 12,288 MiB, within 1 MiB of the next NVIDIA driver query. The Release probe averaged 8.41 µs of CPU time per utilization-only poll and 60.19 µs with VRAM over 2,000 polls each. Both Clang presets passed all 20 tests. Two-adapter replay and the PCI sysfs fixture cover distinct capacities, measured zero, suspended devices, shared-memory counters, independently missing fields, interval boundary peaks and gaps when plotting. Physical AMD and multi-adapter systems were unavailable.
+
+**Completed 2026-12-07 in 0.7.5.** VRAM follows GPU and uses the same adapter selector. In native Plasma replay a 9.413–10.413 s selection showed 0 B used of 512 MiB on the integrated adapter and 6 GiB used of 12 GiB on the discrete adapter. The interval inspector reported the 6 GiB peak and the selector preserved the pin and zoom. The live RTX 3080 Ti window displayed its used memory and capacity. The interaction test traversed all six chart headings with pointer and keyboard and the four applicable headings with no adapter. All 20 tests passed in both Clang presets.
 
 ### R-031 · Rename Memory to RAM and place GPU directly below it
 

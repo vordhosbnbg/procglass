@@ -18,16 +18,21 @@ struct Row {
     Metric first, second, stall;
     Unit unit;
 };
-constexpr std::array<Row, 5> rows{
+constexpr std::array<Row, 6> rows{
     {{"CPU", "Busy", "", Metric::cpu, absent, Metric::cpuStall, Unit::percent},
      {"RAM", "Used RAM", "Anon resident", Metric::usedRam, Metric::residentAnon, Metric::memoryStall, Unit::bytes},
      {"Disk", "Read", "Write", Metric::diskRead, Metric::diskWrite, Metric::ioStall, Unit::bytesPerSecond},
      {"Network", "Receive", "Transmit", Metric::receive, Metric::transmit, absent, Unit::bytesPerSecond},
-     {"GPU", "Busy", "", Metric::gpuBusy, absent, absent, Unit::percent}}};
+     {"GPU", "Busy", "", Metric::gpuBusy, absent, absent, Unit::percent},
+     {"VRAM", "Used VRAM", "Capacity", Metric::vramUsed, Metric::vramTotal, absent, Unit::bytes}}};
 
 double axisLimit(const HardwarePlot& plot, const Row& row) {
     if (row.unit == Unit::percent)
         return 1;
+    if (row.first == Metric::vramUsed) {
+        const auto limit = std::fmax(plot.peak(Metric::vramUsed), plot.peak(Metric::vramTotal));
+        return std::isfinite(limit) ? std::max(1., limit) : noReading;
+    }
     if (row.unit == Unit::bytes)
         return plot.peak(Metric::ramTotal);
     const auto peak = std::fmax(plot.peak(row.first), plot.peak(row.second));
@@ -129,12 +134,12 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
     const float inspectorLines =
         reservedLines_.approach(view_.selection() ? detailLines : 4.5, now, appearance_.animateTransitions);
     const auto adapterCount = std::min(devices.gpus.size(), GpuPercentages::capacity);
-    constexpr std::array defaultOrder{Resource::cpu, Resource::memory, Resource::gpu, Resource::disk,
-                                      Resource::network};
+    constexpr std::array defaultOrder{Resource::cpu,  Resource::memory, Resource::gpu,
+                                      Resource::vram, Resource::disk,   Resource::network};
     std::array<Resource, defaultOrder.size()> order;
     int rowCount = 0;
     for (auto resource : defaultOrder)
-        if (resource != Resource::gpu || adapterCount)
+        if (!usesGpuAdapter(resource) || adapterCount)
             order[rowCount++] = resource;
     const auto visible = std::span(order).first(rowCount);
     const auto rowAt = [&](int i) -> const Row& { return rows[static_cast<unsigned>(visible[i])]; };
@@ -274,7 +279,11 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
     auto paintRows = [&](Milliseconds time) {
         const auto* sample = history.at(time);
         const auto paintedSelection = view_.selection();
-        const auto value = [&](Metric m) { return sample ? sample->value(m, gpuSlot_) : noReading; };
+        const auto value = [&](Metric m) {
+            if (m == Metric::vramUsed || m == Metric::vramTotal)
+                return history.valueAt(m, time, gpuSlot_);
+            return sample ? sample->value(m, gpuSlot_) : noReading;
+        };
         auto* draw = ImGui::GetWindowDrawList();
         const auto textColor = ImGui::GetColorU32(ImGuiCol_Text);
         for (int i = 0; i < rowCount; ++i) {
@@ -282,7 +291,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
             const float top = origin.y + i * rowHeight;
             const auto limit = axisLimit(plot_, row);
             const auto maxLabel = formatValue(limit, row.unit);
-            const auto source = row.first == Metric::gpuBusy    ? devices.gpus[gpuSlot_].label.c_str()
+            const auto source = usesGpuAdapter(visible[i])      ? devices.gpus[gpuSlot_].label.c_str()
                                 : row.first == Metric::diskRead ? devices.disk.c_str()
                                 : row.first == Metric::receive  ? devices.network.c_str()
                                 : row.first == Metric::cpu && settings_.stackCpuByCore() ? "logical CPUs"
@@ -408,7 +417,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
             ImGui::TextUnformatted("Selection precedes capture");
         else if ((point ? selected->end < oldest : selected->end <= oldest) && oldest > 0ms)
             ImGui::TextUnformatted("Selection outside retained history");
-        else if (!workloads || focus_ == Resource::gpu)
+        else if (!workloads || usesGpuAdapter(focus_))
             inspector_.draw(history, *selected, captured, focus_, gpuSlot_);
         else {
             const auto radioWidth = [&](const char* label) {
