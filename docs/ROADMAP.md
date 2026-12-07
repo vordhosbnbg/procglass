@@ -20,6 +20,8 @@ Rasterize one CPU history sparkline on the CPU, using a fixed 0–100% scale and
 
 Start with approximately one reading per second and five minutes of in-memory history as tunable prototype values. Derive a reading from the actual monotonic interval. Keep acquisition independent of painting and share the same history with the tray and window. Specify baseline, late sample, suspend/resume, reset, retention, and orderly shutdown behavior. Use owning data at the handoff so the producer can keep sampling while a consumer reads.
 
+Compare the current deque-backed `CpuHistory` with a preallocated circular buffer using the same replay and retention limit. Count steady-state allocations over repeated wraparound. Check that clipped selections and intervals containing gaps produce the same covered duration and weighted mean after eviction. Record the comparison and the storage choice here.
+
 **Accept when** a recorded counter sequence and the equivalent live sequence use the same conversion path. Tests cover gaps, reset, eviction, and a delayed consumer. A burst collected with the window hidden is visible after reopening. Normal collection runs as an ordinary user.
 
 ### R-004 · Open, scrub, and pin the CPU timeline
