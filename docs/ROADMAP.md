@@ -54,6 +54,8 @@ Provide semantic light/dark colors for surfaces, text, grid, focus, selection, a
 
 **Accept when** switching theme preserves the selection and focus, keyboard-only inspection works, and text, graphs, and the tray remain legible on the reference Plasma desktop at multiple scales. Check real window-manager drag, snapping, maximize/restore, system menu, and close-to-tray. Revisit an app-drawn caption only if header controls justify the native integration work.
 
+**Native input observation, 2026-12-07.** In one isolated Wayland run the first movement of a newly attached virtual pointer produced a frame on the next sample, about 916 ms later. With the pointer already over the plot, movement produced a frame in 3.8 ms and the drag survived reopening. Repeat pointer entry and keyboard focus tests from outside the window. Check compositor delivery and queued SDL events separately if the delay recurs.
+
 ## Exploration
 
 ### R-011 · Arm a bounded high-resolution Linux capture
