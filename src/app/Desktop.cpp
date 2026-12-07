@@ -2,6 +2,7 @@
 #include "app/HardwareTimeline.hpp"
 #include "app/PlasmaTray.hpp"
 #include "app/TimelineRenderer.hpp"
+#include "app/WaylandEventSource.hpp"
 #include "app/WindowIcon.hpp"
 #include "collect/linux/CpuRecorder.hpp"
 #include "collect/linux/HardwareReplay.hpp"
@@ -12,7 +13,6 @@
 #include <SDL3/SDL.h>
 #include <X11/Xlib.h>
 #include <glib-unix.h>
-#include <wayland-client-core.h>
 
 #include <array>
 #include <chrono>
@@ -164,27 +164,22 @@ class Desktop {
     }
     void attachDisplay() {
         const auto props = SDL_GetWindowProperties(window_);
-        int fd = -1;
+        const auto onDisplay = [](gint, GIOCondition condition, gpointer data) -> gboolean {
+            auto& self = *static_cast<Desktop*>(data);
+            if (condition & (G_IO_ERR | G_IO_HUP)) {
+                self.failed_ = true;
+                g_main_loop_quit(self.loop_);
+            } else
+                self.pumpEvents();
+            return G_SOURCE_CONTINUE;
+        };
         if (auto* wayland = static_cast<wl_display*>(
                 SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr))) {
-            fd = wl_display_get_fd(wayland);
+            displaySource_ = watchWaylandDisplay(wayland, onDisplay, this);
         } else if (auto* x11 = static_cast<Display*>(
                        SDL_GetPointerProperty(props, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr))) {
-            fd = ConnectionNumber(x11);
-        }
-        if (fd >= 0) {
-            displaySource_ = g_unix_fd_add(
-                fd, static_cast<GIOCondition>(G_IO_IN | G_IO_ERR | G_IO_HUP),
-                [](gint, GIOCondition condition, gpointer data) -> gboolean {
-                    auto& self = *static_cast<Desktop*>(data);
-                    if (condition & (G_IO_ERR | G_IO_HUP)) {
-                        self.failed_ = true;
-                        g_main_loop_quit(self.loop_);
-                    } else
-                        self.pumpEvents();
-                    return G_SOURCE_CONTINUE;
-                },
-                this);
+            displaySource_ = g_unix_fd_add(ConnectionNumber(x11),
+                                           static_cast<GIOCondition>(G_IO_IN | G_IO_ERR | G_IO_HUP), onDisplay, this);
         } else {
             // SDL backends without a native display fd still need their platform event pump.
             displaySource_ = g_timeout_add(

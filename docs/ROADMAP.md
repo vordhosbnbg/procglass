@@ -4,22 +4,6 @@ Updated 2026-12-07. The default executable records a CPU tray graph and four syn
 
 Stable IDs survive reordering. **Pending** items describe the implementation path. **Exploration** items preserve a question, its prerequisites, and the evidence needed to adopt a solution. Move an item to **In progress** when work begins and to **Done** after its acceptance checks pass. Record the date, preset, checks run, and outstanding platform limits. Keep long results in a linked report when needed. Run `python3 tools/checkRoadmap.py` after moving or adding items.
 
-## In progress
-
-### R-010 · Make the desktop view usable across scale and appearance changes
-
-**Depends on** R-004. **Area** UI and platform.
-
-Provide semantic light/dark colors for surfaces, text, grid, focus, selection, and resource series. Prefer the system appearance with an explicit override. Keep color meanings stable across hardware and workload views, including measurement gaps. Define keyboard equivalents for time selection, pinning and zoom. Treat the window icon, title bar, and dynamic panel graph as distinct surfaces.
-
-**Accept when** switching theme preserves the selection and focus, keyboard-only inspection works, and text, graphs, and the tray remain legible on the reference Plasma desktop at multiple scales. Check real window-manager drag, snapping, maximize/restore, system menu, and close-to-tray. Revisit an app-drawn caption only if header controls justify the native integration work.
-
-**Native input observation, 2026-12-07.** In one isolated Wayland run the first movement of a newly attached virtual pointer produced a frame on the next sample, about 916 ms later. With the pointer already over the plot, movement produced a frame in 3.8 ms and the drag survived reopening. Repeat pointer entry and keyboard focus tests from outside the window. Check compositor delivery and queued SDL events separately if the delay recurs.
-
-**Desktop appearance and inspection, 2026-12-07.** The system color scheme and session overrides apply to hardware and workload traces, focus, selection, and missing observations. The standard title bar has its own static icon. The dynamic panel graph keeps its fixed CPU scale. F6 focuses the plots. Keyboard commands cover pinning, moving and extending a selection, zoom, panning and following live. A ranked job opens with the member selector focused. Backspace returns focus to the selected contributor. [Keyboard controls](../README.md#what-runs-today)
-
-**Verification.** All 15 Clang Debug and Release CTests passed, including semantic trace contrast, selection and keyboard focus. On native Plasma Wayland, a keyboard-only replay inspection opened the CMake invocation, expanded its compiler siblings, selected PID 101 and returned to the ranked list. Changing the appearance preserved the selected range and worker. The compositor handled caption drag, edge snapping, maximize and restore, the system menu, and close-to-tray. At 100% and 150%, light and dark panel captures showed the CPU graph. A half-width window at 150% exposed clipped labels. The corrected layout wraps the theme control, hardware legends and member lifespan. A post-implementation comparison of display-scale handling prompted a test for a temporarily unavailable density reading. ProcGlass retains the last valid scale.
-
 ## Exploration
 
 ### R-011 · Arm a bounded high-resolution Linux capture
@@ -63,6 +47,24 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-010 · Make the desktop view usable across scale and appearance changes
+
+**Depends on** R-004. **Area** UI and platform.
+
+Provide semantic light/dark colors for surfaces, text, grid, focus, selection, and resource series. Prefer the system appearance with an explicit override. Keep color meanings stable across hardware and workload views, including measurement gaps. Define keyboard equivalents for time selection, pinning and zoom. Treat the window icon, title bar, and dynamic panel graph as distinct surfaces.
+
+**Accept when** switching theme preserves the selection and focus, keyboard-only inspection works, and text, graphs, and the tray remain legible on the reference Plasma desktop at multiple scales. Check real window-manager drag, snapping, maximize/restore, system menu, and close-to-tray. Revisit an app-drawn caption only if header controls justify the native integration work.
+
+**Native input observation, 2026-12-07.** In one isolated Wayland run the first movement of a newly attached virtual pointer produced a frame on the next sample, about 916 ms later. With the pointer already over the plot, movement produced a frame in 3.8 ms and the drag survived reopening. A later run reproduced the delay on entry at 150% (810 ms). The compositor timestamped keyboard transitions separately while ProcGlass sometimes delivered several together on the next sample.
+
+**Desktop appearance and inspection, 2026-12-07.** The system color scheme and session overrides apply to hardware and workload traces, focus, selection, and missing observations. The standard title bar has its own static icon. The dynamic panel graph keeps its fixed CPU scale. F6 focuses the plots. Keyboard commands cover pinning, moving and extending a selection, zoom, panning and following live. A ranked job opens with the member selector focused. Backspace returns focus to the selected contributor. [Keyboard controls](../README.md#what-runs-today)
+
+**Verification.** All 15 Clang Debug and Release CTests passed, including semantic trace contrast, selection and keyboard focus. On native Plasma Wayland, a keyboard-only replay inspection opened the CMake invocation, expanded its compiler siblings, selected PID 101 and returned to the ranked list. Changing the appearance preserved the selected range and worker. The compositor handled caption drag, edge snapping, maximize and restore, the system menu, and close-to-tray. At 100% and 150%, light and dark panel captures showed the CPU graph. A half-width window at 150% exposed clipped labels. The corrected layout wraps the theme control, hardware legends and member lifespan. A post-implementation comparison of display-scale handling prompted a test for a temporarily unavailable density reading. ProcGlass retains the last valid scale.
+
+**Completed 2026-12-07.** ProcGlass now checks for queued Wayland input before sleeping and participates in the display's synchronized read. The `app.wayland-events` regression test delivers a queued reply with an empty socket, checks an idle iteration, and detects disconnection. On KWin 6.8.4 with the native SDL Wayland backend, entering the plot produced a frame in 1.11 ms at 100% and 1.04–1.25 ms across three entries at 150%. All four occurred between samples. Changing the Plasma color scheme preserved keyboard focus, the 7.999–8.999 s range, and the selected job and worker. The hidden window submitted zero frames while capture advanced five seconds. Reopening restored the range, worker and plot focus. KWin reopened the tiled window at its restored width.
+
+**Release checks.** All 16 Clang Debug and Release CTests and all nine GCC headless tests passed. The native tray lifecycle smoke passed with live and replay data on Wayland and with replay under Xwayland. The default live monitor remained within the cold and hidden tray budgets. Physical multi-monitor transitions and standalone X11 remain open platform checks in R-015. [Background measurement](performance/cpu-baseline.md#wayland-input-qualification)
 
 ### R-009 · Expand a resource into contributors and synchronized workload tracks
 

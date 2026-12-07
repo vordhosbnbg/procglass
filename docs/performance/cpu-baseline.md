@@ -54,3 +54,14 @@ The 0.2.2 desktop keeps the native window and capture selection, and destroys it
 Use 24 MiB RSS, 2 CPU ms/s, eight voluntary switches/s, zero submissions, and no active Vulkan device as the reference budgets after close-to-tray. Opening the window again pays the renderer initialization cost. Minimization keeps the visible session's resources available for immediate restoration.
 
 A separate instrumented build pass recorded zero submissions for absent, sampler, cold tray and hidden tray. The visible stationary window submitted three frames during 2.52 seconds, and the scrubbed window submitted 74 during 2.62 seconds. These diagnostic builds are excluded from the timing table.
+
+### Wayland input qualification
+
+On 2026-12-07 the R-010 Release check repeated the default live tray measurement on Arch, in an isolated Plasma/KWin 6.8.4 Wayland session. Frame tracing was off. Three consecutive eight-second idle observations followed startup, and three followed the native close of a rendered window. The hidden window owned no open DRM or NVIDIA device descriptors at the end. A separate diagnostic replay recorded zero hidden frames.
+
+| Live tray mode | CPU ms/s, three observations | Median RSS | Voluntary switches/s |
+| --- | --- | ---: | ---: |
+| Before first open | 1.15, 1.15, 1.05 | 9.81 MiB | 6.00 |
+| After close-to-tray | 1.17, 1.18, 1.22 | 21.96 MiB | 6.00 |
+
+The input fix adds a Wayland source when the window opens. It checks the pending event queue as part of the existing wait. Both idle modes remained within the reference budgets.
