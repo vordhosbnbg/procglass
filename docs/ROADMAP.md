@@ -22,16 +22,6 @@ On the physical 120 Hz display, use presentation feedback to verify that live fo
 
 ## In progress
 
-### R-044 · Cache peak-label text, geometry and placement
-
-**Depends on** R-037, R-041. In the 0.9.0 Callgrind live run, peak labels accounted for 23.3 million of the plot layer’s 47.6 million instructions. Keep a bounded cache per visible chart for the ranked observations, formatted values, glyph geometry and placement. Anchor each marker to its recorded timestamp. Reuse its label while it scrolls. Reconsider ranking when the visible candidates or series scales change, and placement when a label reaches a clip edge, another label or the hover cursor. Invalidate affected entries on graph, style, font or scale changes. [0.9.0 profile](performance/callgrind-0.9.0.html)
-
-**Accept when** a translation between those boundaries performs zero peak ranking, formatting, text measurement or glyph generation after warm-up. Compare hardware and workload charts against a fresh render with zero through three labels, including ties, gaps, cursor collisions and peaks entering or leaving the viewport. Record cache size and the change in scroll-only CPU time.
-
-**Ranking and text widths, 0.9.1.** Each hardware or workload row now compares its visible candidates and scales before ranking. A measurement is formatted when its value, unit or series name changes. Font size and raster density also invalidate the measured width. A focused test compares cached and fresh vertices across motion, cursor movement, rescaling, equal peaks and a newly missing series. Clang Debug and Release passed 25/25. In matched six-row Release runs on private 119.85 Hz KWin, mean overlay CPU fell from 73.0 to 59.1 µs across 1,320 animation-only frames per version. Mean whole-paint CPU was 392.1 and 392.2 µs respectively. Glyph geometry and label placement still run on each frame.
-
-**Peak glyph runs, 0.9.2.** A visible label retains its glyph bounds and UVs at a local origin. Scroll frames reuse them with ImGui’s pixel snapping and clip rules. Font, density, text or atlas changes rebuild the run. The trace reports generated runs and the storage used by drawn rows. Each chart can hold three runs of at most 95 glyphs each. Clang Debug and Release passed 25/25, including comparisons with ImGui text at two sizes, fractional positions and partial or complete clipping. Each unchanged run shaped once and reused its quads at the remaining positions. Placement and native image qualification remain open.
-
 ## Exploration
 
 ### R-011 · Arm a bounded high-resolution Linux capture
@@ -75,6 +65,18 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-044 · Cache peak-label text, geometry and placement
+
+**Depends on** R-037, R-041. In the 0.9.0 Callgrind live run, peak labels accounted for 23.3 million of the plot layer’s 47.6 million instructions. Keep a bounded cache per visible chart for the ranked observations, formatted values, glyph geometry and placement. Anchor each marker to its recorded timestamp. Reuse its label while it scrolls. Reconsider ranking when the visible candidates or series scales change, and placement when a label reaches a clip edge, another label or the hover cursor. Invalidate affected entries on graph, style, font or scale changes. [0.9.0 profile](performance/callgrind-0.9.0.html)
+
+**Accept when** a translation between those boundaries performs zero peak ranking, formatting, text measurement or glyph generation after warm-up. Compare hardware and workload charts against a fresh render with zero through three labels, including ties, gaps, cursor collisions and peaks entering or leaving the viewport. Record cache size and the change in scroll-only CPU time.
+
+**Ranking and text widths, 0.9.1.** Each hardware or workload row now compares its visible candidates and scales before ranking. A measurement is formatted when its value, unit or series name changes. Font size and raster density also invalidate the measured width. A focused test compares cached and fresh vertices across motion, cursor movement, rescaling, equal peaks and a newly missing series. Clang Debug and Release passed 25/25. In matched six-row Release runs on private 119.85 Hz KWin, mean overlay CPU fell from 73.0 to 59.1 µs across 1,320 animation-only frames per version. Mean whole-paint CPU was 392.1 and 392.2 µs respectively. Glyph geometry and label placement still run on each frame.
+
+**Peak glyph runs, 0.9.2.** A visible label retains its glyph bounds and UVs at a local origin. Scroll frames reuse them with ImGui’s pixel snapping and clip rules. Font, density, text or atlas changes rebuild the run. The trace reports generated runs and the storage used by drawn rows. Each chart can hold three runs of at most 95 glyphs each. Clang Debug and Release passed 25/25, including comparisons with ImGui text at two sizes, fractional positions and partial or complete clipping. Each unchanged run shaped once and reused its quads at the remaining positions. Placement and native image qualification remain open.
+
+**Completed 2026-12-07 · 0.9.3.** Labels retain the chosen side of their marker or neighbor until scrolling or pointer motion can change a clipping or collision decision. A 500-pose regression compares cached placements with a fresh solve through edge crossings and overlapping labels in both directions. The matched run measured 389.2 to 353.2 µs of mean render-thread CPU per scroll-only frame. Six rows used about 10 KiB of peak cache. Native hardware and workload comparisons covered counts zero through three at 1× and 1.25×. Clang Debug and Release passed 25/25. R-045 and R-046 own the remaining overlay geometry and command costs. [Peak cache measurements and image controls](performance/chart-rendering.md#peak-label-caching)
 
 ### R-043 · Compare the retained renderer with compositor-only scrolling on physical 120 Hz hardware
 

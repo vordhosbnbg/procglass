@@ -60,8 +60,11 @@ bool cachedPeakLabels() {
     std::array series{PeakSeries{busy, "Busy", Unit::percent, 1, IM_COL32_WHITE, 20, 140},
                       PeakSeries{stall, "Pressure", Unit::percent, 1, IM_COL32_WHITE, 140, 180}};
     float em = ImGui::GetFontSize();
+    ImDrawList draw(ImGui::GetDrawListSharedData());
     auto paint = [&](PeakLabelCache& labels, Milliseconds begin, unsigned count, std::optional<float> cursor) {
-        auto& draw = *ImGui::GetWindowDrawList();
+        draw._ResetForNewFrame();
+        draw.PushTexture(ImGui::GetIO().Fonts->TexRef);
+        draw.PushClipRect({0, 0}, {640, 220});
         const int first = draw.VtxBuffer.Size;
         labels.draw(draw, *ImGui::GetFont(), em, {begin, begin + 30s}, {20, 20}, {600, 180}, series, count, cursor);
         if (draw.VtxBuffer.Size == first)
@@ -90,6 +93,29 @@ bool cachedPeakLabels() {
     busy = {};
     series[0].limit = noReading;
     ok &= check(13s, 3, 92.f, 1, 1, 1) && check(13117ms, 3, {}, 0, 0, 0);
+    // One ranked set traverses both edges, the cursor and overlapping equal-height labels in both directions.
+    busy.add({12s, .75, .75});
+    busy.add({12005ms, .75, .75});
+    busy.add({12400ms, .75, .75});
+    series[0].limit = 1;
+    unsigned hits = 0, misses = 0;
+    for (int step = 0; step < 500 && ok; ++step) {
+        const auto begin = Milliseconds{-17500 + 125 * std::min(step, 499 - step)};
+        const auto cursor = (step / 45) % 2 ? std::optional<float>(310.f) : std::nullopt;
+        FrameWork work{};
+        FrameWork::current = &work;
+        const auto actual = paint(cache, begin, 3, cursor);
+        FrameWork::current = nullptr;
+        PeakLabelCache fresh;
+        const auto expected = paint(fresh, begin, 3, cursor);
+        ok &= actual.size() == expected.size() &&
+              (actual.empty() || !std::memcmp(actual.data(), expected.data(), actual.size() * sizeof(ImDrawVert)));
+        if (work.peakPlacements)
+            ++misses;
+        else
+            ++hits;
+    }
+    ok &= hits > 100 && misses > 5;
     ImGui::End();
     ImGui::Render();
     return ok;

@@ -561,3 +561,18 @@ A separate physical 119.88 Hz run exercised the shipping Release executable with
 ProcGlass 0.8.31 can reuse the geometry of a settled dropdown, including a nested theme menu. New input goes back to ImGui while the popup owns it. A native inspection tooltip that exceeds the usable viewport can remain on screen until the inspected contents change. Opening, replacing or closing a popup, fitting its contents and moving keyboard focus can each change its layout.
 
 On a virtual 119.85 Hz KWin output with the theme menu open above Settings, 0.8.30 submitted 287 frames and ran 287 layouts in 2.4 seconds. Version 0.8.31 submitted 288 frames and ran zero layouts. Its 264 animation-only frames recorded zero history scans, tessellations and history bytes. Both runs collected 24 samples. Escape closed the dropdown and a second Escape closed Settings. Sixteen fresh-versus-retained full-window comparisons matched exactly at 1× and 1.25× with the theme or GPU adapter menu open, including light/dark themes and enlarged font and UI scales. Both Clang presets passed 25/25, including oversized native core tooltips and selection from the nested menu. Vulkan validation reported no errors.
+
+## Peak label caching
+
+In 0.9.3, a hardware or workload chart keeps the ranked observations, formatted and measured labels, and glyph quads. Each label records where it fits relative to its marker or an earlier label. The solver tracks the distance to the horizontal clamp, cursor and overlap boundaries it tested, including rejected placements. Scrolls within that distance replay the same choices at the new positions. A changed candidate, scale or boundary can trigger a new solve. The glyphs use integer text origins while the peak markers follow the fractional time transform.
+
+Two matched ten-second Clang Release runs used KWin 6.8.4 with a private 119.85 Hz NVIDIA output, scale 1, a 1200 × 820 overview with six live charts, a 30-second viewport, one peak per chart, a stationary pointer and hardware publication every 100 ms. Each process warmed for 31 seconds. The thread CPU clock covered paint entry through presentation return. Each row includes frames where the scrolling edge crossed an observation boundary. Per-frame tracing was disabled in the timing runs.
+
+| Render-thread mean | 0.9.0 | 0.9.3 |
+| --- | ---: | ---: |
+| Animation-only paint, 1,099 frames per version | 389.2 µs | 353.2 µs |
+| Hardware publication paint, 100 frames per version | 442.5 µs | 412.6 µs |
+
+A separate 0.9.3 trace recorded 1,099 animation-only frames. Across all six rows, 1,041 frames reused every peak ranking, formatted value, width, glyph run and placement. The remaining frames performed 38 rankings, seven formats, seven measurements, seven glyph preparations and 35 placement solves. The row caches and their reserved glyph storage occupied 10,212–10,248 bytes. The mean scroll-only saving in this pair was 36.0 µs. The group’s 100 µs target applies to the integrated renderer.
+
+Native Vulkan comparisons against a separate build of 0.9.0 covered 16 hardware overview poses and 16 expanded workload poses with peak counts zero through three, including compact geometry, fractional scroll and a stationary cursor. All workload pairs and the scale-1 overview agreed within one RGB level. On the compact 1.25× overview, comparisons between the fresh and retained rendering paths differed by more than two levels at three to nine pixels, including a pose with peak labels off. Running both paths on both versions reproduced these differences on 0.9.0. Comparing matching paths across versions gave a maximum difference of one level on all eight compact poses. Vulkan validation reported no errors.

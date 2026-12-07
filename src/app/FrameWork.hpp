@@ -7,7 +7,7 @@ namespace procglass {
 struct FrameWork {
     std::int64_t startedUs{};
     unsigned plotScans{}, tessellations{}, chartVertices{}, layouts{}, submissions{}, presents{}, plotBufferMaps{};
-    unsigned peakRankings{}, peakFormats{}, peakMeasures{}, glyphRuns{};
+    unsigned peakRankings{}, peakFormats{}, peakMeasures{}, peakPlacements{}, glyphRuns{};
     std::size_t geometryBytes{}, windowBytes{}, numberBytes{}, historyBytes{}, scalarReadings{}, peakReadings{},
         workloadReadings{}, peakCacheBytes{};
 
