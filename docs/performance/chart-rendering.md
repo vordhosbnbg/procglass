@@ -364,3 +364,38 @@ Two pairs of uninstrumented runs measured whole-process CPU as a percentage of o
 | Closed tray | 0.68% → 0.74% | 0.69% → 0.72% |
 
 Live CPU was higher in both pairs, and the direction of the whole-process drag result varied. In the first pair the earlier binary averaged 1,048 voluntary context switches per second during live following. The other three live runs measured 917–918 per second. Closed-tray runs averaged 50–50.2 per second. Live RSS increased by 540 and 660 KiB in the two pairs. The repeatable gains here are the elimination of history work during prepared navigation and the lower CPU time in the isolated reverse-pan and seek benchmarks.
+
+## Pointer motion and middle-button pan
+
+Version 0.8.23 coalesces queued mouse positions inside a settled plot. A middle-button grab uses the original time and horizontal scale throughout the drag. Moving the pointer updates the inspected time, selected readings, peaks and crosshair. The cached tooltip reuses its glyphs. A Vulkan translation and updated clip rectangles move it to the position ImGui chooses for the new pointer location, including placement on the other side of the cursor near the viewport edge.
+
+Buttons, wheel events and keyboard input still go through ImGui in order. A toolbar change on leaving live following, a different contributor scan or core observation, crossing the plot boundary, and clipped tooltip content each request a fresh layout. A release or loss of focus ends the grab through the normal input path.
+
+### Virtual KWin drag
+
+The Release replay used a 1200 × 820 six-row window, 100 ms samples and a virtual 119.85 Hz output. After 40 seconds of live history the test pressed the middle button, moved 120 times in each direction and released it. The chart moved across approximately nine seconds of history each way. The pointer-only counts below exclude the first 120 ms of the drag.
+
+| Work on pointer-only frames | 0.8.22 | 0.8.23 |
+| --- | ---: | ---: |
+| Frames / full layouts | 222 / 222 | 226 / 0 |
+| History scans / chart tessellations / history bytes | 0 / 0 / 0 | 0 / 0 / 0 |
+| Median paint duration | 613 µs | 444 µs |
+
+For each version, 232 middle-button moves could be matched individually to presentation feedback by the displayed time origin. Median UI geometry transferred on these frames fell from 104,414 to 26,596 bytes. The median time from issuing a move through the private compositor to presentation was 11.52 ms before and 11.18 ms after. The 95th percentiles were 16.91 and 15.57 ms. These timings include virtual input delivery and compositor scheduling. In the retained run all 11 moves coalesced with an animation wake also skipped layout. The 41 hardware-only wakes during the held grab still ran a layout.
+
+In two separate untraced runs, whole-process drag CPU went from 7.15% to 6.37% of one core. Live following measured 7.18% and 7.56%, the stationary pin 0.69% and 0.70%, and the closed tray 0.64% and 0.65%. Closed-tray voluntary context switches averaged 50 per second in both versions.
+
+The interaction regression compares the plotted geometry, readouts, tooltip placement and time origin with a fresh layout. It covers plain hover, leaving live following, reversing a grab, release and a pointer outside the plot. A native Vulkan fixture also compared the complete window after several successive translations, including repeated positions, contributor counts from zero through three and two display scales. All eight comparisons matched pixel for pixel. The same eight pairs matched when a large background draw list forced the stock ImGui Vulkan upload path. The resident renderer uploaded zero window or history bytes on repeated moves. Vulkan validation reported no errors, and both Clang presets passed all 25 tests.
+
+### Physical display
+
+A traced Release replay ran on the 3840 × 2160, 119.88 Hz KWin output at 2× scale. A pipe injected SDL events into the test window and left the desktop pointer in place. During three seconds of live following, 361 distinct positions presented at a median interval of 8.341 ms. During the 3.65-second drag measurement, all 202 pointer-only paints that moved the timeline skipped layout and plot scans. Hardware changes still accounted for layouts. The stationary pin and minimized window each presented zero frames in two seconds.
+
+| Replay state | ProcGlass CPU | Whole-desktop KWin CPU | Combined |
+| --- | ---: | ---: | ---: |
+| Following live | 10.53% | 15.53% | 26.06% |
+| Middle-button drag | 7.71% | 14.22% | 21.93% |
+| Stationary pin | 0.80% | 9.86% | 10.66% |
+| Minimized | 0.71% | 10.96% | 11.67% |
+
+Of 220 issued moves, 219 could be matched individually to a presented position within 3 ms of its expected captured time. From writing the input to the local pipe until presentation, median latency was 19.48 ms and the 95th percentile was 25.48 ms. These measurements describe the integrated renderer. The prior compositor fixture still lacks matched live content updates.

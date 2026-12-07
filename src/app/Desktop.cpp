@@ -38,6 +38,19 @@ enum FrameCause : unsigned {
     otherInput = 16,
     windowChange = 32
 };
+// Keep discrete events in ImGui's ordered input queue. A stream of mouse positions can be
+// coalesced at presentation time when the retained chart is the only control under the pointer.
+std::optional<ImVec2> queuedPointer(const ImGuiContext& context) {
+    const auto& events = context.InputEventsQueue;
+    if (events.empty() || !std::ranges::all_of(events, [](const ImGuiInputEvent& e) {
+            return e.Type == ImGuiInputEventType_MousePos && e.MousePos.MouseSource == ImGuiMouseSource_Mouse;
+        }))
+        return {};
+    for (int i = 0; i < ImGuiKey_NamedKey_COUNT; ++i)
+        if (context.IO.KeysData[i].Down && ImGuiKey_NamedKey_BEGIN + i != ImGuiKey_MouseMiddle)
+            return {};
+    return ImVec2{events.back().MousePos.PosX, events.back().MousePos.PosY};
+}
 GSource* deadlineSource(GSourceFunc function, void* data) {
     static GSourceFuncs callbacks{nullptr, nullptr, [](GSource*, GSourceFunc cb, gpointer arg) {return cb(arg); },
                                   nullptr, nullptr, nullptr};
@@ -480,9 +493,18 @@ class Desktop {
             timeline_.pinUnchanged(snapshot_.hardware, captured, snapshot_.devices, workloadHistory(),
                                    &snapshot_.stacks))
             return;
-        if (causes == animationTick && quiet && renderer_->beginMotion() &&
+        auto& context = *ImGui::GetCurrentContext();
+        const auto pointer = (causes & pointerInput) && !(causes & ~(pointerInput | animationTick)) &&
+                                     !titleBar_.moving() && !timeline_.appearance().pending()
+                                 ? queuedPointer(context)
+                                 : std::nullopt;
+        if (((causes == animationTick && quiet) || pointer) && renderer_->beginMotion() &&
             timeline_.drawMotion(snapshot_.hardware, captured, g_get_monotonic_time() / 1000000., renderer_->charts(),
-                                 renderer_->layer(), workloadHistory(), &snapshot_.stacks)) {
+                                 renderer_->layer(), workloadHistory(), &snapshot_.stacks, pointer)) {
+            if (pointer) {
+                context.InputEventsTrail.resize(0);
+                ImGui::UpdateInputEvents(false);
+            }
             present(WindowAction::none);
             return;
         }

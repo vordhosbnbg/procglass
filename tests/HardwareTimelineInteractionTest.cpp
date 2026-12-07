@@ -566,6 +566,74 @@ bool retainedHover() {
     return motion(50091ms);
 }
 
+bool retainedPointer() {
+    using namespace procglass;
+    using namespace std::chrono_literals;
+    HardwareHistory history(64);
+    for (int i = 0; i < 60; ++i) {
+        HardwareInterval interval{i * 1s, (i + 1) * 1s, {}};
+        interval.measured[Metric::cpu] = (i % 7) / 7.;
+        if (!history.append(interval))
+            return false;
+    }
+    HardwareTimeline timeline;
+    timeline.appearance().animateTransitions = false;
+    timeline.appearance().apply(true);
+    TestPainter painter;
+    ChartLayer layer;
+    auto& io = ImGui::GetIO();
+    const auto full = [&](bool retain = true) {
+        ImGui::NewFrame();
+        layer.clear();
+        timeline.draw(history, 60s, {}, nullptr, 12., nullptr, 0, &painter, retain ? &layer : nullptr);
+        ImGui::Render();
+    };
+    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    full(false);
+    full(false);
+    auto point = ImTrunc(plottedRow(timeline, 0).GetCenter());
+    const auto pan = [&](ImVec2 to) {
+        return timeline.drawMotion(history, 60s, 12., painter, layer, nullptr, nullptr, to);
+    };
+    const auto settle = [&](ImVec2 at) {
+        io.AddMousePosEvent(at.x, at.y);
+        for (int i = 0; i < 4; ++i)
+            full();
+    };
+    settle(point);
+    // Compare each retained cursor and legend against a fresh frame, including the actual ImGui tooltip position.
+    const auto compare = [&](ImVec2 to) {
+        const auto* tooltip = ImGui::GetCurrentContext()->TooltipPreviousWindow;
+        const auto frame = ImGui::GetFrameCount();
+        if (!tooltip || !layer.tooltip || !pan(to) || ImGui::GetFrameCount() != frame)
+            return false;
+        const auto plotted = vertices(layer.plots), numbers = vertices(layer.numbers);
+        const ImVec2 expected{tooltip->Pos.x + layer.tooltipOffset.x, tooltip->Pos.y + layer.tooltipOffset.y};
+        const auto end = timeline.displayedRange().end;
+        io.AddMousePosEvent(to.x, to.y);
+        full();
+        tooltip = ImGui::GetCurrentContext()->TooltipPreviousWindow;
+        return tooltip && tooltip->Pos.x == expected.x && tooltip->Pos.y == expected.y &&
+               sameVertices(layer.plots, plotted) && sameVertices(layer.numbers, numbers) &&
+               timeline.displayedRange().end == end;
+    };
+    if (!compare({point.x - 25, point.y + 3}) || !compare(point))
+        return false;
+    io.AddMouseButtonEvent(ImGuiMouseButton_Middle, true);
+    full();
+    ImVec2 across{point.x + 5, point.y};
+    if (pan(across) || timeline.view().following())
+        return false; // Leaving live adds a toolbar button.
+    settle(across);
+    const auto end = timeline.displayedRange().end;
+    if (!compare({across.x + 33, across.y - 2}) || timeline.displayedRange().end >= end || !compare(across) ||
+        timeline.displayedRange().end != end || pan({point.x, -1}))
+        return false;
+    io.AddMouseButtonEvent(ImGuiMouseButton_Middle, false);
+    full();
+    return compare(point) && timeline.displayedRange().end == end;
+}
+
 bool retainedOverview(const procglass::HardwareHistory& history) {
     using namespace procglass;
     using namespace std::chrono_literals;
@@ -830,8 +898,13 @@ int main() {
     motionIo.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
     const bool retained = retainedOverview(history);
     const bool hoverMatches = retainedHover();
+    const bool pointerMatches = retainedPointer();
     const bool observationsStable = pinnedObservations();
     ImGui::DestroyContext();
+    if (!pointerMatches) {
+        std::fputs("Retained mouse input diverged from a fresh chart or tooltip\n", stderr);
+        return 1;
+    }
     if (!hoverMatches) {
         std::fputs("Retained hover diverged from the inspected reading or contributor scan\n", stderr);
         return 1;

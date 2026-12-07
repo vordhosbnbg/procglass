@@ -10,6 +10,8 @@
 #include "app/SettingsDialog.hpp"
 #include "app/WorkloadInspector.hpp"
 
+struct ImGuiWindow;
+
 namespace procglass {
 class HardwareTimeline {
   public:
@@ -19,7 +21,7 @@ class HardwareTimeline {
               ChartLayer* layer = nullptr);
     bool drawMotion(const HardwareHistory& history, Milliseconds captured, double now, ChartPainter& painter,
                     ChartLayer& layer, const WorkloadHistory* workloads = nullptr,
-                    const CpuStackHistory* stacks = nullptr);
+                    const CpuStackHistory* stacks = nullptr, std::optional<ImVec2> pointer = {});
     bool pinUnchanged(const HardwareHistory& history, Milliseconds captured, const DeviceNames& devices,
                       const WorkloadHistory* workloads, const CpuStackHistory* stacks);
     Appearance& appearance() {
@@ -53,7 +55,7 @@ class HardwareTimeline {
         return displayedRange_;
     }
     void releaseHardwarePlots() {
-        pinnedRows_ = 0;
+        motion_.count = pinnedRows_ = 0;
         pinnedDevices_ = {};
         for (auto& plot : plots_)
             plot = {};
@@ -119,7 +121,9 @@ class HardwareTimeline {
         struct Hover {
             float fraction{}, inlineWidth{}, spacing{};
             ImVec2 caption{};
-            int tooltipRow{-1};
+            int row{}, tooltipRow{-1};
+            ImVec2 hitMin{}, hitMax{};
+            ImGuiWindow* tooltipWindow{};
             TooltipInput tooltip{};
             std::optional<std::uint64_t> coreSample{};
             bool sameLine{};
@@ -187,6 +191,7 @@ class HardwareTimeline {
         TimeRange range;
         float startX, lastX, width;
     };
+    void panGrab(float x, Milliseconds latest, Milliseconds oldest);
     std::optional<Grab> grab_;
     bool dragging_{};
     float dragX_{}, scrollY_{};

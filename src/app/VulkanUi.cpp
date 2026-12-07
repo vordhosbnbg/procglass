@@ -44,12 +44,66 @@ std::size_t VulkanUi::Mirror::upload(VkCommandBuffer command, VkBuffer buffer, s
     return bytes;
 }
 
+// The stock ImGui backend and the resident-buffer path interpret the same translated commands.
+// Swap only the command list during submission. All tooltip vertices and indices stay in place.
+void VulkanUi::placeTooltip(ImDrawData& data, const ChartLayer& layers) {
+    const auto offset = layers.tooltipOffset;
+    if (!layers.tooltip || (offset.x == 0 && offset.y == 0))
+        return;
+    translated_ = layers.tooltip;
+    const auto frame = ImGui::GetFrameCount();
+    if (frame == tooltipFrame_ && offset.x == preparedOffset_.x && offset.y == preparedOffset_.y) {
+        tooltipCommands_.swap(translated_->CmdBuffer);
+        return;
+    }
+    tooltipFrame_ = frame;
+    preparedOffset_ = offset;
+    translation_ = {-1.f + (offset.x - data.DisplayPos.x) * (2.f / data.DisplaySize.x),
+                    -1.f + (offset.y - data.DisplayPos.y) * (2.f / data.DisplaySize.y)};
+    tooltipCommands_.resize(0);
+    ImDrawCmd move;
+    move.UserCallback = translateTooltip;
+    move.UserCallbackData = &translation_;
+    tooltipCommands_.push_back(move);
+    for (auto cmd : translated_->CmdBuffer) {
+        auto& clip = cmd.ClipRect;
+        // The background uses the fixed viewport clip. Content uses the moving window clip.
+        if (clip.x > data.DisplayPos.x || clip.z < data.DisplayPos.x + data.DisplaySize.x) {
+            clip.x += offset.x;
+            clip.z += offset.x;
+        }
+        if (clip.y > data.DisplayPos.y || clip.w < data.DisplayPos.y + data.DisplaySize.y) {
+            clip.y += offset.y;
+            clip.w += offset.y;
+        }
+        tooltipCommands_.push_back(cmd);
+    }
+    ImDrawCmd reset;
+    reset.UserCallback = ImGui::GetPlatformIO().DrawCallback_ResetRenderState;
+    tooltipCommands_.push_back(reset);
+    tooltipCommands_.swap(translated_->CmdBuffer);
+}
+
+void VulkanUi::restoreTooltip() {
+    if (translated_) {
+        tooltipCommands_.swap(translated_->CmdBuffer);
+        translated_ = nullptr;
+    }
+}
+
+void VulkanUi::translateTooltip(const ImDrawList*, const ImDrawCmd* cmd) {
+    const auto& state = *static_cast<const ImGui_ImplVulkan_RenderState*>(ImGui::GetPlatformIO().Renderer_RenderState);
+    vkCmdPushConstants(state.CommandBuffer, state.PipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, sizeof(float) * 2,
+                       sizeof(ImVec2), cmd->UserCallbackData);
+}
+
 bool VulkanUi::collect(ImDrawData& data, ChartLayer& layers) {
     if (data.CmdListsCount > static_cast<int>(batches_.size()))
         return false;
     std::size_t windowUsed{}, numberUsed{};
     bool seenPlots = false;
     count_ = 0;
+    tooltipPacket_ = nullptr;
     before_.CmdBuffer.resize(0);
     after_.CmdBuffer.resize(0);
     for (const auto* list : data.CmdLists) {
@@ -57,7 +111,8 @@ bool VulkanUi::collect(ImDrawData& data, ChartLayer& layers) {
             seenPlots = true;
             continue;
         }
-        if (std::ranges::any_of(list->CmdBuffer, [](const ImDrawCmd& cmd) { return cmd.UserCallback != nullptr; }))
+        if (list != translated_ &&
+            std::ranges::any_of(list->CmdBuffer, [](const ImDrawCmd& cmd) { return cmd.UserCallback != nullptr; }))
             return false;
         if (list->IdxBuffer.empty() || list->VtxBuffer.empty())
             continue;
@@ -71,7 +126,13 @@ bool VulkanUi::collect(ImDrawData& data, ChartLayer& layers) {
         used += vertices + aligned(indices);
         if (used > (numbers ? numberBytes : windowBytes))
             return false;
-        commands(seenPlots ? after_ : before_, batch);
+        auto& packet = seenPlots ? after_ : before_;
+        if (list == translated_) {
+            tooltipPacket_ = &packet;
+            // commands() inserts the buffer binding before the tooltip's translation callback.
+            tooltipCommandBase_ = packet.CmdBuffer.Size + 1;
+        }
+        commands(packet, batch);
     }
     if (!seenPlots || !count_)
         return false;
@@ -120,7 +181,7 @@ ImDrawData& VulkanUi::prepare(VkCommandBuffer command, ImDrawData& data, ChartLa
     const auto frame = ImGui::GetFrameCount();
     const bool layoutChanged = frame != frame_;
     const bool numbersChanged = layers.numberRevision() != numbersAt_;
-    if (layoutChanged || numbersChanged) {
+    if (layoutChanged || numbersChanged || bool(translated_) != bool(tooltipPacket_)) {
         // A new reading can change the number of glyphs and hence the index-buffer offset.
         if (!collect(data, layers)) {
             frame_ = -1;
@@ -149,7 +210,13 @@ ImDrawData& VulkanUi::prepare(VkCommandBuffer command, ImDrawData& data, ChartLa
         }
         frame_ = frame;
         numbersAt_ = layers.numberRevision();
+    } else if (translated_ &&
+               (collectedOffset_.x != layers.tooltipOffset.x || collectedOffset_.y != layers.tooltipOffset.y)) {
+        // Only the scissors change. The binding already refers to the current translation uniform.
+        for (int i = 1; i + 1 < translated_->CmdBuffer.Size; ++i)
+            tooltipPacket_->CmdBuffer[tooltipCommandBase_ + i].ClipRect = translated_->CmdBuffer[i].ClipRect;
     }
+    collectedOffset_ = layers.tooltipOffset;
     if (!stream(target, layers.plots))
         return data;
     return output_;

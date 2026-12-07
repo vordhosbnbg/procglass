@@ -14,6 +14,8 @@ class ChartLayer {
     }
     void clear() {
         owner_ = nullptr;
+        tooltip = nullptr;
+        tooltipOffset = {};
     }
     void attach(ImDrawList& owner) {
         owner_ = &owner;
@@ -59,6 +61,9 @@ class ChartLayer {
             data.TotalIdxCount -= list->IdxBuffer.Size;
         }
     }
+    // Window geometry stays at its last layout position. The renderer translates a settled tooltip at draw time.
+    ImDrawList* tooltip{};
+    ImVec2 tooltipOffset{};
     ImDrawList plots, numbers;
 
   private:

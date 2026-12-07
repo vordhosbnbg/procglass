@@ -15,6 +15,8 @@ class VulkanUi {
     ~VulkanUi();
     VulkanUi(const VulkanUi&) = delete;
     VulkanUi& operator=(const VulkanUi&) = delete;
+    void placeTooltip(ImDrawData& data, const ChartLayer& layers);
+    void restoreTooltip();
     ImDrawData& prepare(VkCommandBuffer command, ImDrawData& data, ChartLayer& layers, FrameResources& frame);
 
   private:
@@ -32,6 +34,7 @@ class VulkanUi {
     bool stream(FrameResources& frame, ImDrawList& list);
     static void commands(ImDrawList& out, Batch& batch);
     static void forward(const ImDrawList*, const ImDrawCmd* cmd);
+    static void translateTooltip(const ImDrawList*, const ImDrawCmd* cmd);
     static void bind(const ImDrawList*, const ImDrawCmd* cmd);
     bool collect(ImDrawData& data, ChartLayer& layers);
     void barrier(VkCommandBuffer command, bool before) const;
@@ -47,5 +50,9 @@ class VulkanUi {
     Batch moving_{};
     ImDrawList before_, after_, plotCommands_;
     ImDrawData output_;
+    ImVector<ImDrawCmd> tooltipCommands_;
+    ImDrawList *translated_{}, *tooltipPacket_{};
+    int tooltipCommandBase_{}, tooltipFrame_{-1};
+    ImVec2 translation_{}, preparedOffset_{}, collectedOffset_{};
 };
 } // namespace procglass

@@ -216,11 +216,13 @@ bool TimelineRenderer::present(WaylandFrameClock* clock) {
     charts_.upload(frame.command);
     auto* data = ImGui::GetDrawData();
     layer_->appendTo(*data);
+    ui_->placeTooltip(*data, *layer_);
     auto& packet = ui_->prepare(frame.command, *data, *layer_, frame);
     vkCmdBeginRenderPass(frame.command, &pass, VK_SUBPASS_CONTENTS_INLINE);
     ImGui_ImplVulkan_RenderDrawData(&packet, frame.command);
     if (auto* work = FrameWork::current)
         work->geometryBytes += packet.TotalVtxCount * sizeof(ImDrawVert) + packet.TotalIdxCount * sizeof(ImDrawIdx);
+    ui_->restoreTooltip();
     layer_->detachFrom(*data);
     vkCmdEndRenderPass(frame.command);
     if (!checked(vkEndCommandBuffer(frame.command), "end frame"))
