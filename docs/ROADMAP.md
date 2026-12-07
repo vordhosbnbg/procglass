@@ -26,6 +26,8 @@ Both Clang presets passed 25/25. A running Wayland client followed a 60→120 Hz
 
 **Physical pacing, 0.8.31.** In six seconds of real Linux collection at 100 ms, the shipping Vulkan window presented 711 distinct positions from 716 submissions on the 119.88 Hz display. Presentation spacing was 8.343 ms median and 8.431 ms p95. Fifty-three of 59 complete sample periods showed 12 distinct positions. All 656 scroll-only paints had zero ImGui layouts, plot scans, chart tessellations and history uploads. Tray and minimized each collected 30 samples in three seconds and submitted zero frames. A separate collector-stall probe held one hardware read for two seconds. The chart stopped at the last known capture time and resumed on publication, with zero submissions during the stationary part of the stall.
 
+**Visibility controls, 0.8.31.** In two-second virtual 119.85 Hz replay intervals, KWin confirmed 240 presentations under a fully opaque cover, 240 under a partial cover and 239 under a 50% translucent fullscreen cover. Captures verified each cover. ProcGlass reported visible for all three and the Wayland presentation flags were identical. After a virtual-desktop switch settled, ProcGlass submitted zero frames and collected 20 samples. Returning to its desktop resumed scrolling. The existing suspension signal works when KWin supplies it. Focus and presentation feedback cannot distinguish the three cover cases. [KWin surface feedback](https://github.com/KDE/kwin/blob/v6.8.4/src/scene/surfaceitem_wayland.cpp#L283-L300)
+
 ## Exploration
 
 ### R-011 · Arm a bounded high-resolution Linux capture
