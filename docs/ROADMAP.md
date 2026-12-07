@@ -6,12 +6,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
-### R-043 · Compare the retained renderer with compositor-only scrolling on physical 120 Hz hardware
-
-**Depends on** R-038 through R-042. Compare the integrated Release renderer with the KWin experiment that attaches one chart image containing four rasterized offsets and queues integer viewport crops through Wayland FIFO. A single fractional crop on the tested backend repeated pixels at ¼ pixel. The four-offset fixture matched fresh images at all four phases and presented 720 positions at 119.85 Hz on a virtual output. Its 13.2 MiB buffer held prepared data. Four-position batches used 0.15–0.19% of one client CPU core with about 33 ms queued. Twelve used 0.08–0.09% with about 100 ms queued and roughly 4.5% compositor CPU. These are comparison measurements for steady scrolling.
-
-**Accept when** a matched run on the physical 120 Hz display records ProcGlass and KWin CPU separately and combined, GPU time where available, memory, wakeups, frame spacing, dropped presentations and input-to-visible latency. Include live sample and overlay updates, pinned idle, zoom, hover and minimize. Compare captured pixels at fractional motion, arbitrary zoom and fractional scale. Report virtual-output results separately and identify unavailable counters. Keep retained Vulkan as the portable default. Decide whether an optional compositor path earns its memory and input-latency costs from the measurements, and record that decision with the milestone results.
-
 ## In progress
 
 ### R-039 · Update chart spans and joins as samples arrive
@@ -89,6 +83,16 @@ The remaining upload is primarily moving plot annotations. Hovered charts, contr
 **Display pacing, 0.8.13.** Wayland now requests one compositor frame callback per surface commit. Pending input and samples share the next ready frame. Other backends pace from the active SDL display’s refresh rate with absolute monotonic deadlines. A stationary view disables its animation deadline. In five seconds of native Vulkan live following on a virtual 119.85 Hz KWin output, all 600 distinct chart positions were presented with zero discards. Every interval was 8.344 ms, with a median of 12 positions per 100 ms sample. The uninstrumented process cost was 9.06% of one core at this cadence, compared with 6.44% for the previous 312-position run’s cadence. [Cadence, timing and lifecycle checks](performance/chart-rendering.md#display-paced-motion).
 
 Both Clang presets passed 25/25. A running Wayland client followed a 60→120 Hz mode change, reversed an eased zoom, preserved its pin across minimize and restore, and stopped animating when transitions were disabled or capture stalled. Xwayland submitted 132 and 264 distinct positions in 2.2 seconds at 60 and 120 Hz. A closed or minimized window submitted zero frames. A fullscreen opaque window covering a mapped ProcGlass window remains an open case. On the tested KWin backend the cover received all visible pixels while ProcGlass still received frame callbacks and positive presentation feedback. Keep that case and the final integrated renderer qualification open.
+
+### R-043 · Compare the retained renderer with compositor-only scrolling on physical 120 Hz hardware
+
+**Depends on** R-038 through R-042. Compare the integrated Release renderer with the KWin experiment that attaches one chart image containing four rasterized offsets and queues integer viewport crops through Wayland FIFO. A single fractional crop on the tested backend repeated pixels at ¼ pixel. The four-offset fixture matched fresh images at all four phases and presented 720 positions at 119.85 Hz on a virtual output. Its 13.2 MiB buffer held prepared data. Four-position batches used 0.15–0.19% of one client CPU core with about 33 ms queued. Twelve used 0.08–0.09% with about 100 ms queued and roughly 4.5% compositor CPU. These are comparison measurements for steady scrolling.
+
+**Accept when** a matched run on the physical 120 Hz display records ProcGlass and KWin CPU separately and combined, GPU time where available, memory, wakeups, frame spacing, dropped presentations and input-to-visible latency. Include live sample and overlay updates, pinned idle, zoom, hover and minimize. Compare captured pixels at fractional motion, arbitrary zoom and fractional scale. Report virtual-output results separately and identify unavailable counters. Keep retained Vulkan as the portable default. Decide whether an optional compositor path earns its memory and input-latency costs from the measurements, and record that decision with the milestone results.
+
+**Physical display, 0.8.16.** On the 3840 × 2160, 119.88 Hz KWin output, the live overview used 9.05% of one CPU core and KWin used 13.15%. A separate traced run confirmed 719 distinct positions in six seconds, with two discarded submissions. All 661 animation-only paints recorded zero layouts, plot scans, chart tessellations and history uploads. Minimizing submitted zero frames while capture continued. The prepared chart-only compositor fixture used 0.20% client CPU and 12.32% KWin CPU with four crops per callback. It displayed fewer pixels and omitted live updates and overlays. [Physical costs and test conditions](performance/chart-rendering.md#physical-120-hz-display)
+
+**Interaction.** Median software-input-to-presentation latency was 18.84 ms for moving a ProcGlass pin and 36.72 ms for the first visible change of an eased zoom. In the prepared-chart fixture, a crop change took 42.94 ms with four crops per batch or 68.84 ms with twelve. The twelve-crop maximum was 124.26 ms. Keep Vulkan as the default. Qualification of an optional path still needs equivalent live updates, coverage of the same pixels and matching output at arbitrary zoom and fractional scale. [Latency method and distributions](performance/chart-rendering.md#interaction-latency)
 
 ## Exploration
 

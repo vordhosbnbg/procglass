@@ -144,3 +144,39 @@ The virtual 119.85 Hz Release run presented 600 distinct positions in five secon
 | Closed to tray | 1.30%, 1.26% | 1.34%, 1.24% |
 
 The uninstrumented runs alternated binaries in previous, current, current, previous order against live capture. They establish the steady mapping count and give overlapping live CPU readings. Eight full-window RGB comparisons against fresh draws matched at four fractional positions at 1× and 1.25×, including an overlapping window, a callback and an oversized draw list. Synchronization validation reported no errors.
+
+## Physical 120 Hz display
+
+On 2026-12-07, version 0.8.16 ran on the physical KWin Wayland desktop with an RTX 3080 Ti and NVIDIA driver 620.85.02. HDMI-A-1 remained at 3840 × 2160, 119.88 Hz, 2× scale with HDR enabled. Fresh processes used temporary preferences. The six-row aggregate overview warmed for 31 seconds in the tray before opening at 1200 × 820 logical pixels. Its plots covered 30 seconds, hardware sampling ran every 100 ms and each row could label one peak. The separate Wayland fixture scrolled a 900 × 480 logical chart with four precomputed pixel phases. Its one 13.2 MiB image contained the entire test history. KWin scaled its 1× source on the 2× output. The fixture omitted acquisition, changing samples, numeric fields and interaction overlays.
+
+| State | Client CPU | KWin CPU | Combined CPU | Client / KWin RSS, MiB | Client / KWin voluntary switches per second |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Desktop before / after | — | 8.25% / 9.22% | 8.25% / 9.22% | — / 988 | — / 518–539 |
+| Closed tray before first open | 1.10% | 8.71% | 9.81% | 44.6 / 988.3 | 60 / 615 |
+| Full live overview | 9.05% | 13.15% | 22.20% | 202.4 / 988.6 | 926 / 1,084 |
+| Minimized after open | 1.26% | 11.29% | 12.55% | 202.4 / 988.7 | 75 / 563 |
+| Prepared chart, batches of four | 0.20% | 12.32% | 12.51% | 2.5 / 1,001.5 | 30 / 727 |
+
+These are raw process CPU totals, where 100% is one logical core. KWin also served the rest of the desktop. Each observation lasted six seconds for the overview, four for the prepared chart and desktop, and three for the tray and minimized window. Voluntary context switches provide a wakeup proxy. KWin imported the fixture's shared buffer after the client unmapped it, so client RSS alone understates its memory cost. NVIDIA process monitoring reported 40 MB of framebuffer memory for the open application and 277 MB for KWin, rising to 291 MB for KWin during the prepared-chart run. Available utilization samples were intermittent. Per-frame GPU execution time was unavailable from these counters.
+
+The Release binary initially ran with the user's implicit LunarG validation override enabled. That live overview used 23.11% client CPU and 16.46% KWin CPU. The table uses a fresh process with `DISABLE_VK_LAYER_LUNARG_override=1` and `VK_LOADER_LAYERS_DISABLE=VK_LAYER_KHRONOS_validation`. The desktop configuration was unchanged. Per-commit presentation feedback also has a measurable cost. The traced overview used 11.12% client CPU. The prepared chart with four crops per callback used 0.71% client CPU with feedback enabled, compared with 0.20% without.
+
+KWin reported a refresh interval of 8.342 ms. In a separate six-second traced overview run it confirmed 719 distinct positions and discarded two submissions. Median presentation spacing was 8.342 ms, and two gaps exceeded 13 ms. All 661 animation-only paints recorded zero layouts, plot scans, chart tessellations and history uploads. The minimized window submitted zero frames while capture continued. With feedback enabled, the four-crop fixture presented 715 of 720 positions, and the twelve-crop fixture presented 718 of 720.
+
+### Interaction latency
+
+A pipe delivered timestamped test input directly to a temporary ProcGlass build on the physical display. Its GLib event loop dispatched ordinary SDL key and pointer events through the production handlers. For each keypress the probe matched the changed selection or zoom duration to the first successful Wayland presentation carrying that state. Both timestamps used `CLOCK_MONOTONIC`. The median time from writing to the pipe to the application's input handler was 0.09 ms over 85 events. These timings start in software and end at compositor-reported presentation. Keyboard hardware and panel response lie outside the measurement.
+
+The compositor fixture read the same type of input at its next batch, shifted the crop by 30 source pixels and marked each commit with the input sequence. Feedback identified the first displayed crop with that sequence even when an earlier commit was discarded. Each batch size ran twice in forward and reverse order with 24 inputs per run.
+
+| Visible response | Observations | Median | 95th percentile | Maximum |
+| --- | ---: | ---: | ---: | ---: |
+| ProcGlass moves the pin by one second | 18 | 18.84 ms | 21.91 ms | 21.91 ms |
+| ProcGlass begins an eased zoom | 12 | 36.72 ms | 40.49 ms | 40.49 ms |
+| Prepared chart changes crop, one at a time | 48 | 27.84 ms | 32.37 ms | 35.40 ms |
+| Prepared chart changes crop, batches of four | 48 | 42.94 ms | 56.89 ms | 57.53 ms |
+| Prepared chart changes crop, batches of twelve | 48 | 68.84 ms | 117.53 ms | 124.26 ms |
+
+With the pointer stationary over a live chart, ProcGlass presented 359 positions in three seconds and KWin discarded one submission. All 330 animation-only paints ran a full layout. Pinning the chart at one position presented 30 frames in three seconds. These are targets for the interactive and stationary paths.
+
+Keep the portable Vulkan renderer as the default. The twelve-crop FIFO batch introduces up to 124 ms of measured input delay even with its pixels already prepared. The four-crop prototype illustrates a lower client CPU budget for steady motion. Adoption still requires a matched footprint, equivalent live sample and overlay updates, and pixel comparisons at arbitrary zoom and fractional scale on the physical output.
