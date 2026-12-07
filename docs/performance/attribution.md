@@ -50,3 +50,27 @@ Clean build times were 11.91–11.95 seconds with hardware-only monitoring, 10.7
 The shorter 100 ms runs ended the unopened tray measurement at 54.3 MiB median RSS. The hardware-only and four-second modes measured 44.6 and 46.2 MiB. A separate 100 ms run warmed for 302 seconds before measuring mature retention. At the end of the unopened tray interval it used **159.9 MiB RSS and 36.46% of one core**. It used **392.3 MiB and 43.79%** in the live window, then **249.1 MiB and 37.17%** after closing. The window publishes its own workload history copy for inspection and retains it after closing. RSS includes shared mappings and varies with the graphics driver. Mature retention figures are from one run.
 
 A separate instrumented run observed about 430 processes and 132 cgroups per scan. Each tray scan used 23.2 ms of collector CPU on average and had a 31.2 ms p95 wall time. While the window was open, scan CPU averaged 31.8 ms and p95 wall time was 38.3 ms. Grouping and history append added 0.22–0.31 ms per scan. Publishing the workload archive to the window averaged 0.42 ms per update. The instrumented run recorded 120 consecutive workload scans in each 12-second tray and live interval, with no missed deadlines. The live interval submitted 1,439 frames, received 1,438 presentation confirmations and zero discards, and had 8.34 ms median presentation spacing. The remaining submission fell within 2.85 ms of the end of the interval. Closing the window stopped rendering while scans continued. The timed CPU comparison above uses separate uninstrumented runs.
+
+### Scan phases and slower invocation metadata
+
+The follow-up used the same 0.10.0 Clang Release experiment at 100 ms in the unopened tray. A separate diagnostic binary traced the collector thread with `CLOCK_THREAD_CPUTIME_ID`, so the phase totals include kernel CPU consumed by file and driver calls. Discovery includes directory enumeration, identity lookups and descriptor lifetime. The process `stat` read supplies CPU ticks, RSS, lifetime identity, command name and ancestry in one read. Executable path and arguments come from `readlinkat` on `exe` and the `cmdline` file. Scan phase totals exclude later attribution and publication.
+
+| Phase | Full scan, ms CPU/scan | Invocation cache, ms CPU/scan |
+| --- | ---: | ---: |
+| Process discovery and directory lifetime | 3.26 | 2.90 |
+| Cgroup hierarchy discovery | 4.10 | 3.77 |
+| Process CPU, RSS and identity via `stat` | 6.83 | 5.94 |
+| Process I/O counters | 2.98 | 2.61 |
+| Cgroup CPU counters | 2.03 | 1.87 |
+| Cgroup I/O counters | 0.53 | 0.48 |
+| NVIDIA GPU client telemetry | 5.59 | 6.57 |
+| Process cgroup membership | 4.69 | 4.10 |
+| Executable and command-line metadata | 5.44 | 1.11 |
+| Cache maintenance and setup | 0.01 | 0.02 |
+| Total | **35.44** | **29.38** |
+
+The full diagnostic scan spent 7.36 ms on discovery, 17.95 ms on counter reads and the identity fields bundled with `stat`, and 10.13 ms on cgroup membership and invocation metadata. Values are means of 120 full scans and 119 cached scans, each seeing a median of 433 processes and 132 cgroups. A median of 271 processes had unavailable I/O counters. The timings include an estimated 1.6 ms of clock-reading overhead per scan. In both traces, p95 spacing between scan completions was 105.8 ms, and the longest interval was under 120 ms.
+
+The prototype kept process and cgroup discovery, counter reads and process cgroup membership at 100 ms. It refreshed executable and command-line metadata every second with staggered expiry and refreshed immediately on first sight, a changed start time or a changed kernel command name. A fixture verified immediate counter and membership changes, expiry, command-name changes, PID reuse and cache removal when a task disappears. Changes to the executable or arguments within the same lifetime and command name become visible at the next metadata refresh, roughly a second later in the worst case at the observed cadence.
+
+Three uninstrumented 12-second tray measurements per mode gave 36.72%, 36.90% and 37.29% of one core with the full scan, and 23.19%, 32.78% and 34.65% with the cache. The medians fell from **36.90% to 32.78% of one core**. This experiment measured live workloads and the individual runs varied. The phase trace isolated a reduction of 4.32 ms per scan in invocation metadata while maintaining the same counter cadence. Slowing PID enumeration would delay the first observation of new processes and could miss processes that finish between enumerations. Slowing cgroup membership reads can assign work to a previous service after a move.
