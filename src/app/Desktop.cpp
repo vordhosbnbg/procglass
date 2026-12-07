@@ -253,6 +253,7 @@ class Desktop {
             case SDL_EVENT_WINDOW_HIDDEN:
             case SDL_EVENT_WINDOW_MINIMIZED:
                 visible_ = false;
+                timeline_.resetLiveEdge();
                 break;
             case SDL_EVENT_WINDOW_SHOWN:
             case SDL_EVENT_WINDOW_RESTORED:
@@ -279,19 +280,22 @@ class Desktop {
             renderer_.reset();
             releaseRenderer_ = false;
         }
-        const bool active = visible_ && !failed_ && (timeline_.animating() || retryPresentation_);
-        if (active && !animationSource_)
+        const unsigned delay = visible_ && !failed_ ? (retryPresentation_ ? 16 : timeline_.animationDelayMs()) : 0;
+        if (delay == animationDelayMs_)
+            return;
+        if (animationSource_) {
+            g_source_remove(animationSource_);
+            animationSource_ = 0;
+        }
+        animationDelayMs_ = delay;
+        if (delay)
             animationSource_ = g_timeout_add(
-                16,
+                delay,
                 [](gpointer data) -> gboolean {
                     static_cast<Desktop*>(data)->pumpEvents(true);
                     return G_SOURCE_CONTINUE;
                 },
                 this);
-        else if (!active && animationSource_) {
-            g_source_remove(animationSource_);
-            animationSource_ = 0;
-        }
     }
 
     static bool reportSdlFailure() {
@@ -360,7 +364,6 @@ class Desktop {
 
     void trace(const char* event) const {
         const auto selected = timeline_.view().selection();
-        const auto latest = std::max(snapshot_.end, latestWorkload());
         std::fprintf(
             stderr,
             "procglass %s us=%" PRId64 " frames=%" PRIu64
@@ -376,9 +379,9 @@ class Desktop {
             static_cast<int>(timeline_.appearance().scale() * 1000), timeline_.settings().open(),
             timeline_.settings().buttonFocused(), timeline_.appearance().uiPercent(),
             timeline_.appearance().fontPercent(), timeline_.appearance().animateTransitions, timeline_.animating(),
-            timeline_.view().visibleRange(latest, std::max(Milliseconds{0}, latest - 5min)).begin.count(),
-            timeline_.view().following(), static_cast<int>(timeline_.settings().opacity() * 1000),
-            static_cast<int>(timeline_.scrollY()), samplingInterval_.duration().count(), latestWorkload().count());
+            timeline_.displayedRange().begin.count(), timeline_.view().following(),
+            static_cast<int>(timeline_.settings().opacity() * 1000), static_cast<int>(timeline_.scrollY()),
+            samplingInterval_.duration().count(), latestWorkload().count());
     }
 
     DesktopSource source_;
@@ -399,7 +402,7 @@ class Desktop {
     HardwareTimeline timeline_;
     guint sampleSource_{};
     guint displaySource_{};
-    guint animationSource_{};
+    guint animationSource_{}, animationDelayMs_{};
     bool visible_{};
     bool failed_{};
     bool traceFrames_{};

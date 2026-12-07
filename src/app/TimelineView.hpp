@@ -11,6 +11,19 @@ struct TimeRange {
 
 Milliseconds timeGridSpacing(Milliseconds duration);
 
+// Reveal the most recently recorded interval on the presentation clock.
+class LiveEdge {
+  public:
+    Milliseconds advance(Milliseconds latest, Milliseconds period, double now, bool animate);
+    [[nodiscard]] bool moving() const {
+        return shown_ < target_;
+    }
+
+  private:
+    Milliseconds start_{}, shown_{}, target_{-1}, travel_{};
+    double since_{};
+};
+
 class TimelineView {
   public:
     [[nodiscard]] TimeRange visibleRange(Milliseconds latest, Milliseconds oldest) const;
@@ -34,6 +47,7 @@ class TimelineView {
         return zoom_.has_value();
     }
     void pan(Milliseconds by, Milliseconds latest, Milliseconds oldest, double now = 0, bool animate = false);
+    void panByWheel(double delta, Milliseconds latest, Milliseconds oldest, double now, bool animate);
     void pin(Milliseconds time, Milliseconds right);
     void extend(Milliseconds time);
     void clearSelection() {
@@ -55,6 +69,7 @@ class TimelineView {
     };
     std::optional<Zoom> zoom_;
     double zoomRemainder_{};
+    double panRemainder_{};
     Milliseconds duration_{std::chrono::seconds(30)};
     std::optional<Milliseconds> right_;
     std::optional<Milliseconds> anchor_;

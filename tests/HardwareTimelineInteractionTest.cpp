@@ -162,6 +162,26 @@ int main() {
     motionFrame(2.13);
     if (!keyboard.settings().buttonFocused())
         return 1;
+    procglass::HardwareTimeline live;
+    auto liveFrame = [&](procglass::Milliseconds captured, double now) {
+        ImGui::NewFrame();
+        live.draw(history, captured, {}, nullptr, now);
+        ImGui::Render();
+    };
+    io.AddKeyEvent(ImGuiKey_F6, true);
+    liveFrame(50s, 8);
+    io.AddKeyEvent(ImGuiKey_F6, false);
+    liveFrame(50100ms, 8.1);
+    liveFrame(50100ms, 8.14);
+    if (live.displayedRange().end != 50040ms || !live.animating())
+        return 1;
+    io.AddKeyEvent(ImGuiKey_Space, true);
+    liveFrame(50100ms, 8.15);
+    io.AddKeyEvent(ImGuiKey_Space, false);
+    liveFrame(50200ms, 8.2);
+    const auto frozen = live.view().selection();
+    if (!frozen || frozen->begin != 50049ms || live.displayedRange().end != 50050ms)
+        return 1;
     ImGui::DestroyContext();
     return 0;
 }

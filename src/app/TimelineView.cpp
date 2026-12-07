@@ -13,6 +13,25 @@ Milliseconds timeGridSpacing(Milliseconds duration) {
     return steps[std::size(steps) - 1];
 }
 
+Milliseconds LiveEdge::advance(Milliseconds latest, Milliseconds period, double now, bool animate) {
+    const auto delta = latest - target_;
+    if (!animate || target_.count() < 0 || delta < 0ms || delta > 2 * period) {
+        shown_ = target_ = latest;
+        return shown_;
+    }
+    if (moving()) {
+        const auto progress = std::clamp((now - since_) * 1000. / travel_.count(), 0., 1.);
+        shown_ = start_ + Milliseconds{std::lround((target_ - start_).count() * progress)};
+    }
+    if (delta > 0ms) {
+        start_ = shown_;
+        target_ = latest;
+        since_ = now;
+        travel_ = std::min(delta, period);
+    }
+    return shown_;
+}
+
 TimeRange TimelineView::visibleRange(Milliseconds latest, Milliseconds oldest) const {
     // A pin made during startup may have blank time to its left. Preserve its screen position.
     const auto firstRight = oldest == 0ms ? 0ms : std::min(latest, oldest + duration_);
@@ -99,16 +118,28 @@ bool TimelineView::advanceZoom(Milliseconds latest, Milliseconds oldest, double 
     return true;
 }
 void TimelineView::pan(Milliseconds by, Milliseconds latest, Milliseconds oldest, double now, bool animate) {
+    if (by == 0ms)
+        return;
+    advanceZoom(latest, oldest, now, animate);
     const auto previous = visibleRange(latest, oldest);
     auto origin = previous.end;
     if (animate && zoom_ && zoom_->start == zoom_->target)
-        if (const auto* edges = std::get_if<RightEdgeMotion>(&zoom_->placement))
-            origin = zoom_->followEdge ? latest : edges->target;
+        if (const auto* edges = std::get_if<RightEdgeMotion>(&zoom_->placement)) {
+            const auto target = zoom_->followEdge ? latest : edges->target;
+            if ((target > origin && by > 0ms) || (target < origin && by < 0ms))
+                origin = target;
+        }
     zoom_.reset();
     right_ = std::clamp(origin + by, std::min(latest, oldest + duration_), latest);
     if (*right_ >= latest)
         follow();
     easeNavigationFrom(previous, latest, oldest, now, animate);
+}
+void TimelineView::panByWheel(double delta, Milliseconds latest, Milliseconds oldest, double now, bool animate) {
+    const double by = panRemainder_ - delta * duration_.count() / 5.;
+    const Milliseconds step{std::lround(by)};
+    panRemainder_ = by - step.count();
+    pan(step, latest, oldest, now, animate);
 }
 void TimelineView::pin(Milliseconds time, Milliseconds right) {
     zoom_.reset();

@@ -3,6 +3,48 @@
 #include <chrono>
 #include <cmath>
 using namespace std::chrono_literals;
+bool liveReveal() {
+    procglass::LiveEdge live;
+    if (live.advance(8s, 100ms, 0, true) != 8s || live.moving() || live.advance(8100ms, 100ms, .1, true) != 8s ||
+        !live.moving())
+        return false;
+    for (int i = 1; i < 10; ++i)
+        if (live.advance(8100ms, 100ms, .1 + .01 * i, true) != 8s + i * 10ms)
+            return false;
+    // An early arrival retargets from the displayed edge; a late one leaves it at the last measurement.
+    if (live.advance(8190ms, 100ms, .19, true) != 8090ms || live.advance(8190ms, 100ms, .235, true) != 8140ms ||
+        live.advance(8190ms, 100ms, 1, true) != 8190ms || live.moving())
+        return false;
+    if (live.advance(18190ms, 10s, 11, true) != 8190ms || live.advance(18190ms, 10s, 16, true) != 13190ms ||
+        live.advance(18190ms, 10s, 16, false) != 18190ms || live.moving())
+        return false;
+    return live.advance(5min, 100ms, 300, true) == 5min && !live.moving();
+}
+
+bool continuousPan() {
+    procglass::TimelineView view;
+    view.pan(-5s, 80s, 0ms, 1, true);
+    view.pan(-5s, 80s, 0ms, 1.04, true);
+    const auto leftward = view.visibleRange(80s, 0ms).end;
+    if (leftward >= 80s || leftward <= 75s)
+        return false;
+    view.advanceZoom(80s, 0ms, 1.07, true);
+    const auto reversal = view.visibleRange(80s, 0ms).end;
+    view.pan(1s, 80s, 0ms, 1.07, true);
+    if (view.visibleRange(80s, 0ms).end != reversal)
+        return false;
+    view.advanceZoom(80s, 0ms, 1.09, true);
+    if (view.visibleRange(80s, 0ms).end <= reversal)
+        return false;
+    view.advanceZoom(80s, 0ms, 2, true);
+    if (view.visibleRange(80s, 0ms).end != reversal + 1s)
+        return false;
+    view.setDuration(1s);
+    for (int i = 0; i < 10; ++i)
+        view.panByWheel(.001, 80s, 0ms, 3, false);
+    return view.visibleRange(80s, 0ms).end == reversal + 1s - 2ms;
+}
+
 // Exercise capture time independently of animation time and sampling cadence.
 bool continuousZoom() {
     using procglass::Milliseconds;
@@ -89,7 +131,7 @@ bool continuousZoom() {
 }
 
 int main() {
-    if (!continuousZoom())
+    if (!liveReveal() || !continuousPan() || !continuousZoom())
         return 1;
     procglass::TimelineView v;
     if (v.visibleRange(100s, 0ms).begin != 70s)

@@ -4,7 +4,7 @@
 
 namespace procglass {
 struct PlotSpan {
-    unsigned first, past;
+    Milliseconds begin, end;
     double peak;
 };
 class HardwarePlot {
@@ -16,16 +16,13 @@ class HardwarePlot {
     [[nodiscard]] double peak(Metric metric) const {
         return peaks_[metric];
     }
-    [[nodiscard]] int columns() const {
-        return static_cast<int>(columns_.size());
-    }
 
   private:
-    // At most 2048 framebuffer columns. Each source interval introduces at most two edges and two mixed columns.
-    std::vector<HardwareValues> columns_;
+    // Each visible observation contributes at most one span per metric.
     std::array<std::vector<PlotSpan>, static_cast<unsigned>(Metric::count)> series_;
     HardwareValues peaks_;
     Milliseconds latest_{-1};
-    TimeRange range_{};
+    TimeRange samples_{};
+    Milliseconds bucket_{};
 };
 } // namespace procglass

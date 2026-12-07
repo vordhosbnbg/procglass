@@ -20,7 +20,7 @@ std::array<char, 128> memberLabel(const SubjectInfo& m) {
 
 // Input addresses the plot in the last displayed layout. Consume its bounds once,
 // so a collapsed, expired or scrolled-away track cannot capture a later gesture.
-std::optional<double> WorkloadTrackView::takeZoomAnchor() {
+std::optional<double> WorkloadTrackView::takeWheelAnchor() {
     const auto left = plotMin_.x, width = plotMax_.x - left;
     const bool hit = width > 0 && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(plotMin_, plotMax_);
     plotMax_ = plotMin_;
@@ -134,8 +134,10 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
     plotMin_ = ImGui::GetItemRectMin();
     plotMax_ = ImGui::GetItemRectMax();
     const bool hovered = ImGui::IsItemHovered();
-    if (hovered && ImGui::GetIO().KeyCtrl)
+    if (hovered) {
         ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
+        ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelX);
+    }
     const auto duration = (viewport.end - viewport.begin).count();
     auto xAt = [&](Milliseconds t) { return origin.x + width * (t - viewport.begin).count() / duration; };
     const auto mouse = ImGui::GetIO().MousePos;

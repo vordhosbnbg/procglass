@@ -18,13 +18,21 @@ int main() {
     HardwarePlot plot;
     plot.prepare(history, 80s, {0s, 80s}, 8);
     const auto disk = plot.spans(Metric::diskRead), stall = plot.spans(Metric::ioStall);
-    if (disk.size() != 3 || disk[1].first != 2 || disk[1].past != 3 || disk[1].peak != 64000000 || disk[2].first != 4 ||
-        stall.size() != 4 || stall[2].first != 6 || stall[2].peak != .75 || !plot.spans(Metric::cpuStall).empty())
+    if (disk.size() != 3 || disk[1].begin != 20s || disk[1].end != 30s || disk[1].peak != 64000000 ||
+        disk[2].begin != 40s || stall.size() != 4 || stall[2].begin != 60s || stall[2].peak != .75 ||
+        !plot.spans(Metric::cpuStall).empty())
         return 1;
     plot.prepare(history, 80s, {20s, 25s}, 100);
     auto zoomed = plot.spans(Metric::diskRead);
-    if (zoomed.size() != 3 || zoomed[1].first != 40 || zoomed[1].past != 60 || !history.at(22500ms) || history.at(35s))
+    if (zoomed.size() != 3 || zoomed[1].begin != 22s || zoomed[1].end != 23s || !history.at(22500ms) || history.at(35s))
         return 1;
+    // Both endpoints of this pulse land between pixel columns as the live view slides.
+    for (auto offset : {7ms, 19ms, 34ms}) {
+        plot.prepare(history, 80s, {20s + offset, 25s + offset}, 100);
+        const auto spans = plot.spans(Metric::diskRead);
+        if (spans.size() != 3 || spans[1].begin != 22s || spans[1].end != 23s)
+            return 1;
+    }
     TimelineView view;
     view.pin(22s, 45s);
     view.zoomByWheel(1.5, .25, 80s, 0ms, 1, true);
@@ -32,9 +40,8 @@ int main() {
         view.advanceZoom(80s, 0ms, now, true);
         const auto range = view.visibleRange(80s, 0ms);
         plot.prepare(history, 80s, range, 600);
-        const auto column = (35s - range.begin) * 600 / view.duration();
         for (const auto& span : plot.spans(Metric::diskRead))
-            if (span.first <= column && column < span.past)
+            if (span.begin <= 35s && 35s < span.end)
                 return 1;
         if (plot.peak(Metric::diskRead) != 64000000 || view.selection()->begin != 22s)
             return 1;

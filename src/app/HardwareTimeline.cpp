@@ -32,24 +32,26 @@ double axisLimit(const HardwarePlot& plot, const Row& row) {
     return std::isfinite(peak) ? std::exp2(std::ceil(std::log2(std::max(1.0, peak)))) : noReading;
 }
 
-void paintSeries(const HardwarePlot& plot, Metric metric, double limit, ImVec2 origin, float width, float height,
-                 ImU32 color, bool filled) {
+void paintSeries(const HardwarePlot& plot, TimeRange range, Metric metric, double limit, ImVec2 origin, float width,
+                 float height, ImU32 color, bool filled) {
     if (!std::isfinite(limit) || limit <= 0)
         return;
     auto* draw = ImGui::GetWindowDrawList();
-    const float step = width / plot.columns(), bottom = origin.y + height;
-    unsigned previousEnd = 0;
+    const double pixelsPerMs = double(width) / (range.end - range.begin).count();
+    const float bottom = origin.y + height;
+    Milliseconds previousEnd{};
     float previousY = noReading;
     for (const auto& span : plot.spans(metric)) {
-        const float left = origin.x + step * span.first, right = origin.x + step * span.past;
+        const float left = origin.x + pixelsPerMs * (std::max(span.begin, range.begin) - range.begin).count();
+        const float right = origin.x + pixelsPerMs * (std::min(span.end, range.end) - range.begin).count();
         const float y = bottom - 1 - std::clamp(span.peak / limit, 0.0, 1.0) * (height - 1);
         if (filled)
             draw->AddRectFilled({left, y}, {right, bottom}, (color & 0x00ffffff) | (64u << 24));
-        if (previousEnd == span.first && std::isfinite(previousY))
+        if (previousEnd == span.begin && std::isfinite(previousY))
             draw->AddLine({left, previousY}, {left, y}, color, 1.3f);
         draw->AddLine({left, y}, {right, y}, color, 1.3f);
         previousY = y;
-        previousEnd = span.past;
+        previousEnd = span.end;
     }
 }
 } // namespace
@@ -67,13 +69,13 @@ HardwareTimeline::InspectorState HardwareTimeline::inspectorState() const {
             contributors_.expandedMember(),
             workloadInspector_.selected()};
 }
-void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, const DeviceNames& devices,
+void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds captured, const DeviceNames& devices,
                             const WorkloadHistory* workloads, double now) {
     const auto initialMode = appearance_.animateTransitions;
     const auto initialInspector = inspectorState();
     const bool settingsWasOpen = settings_.open();
     layoutChanged_ = false;
-    const auto oldest = std::max(0ms, end - 5min);
+    const auto oldest = std::max(0ms, captured - 5min);
     const auto* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(viewport->WorkPos);
     ImGui::SetNextWindowSize(viewport->WorkSize);
@@ -91,18 +93,22 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
             ImGui::SameLine();
     };
     ImGui::TextUnformatted("Hardware history");
+    const bool showFollow = !view_.following();
+    if (showFollow)
+        sameLineIfFits(ImGui::CalcTextSize("Follow live").x + 2 * style.FramePadding.x, gearX);
+    const bool clickedFollow = showFollow && ImGui::SmallButton("Follow live");
+    settings_.draw({gearX, toolbar.y}, appearance_, now);
+    const auto end =
+        liveEdge_.advance(captured, settings_.samplingInterval().duration(), now, appearance_.animateTransitions);
+    view_.advanceZoom(end, oldest, now, appearance_.animateTransitions);
     const auto navigate = [&](auto change) {
         const auto previous = view_.visibleRange(end, oldest);
         change();
         view_.easeNavigationFrom(previous, end, oldest, now, appearance_.animateTransitions);
     };
     const auto follow = [&] { navigate([&] { view_.follow(); }); };
-    if (!view_.following()) {
-        sameLineIfFits(ImGui::CalcTextSize("Follow live").x + 2 * style.FramePadding.x, gearX);
-        if (ImGui::SmallButton("Follow live"))
-            follow();
-    }
-    settings_.draw({gearX, toolbar.y}, appearance_, now);
+    if (clickedFollow)
+        follow();
     const auto origin = ImGui::GetCursorScreenPos();
     const float line = ImGui::GetTextLineHeight();
     const float width = std::max(1.f, ImGui::GetContentRegionAvail().x);
@@ -126,16 +132,19 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
     const bool hovered = ImGui::IsItemHovered();
     const auto mouse = ImGui::GetIO().MousePos;
     const auto wheel = ImGui::GetIO().MouseWheel;
-    if (hovered)
+    if (hovered) {
         ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
-    const auto trackAnchor = contributors_.takeZoomAnchor();
+        ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelX);
+    }
+    const auto trackAnchor = contributors_.takeWheelAnchor();
     const auto relative = std::clamp((mouse.x - origin.x) / width, 0.f, 1.f);
     if (!dragging_ && wheel != 0 && ImGui::GetIO().KeyCtrl && (hovered || trackAnchor)) {
         view_.zoomByWheel(wheel, hovered ? relative : *trackAnchor, end, oldest, now, appearance_.animateTransitions);
-    } else if (hovered && !dragging_ && wheel != 0 && !ImGui::GetIO().KeyCtrl)
-        view_.pan(Milliseconds{static_cast<Milliseconds::rep>(-wheel * view_.duration().count() / 5)}, end, oldest, now,
-                  appearance_.animateTransitions);
-    view_.advanceZoom(end, oldest, now, appearance_.animateTransitions);
+    } else if ((hovered || trackAnchor) && !dragging_ && !ImGui::GetIO().KeyCtrl) {
+        const float delta = std::abs(ImGui::GetIO().MouseWheelH) > std::abs(wheel) ? ImGui::GetIO().MouseWheelH : wheel;
+        if (delta != 0)
+            view_.panByWheel(delta, end, oldest, now, appearance_.animateTransitions);
+    }
     auto range = view_.visibleRange(end, oldest);
     const auto xAt = [&](Milliseconds t) {
         return origin.x + width * (t - range.begin).count() / view_.duration().count();
@@ -200,7 +209,11 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
                 view_.pin(cursor_, range.end);
         }
     }
-    plot_.prepare(history, end, range, static_cast<int>(std::ceil(width * ImGui::GetIO().DisplayFramebufferScale.x)));
+    displayedRange_ = range;
+    const auto pixels = std::max(1, static_cast<int>(std::ceil(width * ImGui::GetIO().DisplayFramebufferScale.x)));
+    // A wide time range can glide by half a framebuffer pixel per frame at a lower redraw rate.
+    liveFrameMs_ = std::clamp(view_.duration().count() / (2L * pixels), 16L, 100L);
+    plot_.prepare(history, captured, range, pixels);
     const auto selected = view_.selection();
     const auto inspected = hovered ? pointerTime : (selected ? cursor_ : range.end - 1ms);
     const auto* observation = history.at(inspected);
@@ -257,15 +270,15 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
                 if (tick >= range.begin)
                     draw->AddLine({xAt(tick), plotTop}, {xAt(tick), plotEnd}, colors.grid);
             }
-            paintSeries(plot_, row.first, limit, {origin.x, plotTop}, width, plotEnd - band - plotTop, colors.primary,
-                        true);
+            paintSeries(plot_, range, row.first, limit, {origin.x, plotTop}, width, plotEnd - band - plotTop,
+                        colors.primary, true);
             if (row.second != absent)
-                paintSeries(plot_, row.second, limit, {origin.x, plotTop}, width, plotEnd - band - plotTop,
+                paintSeries(plot_, range, row.second, limit, {origin.x, plotTop}, width, plotEnd - band - plotTop,
                             colors.secondary, false);
             if (band) {
                 draw->AddLine({origin.x, plotEnd - band}, {origin.x + width, plotEnd - band}, colors.divider);
-                paintSeries(plot_, row.stall, 1, {origin.x, plotEnd - band + 1}, width, band - 1, colors.pressure,
-                            true);
+                paintSeries(plot_, range, row.stall, 1, {origin.x, plotEnd - band + 1}, width, band - 1,
+                            colors.pressure, true);
             }
             draw->PushClipRect({origin.x, plotTop}, {origin.x + width, plotEnd}, true);
             if (paintedSelection) {
@@ -313,7 +326,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
         else if ((point ? selected->end < oldest : selected->end <= oldest) && oldest > 0ms)
             ImGui::TextUnformatted("Selection outside retained history");
         else if (!workloads)
-            inspector_.draw(history, *selected, end, focus_);
+            inspector_.draw(history, *selected, captured, focus_);
         else {
             const auto radioWidth = [&](const char* label) {
                 return ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize(label).x;
@@ -327,8 +340,8 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
             if (ImGui::RadioButton("Observed workloads", inspection_ == Inspection::observed))
                 inspection_ = Inspection::observed;
             if (inspection_ == Inspection::contributors) {
-                if (const auto time = contributors_.draw(*workloads, history, end, *selected, range, cursor_, focus_,
-                                                         dragging_, hover, colors)) {
+                if (const auto time = contributors_.draw(*workloads, history, captured, *selected, range, cursor_,
+                                                         focus_, dragging_, hover, colors)) {
                     cursor_ = *time;
                     if (ImGui::GetIO().KeyShift)
                         view_.extend(cursor_);
@@ -338,7 +351,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
             } else if (inspection_ == Inspection::observed)
                 workloadInspector_.draw(*workloads, *selected);
             else
-                inspector_.draw(history, *selected, end, focus_);
+                inspector_.draw(history, *selected, captured, focus_);
         }
     } else
         ImGui::TextDisabled("Hover to inspect, drag to select, scroll to look back, or Ctrl+scroll to zoom.");

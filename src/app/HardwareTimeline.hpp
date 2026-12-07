@@ -23,9 +23,20 @@ class HardwareTimeline {
     [[nodiscard]] const SettingsDialog& settings() const {
         return settings_;
     }
+    [[nodiscard]] unsigned animationDelayMs() const {
+        if (view_.zooming() || appearance_.moving() || settings_.moving() || inspectorOpacity_.moving() ||
+            reservedLines_.moving())
+            return 16;
+        return view_.following() && liveEdge_.moving() ? liveFrameMs_ : 0;
+    }
     [[nodiscard]] bool animating() const {
-        return view_.zooming() || appearance_.moving() || settings_.moving() || inspectorOpacity_.moving() ||
-               reservedLines_.moving();
+        return animationDelayMs() != 0;
+    }
+    [[nodiscard]] TimeRange displayedRange() const {
+        return displayedRange_;
+    }
+    void resetLiveEdge() {
+        liveEdge_ = {};
     }
     [[nodiscard]] bool layoutChanged() const {
         return layoutChanged_;
@@ -56,6 +67,9 @@ class HardwareTimeline {
     SettingsDialog settings_;
     bool plotFocused_{}, restorePlotFocus_{};
     TimelineView view_;
+    LiveEdge liveEdge_;
+    unsigned liveFrameMs_{16};
+    TimeRange displayedRange_{};
     HardwarePlot plot_;
     IntervalInspector inspector_;
     WorkloadInspector workloadInspector_;

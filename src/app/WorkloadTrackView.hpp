@@ -6,7 +6,7 @@
 namespace procglass {
 class WorkloadTrackView {
   public:
-    [[nodiscard]] std::optional<double> takeZoomAnchor();
+    [[nodiscard]] std::optional<double> takeWheelAnchor();
     void open(SubjectRef lane);
     [[nodiscard]] std::optional<Milliseconds> draw(const WorkloadHistory& work, TimeRange viewport, TimeRange selection,
                                                    Milliseconds cursor, std::optional<Milliseconds>& hover,

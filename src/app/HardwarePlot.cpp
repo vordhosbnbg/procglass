@@ -4,49 +4,55 @@
 
 namespace procglass {
 void HardwarePlot::prepare(const HardwareHistory& history, Milliseconds latest, TimeRange range, int pixels) {
-    pixels = std::clamp(pixels, 1, 2048);
-    if (range.begin == range_.begin && range.end == range_.end && latest == latest_ && pixels == columns())
+    auto parts = history.intervals();
+    for (auto& part : parts) {
+        const auto first =
+            std::partition_point(part.begin(), part.end(), [&](const auto& i) { return i.end <= range.begin; });
+        const auto past = std::partition_point(first, part.end(), [&](const auto& i) { return i.begin < range.end; });
+        part = {first, past};
+    }
+    const auto& first = parts[0].empty() ? parts[1] : parts[0];
+    const auto& last = parts[1].empty() ? parts[0] : parts[1];
+    const TimeRange samples = first.empty() ? TimeRange{} : TimeRange{first.front().begin, last.back().end};
+    const auto bucket = std::max(Milliseconds{1}, (range.end - range.begin) / std::clamp(pixels, 1, 2048));
+    if (latest == latest_ && samples.begin == samples_.begin && samples.end == samples_.end && bucket == bucket_)
         return;
-    range_ = range;
+    samples_ = samples;
     latest_ = latest;
-    columns_.assign(pixels, HardwareValues{});
+    bucket_ = bucket;
     peaks_ = {};
-    const auto duration = (range.end - range.begin).count();
-    const auto parts = history.intervals();
-    for (auto part : parts) {
-        for (const auto& item : part) {
-            const auto left = std::max(item.begin, range.begin), right = std::min(item.end, range.end);
-            if (left >= right)
-                continue;
-            const auto first = (left - range.begin).count() * pixels / duration;
-            const auto past = ((right - range.begin).count() * pixels + duration - 1) / duration;
-            for (auto x = first; x < past; ++x) {
-                for (std::size_t m = 0; m < series_.size(); ++m) {
-                    const auto value = item.measured.values[m];
-                    auto& peak = columns_[x].values[m];
-                    if (std::isfinite(value) && !(value <= peak))
-                        peak = value;
+    for (size_t m = 0; m < series_.size(); ++m) {
+        auto& series = series_[m];
+        series.clear();
+        PlotSpan group{};
+        auto flush = [&] {
+            if (!series.empty() && series.back().end == group.begin && series.back().peak == group.peak)
+                series.back().end = group.end;
+            else
+                series.push_back(group);
+        };
+        for (auto part : parts) {
+            for (const auto& item : part) {
+                const auto value = item.measured.values[m];
+                if (!std::isfinite(value))
+                    continue;
+                if (!(value <= peaks_.values[m]))
+                    peaks_.values[m] = value;
+                // Combine contiguous subpixel observations in a capture-aligned bucket.
+                // Keep longer observations and both sides of a gap at their measured times.
+                if (group.begin < group.end && group.end == item.begin && item.end - item.begin <= bucket &&
+                    group.begin / bucket == item.begin / bucket) {
+                    group.end = item.end;
+                    group.peak = std::max(group.peak, value);
+                } else {
+                    if (group.begin < group.end)
+                        flush();
+                    group = {item.begin, item.end, value};
                 }
             }
         }
-    }
-    const auto spanBudget = std::min<size_t>(pixels, 4 * (parts[0].size() + parts[1].size()) + 1);
-    for (unsigned m = 0; m < series_.size(); ++m) {
-        auto& series = series_[m];
-        series.clear();
-        if (series.capacity() < spanBudget)
-            series.reserve(std::min<size_t>(pixels, std::max(spanBudget, 2 * series.capacity())));
-        for (unsigned x = 0; x < columns_.size(); ++x) {
-            const auto peak = columns_[x].values[m];
-            if (!std::isfinite(peak))
-                continue;
-            if (!(peak <= peaks_.values[m]))
-                peaks_.values[m] = peak;
-            if (!series.empty() && series.back().past == x && series.back().peak == peak)
-                series.back().past = x + 1;
-            else
-                series.push_back({x, x + 1, peak});
-        }
+        if (group.begin < group.end)
+            flush();
     }
 }
 } // namespace procglass
