@@ -1,0 +1,24 @@
+# Chart rendering baseline
+
+## Workload
+
+On 2026-12-07 the Clang Release build ran in an isolated Plasma/KWin 6.8.4 Wayland session on an i7-5820K and RTX 3080 Ti. The virtual output was 1440 × 900 at 60 Hz and 100% scale. The 1200 × 820 window displayed all six hardware graphs, aggregate CPU, one peak label, a 30-second viewport and 100 ms hardware sampling. The baseline uses 0.8.2 for process timing and 0.8.3 for compositor feedback. Both use the immediate-mode chart renderer.
+
+Start a fresh process for each timing or diagnostic run. Open the window, move the pointer off the plot and let live data accumulate for 32 seconds. Observe five seconds of live following. Scrub across the graph with 90 pointer movements about 31 ms apart, then move off the graph. Focus the timeline with F6, pin with Space, wait for the transition to finish and observe five seconds. Close to the tray and observe another five seconds. Repeat the diagnostic run with `--tray-replay` to exercise repeatable steps, gaps and peak annotations.
+
+For timings, leave `PROCGLASS_TRACE_FRAMES` unset. Use `python3 tools/measureBaseline.py --pid PID --seconds 5` for the stationary modes. CPU percentage is process CPU milliseconds divided by elapsed milliseconds times 100. For the diagnostic run, set `PROCGLASS_TRACE_FRAMES=1` and redirect stderr to a file. Use `python3 tools/summarizeFrameWork.py frames.log --since-us START --until-us END` with monotonic microsecond boundaries for each mode.
+
+## Observations
+
+| Mode | ProcGlass CPU, one core = 100% | Submitted | Confirmed presented | Median presentation interval |
+| --- | ---: | ---: | ---: | ---: |
+| Live following | 10.77% | 300 | 300 | 16.67 ms |
+| Pointer scrubbing | 11.55% | 169 | 169 | 16.67 ms |
+| Stationary pin | 2.94% | 50 | 50 | 100 ms |
+| Closed to tray | 1.19% | 0 | 0 | — |
+
+Each CPU value is one uninstrumented observation. The submission and presentation columns come from a separate run. KWin discarded zero requests in those intervals. `presents_queued` counts Vulkan requests accepted by the driver. On Wayland, a `presented` or `discarded` record identifies the compositor outcome for the surface commit by its paint-start timestamp. The protocol advertises the clock for presentation times. A missing feedback record is unconfirmed. At most eight requests may await feedback.
+
+In the 0.8.2 live trace, a typical sample-triggered frame made 26 plot scans. The median animation-only frame made zero scans, tessellated 13 series into 33,892 chart vertices, ran one layout and copied 906,768 bytes of whole-window geometry. A pinned sample still scanned 26 times, tessellated 13 series and copied 924,362 bytes. A scan here is a pass to prepare the hardware plot, its peaks or stacks, or to traverse workload plot spans. Point lookups and inspector ranking are outside this counter. Upload bytes cover ImGui vertex and index data.
+
+A separate link of the same Release objects wrapped the executable's imported C++ allocation function (`--wrap=_Znwm`, verified with `nm -u`). The wrapper saw 373 calls across the process lifetime and zero calls inside the four measured live-source intervals. ImGui's allocator separately reported zero allocations during live following and the stationary pin, and eight during pointer scrubbing. This scope excludes allocator calls internal to libraries such as the graphics driver. In deterministic replay, opening the contributor inspector via a pin can perform additional ImGui allocations.

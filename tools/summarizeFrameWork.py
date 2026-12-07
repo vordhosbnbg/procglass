@@ -8,13 +8,22 @@ from statistics import median
 
 def summarize(path, start, end):
     groups = defaultdict(list)
+    presentationTimes = []
+    discarded = 0
     with path.open() as trace:
         for line in trace:
-            if line.startswith("procglass work "):
-                values = dict((k, int(v)) for k, v in
-                              (field.split("=") for field in line.split()[2:]))
+            parts = line.split()
+            if len(parts) < 3 or parts[0] != "procglass" or parts[1] not in ("work", "presented", "discarded"):
+                continue
+            values = dict((k, int(v)) for k, v in (field.split("=") for field in parts[2:]))
+            if parts[1] == "work":
                 if start <= values["us"] < end:
                     groups[values["causes"]].append(values)
+            elif start <= values["paint_us"] < end:
+                if parts[1] == "presented":
+                    presentationTimes.append(values["presented_ns"])
+                else:
+                    discarded += 1
     names = ("sample", "workload", "animation", "pointer", "input", "window")
     print("cause                     attempts  scans  series  vertices  layouts  upload B   allocs  submits  queued")
     for mask, attempts in sorted(groups.items()):
@@ -24,6 +33,13 @@ def summarize(path, start, end):
         totals = (sum(a[key] for a in attempts) for key in ("imgui_allocs", "submissions", "presents_queued"))
         print(f"{cause:<25} {len(attempts):>8}", end="")
         print(" {:6g} {:7g} {:9g} {:7g} {:9g} {:8d} {:8d} {:7d}".format(*medians, *totals))
+
+    if presentationTimes or discarded:
+        presentationTimes.sort()
+        intervals = [(b - a) / 1e6 for a, b in zip(presentationTimes, presentationTimes[1:])]
+        print(f"Compositor feedback: {len(presentationTimes)} presented, {discarded} discarded.")
+        if intervals:
+            print(f"Median presentation interval: {median(intervals):.3f} ms.")
 
 
 if __name__ == "__main__":

@@ -38,14 +38,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## In progress
 
-### R-038 · Measure the work done on each kind of frame
-
-**Depends on** R-005. Establish a repeatable Release baseline for the 120 Hz rendering milestone, R-038 through R-043. Start with the six-row overview at 1200 × 820, a 30-second window, 100 ms hardware sampling, one peak label and a stationary pointer. Include a deterministic replay with steps, a brief peak and a gap. R-005 records the existing 60 Hz baseline of 16 Vulkan draws and about 0.88 MiB of geometry copied per frame.
-
-**Accept when** a trace distinguishes sample arrival, scroll-only motion, pointer inspection and layout change. Count history scans, chart tessellations, history/geometry upload bytes, ImGui layout passes, submissions and presentations. Record allocations after warm-up. Measure CPU in separate uninstrumented runs. Repeat a pinned view, live follow, scrubbing and tray-only capture so costs moved to another mode remain visible.
-
-**In progress, 0.8.2.** The opt-in work trace counts plot preparation scans, series tessellations, generated chart vertices, ImGui layout passes and allocations, geometry upload bytes, submissions and accepted presentation requests per paint attempt. On a warmed 60 Hz live overview the median animation-only attempt performed zero plot scans, tessellated 13 series and uploaded 906,768 bytes. A stationary pin still performed 26 scans and one layout per hardware sample. The closed tray produced zero paint attempts. Both Clang presets passed all 23 CTests. Compositor presentation feedback and the allocation baseline outside ImGui remain to be verified.
-
 ## Exploration
 
 ### R-011 · Arm a bounded high-resolution Linux capture
@@ -89,6 +81,14 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-038 · Measure the work done on each kind of frame
+
+**Depends on** R-005. Establish a repeatable Release baseline for the 120 Hz rendering milestone, R-038 through R-043. Start with the six-row overview at 1200 × 820, a 30-second window, 100 ms hardware sampling, one peak label and a stationary pointer. Include a deterministic replay with steps, a brief peak and a gap. R-005 records the existing 60 Hz baseline of 16 Vulkan draws and about 0.88 MiB of geometry copied per frame.
+
+**Accept when** a trace distinguishes sample arrival, scroll-only motion, pointer inspection and layout change. Count history scans, chart tessellations, history/geometry upload bytes, ImGui layout passes, submissions and presentations. Record allocations after warm-up. Measure CPU in separate uninstrumented runs. Repeat a pinned view, live follow, scrubbing and tray-only capture so costs moved to another mode remain visible.
+
+**Completed 2026-12-07 in 0.8.3.** Frame diagnostics identify redraw causes and count plot scans, tessellation, chart vertices, ImGui layouts and allocations, upload bytes, submissions and queued presentations. Wayland feedback independently confirms display or discard. In the 60 Hz live run, KWin presented all 300 live frames, 169 scrubbing frames and 50 pinned frames in their respective windows. The closed tray submitted zero. The median animation-only frame still built 13 series and copied 906,768 bytes. Both Clang presets passed all 23 CTests. Live and replay tray lifecycle checks passed on Wayland and Xwayland. The workload, allocation scope, CPU measurements and reproduction commands are in the [chart rendering baseline](performance/chart-rendering.md).
 
 ### R-036 · Show up to three contributors on chart hover
 

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(ProcGlass VERSION 0.8.2 LANGUAGES C CXX)
+project(ProcGlass VERSION 0.8.3 LANGUAGES C CXX)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 option(PROCGLASS_BUILD_APP "Build the Linux executable and its desktop dependencies" ON)
@@ -38,7 +38,7 @@ if(PROCGLASS_BUILD_APP)
     target_link_libraries(procglass_presentation PUBLIC procglass_core)
     configureProcGlassTarget(procglass_presentation)
     add_executable(procglass src/app/main.cpp src/app/Desktop.cpp src/app/DesktopPreferences.cpp src/app/TitleBar.cpp src/app/WindowMove.cpp src/app/WindowIcon.cpp src/app/WaylandEventSource.cpp src/app/PlasmaTray.cpp src/app/TrayMenu.cpp
-        src/app/TimelineRenderer.cpp src/app/Swapchain.cpp src/app/HardwareTimeline.cpp src/app/GraphEditor.cpp src/app/CpuStackView.cpp src/app/IntervalInspector.cpp src/app/WorkloadInspector.cpp src/app/ContributorView.cpp src/app/WorkloadTrackView.cpp src/app/SettingsDialog.cpp src/app/Appearance.cpp)
+        src/app/PresentationTrace.cpp src/app/TimelineRenderer.cpp src/app/Swapchain.cpp src/app/HardwareTimeline.cpp src/app/GraphEditor.cpp src/app/CpuStackView.cpp src/app/IntervalInspector.cpp src/app/WorkloadInspector.cpp src/app/ContributorView.cpp src/app/WorkloadTrackView.cpp src/app/SettingsDialog.cpp src/app/Appearance.cpp)
     find_program(waylandScanner wayland-scanner REQUIRED)
     set(protocolDir "${CMAKE_CURRENT_BINARY_DIR}/generated/protocols")
     set(xdgShell "${PROJECT_SOURCE_DIR}/external/SDL/wayland-protocols/xdg-shell.xml")
@@ -47,6 +47,14 @@ if(PROCGLASS_BUILD_APP)
         COMMAND "${waylandScanner}" client-header "${xdgShell}" "${protocolDir}/xdg-shell-client-protocol.h"
         DEPENDS "${xdgShell}" VERBATIM)
     target_sources(procglass PRIVATE "${protocolDir}/xdg-shell-client-protocol.h")
+    pkg_get_variable(waylandProtocols wayland-protocols pkgdatadir)
+    find_file(presentationXml presentation-time.xml PATHS "${waylandProtocols}/stable/presentation-time" REQUIRED)
+    add_custom_command(OUTPUT "${protocolDir}/presentation-time-client-protocol.h" "${protocolDir}/presentation-time.c"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${protocolDir}"
+        COMMAND "${waylandScanner}" client-header "${presentationXml}" "${protocolDir}/presentation-time-client-protocol.h"
+        COMMAND "${waylandScanner}" private-code "${presentationXml}" "${protocolDir}/presentation-time.c"
+        DEPENDS "${presentationXml}" VERBATIM)
+    target_sources(procglass PRIVATE "${protocolDir}/presentation-time-client-protocol.h" "${protocolDir}/presentation-time.c")
     target_include_directories(procglass PRIVATE "${protocolDir}")
     find_program(rsvgConvert rsvg-convert REQUIRED)
     set(iconMaster "${PROJECT_SOURCE_DIR}/assets/org.procglass.ProcGlass.svg")

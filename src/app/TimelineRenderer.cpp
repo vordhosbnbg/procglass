@@ -80,8 +80,10 @@ bool TimelineRenderer::chooseDevice() {
     return false;
 }
 
-bool TimelineRenderer::initialize(SDL_Window* window) {
+bool TimelineRenderer::initialize(SDL_Window* window, bool traceFrames) {
     window_ = window;
+    if (traceFrames)
+        presentationTrace_ = std::make_unique<PresentationTrace>(window);
     auto getProc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(SDL_Vulkan_GetVkGetInstanceProcAddr());
     if (!getProc)
         return false;
@@ -217,9 +219,16 @@ bool TimelineRenderer::present() {
     present.swapchainCount = 1;
     present.pSwapchains = &target_.handle;
     present.pImageIndices = &imageIndex;
+    const auto* work = FrameWork::current;
+    if (work && presentationTrace_)
+        presentationTrace_->request(work->startedUs);
     const auto result = vkQueuePresentKHR(queue_, &present);
-    if (FrameWork::current && (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR))
-        ++FrameWork::current->presents;
+    if (FrameWork::current) {
+        if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR)
+            ++FrameWork::current->presents;
+        else if (presentationTrace_)
+            presentationTrace_->cancel(work->startedUs);
+    }
     target_.next = (target_.next + 1) % target_.acquired.size();
     rebuild_ = acquired == VK_SUBOPTIMAL_KHR || result == VK_SUBOPTIMAL_KHR || result == VK_ERROR_OUT_OF_DATE_KHR;
     return result == VK_SUBOPTIMAL_KHR || result == VK_ERROR_OUT_OF_DATE_KHR || checked(result, "present");

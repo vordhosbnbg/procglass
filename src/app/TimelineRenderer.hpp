@@ -1,10 +1,12 @@
 #pragma once
 
+#include "app/PresentationTrace.hpp"
 #include "app/Swapchain.hpp"
 #include <SDL3/SDL.h>
 #include <cstdint>
 #include <expected>
 #include <imgui_impl_vulkan.h>
+#include <memory>
 #include <string_view>
 
 namespace procglass {
@@ -14,7 +16,7 @@ class TimelineRenderer {
     ~TimelineRenderer();
     TimelineRenderer(const TimelineRenderer&) = delete;
     TimelineRenderer& operator=(const TimelineRenderer&) = delete;
-    bool initialize(SDL_Window* window);
+    bool initialize(SDL_Window* window, bool traceFrames);
     std::expected<bool, std::string_view> beginFrame();
     bool present();
     [[nodiscard]] std::uint64_t submittedFrames() const {
@@ -32,6 +34,7 @@ class TimelineRenderer {
     VkSurfaceKHR surface_{};
     VkSurfaceFormatKHR format_{};
     Swapchain target_;
+    std::unique_ptr<PresentationTrace> presentationTrace_;
     bool sdlBackend_{};
     bool gpuBackend_{};
     bool rebuild_{};

@@ -395,7 +395,7 @@ class Desktop {
         if (renderer_)
             return true;
         renderer_ = std::make_unique<TimelineRenderer>();
-        if (!renderer_->initialize(window_))
+        if (!renderer_->initialize(window_, traceFrames_))
             return reportSdlFailure();
         timeline_.appearance().apply(true);
         return true;
@@ -409,7 +409,7 @@ class Desktop {
             return context ? context->DebugAllocInfo.TotalAllocCount : 0;
         };
         const int before = allocations();
-        FrameWork work;
+        FrameWork work{.startedUs = start};
         FrameWork::current = &work;
         paint();
         FrameWork::current = nullptr;
