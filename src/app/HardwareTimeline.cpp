@@ -81,8 +81,10 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
     }
     const auto origin = ImGui::GetCursorScreenPos();
     const float line = ImGui::GetTextLineHeight();
+    const float inspectorLines = contributors_.detailOpen() && inspection_ == Inspection::contributors ? 28.f : 16.f;
     const float rowHeight = std::max(
-        line * 3.9f, (ImGui::GetContentRegionAvail().y - (view_.selection() ? 16.0f : 4.5f) * line - 12) / rows.size());
+        line * 3.9f,
+        (ImGui::GetContentRegionAvail().y - (view_.selection() ? inspectorLines : 4.5f) * line - 12) / rows.size());
     const float width = std::max(1.f, ImGui::GetContentRegionAvail().x);
     const float bottom = origin.y + rows.size() * rowHeight;
     ImGui::InvisibleButton("Hardware samples", {width, bottom - origin.y}, ImGuiButtonFlags_EnableNav);
@@ -139,67 +141,75 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
     const auto selected = view_.selection();
     const auto inspected = hovered ? pointerTime : (selected ? cursor_ : range.end - 1ms);
     const auto* observation = history.at(inspected);
-    const auto value = [&](Metric m) { return observation ? observation->measured[m] : noReading; };
-    auto* draw = ImGui::GetWindowDrawList();
-    const auto textColor = ImGui::GetColorU32(ImGuiCol_Text);
-    const auto muted = ImGui::GetColorU32(ImGuiCol_TextDisabled);
-    for (unsigned i = 0; i < rows.size(); ++i) {
-        const auto& row = rows[i];
-        const float top = origin.y + i * rowHeight;
-        const auto limit = axisLimit(plot_, row);
-        const auto maxLabel = formatValue(limit, row.unit);
-        const auto source = row.first == Metric::diskRead  ? devices.disk.c_str()
-                            : row.first == Metric::receive ? devices.network.c_str()
-                                                           : "machine";
-        char heading[384];
-        std::snprintf(heading, sizeof heading, "%s   %s", row.name, *source ? source : "no device");
-        char axis[64];
-        std::snprintf(axis, sizeof axis, "0 - %s", maxLabel.data());
-        const auto maxWidth = ImGui::CalcTextSize(axis).x;
-        draw->PushClipRect({origin.x, top}, {origin.x + width - maxWidth - 6, top + line}, true);
-        draw->AddText({origin.x, top}, textColor, heading);
-        draw->PopClipRect();
-        draw->AddText({origin.x + width - maxWidth, top}, muted, axis);
-        float legendX = origin.x;
-        auto legend = [&](const char* name, Metric m, Unit unit, ImU32 color) {
-            const auto formatted = formatValue(value(m), unit);
-            char text[96];
-            std::snprintf(text, sizeof text, "%s %s", name, formatted.data());
-            draw->AddText({legendX, top + line}, color, text);
-            legendX += ImGui::CalcTextSize(text).x + line;
-        };
-        legend(row.firstLabel, row.first, row.unit, primary);
-        if (row.second != absent)
-            legend(row.secondLabel, row.second, row.unit, secondary);
-        if (row.stall != absent)
-            legend("System stall", row.stall, Unit::percent, pressure);
-        const float plotTop = top + line * 2 + 2, plotEnd = top + rowHeight - 5;
-        const float band = row.stall == absent ? 0 : std::clamp(rowHeight * .15f, 6.f, 14.f);
-        draw->AddRectFilled({origin.x, plotTop}, {origin.x + width, plotEnd}, plotBackground);
-        const Milliseconds grid = view_.duration() <= 30s ? 5s : 60s;
-        for (auto tick = (range.begin / grid) * grid; tick < range.end; tick += grid) {
-            if (tick >= range.begin)
-                draw->AddLine({xAt(tick), plotTop}, {xAt(tick), plotEnd}, IM_COL32(57, 67, 68, 165));
+    std::optional<Milliseconds> hover;
+    if (hovered)
+        hover = pointerTime;
+    auto paintRows = [&](Milliseconds time) {
+        const auto* sample = history.at(time);
+        const auto paintedSelection = view_.selection();
+        const auto value = [&](Metric m) { return sample ? sample->measured[m] : noReading; };
+        auto* draw = ImGui::GetWindowDrawList();
+        const auto textColor = ImGui::GetColorU32(ImGuiCol_Text);
+        const auto muted = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+        for (unsigned i = 0; i < rows.size(); ++i) {
+            const auto& row = rows[i];
+            const float top = origin.y + i * rowHeight;
+            const auto limit = axisLimit(plot_, row);
+            const auto maxLabel = formatValue(limit, row.unit);
+            const auto source = row.first == Metric::diskRead  ? devices.disk.c_str()
+                                : row.first == Metric::receive ? devices.network.c_str()
+                                                               : "machine";
+            char heading[384];
+            std::snprintf(heading, sizeof heading, "%s   %s", row.name, *source ? source : "no device");
+            char axis[64];
+            std::snprintf(axis, sizeof axis, "0 - %s", maxLabel.data());
+            const auto maxWidth = ImGui::CalcTextSize(axis).x;
+            draw->PushClipRect({origin.x, top}, {origin.x + width - maxWidth - 6, top + line}, true);
+            draw->AddText({origin.x, top}, textColor, heading);
+            draw->PopClipRect();
+            draw->AddText({origin.x + width - maxWidth, top}, muted, axis);
+            float legendX = origin.x;
+            auto legend = [&](const char* name, Metric m, Unit unit, ImU32 color) {
+                const auto formatted = formatValue(value(m), unit);
+                char text[96];
+                std::snprintf(text, sizeof text, "%s %s", name, formatted.data());
+                draw->AddText({legendX, top + line}, color, text);
+                legendX += ImGui::CalcTextSize(text).x + line;
+            };
+            legend(row.firstLabel, row.first, row.unit, primary);
+            if (row.second != absent)
+                legend(row.secondLabel, row.second, row.unit, secondary);
+            if (row.stall != absent)
+                legend("System stall", row.stall, Unit::percent, pressure);
+            const float plotTop = top + line * 2 + 2, plotEnd = top + rowHeight - 5;
+            const float band = row.stall == absent ? 0 : std::clamp(rowHeight * .15f, 6.f, 14.f);
+            draw->AddRectFilled({origin.x, plotTop}, {origin.x + width, plotEnd}, plotBackground);
+            const Milliseconds grid = view_.duration() <= 30s ? 5s : 60s;
+            for (auto tick = (range.begin / grid) * grid; tick < range.end; tick += grid) {
+                if (tick >= range.begin)
+                    draw->AddLine({xAt(tick), plotTop}, {xAt(tick), plotEnd}, IM_COL32(57, 67, 68, 165));
+            }
+            paintSeries(plot_, row.first, limit, {origin.x, plotTop}, width, plotEnd - band - plotTop, primary, true);
+            if (row.second != absent)
+                paintSeries(plot_, row.second, limit, {origin.x, plotTop}, width, plotEnd - band - plotTop, secondary,
+                            false);
+            if (band) {
+                draw->AddLine({origin.x, plotEnd - band}, {origin.x + width, plotEnd - band},
+                              IM_COL32(75, 72, 60, 255));
+                paintSeries(plot_, row.stall, 1, {origin.x, plotEnd - band + 1}, width, band - 1, pressure, true);
+            }
+            draw->PushClipRect({origin.x, plotTop}, {origin.x + width, plotEnd}, true);
+            if (paintedSelection) {
+                draw->AddRectFilled({xAt(paintedSelection->begin), plotTop}, {xAt(paintedSelection->end), plotEnd},
+                                    IM_COL32(224, 175, 89, 52));
+                draw->AddLine({xAt(paintedSelection->begin), plotTop}, {xAt(paintedSelection->begin), plotEnd},
+                              IM_COL32(244, 196, 118, 255));
+            }
+            if (hover)
+                draw->AddLine({xAt(*hover), plotTop}, {xAt(*hover), plotEnd}, textColor);
+            draw->PopClipRect();
         }
-        paintSeries(plot_, row.first, limit, {origin.x, plotTop}, width, plotEnd - band - plotTop, primary, true);
-        if (row.second != absent)
-            paintSeries(plot_, row.second, limit, {origin.x, plotTop}, width, plotEnd - band - plotTop, secondary,
-                        false);
-        if (band) {
-            draw->AddLine({origin.x, plotEnd - band}, {origin.x + width, plotEnd - band}, IM_COL32(75, 72, 60, 255));
-            paintSeries(plot_, row.stall, 1, {origin.x, plotEnd - band + 1}, width, band - 1, pressure, true);
-        }
-        draw->PushClipRect({origin.x, plotTop}, {origin.x + width, plotEnd}, true);
-        if (selected) {
-            draw->AddRectFilled({xAt(selected->begin), plotTop}, {xAt(selected->end), plotEnd},
-                                IM_COL32(224, 175, 89, 52));
-            draw->AddLine({xAt(selected->begin), plotTop}, {xAt(selected->begin), plotEnd},
-                          IM_COL32(244, 196, 118, 255));
-        }
-        if (hovered)
-            draw->AddLine({xAt(pointerTime), plotTop}, {xAt(pointerTime), plotEnd}, textColor);
-        draw->PopClipRect();
-    }
+    };
     ImGui::TextDisabled("%.1f to %.1f s since capture", range.begin.count() / 1000.0, range.end.count() / 1000.0);
     if (hovered || selected) {
         ImGui::SameLine();
@@ -208,7 +218,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
         else if (!observation)
             ImGui::Text("No observation at %.3f s", inspected.count() / 1000.0);
         else
-            ImGui::Text("Inspect %.3f s", inspected.count() / 1000.0);
+            ImGui::Text(hovered ? "Inspect %.3f s" : "Pinned %.3f s", inspected.count() / 1000.0);
     }
     if (selected) {
         const char* resourceNames[]{"CPU", "Memory", "Disk", "Network"};
@@ -235,15 +245,23 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
             ImGui::SameLine();
             if (ImGui::RadioButton("Observed workloads", inspection_ == Inspection::observed))
                 inspection_ = Inspection::observed;
-            if (inspection_ == Inspection::contributors)
-                contributors_.draw(*workloads, history, end, *selected, focus_, dragging_);
-            else if (inspection_ == Inspection::observed)
+            if (inspection_ == Inspection::contributors) {
+                if (const auto time = contributors_.draw(*workloads, history, end, *selected, range, cursor_, focus_,
+                                                         dragging_, hover)) {
+                    cursor_ = *time;
+                    if (ImGui::GetIO().KeyShift)
+                        view_.extend(cursor_);
+                    else
+                        view_.pin(cursor_, range.end);
+                }
+            } else if (inspection_ == Inspection::observed)
                 workloadInspector_.draw(*workloads, *selected);
             else
                 inspector_.draw(history, *selected, end, focus_);
         }
     } else
         ImGui::TextDisabled("Hover to inspect, drag to select, or scroll over the plots to look back.");
+    paintRows(hover.value_or(selected ? cursor_ : range.end - 1ms));
     ImGui::End();
 }
 } // namespace procglass

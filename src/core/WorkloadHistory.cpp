@@ -30,6 +30,14 @@ WorkloadHistory::WorkloadHistory() {
     // Grow the catalog on discovery. Spare slots retain their bounded strings for future identities.
     free_.reserve(catalogLimit);
 }
+SubjectSlot WorkloadHistory::owningUnit(SubjectSlot group) const {
+    for (; group != noSubject; group = metadata(group).parent) {
+        const auto& path = metadata(group).cgroup;
+        if (path.ends_with(".service") || path.ends_with(".scope"))
+            return group;
+    }
+    return noSubject;
+}
 bool WorkloadHistory::contains(SubjectRef ref) const {
     return ref.slot < subjects_.size() && ref.serial && subjects_[ref.slot].ref == ref;
 }

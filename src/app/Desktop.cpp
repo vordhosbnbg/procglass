@@ -282,13 +282,13 @@ class Desktop {
 
     void trace(const char* event) const {
         const auto selected = timeline_.view().selection();
-        std::fprintf(stderr,
-                     "procglass %s us=%" PRId64 " frames=%" PRIu64
-                     " visible=%d renderer=%d capture_ms=%ld from_ms=%ld to_ms=%ld\n",
-                     event, g_get_monotonic_time(),
-                     submittedBeforeClose_ + (renderer_ ? renderer_->submittedFrames() : 0), visible_, bool(renderer_),
-                     snapshot_.end.count(), selected ? selected->begin.count() : -1L,
-                     selected ? selected->end.count() : -1L);
+        std::fprintf(
+            stderr,
+            "procglass %s us=%" PRId64 " frames=%" PRIu64
+            " visible=%d renderer=%d capture_ms=%ld from_ms=%ld to_ms=%ld lane_id=%" PRIu64 " member_id=%" PRIu64 "\n",
+            event, g_get_monotonic_time(), submittedBeforeClose_ + (renderer_ ? renderer_->submittedFrames() : 0),
+            visible_, bool(renderer_), snapshot_.end.count(), selected ? selected->begin.count() : -1L,
+            selected ? selected->end.count() : -1L, timeline_.selectedLane().serial, timeline_.selectedMember().serial);
     }
 
     DesktopSource source_;

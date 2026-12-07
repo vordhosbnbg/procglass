@@ -4,11 +4,21 @@
 #include <imgui.h>
 
 namespace procglass {
-void ContributorView::draw(const WorkloadHistory& work, const HardwareHistory& hardware, Milliseconds latest,
-                           TimeRange selection, Resource resource, bool dragging) {
+std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, const HardwareHistory& hardware,
+                                                  Milliseconds latest, TimeRange selection, TimeRange viewport,
+                                                  Milliseconds cursor, Resource resource, bool dragging,
+                                                  std::optional<Milliseconds>& hover) {
+    if (detailResource_ != resource)
+        detailOpen_ = false;
+    if (detailOpen_) {
+        if (ImGui::SmallButton("Back to contributors"))
+            detailOpen_ = false;
+        else
+            return details_.draw(work, viewport, selection, cursor, hover);
+    }
     if (resource == Resource::network) {
         ImGui::TextWrapped("Network traffic is measured at the interface. Workload counters are unavailable.");
-        return;
+        return {};
     }
     if (!dragging || !rankedRange_)
         rankedRange_ = selection;
@@ -38,7 +48,7 @@ void ContributorView::draw(const WorkloadHistory& work, const HardwareHistory& h
     }
     if (rows.empty()) {
         ImGui::TextUnformatted("No positive contribution was observed in this selection.");
-        return;
+        return {};
     }
     const size_t shown = expanded_ ? rows.size() : std::min<size_t>(5, rows.size());
     const float height = (std::min<size_t>(shown, 8) + .5f) * ImGui::GetTextLineHeightWithSpacing();
@@ -52,8 +62,12 @@ void ContributorView::draw(const WorkloadHistory& work, const HardwareHistory& h
                 const auto name = m.name();
                 const auto formatted = formatValue(row.amount, unit);
                 ImGui::PushID(int(row.subject.slot));
-                if (ImGui::Selectable("##lane", selected_ == row.subject))
+                if (ImGui::Selectable("##lane", selected_ == row.subject)) {
                     selected_ = row.subject;
+                    detailOpen_ = true;
+                    detailResource_ = resource;
+                    details_.open(selected_);
+                }
                 ImGui::SameLine();
                 if (m.kind == SubjectKind::process)
                     ImGui::Text("%5.1f%%   %s   %.*s   PID %u", 100 * row.amount / total, formatted.data(),
@@ -81,5 +95,6 @@ void ContributorView::draw(const WorkloadHistory& work, const HardwareHistory& h
                     m.first.count() / 1000., m.last.count() / 1000.);
     } else if (selected_.serial)
         ImGui::TextUnformatted("Selected workload has expired.");
+    return {};
 }
 } // namespace procglass

@@ -1,17 +1,31 @@
 #pragma once
-#include "app/TimelineView.hpp"
+#include "app/WorkloadTrackView.hpp"
 #include "core/WorkloadRanking.hpp"
 
 namespace procglass {
 class ContributorView {
   public:
-    void draw(const WorkloadHistory& work, const HardwareHistory& hardware, Milliseconds latest, TimeRange selection,
-              Resource resource, bool dragging);
+    [[nodiscard]] std::optional<Milliseconds> draw(const WorkloadHistory& work, const HardwareHistory& hardware,
+                                                   Milliseconds latest, TimeRange selection, TimeRange viewport,
+                                                   Milliseconds cursor, Resource resource, bool dragging,
+                                                   std::optional<Milliseconds>& hover);
+    [[nodiscard]] bool detailOpen() const {
+        return detailOpen_;
+    }
+    [[nodiscard]] SubjectRef selectedLane() const {
+        return selected_;
+    }
+    [[nodiscard]] SubjectRef selectedMember() const {
+        return details_.member();
+    }
 
   private:
     WorkloadRanking ranking_;
     std::optional<TimeRange> rankedRange_;
     SubjectRef selected_;
+    WorkloadTrackView details_;
+    Resource detailResource_{};
+    bool detailOpen_{};
     bool expanded_{};
 };
 } // namespace procglass

@@ -3,14 +3,6 @@
 
 namespace procglass {
 namespace {
-SubjectSlot owningUnit(const WorkloadHistory& work, SubjectSlot slot) {
-    for (; slot != noSubject; slot = work.metadata(slot).parent) {
-        const auto& group = work.metadata(slot);
-        if (group.cgroup.ends_with(".service") || group.cgroup.ends_with(".scope"))
-            return slot;
-    }
-    return noSubject;
-}
 double measurement(const WorkSample& sample, Resource resource) {
     switch (resource) {
     case Resource::cpu:
@@ -64,7 +56,7 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
             if (!m.ref.serial)
                 continue;
             if (resource == Resource::disk && m.kind == SubjectKind::cgroup)
-                owners_[slot] = owningUnit(work, slot);
+                owners_[slot] = work.owningUnit(slot);
             else if (resource != Resource::disk && m.kind == SubjectKind::process)
                 owners_[slot] = m.lane;
         }

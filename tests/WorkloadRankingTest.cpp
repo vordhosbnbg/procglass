@@ -1,6 +1,7 @@
 #include "core/WorkloadRanking.hpp"
 #include "collect/linux/HardwareReplay.hpp"
 #include "collect/linux/WorkloadReplay.hpp"
+#include "core/WorkloadTracks.hpp"
 #include <cmath>
 
 using namespace procglass;
@@ -32,6 +33,39 @@ int main() {
     if (ranking.rows().size() != 20 || work.metadata(ranking.rows().front().subject.slot).unit() != "job-02.scope" ||
         ranking.rows().front().subject == build.subject || !(ranking.attributed() < ranking.machine()))
         return 1;
+    const auto unit = ranking.rows().front().subject;
+    WorkloadTracks tracks;
+    tracks.prepare(work, build.subject);
+    const auto* active = tracks.at(10s);
+    const auto* joined = tracks.at(7s);
+    if (!active || !joined || active->begin != 8s || active->end != 12s ||
+        std::abs((*active)[WorkMetric::cpu].sum - .3) > 1e-8 || (*active)[WorkMetric::cpu].reported != 4 ||
+        (*joined)[WorkMetric::cpu].reported != 3 || (*joined)[WorkMetric::cpu].expected != 4 ||
+        (*active)[WorkMetric::reads].expected != 1 || tracks.groups().size() != 2)
+        return 1;
+    SubjectRef worker;
+    for (const auto& group : tracks.groups()) {
+        if (group.count != 3)
+            continue;
+        for (unsigned i = 0; i < group.count; ++i) {
+            const auto& m = work.metadata(tracks.memberAt(group.first + i));
+            if (m.process.pid == 103)
+                worker = m.ref;
+        }
+    }
+    if (!worker.serial)
+        return 1;
+    tracks.prepare(work, build.subject, worker);
+    if (!tracks.at(10s) || std::abs((*tracks.at(10s))[WorkMetric::cpu].sum - .075) > 1e-8 ||
+        (*tracks.at(7s))[WorkMetric::cpu].reported || (*tracks.at(14s))[WorkMetric::cpu].expected || tracks.at(40s))
+        return 1;
+    tracks.prepare(work, unit);
+    if (!tracks.at(10s) || (*tracks.at(10s))[WorkMetric::reads].reported != 1 ||
+        (*tracks.at(10s))[WorkMetric::resident].reported || (*tracks.at(10s))[WorkMetric::cpu].sum <= 0)
+        return 1;
+    tracks.prepare(work, unit, worker);
+    if (!tracks.spans().empty())
+        return 1;
     ranking.prepare(work, hardware, 40s, 21s, 39s, Resource::cpu);
     if (ranking.rows().size() != 20 || ranking.machine() != 9)
         return 1;
@@ -47,5 +81,12 @@ int main() {
         return 1;
     ranking.prepare(work, hardware, 40s, 21s, 39s, Resource::network);
     if (!ranking.rows().empty() || std::isfinite(ranking.machine()))
+        return 1;
+    // Reusing the replay worker's PID must leave the earlier trace and lifetime inspectable.
+    for (unsigned t = 41; t <= 56; ++t)
+        fixture.observe(t * 1s, 50 * t, replayHardware(t));
+    tracks.prepare(work, build.subject, worker);
+    if (!work.contains(worker) || (*tracks.at(10s))[WorkMetric::cpu].reported != 1 ||
+        (*tracks.at(50s))[WorkMetric::cpu].expected || work.metadata(worker.slot).last != 12s)
         return 1;
 }

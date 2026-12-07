@@ -1,0 +1,20 @@
+#pragma once
+#include "app/TimelineView.hpp"
+#include "core/WorkloadTracks.hpp"
+
+namespace procglass {
+class WorkloadTrackView {
+  public:
+    void open(SubjectRef lane);
+    [[nodiscard]] std::optional<Milliseconds> draw(const WorkloadHistory& work, TimeRange viewport, TimeRange selection,
+                                                   Milliseconds cursor, std::optional<Milliseconds>& hover);
+    [[nodiscard]] SubjectRef member() const {
+        return member_;
+    }
+
+  private:
+    void chooseMember(const WorkloadHistory& work);
+    WorkloadTracks tracks_;
+    SubjectRef lane_, member_, expanded_;
+};
+} // namespace procglass

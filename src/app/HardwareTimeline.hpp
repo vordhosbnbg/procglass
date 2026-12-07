@@ -16,6 +16,12 @@ class HardwareTimeline {
     [[nodiscard]] const TimelineView& view() const {
         return view_;
     }
+    [[nodiscard]] SubjectRef selectedLane() const {
+        return contributors_.selectedLane();
+    }
+    [[nodiscard]] SubjectRef selectedMember() const {
+        return contributors_.selectedMember();
+    }
     [[nodiscard]] Resource focus() const {
         return focus_;
     }

@@ -35,6 +35,8 @@ WorkloadReplay::WorkloadReplay() {
         for (unsigned j = 1; j <= 2; ++j)
             describe(p[j], first + j, first, i == 0 ? "clang++" : "worker", path);
     }
+    describe(tasks_.back(), 103, 100, "clang++", groups_[1].path);
+    tasks_.back().residentBytes = 0;
 }
 void WorkloadReplay::observe(Milliseconds time, std::uint64_t machineBusyTicks, const HardwareReading& hardware) {
     using namespace std::chrono_literals;
@@ -46,6 +48,11 @@ void WorkloadReplay::observe(Milliseconds time, std::uint64_t machineBusyTicks, 
     const ProcessIo delta{machine.readBytes - previousIo_.readBytes, machine.writtenBytes - previousIo_.writtenBytes};
     const auto ticks = machineBusyTicks - previousTicks_;
     const bool diffuse = last_ >= 0ms && (last_ / 20s) % 2;
+    // A third worker appears at 8 s, shares a measured interval, then exits before the 16 s scan.
+    const auto phase = time % 40s;
+    const bool extraWorker = phase >= 8s && phase < 16s;
+    if (extraWorker && !(last_ >= 0ms && last_ % 40s >= 8s && last_ % 40s < 16s))
+        tasks_.back().key.started = static_cast<std::uint64_t>(time.count());
     groups_[0].deviceIo = machine;
     groups_[0].cpuMicros = machineBusyTicks * 10000;
     for (unsigned i = 0; i < jobs; ++i) {
@@ -56,12 +63,15 @@ void WorkloadReplay::observe(Milliseconds time, std::uint64_t machineBusyTicks, 
         increment(*group.deviceIo, delta, diskShare);
         auto* p = &tasks_[1 + 3 * i];
         p[1].cpuTicks += ticks * cpuShare / 2;
-        p[2].cpuTicks += ticks * cpuShare - ticks * cpuShare / 2;
+        const auto extraTicks =
+            i == 0 && extraWorker && last_ >= 0ms && last_ % 40s >= 8s && last_ % 40s < 16s ? ticks * cpuShare / 4 : 0;
+        p[2].cpuTicks += ticks * cpuShare - ticks * cpuShare / 2 - extraTicks;
+        tasks_.back().cpuTicks += extraTicks;
         increment(*p[0].io, delta, diskShare);
         p[1].residentBytes = (i == 0 && !diffuse ? 640 : 8) * 1024 * 1024;
     }
     capture_.observe(time, time,
-                     {tasks_,
+                     {std::span(tasks_).first(tasks_.size() - (extraWorker ? 0 : 1)),
                       groups_,
                       {.processScan = true, .groupScan = true},
                       DiskStamp{hardware.disk->identity, hardware.disk->generation}});

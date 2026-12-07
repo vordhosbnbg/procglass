@@ -2,7 +2,7 @@
 
 ProcGlass is a lightweight process and system monitor for Linux. Its desktop design pairs a quiet history graph in the system tray with a hardware timeline you can open, scrub, and inspect. Arch Linux with KDE Plasma is the first desktop target.
 
-The main window will let you select a stretch of CPU, memory, disk, or network activity and see how the work was distributed. A workload can expand into synchronized resource tracks. Process ancestry and system service descriptions supply the names, so an unfamiliar tool can appear under its actual invocation. More detailed recording is planned for short events such as compiler workers exiting between samples or a game submitting a frame.
+The main window will let you select a stretch of CPU, memory, disk, or network activity and see how the work was distributed. Opening a workload shows its CPU, storage and available memory history on the same axis. Process ancestry and system service descriptions supply the names, so an unfamiliar tool can appear under its actual invocation. More detailed recording is planned for short events such as compiler workers exiting between samples or a game submitting a frame.
 
 ## What runs today
 
@@ -42,7 +42,7 @@ Replay reports **50.0% mean CPU over 3000 of 4000 ms**. The uncovered second is 
 
 The live check takes two readings of the aggregate `cpu` row in `/proc/stat`, about one second apart. Its percentage is normalized across the machine. Idle and I/O-wait ticks count as idle for this measure, and guest ticks are already included in the user and nice counters. Run `procglass --help` for the available commands.
 
-Run `procglass --workloads` to retain five minutes of process and cgroup observations alongside the hardware timeline. Capture starts in the tray and takes a scan every four seconds, including while the window is closed. Select a time or drag an interval to rank contributors for the selected hardware row. Open **Observed workloads** to filter a captured scan by executable, PID or unit. Select a row to inspect the recorded command, job ancestry, unit and available CPU, storage and residency measurements. Workers that start and exit between scans can contribute to a unit total without leaving an observed process identity. [Capture cost and coverage](docs/performance/attribution.md)
+Run `procglass --workloads` to retain five minutes of process and cgroup observations alongside the hardware timeline. Capture starts in the tray and takes a scan every four seconds, including while the window is closed. Select a time or drag an interval to rank contributors for the selected hardware row. Open a contributor to see its resource tracks. The member selector expands repeated siblings into individual PID lifetimes. Click a track to pin the time across the window. Open **Observed workloads** to filter a captured scan by executable, PID or unit. Select a row to inspect the recorded command, job ancestry, unit and available CPU, storage and residency measurements. Workers that start and exit between scans can contribute to a unit total without leaving an observed process identity. [Capture cost and coverage](docs/performance/attribution.md)
 
 For frame diagnostics, launch the desktop with `PROCGLASS_TRACE_FRAMES=1`. Standard error records sample arrivals and successful window submissions with monotonic timestamps, the visible state, and the selected capture range. Leave tracing disabled for timing runs.
 

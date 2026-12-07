@@ -1,0 +1,192 @@
+#include "app/WorkloadTrackView.hpp"
+#include "app/MetricFormat.hpp"
+#include <cmath>
+#include <cstdio>
+#include <imgui.h>
+
+namespace procglass {
+namespace {
+constexpr auto primary = IM_COL32(133, 220, 207, 255);
+constexpr auto secondary = IM_COL32(156, 179, 250, 255);
+std::array<char, 128> memberLabel(const SubjectInfo& m) {
+    std::array<char, 128> label;
+    const auto name = m.name();
+    if (m.kind == SubjectKind::process)
+        std::snprintf(label.data(), label.size(), "%.*s   PID %u", int(name.size()), name.data(), m.process.pid);
+    else
+        std::snprintf(label.data(), label.size(), "%.*s", int(name.size()), name.data());
+    return label;
+}
+} // namespace
+
+void WorkloadTrackView::open(SubjectRef lane) {
+    if (lane_ == lane)
+        return;
+    lane_ = lane;
+    member_ = {};
+    expanded_ = {};
+}
+void WorkloadTrackView::chooseMember(const WorkloadHistory& work) {
+    const auto whole = work.metadata(lane_.slot).kind == SubjectKind::process ? "Whole job" : "Whole unit";
+    const auto name = work.contains(member_) ? memberLabel(work.metadata(member_.slot)) : std::array<char, 128>{};
+    ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x, ImGui::GetFontSize() * 28.f));
+    if (!ImGui::BeginCombo("##Workload member", member_.serial ? (name[0] ? name.data() : "Expired identity") : whole))
+        return;
+    if (ImGui::Selectable(whole, !member_.serial))
+        member_ = {};
+    const auto groups = tracks_.groups();
+    // Only the open sibling group contributes additional rows to this virtual list.
+    unsigned openIndex = groups.size(), extra = 0;
+    for (unsigned i = 0; i < groups.size(); ++i)
+        if (groups[i].count > 1 && work.metadata(tracks_.memberAt(groups[i].first)).ref == expanded_) {
+            openIndex = i;
+            extra = groups[i].count;
+            break;
+        }
+    ImGuiListClipper clip;
+    clip.Begin(static_cast<int>(groups.size() + extra));
+    while (clip.Step())
+        for (int row = clip.DisplayStart; row < clip.DisplayEnd; ++row) {
+            const auto r = static_cast<unsigned>(row);
+            const bool child = r > openIndex && r <= openIndex + extra;
+            const unsigned groupIndex = child ? openIndex : (r > openIndex ? r - extra : r);
+            const auto& group = groups[groupIndex];
+            const auto slot = tracks_.memberAt(group.first + (child ? r - openIndex - 1 : 0));
+            const auto& m = work.metadata(slot);
+
+            const bool header = group.count > 1 && !child;
+            char itemId[48];
+            std::snprintf(itemId, sizeof itemId, "##%s-%llu", header ? "siblings" : "member",
+                          static_cast<unsigned long long>(m.ref.serial));
+            if (ImGui::Selectable(itemId, header ? expanded_ == m.ref : member_ == m.ref,
+                                  header ? ImGuiSelectableFlags_NoAutoClosePopups : ImGuiSelectableFlags_None)) {
+                if (header)
+                    expanded_ = expanded_ == m.ref ? SubjectRef{} : m.ref;
+                else
+                    member_ = m.ref;
+            }
+            ImGui::SameLine();
+            if (header)
+                ImGui::Text("%s %.*s   (%u siblings)", expanded_ == m.ref ? "-" : "+", int(m.name().size()),
+                            m.name().data(), group.count);
+            else
+                ImGui::Text("%s%s   %.1f to %.1f s", child ? "    " : "", memberLabel(m).data(),
+                            m.first.count() / 1000., m.last.count() / 1000.);
+        }
+    ImGui::EndCombo();
+}
+std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work, TimeRange viewport,
+                                                    TimeRange selection, Milliseconds cursor,
+                                                    std::optional<Milliseconds>& hover) {
+    using namespace std::chrono_literals;
+    if (!work.contains(lane_)) {
+        ImGui::TextUnformatted("Selected workload has expired.");
+        return {};
+    }
+    const auto& lane = work.metadata(lane_.slot);
+    const bool process = lane.kind == SubjectKind::process;
+    ImGui::Text("%s   /   observed %.1f to %.1f s", memberLabel(lane).data(), lane.first.count() / 1000.,
+                lane.last.count() / 1000.);
+    tracks_.prepare(work, lane_, member_);
+    chooseMember(work);
+    tracks_.prepare(work, lane_, member_);
+    if (member_.serial && !work.contains(member_)) {
+        ImGui::TextUnformatted("Selected identity has expired.");
+        return {};
+    }
+    if (member_.serial) {
+        const auto& member = work.metadata(member_.slot);
+        ImGui::SameLine();
+        ImGui::TextDisabled("Observed %.1f to %.1f s", member.first.count() / 1000., member.last.count() / 1000.);
+    }
+    const char* ioLabel = process ? (member_.serial ? "Task I/O, all devices" : "Job root I/O, all devices")
+                                  : (member_.serial ? "Cgroup residual I/O, selected disk" : "Unit I/O, selected disk");
+    constexpr std::array first{WorkMetric::cpu, WorkMetric::reads, WorkMetric::resident};
+    const std::array<const char*, 3> names{"CPU", ioLabel, member_.serial ? "Task RSS" : "Observed task RSS sum"};
+    const unsigned rows = process ? 3 : 2;
+    const auto origin = ImGui::GetCursorScreenPos();
+    const float width = std::max(1.f, ImGui::GetContentRegionAvail().x), line = ImGui::GetTextLineHeight();
+    const float rowHeight = line * 3.4f;
+    ImGui::InvisibleButton("Workload history", {width, rows * rowHeight}, ImGuiButtonFlags_EnableNav);
+    const bool hovered = ImGui::IsItemHovered();
+    const auto duration = (viewport.end - viewport.begin).count();
+    auto xAt = [&](Milliseconds t) { return origin.x + width * (t - viewport.begin).count() / duration; };
+    const auto mouse = ImGui::GetIO().MousePos;
+    if (hovered)
+        hover =
+            viewport.begin +
+            Milliseconds{std::clamp<long>(static_cast<long>((mouse.x - origin.x) * duration / width), 0, duration - 1)};
+    const auto inspected = hover.value_or(cursor);
+    const auto* at = tracks_.at(inspected);
+    auto* draw = ImGui::GetWindowDrawList();
+    for (unsigned row = 0; row < rows; ++row) {
+        const auto m = first[row];
+        const bool io = m == WorkMetric::reads;
+        const auto unit = m == WorkMetric::cpu ? Unit::cores : (io ? Unit::bytesPerSecond : Unit::bytes);
+        const float y = origin.y + row * rowHeight, top = y + line + 2, bottom = y + rowHeight - 4;
+        double max = 0;
+        for (const auto& span : tracks_.spans())
+            if (span.begin < viewport.end && span.end > viewport.begin) {
+                max = std::max(max, span[m].sum);
+                if (io)
+                    max = std::max(max, span[WorkMetric::writes].sum);
+            }
+        const auto limit = std::exp2(std::ceil(std::log2(std::max(max, 1.))));
+        const auto reading = [&](WorkMetric metric) {
+            const auto v = at ? (*at)[metric] : WorkValue{};
+            return formatValue(v.reported ? v.sum : noReading, unit);
+        };
+        char label[256];
+        if (io)
+            std::snprintf(label, sizeof label, "%s   Read %s   Write %s", names[row], reading(m).data(),
+                          reading(WorkMetric::writes).data());
+        else
+            std::snprintf(label, sizeof label, "%s   %s", names[row], reading(m).data());
+        auto axis = formatValue(limit, unit);
+        const float axisX = origin.x + width - ImGui::CalcTextSize(axis.data()).x;
+        draw->PushClipRect({origin.x, y}, {std::max(origin.x, axisX - 4), top}, true);
+        draw->AddText({origin.x, y}, ImGui::GetColorU32(ImGuiCol_Text), label);
+        draw->PopClipRect();
+        draw->AddText({axisX, y}, ImGui::GetColorU32(ImGuiCol_TextDisabled), axis.data());
+        draw->PushClipRect({origin.x, top}, {origin.x + width, bottom}, true);
+        draw->AddRectFilled({origin.x, top}, {origin.x + width, bottom}, IM_COL32(23, 31, 34, 255));
+        const auto grid = viewport.end - viewport.begin <= 30s ? 5s : 60s;
+        for (auto tick = (viewport.begin / grid) * grid; tick < viewport.end; tick += grid)
+            draw->AddLine({xAt(tick), top}, {xAt(tick), bottom}, IM_COL32(57, 67, 68, 165));
+        auto series = [&](WorkMetric metric, ImU32 color, bool fill) {
+            for (const auto& span : tracks_.spans()) {
+                const auto& v = span[metric];
+                if (!v.reported || span.begin >= viewport.end || span.end <= viewport.begin)
+                    continue;
+                const float l = xAt(span.begin), r = xAt(span.end);
+                const float valueY = bottom - 1 - static_cast<float>(v.sum / limit) * (bottom - top - 2);
+                if (fill)
+                    draw->AddRectFilled({l, valueY}, {r, bottom}, (color & 0xffffff) | (64u << 24));
+                draw->AddLine({l, valueY}, {r, valueY}, color, 1.5f);
+                if (v.reported < v.expected)
+                    draw->AddLine({l, top + 1}, {r, top + 1}, IM_COL32(246, 184, 107, 255));
+            }
+        };
+        series(m, primary, true);
+        if (io)
+            series(WorkMetric::writes, secondary, false);
+        draw->AddRectFilled({xAt(selection.begin), top}, {xAt(selection.end), bottom}, IM_COL32(224, 175, 89, 52));
+        draw->AddLine({xAt(cursor), top}, {xAt(cursor), bottom}, IM_COL32(244, 196, 118, 255));
+        if (hover)
+            draw->AddLine({xAt(inspected), top}, {xAt(inspected), bottom}, ImGui::GetColorU32(ImGuiCol_Text));
+        draw->PopClipRect();
+    }
+    ImGui::TextDisabled("%.1f to %.1f s   /   inspect %.3f s", viewport.begin.count() / 1000.,
+                        viewport.end.count() / 1000., inspected.count() / 1000.);
+    if (at && (*at)[WorkMetric::cpu].expected)
+        ImGui::TextDisabled("CPU measured for %u of %u observed members.", (*at)[WorkMetric::cpu].reported,
+                            (*at)[WorkMetric::cpu].expected);
+    ImGui::TextWrapped(
+        "%s GPU counters were not captured.",
+        process ? "Task I/O includes waited-for children. Shared pages can occur in multiple RSS readings."
+                : "Unit storage and CPU exclude separately attributed nested units. Unit RSS was not captured.");
+    if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+        return inspected;
+    return {};
+}
+} // namespace procglass

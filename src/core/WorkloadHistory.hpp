@@ -67,6 +67,7 @@ class WorkloadHistory {
     [[nodiscard]] const SubjectInfo& metadata(SubjectSlot slot) const {
         return subjects_[slot];
     }
+    [[nodiscard]] SubjectSlot owningUnit(SubjectSlot group) const;
     [[nodiscard]] bool contains(SubjectRef ref) const;
     [[nodiscard]] std::size_t slots() const {
         return subjects_.size();
