@@ -11,7 +11,7 @@ class HardwareTimeline {
   public:
     void draw(const HardwareHistory& history, Milliseconds end, const DeviceNames& devices,
               const WorkloadHistory* workloads = nullptr, double now = ImGui::GetTime(),
-              const CpuStackHistory* stacks = nullptr);
+              const CpuStackHistory* stacks = nullptr, float titleHeight = 0);
     Appearance& appearance() {
         return appearance_;
     }

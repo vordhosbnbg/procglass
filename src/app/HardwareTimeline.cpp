@@ -73,15 +73,16 @@ HardwareTimeline::InspectorState HardwareTimeline::inspectorState() const {
             workloadInspector_.selected()};
 }
 void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds captured, const DeviceNames& devices,
-                            const WorkloadHistory* workloads, double now, const CpuStackHistory* stacks) {
+                            const WorkloadHistory* workloads, double now, const CpuStackHistory* stacks,
+                            float titleHeight) {
     const auto initialMode = appearance_.animateTransitions;
     const auto initialInspector = inspectorState();
     const bool settingsWasOpen = settings_.open();
     layoutChanged_ = false;
     const auto oldest = std::max(0ms, captured - 5min);
     const auto* viewport = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(viewport->WorkPos);
-    ImGui::SetNextWindowSize(viewport->WorkSize);
+    ImGui::SetNextWindowPos({viewport->WorkPos.x, viewport->WorkPos.y + titleHeight});
+    ImGui::SetNextWindowSize({viewport->WorkSize.x, std::max(1.f, viewport->WorkSize.y - titleHeight)});
     ImGui::Begin("Hardware history", nullptr,
                  (ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse) |
                      ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
@@ -128,6 +129,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
     const float bottom = origin.y + rows.size() * rowHeight;
     if (ImGui::Shortcut(ImGuiKey_F6, ImGuiInputFlags_RouteGlobal) || restorePlotFocus_) {
         restorePlotFocus_ = false;
+        ImGui::SetWindowFocus();
         ImGui::SetKeyboardFocusHere();
         ImGui::SetNavCursorVisible(true);
     }

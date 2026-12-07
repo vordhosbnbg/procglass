@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(ProcGlass VERSION 0.6.15 LANGUAGES C CXX)
+project(ProcGlass VERSION 0.6.16 LANGUAGES C CXX)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 option(PROCGLASS_BUILD_APP "Build the Linux executable and its desktop dependencies" ON)
@@ -37,8 +37,17 @@ if(PROCGLASS_BUILD_APP)
     add_library(procglass_presentation STATIC src/app/TrayGraph.cpp src/app/TimelineView.cpp src/app/HardwarePlot.cpp src/app/MetricFormat.cpp)
     target_link_libraries(procglass_presentation PUBLIC procglass_core)
     configureProcGlassTarget(procglass_presentation)
-    add_executable(procglass src/app/main.cpp src/app/Desktop.cpp src/app/WindowIcon.cpp src/app/WaylandEventSource.cpp src/app/PlasmaTray.cpp src/app/TrayMenu.cpp
+    add_executable(procglass src/app/main.cpp src/app/Desktop.cpp src/app/TitleBar.cpp src/app/WindowMove.cpp src/app/WindowIcon.cpp src/app/WaylandEventSource.cpp src/app/PlasmaTray.cpp src/app/TrayMenu.cpp
         src/app/TimelineRenderer.cpp src/app/Swapchain.cpp src/app/HardwareTimeline.cpp src/app/CpuStackView.cpp src/app/IntervalInspector.cpp src/app/WorkloadInspector.cpp src/app/ContributorView.cpp src/app/WorkloadTrackView.cpp src/app/SettingsDialog.cpp src/app/Appearance.cpp)
+    find_program(waylandScanner wayland-scanner REQUIRED)
+    set(protocolDir "${CMAKE_CURRENT_BINARY_DIR}/generated/protocols")
+    set(xdgShell "${PROJECT_SOURCE_DIR}/external/SDL/wayland-protocols/xdg-shell.xml")
+    add_custom_command(OUTPUT "${protocolDir}/xdg-shell-client-protocol.h"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${protocolDir}"
+        COMMAND "${waylandScanner}" client-header "${xdgShell}" "${protocolDir}/xdg-shell-client-protocol.h"
+        DEPENDS "${xdgShell}" VERBATIM)
+    target_sources(procglass PRIVATE "${protocolDir}/xdg-shell-client-protocol.h")
+    target_include_directories(procglass PRIVATE "${protocolDir}")
     find_program(rsvgConvert rsvg-convert REQUIRED)
     set(iconMaster "${PROJECT_SOURCE_DIR}/assets/org.procglass.ProcGlass.svg")
     set(iconDir "${CMAKE_CURRENT_BINARY_DIR}/generated/icons")
@@ -143,6 +152,11 @@ if(BUILD_TESTING)
         target_link_libraries(procglass_typography_test PRIVATE procglass_fonts)
         configureProcGlassTarget(procglass_typography_test)
         add_test(NAME app.typography COMMAND procglass_typography_test)
+        add_executable(procglass_title_bar_test tests/TitleBarTest.cpp src/app/TitleBar.cpp src/app/Appearance.cpp)
+        target_include_directories(procglass_title_bar_test PRIVATE src)
+        target_link_libraries(procglass_title_bar_test PRIVATE procglass_imgui)
+        configureProcGlassTarget(procglass_title_bar_test)
+        add_test(NAME app.title-bar COMMAND procglass_title_bar_test)
         add_executable(procglass_appearance_test tests/AppearanceTest.cpp src/app/Appearance.cpp)
         target_include_directories(procglass_appearance_test PRIVATE src)
         target_link_libraries(procglass_appearance_test PRIVATE procglass_imgui)

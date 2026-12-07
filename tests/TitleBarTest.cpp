@@ -1,0 +1,55 @@
+#include "app/TitleBar.hpp"
+#include <cmath>
+
+using namespace procglass;
+
+bool checkTargets(float scale) {
+    auto& io = ImGui::GetIO();
+    io.DisplaySize = {800, 500};
+    Appearance appearance;
+    appearance.animateTransitions = false;
+    appearance.setDesktop(false, scale);
+    appearance.apply(true);
+    TitleBar bar;
+    auto frame = [&](bool maximized = false) {
+        ImGui::NewFrame();
+        const auto action = bar.draw(maximized, true, appearance, ImGui::GetTime());
+        ImGui::Render();
+        return action;
+    };
+    frame();
+    frame();
+    const auto y = int(bar.height() / 2);
+    const auto button = int(std::round(bar.height() * 1.25f));
+    if (bar.hit(3, 3, 800, 500, false) != SDL_HITTEST_RESIZE_TOPLEFT ||
+        bar.hit(799, 499, 800, 500, false) != SDL_HITTEST_RESIZE_BOTTOMRIGHT ||
+        bar.hit(100, y, 800, 500, false) != SDL_HITTEST_DRAGGABLE ||
+        bar.hit(100, 250, 800, 500, false) != SDL_HITTEST_NORMAL ||
+        bar.hit(799, 0, 800, 500, true) != SDL_HITTEST_NORMAL)
+        return false;
+    constexpr WindowAction expected[]{WindowAction::minimize, WindowAction::toggleMaximize, WindowAction::close};
+    for (int i = 0; i < 3; ++i) {
+        const auto x = 800 - (2.5f - i) * button;
+        if (bar.hit(x, y, 800, 500, false) != SDL_HITTEST_NORMAL)
+            return false;
+        io.AddMousePosEvent(x, y);
+        frame();
+        io.AddMouseButtonEvent(0, true);
+        frame();
+        io.AddMouseButtonEvent(0, false);
+        if (frame() != expected[i])
+            return false;
+    }
+    return true;
+}
+int main() {
+    ImGui::CreateContext();
+    auto& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    unsigned char* pixels{};
+    int w{}, h{};
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &w, &h);
+    const bool ok = checkTargets(1.f) && checkTargets(1.5f) && checkTargets(2.f);
+    ImGui::DestroyContext();
+    return !ok;
+}

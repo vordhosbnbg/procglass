@@ -6,12 +6,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
-### R-028 · Add a custom title bar with native window actions
-
-Give the main window a ProcGlass-drawn title bar with app identity and distinct minimize, maximize/restore and close buttons. Use SDL and compositor window actions for movement, edge resizing and window state. Keep interactive controls out of the draggable region. Reflect state changes initiated by Plasma, including maximizing by double-click or window-manager shortcut. Route close through the existing tray-aware close path.
-
-**Accept when** dragging, resizing, minimizing, maximizing, restoring and closing work in a native Plasma Wayland session. Check tiled, restored and maximized geometry, fractional scaling, hit targets, keyboard access and hover/focus feedback. Closing to the tray and reopening must preserve capture and selection. Check the X11 backend where available and record any backend-specific limits.
-
 ## In progress
 
 ### R-029 · Design and implement an OLED dark theme from an ImageGen concept
@@ -67,6 +61,14 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-028 · Add a custom title bar with native window actions
+
+Give the main window a ProcGlass-drawn title bar with app identity and distinct minimize, maximize/restore and close buttons. Use SDL and compositor window actions for movement, edge resizing and window state. Keep interactive controls out of the draggable region. Reflect state changes initiated by Plasma, including maximizing by double-click or window-manager shortcut. Route close through the existing tray-aware close path.
+
+**Accept when** dragging, resizing, minimizing, maximizing, restoring and closing work in a native Plasma Wayland session. Check tiled, restored and maximized geometry, fractional scaling, hit targets, keyboard access and hover/focus feedback. Closing to the tray and reopening must preserve capture and selection. Check the X11 backend where available and record any backend-specific limits.
+
+**Completed 2026-12-07 in 0.6.16.** The client-drawn bar uses SDL window actions and resize hit tests. Caption drags use the initiating seat’s Wayland serial or the X11 window-manager move request. F10 focuses the three controls. In nested Plasma, native Wayland and SDL’s X11 backend under XWayland both passed drag, corner resize, double-click, Meta+Page Up, half-width tiling, keyboard maximize, minimize, restore and close. Minimized Wayland capture advanced 1.1 seconds with zero frame submissions. Closing and reactivating the panel item preserved the selected interval, and closing with no session bus exited normally. At 150%, Wayland scaled the buttons with the display. This XWayland setup reported 100% to SDL and drew smaller controls, whose actual hit targets were verified. A standalone Xorg session was not exercised. Both Clang presets passed all 19 tests, including button geometry at 100%, 150% and 200%.
 
 ### R-023 · Toggle a stacked per-core CPU history in Settings
 

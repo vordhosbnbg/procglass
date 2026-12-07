@@ -2,8 +2,10 @@
 #include "app/HardwareTimeline.hpp"
 #include "app/PlasmaTray.hpp"
 #include "app/TimelineRenderer.hpp"
+#include "app/TitleBar.hpp"
 #include "app/WaylandEventSource.hpp"
 #include "app/WindowIcon.hpp"
+#include "app/WindowMove.hpp"
 #include "collect/linux/CaptureSchedule.hpp"
 #include "collect/linux/CpuRecorder.hpp"
 #include "collect/linux/HardwareReplay.hpp"
@@ -42,6 +44,7 @@ class Desktop {
             g_source_remove(displaySource_);
         recorder_.reset();
         renderer_.reset();
+        windowMove_.reset();
         SDL_DestroyWindow(window_);
         SDL_Quit();
         g_main_loop_unref(loop_);
@@ -169,8 +172,23 @@ class Desktop {
                 return reportSdlFailure();
             window_ = SDL_CreateWindow(
                 source_ != DesktopSource::replay ? "ProcGlass — Live hardware history" : "ProcGlass — Hardware replay",
-                780, 470, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+                780, 470,
+                SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_BORDERLESS | SDL_WINDOW_HIGH_PIXEL_DENSITY);
             if (!window_)
+                return reportSdlFailure();
+            windowMove_ = std::make_unique<WindowMove>(window_);
+            customBar_ = SDL_SetWindowHitTest(
+                window_,
+                [](SDL_Window* w, const SDL_Point* p, void* data) {
+                    int width{}, height{};
+                    SDL_GetWindowSize(w, &width, &height);
+                    const auto& desktop = *static_cast<Desktop*>(data);
+                    const auto hit = desktop.titleBar_.hit(p->x, p->y, width, height,
+                                                           (SDL_GetWindowFlags(w) & SDL_WINDOW_MAXIMIZED) != 0);
+                    return hit == SDL_HITTEST_DRAGGABLE && desktop.windowMove_->available() ? SDL_HITTEST_NORMAL : hit;
+                },
+                this);
+            if (!customBar_ && !SDL_SetWindowBordered(window_, true))
                 return reportSdlFailure();
             if (!setWindowIcon(window_) && traceFrames_)
                 std::fprintf(stderr, "procglass window icon unavailable: %s\n", SDL_GetError());
@@ -225,6 +243,25 @@ class Desktop {
         }
     }
 
+    void applyWindowAction(WindowAction action) {
+        switch (action) {
+        case WindowAction::minimize:
+            SDL_MinimizeWindow(window_);
+            break;
+        case WindowAction::toggleMaximize:
+            if (SDL_GetWindowFlags(window_) & SDL_WINDOW_MAXIMIZED)
+                SDL_RestoreWindow(window_);
+            else
+                SDL_MaximizeWindow(window_);
+            break;
+        case WindowAction::close:
+            closeWindow();
+            break;
+        case WindowAction::none:
+            break;
+        }
+    }
+
     void closeWindow() {
         if (!tray_.available()) {
             g_main_loop_quit(loop_);
@@ -240,6 +277,9 @@ class Desktop {
         while (SDL_PollEvent(&event)) {
             if (renderer_ && ImGui_ImplSDL3_ProcessEvent(&event))
                 redraw = true;
+            if (customBar_ && windowMove_->available() &&
+                windowMove_->handle(event, titleBar_, timeline_.settings().open()))
+                applyWindowAction(WindowAction::toggleMaximize);
             switch (event.type) {
             case SDL_EVENT_QUIT:
                 g_main_loop_quit(loop_);
@@ -273,6 +313,7 @@ class Desktop {
                 refreshAppearance();
                 redraw = true;
                 break;
+            case SDL_EVENT_WINDOW_MAXIMIZED:
             case SDL_EVENT_SYSTEM_THEME_CHANGED:
             case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
             case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
@@ -283,13 +324,15 @@ class Desktop {
         }
         if (redraw && visible_) {
             paint();
-        } else if (releaseRenderer_ && renderer_) {
+        }
+        if (releaseRenderer_ && !visible_ && renderer_) {
             timeline_.finishDrag();
             submittedBeforeClose_ += renderer_->submittedFrames();
             renderer_.reset();
             releaseRenderer_ = false;
         }
-        const unsigned delay = visible_ && !failed_ ? (retryPresentation_ ? 16 : timeline_.animationDelayMs()) : 0;
+        const unsigned delay =
+            visible_ && !failed_ ? (retryPresentation_ || titleBar_.moving() ? 16 : timeline_.animationDelayMs()) : 0;
         if (delay == animationDelayMs_)
             return;
         if (animationSource_) {
@@ -329,6 +372,7 @@ class Desktop {
         }
         // Resolve discrete input before submission. A second layout can consume focus
         // restoration or a preference change without presenting the obsolete state.
+        WindowAction action = WindowAction::none;
         for (int pass = 0; pass < 2; ++pass) {
             const double now = g_get_monotonic_time() / 1000000.;
             timeline_.appearance().apply(false, now);
@@ -344,8 +388,15 @@ class Desktop {
                 retryPresentation_ = false;
                 return;
             }
+            if (customBar_) {
+                const auto flags = SDL_GetWindowFlags(window_);
+                const auto input = titleBar_.draw(flags & SDL_WINDOW_MAXIMIZED, flags & SDL_WINDOW_INPUT_FOCUS,
+                                                  timeline_.appearance(), now);
+                if (input != WindowAction::none)
+                    action = input;
+            }
             timeline_.draw(snapshot_.hardware, std::max(snapshot_.end, latestWorkload()), snapshot_.devices,
-                           workloadHistory(), now, &snapshot_.stacks);
+                           workloadHistory(), now, &snapshot_.stacks, customBar_ ? titleBar_.height() : 0);
             if (pass || (!timeline_.layoutChanged() && !timeline_.appearance().pending()))
                 break;
             ImGui::EndFrame();
@@ -365,6 +416,7 @@ class Desktop {
             retryPresentation_ = renderer_->submittedFrames() == before;
             if (traceFrames_ && !retryPresentation_)
                 trace("frame");
+            applyWindowAction(action);
             return;
         }
         failed_ = true;
@@ -409,6 +461,9 @@ class Desktop {
     SDL_Window* window_{};
     std::unique_ptr<TimelineRenderer> renderer_;
     HardwareTimeline timeline_;
+    TitleBar titleBar_;
+    std::unique_ptr<WindowMove> windowMove_;
+    bool customBar_{};
     guint sampleSource_{};
     guint displaySource_{};
     guint animationSource_{}, animationDelayMs_{};
