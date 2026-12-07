@@ -538,3 +538,18 @@ In 0.8.29 a settled Settings modal retains its draw data above the moving chart 
 Both live runs received 24 samples per interval. In 0.8.29 the 264 and 260 animation-only frames recorded zero layouts, plot scans, tessellations and history uploads. The pinned window received 22 samples with zero animation-only frames. Both Clang CTest presets passed 25/25. The interaction test compares the chart and modal vertices, keeps pointer input with the modal and verifies closing it.
 
 Fresh and retained full-window images matched at 1× and 1.25× with a settled dialog, including its dim background and close tooltip. The 32 pairs cover wide and narrow layouts, light and dark themes, UI/font scale settings of 100/100% and 110/115%, all four peak/contributor settings, and both the resident and fallback UI buffer paths. The fallback check presented the target state four times before capture to allow the compositor to pick it up. Vulkan validation reported no errors.
+
+## Stationary controls and chart labels
+
+In 0.8.30 a stationary pointer can rest on labels, legends and window controls while the chart continues moving independently. Native tooltip display waits for ImGui's mouse or keyboard delay. New pointer input returns to ImGui when a native tooltip owns placement.
+
+| Stationary pointer, 2.4 s at virtual 119.85 Hz | 0.8.29 layouts | 0.8.30 layouts | 0.8.30 submissions |
+| --- | ---: | ---: | ---: |
+| Settings gear | 288 | 0 | 288 |
+| Legend | 288 | 0 | 287 |
+| Chart identity column | 287 | 0 | 287 |
+| Edit graphs | 288 | 0 | 288 |
+
+Each interval received 24 hardware samples. All 1,054 animation-only frames on the new binary recorded zero layouts, plot scans, chart tessellations and history uploads. Sixteen fresh-versus-retained image pairs at 1× and 1.25× covered chart text, a delayed Settings hint and a title-bar hint with both themes and compact and wide layouts. Their largest difference was one RGB level. Both Clang CTest presets passed 25/25 and Vulkan validation reported no errors.
+
+A separate physical 119.88 Hz run exercised the shipping Release executable with the real Linux collector. In six seconds, KWin presented 712 of 719 submissions with 711 distinct left-edge times. Presentation spacing was 8.342 ms median and 8.427 ms p95. All 659 animation-only paints skipped layout, scans, chart tessellation and history uploads. The tray and minimized three-second intervals each received 30 samples and submitted zero frames. The physical run had tracing enabled and is a cadence check.

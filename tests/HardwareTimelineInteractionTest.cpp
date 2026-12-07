@@ -892,6 +892,23 @@ bool retainedSettings() {
     for (int i = 0; i < 4; ++i)
         full(50s);
     auto* host = ImGui::FindWindowByName("Hardware history");
+    const ImVec2 gear{host->WorkRect.Max.x - 12, host->DC.CursorStartPos.y + 12};
+    io.AddMousePosEvent(gear.x, gear.y);
+    full(50s);
+    if (timeline.drawMotion(history, 50050ms, ImGui::GetTime(), painter, layer))
+        return false; // The delayed Settings hint still needs an ImGui frame.
+    for (int i = 0; i < 45; ++i)
+        full(50s);
+    const auto* hint = ImGui::GetCurrentContext()->TooltipPreviousWindow;
+    if (!hint || !hint->Active || !timeline.drawMotion(history, 50050ms, ImGui::GetTime(), painter, layer))
+        return false;
+    const auto text = vertices(*hint->DrawList);
+    const auto hintedPlots = vertices(layer.plots);
+    full(50050ms);
+    if (!sameVertices(*hint->DrawList, text) || !sameVertices(layer.plots, hintedPlots))
+        return false;
+    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    full(50s);
     ImGui::ActivateItemByID(host->GetID("Settings"));
     for (int i = 0; i < 45; ++i)
         full(50s);

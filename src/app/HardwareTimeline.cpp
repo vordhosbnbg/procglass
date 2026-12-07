@@ -341,7 +341,9 @@ bool HardwareTimeline::drawMotion(const HardwareHistory& history, Milliseconds c
     auto& tracks = contributors_.tracks();
     auto& hoverLayout = motion_.hover;
     if (pointer) {
-        if (!hoverLayout || !ImRect(hoverLayout->hitMin, hoverLayout->hitMax).Contains(*pointer) ||
+        // ImGui places native hints and owns the transition to the next widget.
+        if (ImGui::GetCurrentContext()->TooltipPreviousWindow || !hoverLayout ||
+            !ImRect(hoverLayout->hitMin, hoverLayout->hitMax).Contains(*pointer) ||
             ImGui::GetCurrentContext()->NavHighlightItemUnderNav ||
             (ImGui::GetIO().MouseDown[ImGuiMouseButton_Middle] && !grab_))
             return false;
@@ -784,7 +786,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
     const bool settledDialog = settingsWasOpen && settings_.open() && settings_.opacity() == 1. &&
                                !settings_.moving() && context.OpenPopupStack.Size == 1;
     const auto otherPopup = [&] { return context.OpenPopupStack.Size > (settledDialog ? 1 : 0); };
-    const bool retain = layer && painter && (!rowHovered || hovered) &&
+    const bool retain = layer && painter &&
                         (!overPlot || (ImGui::GetIO().MouseSource != ImGuiMouseSource_TouchScreen &&
                                        !ImGui::GetCurrentContext()->NavHighlightItemUnderNav)) &&
                         !dragging_ && showFollow == !view_.following() && !settings_.moving() &&
@@ -1011,18 +1013,15 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
                                           .direction = previousDirection};
     }
     paintRows(hover.value_or(selected ? cursor_ : range.end - 1ms));
-    // A stationary control may still be waiting for its tooltip. Moving the pointer
-    // over a modal always returns to ImGui, including moves between two controls.
-    const bool controlSettled =
-        !ImGui::IsAnyItemHovered() ||
-        (settledDialog && context.HoveredIdTimer >= style.HoverDelayNormal + style.HoverStationaryDelay);
+    // ImGui records pending delayed hints for both mouse hover and keyboard focus.
+    // Once a static hint is visible, the widget can stay in the window layer until the next input.
+    const bool waitingForHint = context.HoverItemDelayId && !context.TooltipPreviousWindow;
     if (retain) {
         drawNumbers(*layer);
         drawLayer(range, *painter, *layer, captureLabel.data(), hover, observation != nullptr, stacks);
         if (hover && motion_.hover && !updateTooltip(*layer, devices, workloads, stacks, *hover, true))
             motion_.count = 0;
-        if ((tracks.hovered() && !tracks.retained()) || (!hovered && !tracks.hovered() && !controlSettled) ||
-            ImGui::IsAnyItemActive() || otherPopup())
+        if ((tracks.hovered() && !tracks.retained()) || waitingForHint || ImGui::IsAnyItemActive() || otherPopup())
             motion_.count = 0;
     }
     const auto pendingLayout = [](const ImGuiWindow* window) {
@@ -1036,17 +1035,15 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
         return window->Active && (window->HiddenFramesCannotSkipItems > 0 || fitting ||
                                   window->ScrollTarget.x != FLT_MAX || window->ScrollTarget.y != FLT_MAX);
     };
-    if (motion_.count &&
-        ((context.TooltipPreviousWindow && !settledDialog) ||
-         ((overPlot || selected || settledDialog) && std::ranges::any_of(context.Windows, pendingLayout)) ||
-         (settledDialog && (context.NavMoveSubmitted || context.NavHighlightActivatedTimer > 0))))
+    if (motion_.count && (((overPlot || selected || settledDialog || context.TooltipPreviousWindow) &&
+                           std::ranges::any_of(context.Windows, pendingLayout)) ||
+                          context.NavMoveSubmitted || context.NavHighlightActivatedTimer > 0))
         motion_.count = 0;
     pinShowsWorkloads_ = (hover && settings_.preferences.hoverContributors) ||
                          (selected && supportsWorkloads() && inspection_ != Inspection::interval);
     if (painter && !view_.following() && !animating() && !layoutChanged_ && !dragging_ &&
-        (!settledDialog || motion_.count) && !settings_.needsFocus() && !ImGui::IsAnyItemActive() &&
-        (rowHovered || tracks.hovered() || controlSettled) && !otherPopup() && !context.NavMoveSubmitted &&
-        std::ranges::none_of(context.Windows, pendingLayout)) {
+        (!settledDialog || motion_.count) && !settings_.needsFocus() && !ImGui::IsAnyItemActive() && !waitingForHint &&
+        !otherPopup() && !context.NavMoveSubmitted && std::ranges::none_of(context.Windows, pendingLayout)) {
         pinnedRows_ = rowCount;
         pinnedInputs_ = pinInputs(history, captured, stacks, workloads);
     }
