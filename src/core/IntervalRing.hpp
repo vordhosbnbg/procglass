@@ -2,8 +2,11 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace procglass {
@@ -12,7 +15,48 @@ using Milliseconds = std::chrono::milliseconds;
 // Values are interval averages or sample-and-hold readings. Clipping adjusts their time bounds.
 template <class Interval> class IntervalRing {
   public:
-    explicit IntervalRing(std::size_t capacity) : slots_(capacity) {}
+    explicit IntervalRing(std::size_t capacity) : slots_(capacity), identity_(nextIdentity()) {}
+    IntervalRing(const IntervalRing& source) {
+        *this = source;
+    }
+    IntervalRing& operator=(const IntervalRing& source) {
+        if (this == &source)
+            return *this;
+        // A published reader owns its slots. Keep an overlapping suffix in the same physical
+        // positions, even when either end wraps or the reader misses several publications.
+        const bool reuse = copiedFrom_ == source.identity_ && slots_.size() == source.slots_.size();
+        const auto count = reuse ? std::min<std::uint64_t>(source.count_, source.appended_ - appended_) : source.count_;
+        if (!reuse) {
+            slots_.resize(source.slots_.size());
+            identity_ = nextIdentity();
+        }
+        if (count) {
+            const auto start = (source.first_ + source.count_ - count) % slots_.size();
+            const auto tail = std::min<std::size_t>(count, slots_.size() - start);
+            std::copy_n(source.slots_.begin() + start, tail, slots_.begin() + start);
+            std::copy_n(source.slots_.begin(), count - tail, slots_.begin());
+        }
+        first_ = source.first_;
+        count_ = source.count_;
+        // Expiration can clip the oldest interval without an append.
+        if (count_ > count)
+            slots_[first_].begin = source.slots_[first_].begin;
+        copiedFrom_ = source.identity_;
+        appended_ = source.appended_;
+        return *this;
+    }
+    IntervalRing(IntervalRing&& source) noexcept : IntervalRing(0) {
+        *this = std::move(source);
+    }
+    IntervalRing& operator=(IntervalRing&& source) noexcept {
+        slots_.swap(source.slots_);
+        std::swap(first_, source.first_);
+        std::swap(count_, source.count_);
+        std::swap(identity_, source.identity_);
+        std::swap(copiedFrom_, source.copiedFrom_);
+        std::swap(appended_, source.appended_);
+        return *this;
+    }
     void ensureCapacity(std::size_t capacity) {
         if (slots_.size() >= capacity)
             return;
@@ -22,6 +66,7 @@ template <class Interval> class IntervalRing {
             dest = std::copy(part.begin(), part.end(), dest);
         slots_.swap(larger);
         first_ = 0;
+        copiedFrom_ = 0;
     }
     [[nodiscard]] bool append(const Interval& value) {
         if (slots_.empty() || value.begin < Milliseconds::zero() || value.end <= value.begin)
@@ -30,6 +75,8 @@ template <class Interval> class IntervalRing {
         if (count_ && value.begin < slots_[next ? next - 1 : slots_.size() - 1].end)
             return false;
         slots_[next] = value;
+        ++appended_;
+        copiedFrom_ = 0;
         if (count_ == slots_.size())
             first_ = (first_ + 1) % slots_.size();
         else
@@ -37,6 +84,9 @@ template <class Interval> class IntervalRing {
         return true;
     }
     void discardBefore(Milliseconds cutoff) {
+        if (!count_ || slots_[first_].begin >= cutoff)
+            return;
+        copiedFrom_ = 0;
         while (count_ && slots_[first_].end <= cutoff) {
             first_ = (first_ + 1) % slots_.size();
             --count_;
@@ -60,8 +110,13 @@ template <class Interval> class IntervalRing {
     }
 
   private:
+    static std::uint64_t nextIdentity() {
+        static std::atomic_uint64_t next{1};
+        return next.fetch_add(1, std::memory_order_relaxed);
+    }
     std::vector<Interval> slots_;
     std::size_t first_{};
     std::size_t count_{};
+    std::uint64_t identity_{}, copiedFrom_{}, appended_{};
 };
 } // namespace procglass

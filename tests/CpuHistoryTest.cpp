@@ -8,7 +8,77 @@
 
 using namespace std::chrono_literals;
 
+struct CountedInterval {
+    procglass::Milliseconds begin{}, end{};
+    int value{};
+    static inline unsigned copies{};
+    CountedInterval() = default;
+    CountedInterval(procglass::Milliseconds begin, procglass::Milliseconds end, int value)
+        : begin(begin), end(end), value(value) {}
+    CountedInterval(const CountedInterval&) = default;
+    CountedInterval& operator=(const CountedInterval& other) {
+        begin = other.begin;
+        end = other.end;
+        value = other.value;
+        ++copies;
+        return *this;
+    }
+};
+
+bool incrementalPublication() {
+    using Ring = procglass::IntervalRing<CountedInterval>;
+    Ring source(4), reader(0);
+    const auto append = [&](int i) { return source.append({i * 10ms, (i + 1) * 10ms, i}); };
+    const auto publish = [&](unsigned expectedCopies) {
+        CountedInterval::copies = 0;
+        reader = source;
+        if (CountedInterval::copies != expectedCopies)
+            return false;
+        for (auto part : source.intervals())
+            for (const auto& interval : part) {
+                const auto* copy = reader.at(interval.begin);
+                if (!copy || copy == &interval || copy->begin != interval.begin || copy->end != interval.end ||
+                    copy->value != interval.value)
+                    return false;
+            }
+        return true;
+    };
+    for (int i = 0; i < 4; ++i)
+        if (!append(i))
+            return false;
+    if (!publish(4) || !append(4) || !publish(1) || reader.at(0ms))
+        return false;
+    source.discardBefore(15ms);
+    if (!publish(0) || reader.at(14ms))
+        return false;
+    const auto delayed = reader;
+    for (int i = 5; i < 12; ++i)
+        if (!append(i))
+            return false;
+    if (!publish(4) || !delayed.at(15ms) || reader.at(15ms))
+        return false;
+    source.ensureCapacity(7);
+    if (!append(12) || !publish(5))
+        return false;
+    // A reader may itself be edited or receive an independent capture at identical timestamps.
+    reader.discardBefore(105ms);
+    if (!publish(5))
+        return false;
+    Ring replacement(7);
+    if (!replacement.append({80ms, 90ms, -1}))
+        return false;
+    source = replacement;
+    if (!publish(1) || reader.at(80ms)->value != -1 || reader.at(100ms))
+        return false;
+    source.discardBefore(5s);
+    return publish(0) && !reader.at(80ms);
+}
+
 int main() {
+    if (!incrementalPublication()) {
+        std::cerr << "Incremental publication changed history or recopied retained records\n";
+        return 1;
+    }
     procglass::CpuHistory history(2);
     if (!history.append({0ms, 1000ms, 0.0}) || !history.append({1500ms, 3500ms, 0.75})) {
         std::cerr << "Valid history with a gap was rejected\n";

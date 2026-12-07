@@ -6,12 +6,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
-### R-039 · Update chart spans and joins as samples arrive
-
-**Depends on** R-038. Append changed readings with their capture-time bounds. Update the newest chart span, its join with the previous span, and any affected peak or pixel bucket. Evict expired history and invalidate the affected series when its source, axis or level of detail changes. For a 900-pixel plot covering 30 seconds, one 100 ms sample ordinarily adds just three pixels of history. Batch contiguous staircase geometry and fills, splitting at gaps. Compare the earlier one-polyline-per-run prototype with the existing 1.3-pixel antialiased steps, including the corners.
-
-**Accept when** appending a sample on a stable axis updates bounded data for the affected series without copying or tessellating its entire history. Replay must agree with a fresh build across bucket boundaries, a departing maximum, ring wrap, gaps and adapter switches. Preserve simultaneous per-core stack values and observed workload coverage. Record cache byte limits, eviction behavior and tray-only cost.
-
 ### R-040 · Retain chart geometry on the GPU and scroll it in capture time
 
 **Depends on** R-039. Make retained Vulkan geometry the default path for hardware and workload plots. Keep timestamps in geometry local to the retained history. Apply the visible time range, axis and clipping at draw time. Append or replace changed buffer regions on sample updates and protect storage still in use by submitted frames. Preserve arbitrary zoom intervals, fractional motion, line thickness, fills, pressure bands and gaps at the plot edges.
@@ -37,6 +31,14 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 **Accept when** a matched run on the physical 120 Hz display records ProcGlass and KWin CPU separately and combined, GPU time where available, memory, wakeups, frame spacing, dropped presentations and input-to-visible latency. Include live sample and overlay updates, pinned idle, zoom, hover and minimize. Compare captured pixels at fractional motion, arbitrary zoom and fractional scale. Report virtual-output results separately and identify unavailable counters. Keep retained Vulkan as the portable default. Decide whether an optional compositor path earns its memory and input-latency costs from the measurements, and record that decision with the milestone results.
 
 ## In progress
+
+### R-039 · Update chart spans and joins as samples arrive
+
+**Depends on** R-038. Append changed readings with their capture-time bounds. Update the newest chart span, its join with the previous span, and any affected peak or pixel bucket. Evict expired history and invalidate the affected series when its source, axis or level of detail changes. For a 900-pixel plot covering 30 seconds, one 100 ms sample ordinarily adds just three pixels of history. Batch contiguous staircase geometry and fills, splitting at gaps. Compare the earlier one-polyline-per-run prototype with the existing 1.3-pixel antialiased steps, including the corners.
+
+**Accept when** appending a sample on a stable axis updates bounded data for the affected series without copying or tessellating its entire history. Replay must agree with a fresh build across bucket boundaries, a departing maximum, ring wrap, gaps and adapter switches. Preserve simultaneous per-core stack values and observed workload coverage. Record cache byte limits, eviction behavior and tray-only cost.
+
+**Publication, 0.8.4.** A warm desktop or tray reader copies only newly retained intervals at publication. The reader owns its storage. A delayed reader catches up from at most two contiguous runs, including after producer wrap. Three 64-bit counters per ring track stream identity and progress. Both Clang presets passed 23/23, including counted-copy, oldest-boundary clipping and independent reader checks. In a Release fixture with 3,001 retained 100 ms observations, aggregate hardware, VRAM and one named disk, median publication time over seven runs of 3,000 samples fell from 41.14 to 0.68 µs for the desktop and 3.46 to 1.46 µs for the tray, with matching checksums. On the baseline’s virtual 60 Hz live workload, whole-process CPU was 10.77% before and 10.89% after while scrolling, and 1.19% before and 1.28% after in the closed tray (one five-second observation each, one core = 100%). Chart spans, peaks, joins and draw geometry still use their previous update paths.
 
 ## Exploration
 
