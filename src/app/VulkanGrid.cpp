@@ -1,5 +1,6 @@
 #include "app/VulkanGrid.hpp"
 #include "app/ChartPipeline.hpp"
+#include "app/DrawPlan.hpp"
 #include "app/FrameWork.hpp"
 #include <cstring>
 #include <imgui_impl_vulkan.h>
@@ -106,6 +107,19 @@ void VulkanGrid::upload(VkCommandBuffer command) {
             work->gridBytes += bytes;
         slot.dirty = false;
     }
+}
+bool VulkanGrid::describe(DrawPlan& plan, const ImDrawCmd& cmd) {
+    if (cmd.UserCallback != draw)
+        return false;
+    const auto& slot = *static_cast<const Slot*>(cmd.UserCallbackData);
+    const auto texture = reinterpret_cast<VkDescriptorSet>(slot.texture->TexID);
+    const auto mesh = [&](unsigned count, unsigned first, ImVec2 shift) {
+        plan.mesh(slot.buffer.handle, 0, slot.buffer.handle, slot.indices, texture, plan.translation(shift), count,
+                  first, 0);
+    };
+    mesh(slot.fixed, 0, {});
+    mesh(slot.total - slot.fixed, slot.fixed, {slot.offset, 0});
+    return true;
 }
 void VulkanGrid::draw(const ImDrawList*, const ImDrawCmd* cmd) {
     const auto command = chartCommand(*cmd);

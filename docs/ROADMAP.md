@@ -6,6 +6,8 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
+## In progress
+
 ### R-046 · Reuse Vulkan drawing commands and qualify smooth 120 Hz scrolling
 
 **Depends on** R-045. The 0.9.0 render thread spent about 75 µs per scroll-only frame recording draws. Reuse the stable drawing commands for each swapchain image. Put the changing time transform and draw parameters in storage safe to update after that image’s fence signals. Refresh commands when geometry bindings, draw order or render targets change. Handle ring wrap, resize and swapchain recreation, and keep the existing fresh-recording path for unsupported draws. Verify repeated submissions and resource lifetimes with Vulkan validation.
@@ -14,7 +16,7 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 On the physical 120 Hz display, use presentation feedback to verify that live following continues to show distinct fractional positions at refresh cadence. Compare frame spacing, discards and input-to-presentation latency with 0.9.0. Exercise sample arrivals, pan and eased zoom, check full-window pixels at matching times, and confirm pinned idle and minimize retain their existing behavior. Record the measured saving and pacing results before closing the group. [Physical comparison method](performance/live-compositor.md)
 
-## In progress
+**Command reuse, 0.9.6.** The six-chart path resubmits per-image command buffers with fenced shader parameters and indirect draws. It retains a fresh path for unsupported draws. Two alternating Release comparisons saved 122.5 µs and 97.4 µs per scroll-only frame. Both included readout crossings. The physical display showed 720 distinct positions in six seconds with zero discards. Debug and Release passed 26/26, and native ring-wrap, resize, image and synchronization checks passed. The group remains open to remove repeated hardware queries between sample boundaries and repeat the CPU qualification. [Drawing commands and controls](performance/chart-rendering.md#reusable-vulkan-drawing-commands)
 
 ## Exploration
 

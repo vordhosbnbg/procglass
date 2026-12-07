@@ -1,5 +1,6 @@
 #include "app/VulkanMarks.hpp"
 #include "app/ChartPipeline.hpp"
+#include "app/DrawPlan.hpp"
 #include "app/FrameWork.hpp"
 #include <cmath>
 #include <cstring>
@@ -159,6 +160,17 @@ void VulkanMarks::upload(VkCommandBuffer command) {
         slot.dirty = false;
     }
     dirty_ = false;
+}
+bool VulkanMarks::describe(DrawPlan& plan, const ImDrawCmd& cmd) {
+    if (cmd.UserCallback != draw)
+        return false;
+    const auto& batch = *static_cast<const Batch*>(cmd.UserCallbackData);
+    const auto& self = *batch.owner;
+    const auto texture = reinterpret_cast<VkDescriptorSet>(self.atlas_->TexID);
+    for (const auto& slot : std::span(self.slots_).subspan(batch.begin, batch.end - batch.begin))
+        plan.mesh(self.storage_.handle, 0, self.storage_.handle, 0, texture, plan.translation(slot.shift), slot.count,
+                  slot.firstIndex, static_cast<int>(slot.offset / sizeof(ImDrawVert)));
+    return true;
 }
 void VulkanMarks::draw(const ImDrawList*, const ImDrawCmd* cmd) {
     const auto command = chartCommand(*cmd);

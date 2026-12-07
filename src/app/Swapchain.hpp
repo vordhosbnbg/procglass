@@ -1,6 +1,6 @@
 #pragma once
 
-#include "app/DeviceBuffer.hpp"
+#include "app/CachedDrawing.hpp"
 #include <vector>
 #include <volk.h>
 
@@ -12,6 +12,7 @@ struct FrameResources {
     VkCommandBuffer command{};
     VkFence fence{};
     VkSemaphore presented{};
+    ImageDrawing drawing;
     DeviceBuffer ui;
     void* mappedUi{};
     VkDeviceSize uiCapacity{};

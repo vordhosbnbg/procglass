@@ -1,5 +1,6 @@
 #include "app/VulkanCharts.hpp"
 #include "app/ChartPipeline.hpp"
+#include "app/DrawPlan.hpp"
 #include "app/FrameWork.hpp"
 #include <atomic>
 #include <cstdio>
@@ -108,6 +109,18 @@ bool VulkanCharts::queue(unsigned slot, ChartSpans& captured, ChartView visible,
     list.AddCallback(ImGui::GetPlatformIO().DrawCallback_ResetRenderState, nullptr);
     return true;
 }
+bool VulkanCharts::needsUpload() {
+    // Checking the grid also repairs a queued atlas reference before commands inspect its UVs.
+    if (grid_.needsUpload() || marks_.needsUpload() || stack_.queued() || workloadSource_ || (count_ && !indicesReady_))
+        return true;
+    for (const auto& item : std::span(draws_).first(count_)) {
+        const auto owner = item.buffer->source == item.spans ? item.buffer->identity : 0;
+        for (const auto range : item.spans->changes(owner))
+            if (range.begin < range.end)
+                return true;
+    }
+    return false;
+}
 void VulkanCharts::upload(VkCommandBuffer command) {
     stack_.upload(command);
     bool writing = false;
@@ -176,18 +189,20 @@ void VulkanCharts::upload(VkCommandBuffer command) {
                              &barrier, 0, nullptr, 0, nullptr);
     }
 }
+bool VulkanCharts::describe(DrawPlan& plan, const ImDrawCmd& cmd) {
+    if (cmd.UserCallback != draw)
+        return VulkanGrid::describe(plan, cmd) || VulkanMarks::describe(plan, cmd);
+    paint(cmd, &plan);
+    return true;
+}
 void VulkanCharts::draw(const ImDrawList*, const ImDrawCmd* cmd) {
-    const auto& item = *static_cast<Draw*>(cmd->UserCallbackData);
+    paint(*cmd, nullptr);
+}
+void VulkanCharts::paint(const ImDrawCmd& cmd, DrawPlan* plan) {
+    const auto& item = *static_cast<const Draw*>(cmd.UserCallbackData);
+    const auto& renderer = *item.charts;
     const auto& data = *ImGui::GetDrawData();
-    const auto command = chartCommand(*cmd);
-    if (!command)
-        return;
-    auto& renderer = *item.charts;
     const auto pos = data.DisplayPos;
-    vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, renderer.pipeline_);
-    vkCmdBindIndexBuffer(command, renderer.indices_.handle, 0, VK_INDEX_TYPE_UINT16);
-    const VkDeviceSize offset = 0;
-    vkCmdBindVertexBuffers(command, 0, 1, &item.buffer->handle, &offset);
     const auto first = static_cast<unsigned>(item.slice.first) & (capacity - 1);
     const auto& s = item.style;
     const ImVec2 screen{2 / data.DisplaySize.x, 2 / data.DisplaySize.y};
@@ -204,6 +219,19 @@ void VulkanCharts::draw(const ImDrawList*, const ImDrawCmd* cmd) {
                     first,
                     item.slice.count | (item.slice.hasEdges ? 0x80000000u : 0u),
                     item.slice.edges};
+    if (plan) {
+        const unsigned skip = (s.fill & IM_COL32_A_MASK) ? 0 : 6;
+        plan->scalar(item.buffer->handle, renderer.indices_.handle, std::as_bytes(std::span<const View, 1>(&view, 1)),
+                     first, item.slice.count, capacity, skip, std::size(indices));
+        return;
+    }
+    const auto command = chartCommand(cmd);
+    if (!command)
+        return;
+    vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, renderer.pipeline_);
+    vkCmdBindIndexBuffer(command, renderer.indices_.handle, 0, VK_INDEX_TYPE_UINT16);
+    const VkDeviceSize offset = 0;
+    vkCmdBindVertexBuffers(command, 0, 1, &item.buffer->handle, &offset);
     vkCmdPushConstants(command, renderer.layout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(view), &view);
     drawInstances(command, first, item.slice.count, capacity, s.fill);
 }

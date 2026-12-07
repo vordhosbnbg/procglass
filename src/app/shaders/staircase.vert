@@ -6,7 +6,11 @@ layout(location = 0) out vec4 ink;
 
 struct Span { uvec2 capture; vec2 values; };
 
+#ifdef RESIDENT_VIEW
+struct View {
+#else
 layout(push_constant) uniform View {
+#endif
     vec2 scale;
     vec2 translation;
     vec2 origin;
@@ -20,7 +24,15 @@ layout(push_constant) uniform View {
     uint firstSlot;
     uint spanInfo;
     Span edges[4];
+#ifdef RESIDENT_VIEW
+};
+struct Entry { View parameters; uint indirect[12]; };
+layout(set = 2, binding = 0, std430) readonly buffer Parameters { Entry entries[]; };
+layout(push_constant) uniform Draw { uint index; } draw;
+#define view entries[draw.index].parameters
+#else
 } view;
+#endif
 
 float heightAt(float value) {
     return view.origin.y + view.size.y - 1.0 - clamp(value / view.limit, 0.0, 1.0) * (view.size.y - 1.0);

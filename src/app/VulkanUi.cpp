@@ -1,6 +1,7 @@
 #include "app/VulkanUi.hpp"
 #include "app/FrameWork.hpp"
 #include "app/Swapchain.hpp"
+#include "app/VulkanCharts.hpp"
 #include <bit>
 #include <cstring>
 #include <imgui_impl_vulkan.h>
@@ -154,7 +155,20 @@ void VulkanUi::barrier(VkCommandBuffer command, bool before) const {
         before ? VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT : VK_PIPELINE_STAGE_TRANSFER_BIT,
         before ? VK_PIPELINE_STAGE_TRANSFER_BIT : VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, 0, 0, nullptr, 1, &b, 0, nullptr);
 }
-ImDrawData& VulkanUi::prepare(VkCommandBuffer command, ImDrawData& data, ChartLayer& layers, FrameResources& target) {
+void VulkanUi::upload(VkCommandBuffer command) {
+    if (needsUpload()) {
+        barrier(command, true);
+        const auto w = window_.upload(command, storage_.handle, 0);
+        const auto n = numbers_.upload(command, storage_.handle, windowBytes);
+        barrier(command, false);
+        if (auto* work = FrameWork::current) {
+            work->windowBytes += w;
+            work->numberBytes += n;
+            work->geometryBytes += w + n;
+        }
+    }
+}
+ImDrawData& VulkanUi::prepare(ImDrawData& data, ChartLayer& layers, FrameResources& target) {
     if (!layers.attached())
         return data;
     if (!storage_.handle && !storage_.create(device_, memory_, windowBytes + numberBytes,
@@ -180,17 +194,6 @@ ImDrawData& VulkanUi::prepare(VkCommandBuffer command, ImDrawData& data, ChartLa
             dst.write(batch.vertices - base, list.VtxBuffer.Data, list.VtxBuffer.size_in_bytes());
             dst.write(batch.indices - base, list.IdxBuffer.Data, list.IdxBuffer.size_in_bytes());
         }
-        if (window_.dirtyEnd || numbers_.dirtyEnd) {
-            barrier(command, true);
-            const auto w = window_.upload(command, storage_.handle, 0);
-            const auto n = numbers_.upload(command, storage_.handle, windowBytes);
-            barrier(command, false);
-            if (auto* work = FrameWork::current) {
-                work->windowBytes += w;
-                work->numberBytes += n;
-                work->geometryBytes += w + n;
-            }
-        }
         frame_ = frame;
         numbersAt_ = layers.numberRevision();
         tooltipAt_ = layers.tooltipRevision;
@@ -201,14 +204,53 @@ ImDrawData& VulkanUi::prepare(VkCommandBuffer command, ImDrawData& data, ChartLa
     return output_;
 }
 
+bool VulkanUi::describe(DrawPlan& plan, const ImDrawData& packet) const {
+    // The stock backend owns atlas creation, retirement and arbitrary texture updates.
+    if (&packet != &output_ || (packet.Textures && std::ranges::any_of(*packet.Textures, [](auto* texture) {
+                                    return texture->Status != ImTextureStatus_OK;
+                                })))
+        return false;
+    plan.begin(packet);
+    const Batch* bound{};
+    auto translation = plan.translation();
+    for (const auto* list : packet.CmdLists) {
+        const Batch* plot = list == &plotCommands_ ? &moving_ : nullptr;
+        if (plot)
+            bound = plot;
+        for (const auto& entry : (plot ? plot->list : list)->CmdBuffer) {
+            const auto* cmd = &entry;
+            if (cmd->UserCallback == forward) {
+                const auto* batch = static_cast<const Batch*>(cmd->UserCallbackData);
+                cmd = &batch->list->CmdBuffer[cmd->IdxOffset];
+            }
+            if (cmd->UserCallback == bind) {
+                bound = static_cast<const Batch*>(cmd->UserCallbackData);
+            } else if (cmd->UserCallback == ImGui::GetPlatformIO().DrawCallback_ResetRenderState) {
+                bound = plot;
+                translation = plan.translation();
+            } else if (cmd->UserCallback == translateTooltip) {
+                translation = *static_cast<const ImVec2*>(cmd->UserCallbackData);
+            } else if (cmd->UserCallback) {
+                if (plan.clip(cmd->ClipRect) && !VulkanCharts::describe(plan, *cmd))
+                    return false;
+            } else if (cmd->ElemCount && plan.clip(cmd->ClipRect, DrawPlan::Clip::imgui)) {
+                if (!bound || !bound->buffer)
+                    return false;
+                plan.mesh(bound->buffer, bound->vertices, bound->buffer, bound->indices,
+                          reinterpret_cast<VkDescriptorSet>(cmd->GetTexID()), translation, cmd->ElemCount,
+                          cmd->IdxOffset, static_cast<int>(cmd->VtxOffset));
+            }
+        }
+    }
+    return plan.valid();
+}
+
 bool VulkanUi::stream(FrameResources& frame, ImDrawList& list) {
     const auto vertexBytes = static_cast<std::size_t>(list.VtxBuffer.size_in_bytes());
     const auto indexBytes = static_cast<std::size_t>(list.IdxBuffer.size_in_bytes());
     const auto bytes = vertexBytes + indexBytes;
     if (!bytes) {
         moving_ = {&list};
-        plotCommands_.CmdBuffer.resize(0);
-        commands(plotCommands_, moving_);
         return true;
     }
     if (!vertexBytes || !indexBytes || bytes > 512 * 1024)
@@ -241,9 +283,14 @@ bool VulkanUi::stream(FrameResources& frame, ImDrawList& list) {
     if (auto* work = FrameWork::current)
         work->geometryBytes += bytes;
     moving_ = {&list, frame.ui.handle, 0, vertexBytes};
-    plotCommands_.CmdBuffer.resize(0);
-    commands(plotCommands_, moving_);
     return true;
+}
+
+void VulkanUi::prepareFallback(const ImDrawData& packet) {
+    if (&packet == &output_) {
+        plotCommands_.CmdBuffer.resize(0);
+        commands(plotCommands_, moving_);
+    }
 }
 
 void VulkanUi::commands(ImDrawList& out, Batch& batch) {

@@ -33,6 +33,7 @@ TimelineRenderer::~TimelineRenderer() {
         ImGui::DestroyContext();
     if (device_) {
         target_.destroy(device_);
+        cached_.destroy();
         vkDestroyDevice(device_, nullptr);
     }
     if (surface_)
@@ -65,7 +66,11 @@ bool TimelineRenderer::chooseDevice() {
             queueInfo.queueCount = 1;
             queueInfo.pQueuePriorities = &priority;
             const char* extension = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+            VkPhysicalDeviceFeatures available{}, enabled{};
+            vkGetPhysicalDeviceFeatures(gpu, &available);
+            enabled.drawIndirectFirstInstance = available.drawIndirectFirstInstance;
             VkDeviceCreateInfo info{};
+            info.pEnabledFeatures = &enabled;
             info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
             info.enabledExtensionCount = 1;
             info.ppEnabledExtensionNames = &extension;
@@ -73,6 +78,7 @@ bool TimelineRenderer::chooseDevice() {
             info.pQueueCreateInfos = &queueInfo;
             if (vkCreateDevice(gpu, &info, nullptr, &device_) != VK_SUCCESS)
                 continue;
+            indirect_ = enabled.drawIndirectFirstInstance;
             physical_ = gpu;
             family_ = i;
             volkLoadDevice(device_);
@@ -137,6 +143,8 @@ bool TimelineRenderer::initialize(SDL_Window* window, bool traceFrames) {
     if (gpuBackend_ && !charts_.initialize(physical_, device_, target_.pass))
         std::fputs("ProcGlass could not initialize retained Vulkan charts. Using ImGui chart geometry.\n", stderr);
     if (gpuBackend_) {
+        if (indirect_)
+            indirect_ = cached_.initialize(physical_, device_, family_, target_.pass);
         layer_ = std::make_unique<ChartLayer>();
         ui_ = std::make_unique<VulkanUi>(physical_, device_);
     }
@@ -203,44 +211,59 @@ bool TimelineRenderer::present(WaylandFrameClock* clock) {
         return false;
     auto& frame = target_.frames[imageIndex];
     const auto complete = frame.presented;
-    if (!checked(vkWaitForFences(device_, 1, &frame.fence, VK_TRUE, UINT64_MAX), "frame fence") ||
-        !checked(vkResetCommandPool(device_, frame.pool, 0), "command pool"))
+    if (!checked(vkWaitForFences(device_, 1, &frame.fence, VK_TRUE, UINT64_MAX), "frame fence"))
         return false;
-    VkCommandBufferBeginInfo begin{};
-    begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    if (!checked(vkBeginCommandBuffer(frame.command, &begin), "begin frame"))
-        return false;
-    VkRenderPassBeginInfo pass{};
-    pass.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
-    pass.renderPass = target_.pass;
-    pass.framebuffer = frame.framebuffer;
-    pass.renderArea.extent = target_.extent;
-    pass.clearValueCount = 1;
-    const VkClearValue clear{};
-    pass.pClearValues = &clear;
-    charts_.upload(frame.command);
+    const bool uploadCharts = charts_.needsUpload();
     auto* data = ImGui::GetDrawData();
     layer_->appendTo(*data);
     ui_->placeTooltip(*data, *layer_);
-    auto& packet = ui_->prepare(frame.command, *data, *layer_, frame);
-    vkCmdBeginRenderPass(frame.command, &pass, VK_SUBPASS_CONTENTS_INLINE);
-    ImGui_ImplVulkan_RenderDrawData(&packet, frame.command);
+    auto& packet = ui_->prepare(*data, *layer_, frame);
+    VkCommandBuffer drawing{};
+    if (indirect_ && ui_->describe(plan_, packet))
+        drawing = cached_.prepare(frame, target_.pass, target_.extent, plan_);
+    const bool fresh = !drawing || uploadCharts || ui_->needsUpload();
+    if (fresh) {
+        VkCommandBufferBeginInfo begin{};
+        begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+        begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        if (!checked(vkResetCommandPool(device_, frame.pool, 0), "command pool") ||
+            !checked(vkBeginCommandBuffer(frame.command, &begin), "begin frame"))
+            return false;
+        if (uploadCharts)
+            charts_.upload(frame.command);
+        ui_->upload(frame.command);
+        if (!drawing) {
+            // The backend can replace texture descriptors here, including recycling an old handle.
+            cached_.invalidate();
+            ui_->prepareFallback(packet);
+            VkRenderPassBeginInfo pass{};
+            pass.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+            pass.renderPass = target_.pass;
+            pass.framebuffer = frame.framebuffer;
+            pass.renderArea.extent = target_.extent;
+            pass.clearValueCount = 1;
+            const VkClearValue clear{};
+            pass.pClearValues = &clear;
+            vkCmdBeginRenderPass(frame.command, &pass, VK_SUBPASS_CONTENTS_INLINE);
+            ImGui_ImplVulkan_RenderDrawData(&packet, frame.command);
+            vkCmdEndRenderPass(frame.command);
+        }
+        if (!checked(vkEndCommandBuffer(frame.command), "end frame"))
+            return false;
+    }
     if (auto* work = FrameWork::current)
         work->geometryBytes += packet.TotalVtxCount * sizeof(ImDrawVert) + packet.TotalIdxCount * sizeof(ImDrawIdx);
     ui_->restoreTooltip();
     layer_->detachFrom(*data);
-    vkCmdEndRenderPass(frame.command);
-    if (!checked(vkEndCommandBuffer(frame.command), "end frame"))
-        return false;
     VkPipelineStageFlags stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
     VkSubmitInfo submit{};
     submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     submit.waitSemaphoreCount = 1;
     submit.pWaitSemaphores = &sem;
     submit.pWaitDstStageMask = &stage;
-    submit.commandBufferCount = 1;
-    submit.pCommandBuffers = &frame.command;
+    const VkCommandBuffer commands[]{frame.command, drawing};
+    submit.commandBufferCount = unsigned(fresh) + unsigned(drawing != VK_NULL_HANDLE);
+    submit.pCommandBuffers = fresh ? commands : commands + 1;
     submit.signalSemaphoreCount = 1;
     submit.pSignalSemaphores = &complete;
     if (!checked(vkResetFences(device_, 1, &frame.fence), "reset fence") ||

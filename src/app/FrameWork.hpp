@@ -8,9 +8,9 @@ struct FrameWork {
     std::int64_t startedUs{};
     unsigned plotScans{}, tessellations{}, chartVertices{}, layouts{}, submissions{}, presents{}, plotBufferMaps{};
     unsigned peakRankings{}, peakFormats{}, peakMeasures{}, peakPlacements{}, glyphRuns{}, gridMeshes{},
-        overlayMeshes{};
+        overlayMeshes{}, commandReuses{}, commandRecords{};
     std::size_t geometryBytes{}, windowBytes{}, numberBytes{}, historyBytes{}, scalarReadings{}, peakReadings{},
-        workloadReadings{}, peakCacheBytes{}, gridBytes{}, overlayBytes{};
+        workloadReadings{}, peakCacheBytes{}, gridBytes{}, overlayBytes{}, parameterBytes{};
 
     static inline thread_local FrameWork* current{};
 

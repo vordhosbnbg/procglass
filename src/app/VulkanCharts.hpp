@@ -10,8 +10,10 @@
 #include <volk.h>
 
 namespace procglass {
+class DrawPlan;
 class VulkanCharts final : public ChartPainter {
   public:
+    static bool describe(DrawPlan& plan, const ImDrawCmd& cmd);
     VulkanCharts() = default;
     VulkanCharts(const VulkanCharts&) = delete;
     VulkanCharts& operator=(const VulkanCharts&) = delete;
@@ -46,6 +48,7 @@ class VulkanCharts final : public ChartPainter {
                     ImDrawList& list) override {
         return stack_.queue(device_, memory_, pass_, plot, history, range, style, list);
     }
+    bool needsUpload();
     void upload(VkCommandBuffer command);
 
   private:
@@ -78,6 +81,7 @@ class VulkanCharts final : public ChartPainter {
     bool makeBuffer(Buffer& buffer, VkDeviceSize bytes, VkBufferUsageFlags usage);
     void release(Buffer& buffer);
     static void draw(const ImDrawList*, const ImDrawCmd* cmd);
+    static void paint(const ImDrawCmd& cmd, DrawPlan* plan);
     VkDevice device_{};
     VkRenderPass pass_{};
     VulkanStack stack_;

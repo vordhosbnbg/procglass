@@ -49,6 +49,9 @@ class TimelineRenderer {
     VkSurfaceFormatKHR format_{};
     Swapchain target_;
     VulkanCharts charts_;
+    CachedDrawing cached_;
+    DrawPlan plan_;
+    bool indirect_{};
     std::unique_ptr<ChartLayer> layer_;
     std::unique_ptr<VulkanUi> ui_;
     bool retainedFrame_{};

@@ -482,7 +482,7 @@ class Desktop {
                      "workload_readings=%zu history_bytes=%zu left_ms=%ld right_ms=%ld capture_ms=%ld window_bytes=%zu "
                      "number_bytes=%zu plot_buffer_maps=%u peak_rankings=%u peak_formats=%u peak_measures=%u "
                      "peak_placements=%u glyph_runs=%u peak_cache_bytes=%zu grid_meshes=%u grid_bytes=%zu "
-                     "overlay_meshes=%u overlay_bytes=%zu\n",
+                     "overlay_meshes=%u overlay_bytes=%zu command_reuses=%u command_records=%u parameter_bytes=%zu\n",
                      start, g_get_monotonic_time() - start, causes, timeline_.displayedRange().begin != range.begin,
                      work.plotScans, work.tessellations, work.chartVertices, work.layouts, work.geometryBytes,
                      allocations() - before, work.submissions, work.presents, work.scalarReadings, work.peakReadings,
@@ -490,7 +490,7 @@ class Desktop {
                      timeline_.displayedRange().end.count(), snapshot_.end.count(), work.windowBytes, work.numberBytes,
                      work.plotBufferMaps, work.peakRankings, work.peakFormats, work.peakMeasures, work.peakPlacements,
                      work.glyphRuns, work.peakCacheBytes, work.gridMeshes, work.gridBytes, work.overlayMeshes,
-                     work.overlayBytes);
+                     work.overlayBytes, work.commandReuses, work.commandRecords, work.parameterBytes);
     }
 
     void paint(unsigned causes) {

@@ -12,6 +12,7 @@ void Swapchain::destroy(VkDevice device) {
     for (auto& frame : frames) {
         if (frame.mappedUi)
             vkUnmapMemory(device, frame.ui.memory);
+        frame.drawing.destroy(device);
         frame.ui.destroy(device);
         vkDestroySemaphore(device, frame.presented, nullptr);
         vkDestroyFence(device, frame.fence, nullptr);

@@ -7,6 +7,7 @@
 
 namespace procglass {
 struct FrameResources;
+class DrawPlan;
 // Window geometry survives submissions. Each swapchain image owns its writable plot
 // vertices. ImGui interprets all draw commands, including texture and scissor changes.
 class VulkanUi {
@@ -17,7 +18,13 @@ class VulkanUi {
     VulkanUi& operator=(const VulkanUi&) = delete;
     void placeTooltip(ImDrawData& data, const ChartLayer& layers);
     void restoreTooltip();
-    ImDrawData& prepare(VkCommandBuffer command, ImDrawData& data, ChartLayer& layers, FrameResources& frame);
+    void prepareFallback(const ImDrawData& packet);
+    bool describe(DrawPlan& plan, const ImDrawData& packet) const;
+    bool needsUpload() const {
+        return window_.dirtyEnd || numbers_.dirtyEnd;
+    }
+    void upload(VkCommandBuffer command);
+    ImDrawData& prepare(ImDrawData& data, ChartLayer& layers, FrameResources& frame);
 
   private:
     struct Mirror {

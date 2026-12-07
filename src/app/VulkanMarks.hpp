@@ -8,9 +8,11 @@
 #include <vector>
 
 namespace procglass {
+class DrawPlan;
 // A frame references the active prefix of the mesh arena. Shapes retain their offsets across translations.
 class VulkanMarks final : public ChartOverlay {
   public:
+    static bool describe(DrawPlan& plan, const ImDrawCmd& cmd);
     void initialize(VkDevice device, const VkPhysicalDeviceMemoryProperties& memory);
     void destroy();
     void beginFrame();

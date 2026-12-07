@@ -8,9 +8,11 @@
 #include <vector>
 
 namespace procglass {
+class DrawPlan;
 // One bounded grid mesh per hardware or expanded workload row. The second index range scrolls in time.
 class VulkanGrid {
   public:
+    static bool describe(DrawPlan& plan, const ImDrawCmd& cmd);
     void beginFrame() {
         queued_.reset();
     }

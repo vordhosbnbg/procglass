@@ -14,6 +14,9 @@ class VulkanStack {
     bool queue(VkDevice device, const VkPhysicalDeviceMemoryProperties& memory, VkRenderPass pass,
                const CpuStackPlot& plot, const CpuStackHistory& history, TimeRange range, StackStyle style,
                ImDrawList& list);
+    bool queued() const {
+        return plot_ != nullptr;
+    }
     void upload(VkCommandBuffer command);
     void destroy(VkDevice device);
 
