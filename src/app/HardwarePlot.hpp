@@ -27,18 +27,23 @@ class CpuStackPlot {
 };
 class HardwarePlot {
   public:
-    void prepare(const HardwareHistory& history, Milliseconds latest, TimeRange range, int pixels);
+    HardwarePlot() {
+        peaks_.fill(noReading);
+    }
+    void prepare(const HardwareHistory& history, Milliseconds latest, TimeRange range, int pixels,
+                 std::size_t gpuSlot = 0);
     [[nodiscard]] std::span<const PlotSpan> spans(Metric metric) const {
         return series_[static_cast<unsigned>(metric)];
     }
     [[nodiscard]] double peak(Metric metric) const {
-        return peaks_[metric];
+        return peaks_[static_cast<unsigned>(metric)];
     }
 
   private:
     // Each visible observation contributes at most one span per metric.
     std::array<std::vector<PlotSpan>, static_cast<unsigned>(Metric::count)> series_;
-    HardwareValues peaks_;
+    std::array<double, static_cast<unsigned>(Metric::count)> peaks_{};
+    std::size_t gpuSlot_{GpuPercentages::capacity};
     Milliseconds latest_{-1};
     TimeRange samples_{};
     Milliseconds bucket_{};

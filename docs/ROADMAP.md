@@ -1,20 +1,12 @@
 # ProcGlass roadmap
 
-Updated 2026-12-07. The default executable records a CPU tray graph and four synchronized hardware rows for the Vulkan timeline. Opt-in workload capture retains observed processes and service activity. The desktop also supports deterministic replay. [Build and run](../README.md) · [Ownership decision](architecture/0001-history-and-presentation.md)
+Updated 2026-12-07. The default executable records a CPU tray graph and synchronized CPU, memory, disk, network and per-adapter GPU history for the Vulkan timeline. Opt-in workload capture retains observed processes and service activity. The desktop also supports deterministic replay. [Build and run](../README.md) · [Ownership decision](architecture/0001-history-and-presentation.md)
 
 Stable IDs survive reordering. **Pending** items describe the implementation path. **Exploration** items preserve a question, its prerequisites, and the evidence needed to adopt a solution. Move an item to **In progress** when work begins and to **Done** after its acceptance checks pass. Record the date, preset, checks run, and outstanding platform limits. Keep long results in a linked report when needed. Run `python3 tools/checkRoadmap.py` after moving or adding items.
 
 ## Pending
 
 ## In progress
-
-### R-030 · Add a GPU utilization graph with an adapter selector
-
-Show one GPU row in the hardware timeline. Capture each detected adapter independently so the selector can switch the entire visible history, hover reading and interval summary while keeping the same zoom and pin. Use the driver-reported utilization percentage on a fixed 0–100% axis. Preserve measured zero and leave gaps across missing readings or suspend. R-012 owns the separate question of per-workload GPU attribution.
-
-**Accept when** a live supported adapter shows device-wide usage, a two-adapter replay switches between distinct histories at the same instant, and summaries and comparison intervals follow the selector. Verify single-adapter, missing-counter and suspended-device behavior. Keep the CPU tray and existing disk selection semantics.
-
-**Collection verified in 0.7.1.** Linux discovers up to 16 PCI graphics adapters at startup in bus-address order. NVIDIA uses the installed driver’s optional NVML library. Drivers exposing `gpu_busy_percent` use sysfs. The closed-window recorder retains the readings at hardware cadence. Each hardware interval adds 16 bytes, or 48,016 bytes in a full 3,001-slot ring. A live RTX 3080 Ti returned 16–34% during ten 100 ms polls. A Release probe measured 12.6 µs of CPU time per GPU poll over 2,000 reads on that host. Both Clang presets passed all 20 tests. The sysfs fixture checks distinct adapters, identical model labels, measured idle, suspend, invalid readings and an unsupported device.
 
 ## Exploration
 
@@ -59,6 +51,17 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-030 · Add a GPU utilization graph with an adapter selector
+
+Show one GPU row in the hardware timeline. Capture each detected adapter independently so the selector can switch the entire visible history, hover reading and interval summary while keeping the same zoom and pin. Use the driver-reported utilization percentage on a fixed 0–100% axis. Preserve measured zero and leave gaps across missing readings or suspend. R-012 owns the separate question of per-workload GPU attribution.
+
+**Accept when** a live supported adapter shows device-wide usage, a two-adapter replay switches between distinct histories at the same instant, and summaries and comparison intervals follow the selector. Verify single-adapter, missing-counter and suspended-device behavior. Keep the CPU tray and existing disk selection semantics.
+
+**Collection verified in 0.7.1.** Linux discovers up to 16 PCI graphics adapters at startup in bus-address order. NVIDIA uses the installed driver’s optional NVML library. Drivers exposing `gpu_busy_percent` use sysfs. The closed-window recorder retains the readings at hardware cadence. Each hardware interval adds 16 bytes, or 48,016 bytes in a full 3,001-slot ring. A live RTX 3080 Ti returned 16–34% during ten 100 ms polls. A Release probe measured 12.6 µs of CPU time per GPU poll over 2,000 reads on that host. Both Clang presets passed all 20 tests. The sysfs fixture checks distinct adapters, identical model labels, measured idle, suspend, invalid readings and an unsupported device.
+
+**Completed in 0.7.2.** One GPU row shows the selected adapter on a fixed 0–100% axis. Selecting another adapter changes the graph, hover, sampled mean and peak for the existing time range. The selector appears when multiple adapters were discovered. A single RTX 3080 Ti showed live utilization in nested Plasma Wayland. In two-adapter replay, the same pinned 9.620–10.620 s interval showed 0% on the integrated GPU and 92% on the discrete GPU. The graph and summary switched together, preserving zoom and selection. A second keyboard run enabled the previous-interval comparison and recovered the selected adapter and range after tray reactivation. Both Clang Debug and Release passed all 20 tests. The plot and summary fixtures verify independent gaps, measured idle and time-weighted coverage. AMD sysfs and multiple adapters were exercised with fixtures. Physical AMD and multi-GPU systems were unavailable.
+
 
 ### R-029 · Design and implement an OLED dark theme from an ImageGen concept
 

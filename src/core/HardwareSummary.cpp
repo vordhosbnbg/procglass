@@ -2,13 +2,14 @@
 #include <cmath>
 
 namespace procglass {
-MetricSummary summarizeHardware(const HardwareHistory& history, Metric metric, Milliseconds begin, Milliseconds end) {
+MetricSummary summarizeHardware(const HardwareHistory& history, Metric metric, Milliseconds begin, Milliseconds end,
+                                std::size_t gpuSlot) {
     MetricSummary summary;
     for (auto part : history.intervals()) {
         auto it = std::partition_point(part.begin(), part.end(), [begin](const auto& i) { return i.end <= begin; });
         for (; it != part.end() && it->begin < end; ++it) {
             const auto first = std::max(begin, it->begin), past = std::min(end, it->end);
-            const auto value = it->measured[metric];
+            const auto value = it->value(metric, gpuSlot);
             if (first >= past || !std::isfinite(value))
                 continue;
             const auto duration = past - first;

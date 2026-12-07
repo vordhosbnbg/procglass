@@ -36,6 +36,8 @@ constexpr Measure network[]{{"Bytes received", Metric::receive, Unit::bytes, Mea
                             {"Bytes sent", Metric::transmit, Unit::bytes, Measure::integral},
                             {"Peak receive rate", Metric::receive, Unit::bytesPerSecond, Measure::peak},
                             {"Peak transmit rate", Metric::transmit, Unit::bytesPerSecond, Measure::peak}};
+constexpr Measure gpu[]{{"Mean GPU busy", Metric::gpuBusy, Unit::percent, Measure::mean},
+                        {"Peak GPU busy", Metric::gpuBusy, Unit::percent, Measure::peak}};
 std::span<const Measure> measures(Resource resource) {
     switch (resource) {
     case Resource::cpu:
@@ -46,6 +48,8 @@ std::span<const Measure> measures(Resource resource) {
         return disk;
     case Resource::network:
         return network;
+    case Resource::gpu:
+        return gpu;
     }
     return {};
 }
@@ -71,11 +75,12 @@ double result(const MetricSummary& s, Measure::Statistic statistic) {
 } // namespace
 
 void IntervalInspector::prepare(const HardwareHistory& history, TimeRange selection, Milliseconds latest,
-                                Resource resource) {
+                                Resource resource, std::size_t gpuSlot) {
     if (latest_ == latest && range_.begin == selection.begin && range_.end == selection.end && resource_ == resource &&
-        preparedComparison_ == comparing_)
+        preparedComparison_ == comparing_ && gpuSlot_ == gpuSlot)
         return;
     latest_ = latest;
+    gpuSlot_ = gpuSlot;
     range_ = selection;
     resource_ = resource;
     preparedComparison_ = comparing_;
@@ -85,15 +90,16 @@ void IntervalInspector::prepare(const HardwareHistory& history, TimeRange select
         const auto i = static_cast<unsigned>(measure.metric);
         if (ready[i])
             continue;
-        selected_[i] = summarizeHardware(history, measure.metric, selection.begin, selection.end);
+        selected_[i] = summarizeHardware(history, measure.metric, selection.begin, selection.end, gpuSlot);
         if (comparing_)
-            previous_[i] = summarizeHardware(history, measure.metric, selection.begin - duration, selection.begin);
+            previous_[i] =
+                summarizeHardware(history, measure.metric, selection.begin - duration, selection.begin, gpuSlot);
         ready[i] = true;
     }
 }
 
 void IntervalInspector::draw(const HardwareHistory& history, TimeRange selection, Milliseconds latest,
-                             Resource resource) {
+                             Resource resource, std::size_t gpuSlot) {
     const auto duration = selection.end - selection.begin;
     {
         ValueFont values;
@@ -104,6 +110,8 @@ void IntervalInspector::draw(const HardwareHistory& history, TimeRange selection
                                    observed->begin.count() / 1000., observed->end.count() / 1000.);
             else
                 ImGui::Text("No observation at %.3f s", selection.begin.count() / 1000.);
+            if (resource == Resource::gpu && observed)
+                ImGui::Text("GPU busy  %s", formatValue(observed->gpu.fraction(gpuSlot), Unit::percent).data());
             return;
         }
         ImGui::TextWrapped("Selected %.3f to %.3f s  (%.3f s)", selection.begin.count() / 1000.,
@@ -118,7 +126,7 @@ void IntervalInspector::draw(const HardwareHistory& history, TimeRange selection
         ImGui::TextDisabled("%.3f to %.3f s", (selection.begin - duration).count() / 1000.,
                             selection.begin.count() / 1000.);
     }
-    prepare(history, selection, latest, resource);
+    prepare(history, selection, latest, resource, gpuSlot);
     if (!ImGui::BeginTable("Interval measurements", comparing_ ? 3 : 2,
                            ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp))
         return;

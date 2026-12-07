@@ -51,21 +51,29 @@ void CpuStackPlot::prepare(const CpuStackHistory& history, TimeRange range, int 
         }
 }
 
-void HardwarePlot::prepare(const HardwareHistory& history, Milliseconds latest, TimeRange range, int pixels) {
+void HardwarePlot::prepare(const HardwareHistory& history, Milliseconds latest, TimeRange range, int pixels,
+                           std::size_t gpuSlot) {
     const auto parts = visibleParts(history, range);
     const auto& first = parts[0].empty() ? parts[1] : parts[0];
     const auto& last = parts[1].empty() ? parts[0] : parts[1];
     const TimeRange samples = first.empty() ? TimeRange{} : TimeRange{first.front().begin, last.back().end};
     const auto bucket = bucketWidth(range, pixels);
-    if (latest == latest_ && samples.begin == samples_.begin && samples.end == samples_.end && bucket == bucket_)
+    const bool sameRange =
+        latest == latest_ && samples.begin == samples_.begin && samples.end == samples_.end && bucket == bucket_;
+    if (sameRange && gpuSlot == gpuSlot_)
         return;
     samples_ = samples;
     latest_ = latest;
     bucket_ = bucket;
-    peaks_ = {};
-    for (size_t m = 0; m < series_.size(); ++m) {
+    gpuSlot_ = gpuSlot;
+    // Switching adapters in a pinned viewport invalidates only the GPU series.
+    for (size_t m = sameRange ? static_cast<unsigned>(Metric::gpuBusy) : 0; m < series_.size(); ++m) {
         auto& series = series_[m];
         series.clear();
+        peaks_[m] = noReading;
+        const auto metric = static_cast<Metric>(m);
+        if (metric == Metric::gpuBusy && gpuSlot >= GpuPercentages::capacity)
+            continue;
         PlotSpan group{};
         auto flush = [&] {
             if (!series.empty() && series.back().end == group.begin && series.back().peak == group.peak)
@@ -75,11 +83,11 @@ void HardwarePlot::prepare(const HardwareHistory& history, Milliseconds latest, 
         };
         for (auto part : parts) {
             for (const auto& item : part) {
-                const auto value = item.measured.values[m];
+                const auto value = item.value(metric, gpuSlot);
                 if (!std::isfinite(value))
                     continue;
-                if (!(value <= peaks_.values[m]))
-                    peaks_.values[m] = value;
+                if (!(value <= peaks_[m]))
+                    peaks_[m] = value;
                 // Combine contiguous subpixel observations in a capture-aligned bucket.
                 // Keep longer observations and both sides of a gap at their measured times.
                 if (group.begin < group.end && group.end == item.begin && item.end - item.begin <= bucket &&

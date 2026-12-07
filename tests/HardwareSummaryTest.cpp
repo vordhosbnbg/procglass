@@ -9,6 +9,8 @@ int main() {
     HardwareHistory history(4);
     auto add = [&](Milliseconds first, Milliseconds past, double rate, double cores, double resident, double final) {
         HardwareInterval i{first, past, {}};
+        i.gpu.percent[0] = first == 0s ? 100 : 0;
+        i.gpu.percent[1] = first == 0s ? GpuPercentages::missing : 25;
         i.measured[Metric::diskRead] = rate;
         i.measured[Metric::cores] = cores;
         i.measured[Metric::cpu] = cores / 4;
@@ -24,6 +26,11 @@ int main() {
     const auto mem = summarizeHardware(history, Metric::residentAnon, 500ms, 3500ms);
     if (disk.covered != 2s || disk.integral != 75 || disk.peak != 100 || cores.integral != 2.25 || cpu.mean != .28125 ||
         mem.start != 100 || mem.peak != 150 || mem.end != 150 || mem.end - mem.start != 50)
+        return 1;
+    const auto a = summarizeHardware(history, Metric::gpuBusy, 500ms, 3500ms, 0);
+    const auto b = summarizeHardware(history, Metric::gpuBusy, 500ms, 3500ms, 1);
+    if (a.covered != 2s || a.peak != 1 || a.mean != .25 || b.covered != 1500ms || b.mean != .25 || b.peak != .25 ||
+        std::isfinite(b.start))
         return 1;
     const auto exact = summarizeHardware(history, Metric::residentAnon, 0ms, 1s);
     const auto before = summarizeHardware(history, Metric::diskRead, -2500ms, 500ms);

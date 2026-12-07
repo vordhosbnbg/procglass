@@ -223,7 +223,7 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
                                 (*at)[WorkMetric::cpu].expected);
     }
     ImGui::TextWrapped(
-        "%s GPU counters were not captured.",
+        "%s Per-workload GPU counters were not captured.",
         process ? "Task I/O includes waited-for children. Shared pages can occur in multiple RSS readings."
                 : "Unit storage and CPU exclude separately attributed nested units. Unit RSS was not captured.");
     if (hovered && !ImGui::IsMouseDown(ImGuiMouseButton_Middle) && ImGui::IsMouseClicked(ImGuiMouseButton_Left))

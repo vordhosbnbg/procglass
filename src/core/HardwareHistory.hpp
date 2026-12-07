@@ -1,5 +1,6 @@
 #pragma once
 #include "core/IntervalRing.hpp"
+#include <cassert>
 #include <cstdint>
 #include <limits>
 #include <string>
@@ -7,7 +8,7 @@
 namespace procglass {
 // A missing metric leaves its own track uncovered. Zero is a valid observation.
 inline constexpr double noReading = std::numeric_limits<double>::quiet_NaN();
-enum class Resource { cpu, memory, disk, network };
+enum class Resource { cpu, memory, disk, network, gpu };
 enum class Metric : unsigned {
     cpu,
     cores,
@@ -22,17 +23,21 @@ enum class Metric : unsigned {
     ioStall,
     receive,
     transmit,
+    gpuBusy,
     count
 };
 struct HardwareValues {
-    std::array<double, static_cast<unsigned>(Metric::count)> values;
+    // Scalar measurements. GPU utilization has an adapter dimension and is packed separately.
+    std::array<double, static_cast<unsigned>(Metric::gpuBusy)> values;
     HardwareValues() {
         values.fill(noReading);
     }
     double& operator[](Metric key) {
+        assert(static_cast<unsigned>(key) < values.size());
         return values[static_cast<unsigned>(key)];
     }
     double operator[](Metric key) const {
+        assert(static_cast<unsigned>(key) < values.size());
         return values[static_cast<unsigned>(key)];
     }
 };
@@ -55,6 +60,9 @@ struct HardwareInterval {
     double availableAtEnd{noReading};
     double residentAtEnd{noReading};
     GpuPercentages gpu{};
+    [[nodiscard]] double value(Metric metric, std::size_t gpuSlot = 0) const {
+        return metric == Metric::gpuBusy ? gpu.fraction(gpuSlot) : measured[metric];
+    }
 };
 using HardwareHistory = IntervalRing<HardwareInterval>;
 

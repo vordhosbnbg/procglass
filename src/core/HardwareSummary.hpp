@@ -8,5 +8,5 @@ struct MetricSummary {
     double mean{noReading}, peak{noReading}, start{noReading}, end{noReading};
 };
 [[nodiscard]] MetricSummary summarizeHardware(const HardwareHistory& history, Metric metric, Milliseconds begin,
-                                              Milliseconds end);
+                                              Milliseconds end, std::size_t gpuSlot = 0);
 } // namespace procglass

@@ -29,6 +29,8 @@ int main() {
             continue;
         HardwareInterval interval{i * 1s, (i + 1) * 1s, {}};
         interval.measured[Metric::diskRead] = i == 22 ? 64000000 : 1000000;
+        interval.gpu.percent[0] = 0;
+        interval.gpu.percent[1] = i == 42 ? GpuPercentages::missing : 75;
         interval.measured[Metric::ioStall] = i == 66 ? .75 : .01;
         if (!history.append(interval))
             return 1;
@@ -39,6 +41,13 @@ int main() {
     if (disk.size() != 3 || disk[1].begin != 20s || disk[1].end != 30s || disk[1].peak != 64000000 ||
         disk[2].begin != 40s || stall.size() != 4 || stall[2].begin != 60s || stall[2].peak != .75 ||
         !plot.spans(Metric::cpuStall).empty())
+        return 1;
+    if (plot.peak(Metric::gpuBusy) != 0 || plot.spans(Metric::gpuBusy).size() != 2)
+        return 1;
+    plot.prepare(history, 80s, {0s, 80s}, 8, 1);
+    const auto gpu = plot.spans(Metric::gpuBusy);
+    if (gpu.size() != 3 || gpu[1].end != 42s || gpu[2].begin != 43s || plot.peak(Metric::gpuBusy) != .75 ||
+        plot.peak(Metric::diskRead) != 64000000)
         return 1;
     plot.prepare(history, 80s, {20s, 25s}, 100);
     auto zoomed = plot.spans(Metric::diskRead);

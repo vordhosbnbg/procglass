@@ -81,6 +81,7 @@ class HardwareTimeline {
     IntervalInspector inspector_;
     WorkloadInspector workloadInspector_;
     Resource focus_{Resource::cpu};
+    std::size_t gpuSlot_{GpuPercentages::capacity};
     ContributorView contributors_;
     enum class Inspection { interval, contributors, observed };
     Inspection inspection_{Inspection::contributors};

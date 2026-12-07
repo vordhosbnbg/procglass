@@ -122,7 +122,8 @@ GpuPercentages GpuSampler::read() {
             if (v && *v <= 100)
                 result.percent[i] = static_cast<std::uint8_t>(*v);
         } else {
-            if (!d.handle && nvidia_->byBus(d.bus.c_str(), &d.handle) != 0)
+            if (!d.handle &&
+                (faccessat(d.directory.fd, "class", F_OK, 0) != 0 || nvidia_->byBus(d.bus.c_str(), &d.handle) != 0))
                 continue;
             Nvidia::Utilization v{};
             if (nvidia_->rates(d.handle, &v) == 0 && v.gpu <= 100)

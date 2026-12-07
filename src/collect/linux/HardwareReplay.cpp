@@ -45,6 +45,10 @@ HardwareReading replayHardware(Milliseconds elapsed) {
     const auto retained = phase >= 5s && phase < 18s ? 768 * mib : 0;
     const auto ms = elapsed.count();
     HardwareReading h;
+    h.gpu.percent[0] = phase < 8s ? 75 : 0;
+    h.gpu.percent[1] = phase >= 8s && phase < 16s ? 92 : 12;
+    if (phase >= 16s && phase < 18s)
+        h.gpu.percent[1] = GpuPercentages::missing;
     h.memory = MemoryReading{16 * 1024 * mib, (retained ? 7 : 10) * 1024 * mib, 3 * 1024 * mib + retained};
     h.disk =
         DeviceCounters{1, (ms + 63 * burst + stalled) * (mib / 512) / 1000, (ms + 3 * stalled) * (mib / 512) / 1000};

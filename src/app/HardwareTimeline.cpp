@@ -18,11 +18,12 @@ struct Row {
     Metric first, second, stall;
     Unit unit;
 };
-constexpr std::array<Row, 4> rows{
+constexpr std::array<Row, 5> rows{
     {{"CPU", "Busy", "", Metric::cpu, absent, Metric::cpuStall, Unit::percent},
      {"Memory", "Used RAM", "Anon resident", Metric::usedRam, Metric::residentAnon, Metric::memoryStall, Unit::bytes},
      {"Disk", "Read", "Write", Metric::diskRead, Metric::diskWrite, Metric::ioStall, Unit::bytesPerSecond},
-     {"Network", "Receive", "Transmit", Metric::receive, Metric::transmit, absent, Unit::bytesPerSecond}}};
+     {"Network", "Receive", "Transmit", Metric::receive, Metric::transmit, absent, Unit::bytesPerSecond},
+     {"GPU", "Busy", "", Metric::gpuBusy, absent, absent, Unit::percent}}};
 
 double axisLimit(const HardwarePlot& plot, const Row& row) {
     if (row.unit == Unit::percent)
@@ -127,13 +128,22 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
     const float detailLines = contributors_.detailOpen() && inspection_ == Inspection::contributors ? 28.f : 16.f;
     const float inspectorLines =
         reservedLines_.approach(view_.selection() ? detailLines : 4.5, now, appearance_.animateTransitions);
-    const float rowHeight = std::max(readouts.minimumHeight(3, 1.9f),
-                                     (ImGui::GetContentRegionAvail().y - inspectorLines * line - 12) / rows.size());
+    const auto adapterCount = std::min(devices.gpus.size(), GpuPercentages::capacity);
+    const int rowCount = static_cast<int>(rows.size()) - (adapterCount == 0);
+    if (gpuSlot_ >= adapterCount && adapterCount) {
+        const auto adapters = std::span(devices.gpus).first(adapterCount);
+        const auto first = std::ranges::find(adapters, true, &GpuAdapter::hasUtilization);
+        gpuSlot_ = first == adapters.end() ? 0 : static_cast<std::size_t>(first - adapters.begin());
+    }
+    const float pickerHeight = adapterCount > 1 ? ImGui::GetFrameHeightWithSpacing() : 0.f;
+    const float rowHeight =
+        std::max(readouts.minimumHeight(3, 1.9f),
+                 (ImGui::GetContentRegionAvail().y - inspectorLines * line - 12 - pickerHeight) / rowCount);
     const auto plotOffset = [&](unsigned row) {
         const auto entries = 1 + int(rows[row].second != absent) + int(rows[row].stall != absent);
         return readouts.plotTop(entries);
     };
-    const float bottom = origin.y + rows.size() * rowHeight;
+    const float bottom = origin.y + rowCount * rowHeight;
     if (ImGui::Shortcut(ImGuiKey_F6, ImGuiInputFlags_RouteGlobal) || restorePlotFocus_) {
         restorePlotFocus_ = false;
         ImGui::SetWindowFocus();
@@ -181,7 +191,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
         range.begin + Milliseconds{std::min(view_.duration().count() - 1,
                                             static_cast<Milliseconds::rep>(relative * view_.duration().count()))};
     if (rowHovered && !grab_ && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-        const int row = std::clamp(static_cast<int>((mouse.y - origin.y) / rowHeight), 0, 3);
+        const int row = std::clamp(static_cast<int>((mouse.y - origin.y) / rowHeight), 0, rowCount - 1);
         focus_ = static_cast<Resource>(row);
         if (hovered && mouse.y >= origin.y + row * rowHeight + plotOffset(row)) {
             dragging_ = true;
@@ -203,7 +213,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
         const auto pressed = [](ImGuiKeyChord key) { return ImGui::Shortcut(key, ImGuiInputFlags_Repeat); };
         const int resourceStep = int(pressed(ImGuiKey_DownArrow)) - int(pressed(ImGuiKey_UpArrow));
         if (resourceStep)
-            focus_ = static_cast<Resource>(std::clamp(static_cast<int>(focus_) + resourceStep, 0, 3));
+            focus_ = static_cast<Resource>(std::clamp(static_cast<int>(focus_) + resourceStep, 0, rowCount - 1));
         if (ImGui::Shortcut(ImGuiKey_Z))
             navigate([&] { view_.setDuration(view_.targetDuration() == 30s ? 5min : 30s); });
         if (ImGui::Shortcut(ImGuiKey_End))
@@ -241,7 +251,6 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
     const auto pixels = std::max(1, static_cast<int>(std::ceil(plotWidth * ImGui::GetIO().DisplayFramebufferScale.x)));
     // A wide time range can glide by half a framebuffer pixel per frame at a lower redraw rate.
     liveFrameMs_ = std::clamp(view_.duration().count() / (2L * pixels), 16L, 100L);
-    plot_.prepare(history, captured, range, pixels);
     const float stackOpacity = stackMix_.approach(settings_.stackCpuByCore(), now, appearance_.animateTransitions);
     if (stacks && stackOpacity > 0)
         stackPlot_.prepare(*stacks, range, pixels);
@@ -254,16 +263,17 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
     auto paintRows = [&](Milliseconds time) {
         const auto* sample = history.at(time);
         const auto paintedSelection = view_.selection();
-        const auto value = [&](Metric m) { return sample ? sample->measured[m] : noReading; };
+        const auto value = [&](Metric m) { return sample ? sample->value(m, gpuSlot_) : noReading; };
         auto* draw = ImGui::GetWindowDrawList();
         const auto textColor = ImGui::GetColorU32(ImGuiCol_Text);
-        for (unsigned i = 0; i < rows.size(); ++i) {
+        for (int i = 0; i < rowCount; ++i) {
             const auto& row = rows[i];
             const float top = origin.y + i * rowHeight;
             const auto limit = axisLimit(plot_, row);
             const auto maxLabel = formatValue(limit, row.unit);
-            const auto source = row.first == Metric::diskRead                            ? devices.disk.c_str()
-                                : row.first == Metric::receive                           ? devices.network.c_str()
+            const auto source = row.first == Metric::gpuBusy    ? devices.gpus[gpuSlot_].label.c_str()
+                                : row.first == Metric::diskRead ? devices.disk.c_str()
+                                : row.first == Metric::receive  ? devices.network.c_str()
                                 : row.first == Metric::cpu && settings_.stackCpuByCore() ? "logical CPUs"
                                                                                          : "machine";
             const auto summary =
@@ -275,7 +285,9 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
                 readouts.entry({origin.x, top + (readouts.wide() ? 0 : readouts.headingLines() * line)}, column++, name,
                                formatValue(value(m), unit), color);
             };
-            legend(row.firstLabel, row.first, row.unit, colors.primary);
+            legend(row.first == Metric::gpuBusy && !devices.gpus[gpuSlot_].hasUtilization ? "Unavailable"
+                                                                                          : row.firstLabel,
+                   row.first, row.unit, colors.primary);
             if (row.second != absent)
                 legend(row.secondLabel, row.second, row.unit, colors.secondary);
             if (row.stall != absent)
@@ -330,6 +342,28 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
             }
             ImGui::Dummy({width, line});
         }
+    }
+    bool adapterChanged = false;
+    if (adapterCount > 1) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("GPU adapter");
+        sameLineIfFits(line * 12, origin.x + width);
+        ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x, line * 31));
+        if (ImGui::BeginCombo("##GPU adapter", devices.gpus[gpuSlot_].label.c_str())) {
+            for (std::size_t slot = 0; slot < adapterCount; ++slot) {
+                if (ImGui::Selectable(devices.gpus[slot].label.c_str(), slot == gpuSlot_)) {
+                    gpuSlot_ = slot;
+                    adapterChanged = true;
+                }
+                if (slot == gpuSlot_)
+                    ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
+    }
+    plot_.prepare(history, captured, range, pixels, adapterCount ? gpuSlot_ : GpuPercentages::capacity);
+    {
+        ValueFont values;
         ImGui::TextDisabled("%.1f to %.1f s since capture", range.begin.count() / 1000.0, range.end.count() / 1000.0);
         if (hovered || selected) {
             sameLineIfFits(ImGui::CalcTextSize("No observation at 99999.999 s").x, origin.x + width);
@@ -348,10 +382,10 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
     const auto opacity = inspectorOpacity_.approach(1, now, appearance_.animateTransitions);
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, static_cast<float>(opacity));
     if (selected) {
-        const char* resourceNames[]{"CPU", "Memory", "Disk", "Network"};
+        const char* resourceNames[]{"CPU", "Memory", "Disk", "Network", "GPU"};
         int resourceIndex = static_cast<int>(focus_);
         ImGui::SetNextItemWidth(std::min(width, ImGui::GetFontSize() * 7.f));
-        if (ImGui::Combo("##Inspected resource", &resourceIndex, resourceNames, 4))
+        if (ImGui::Combo("##Inspected resource", &resourceIndex, resourceNames, rowCount))
             focus_ = static_cast<Resource>(resourceIndex);
         sameLineIfFits(ImGui::CalcTextSize("Clear selection").x + 2 * style.FramePadding.x, origin.x + width);
         if (ImGui::SmallButton("Clear selection"))
@@ -361,8 +395,8 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
             ImGui::TextUnformatted("Selection precedes capture");
         else if ((point ? selected->end < oldest : selected->end <= oldest) && oldest > 0ms)
             ImGui::TextUnformatted("Selection outside retained history");
-        else if (!workloads)
-            inspector_.draw(history, *selected, captured, focus_);
+        else if (!workloads || focus_ == Resource::gpu)
+            inspector_.draw(history, *selected, captured, focus_, gpuSlot_);
         else {
             const auto radioWidth = [&](const char* label) {
                 return ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize(label).x;
@@ -395,8 +429,9 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
         ImGui::PopStyleColor();
     }
     ImGui::PopStyleVar();
-    layoutChanged_ = inspectorState() != initialInspector || initialMode != appearance_.animateTransitions ||
-                     settings_.needsFocus() || (!appearance_.animateTransitions && settingsWasOpen != settings_.open());
+    layoutChanged_ = adapterChanged || inspectorState() != initialInspector ||
+                     initialMode != appearance_.animateTransitions || settings_.needsFocus() ||
+                     (!appearance_.animateTransitions && settingsWasOpen != settings_.open());
     scrollY_ = ImGui::GetScrollY();
     paintRows(hover.value_or(selected ? cursor_ : range.end - 1ms));
     if (plotFocused_ && ImGui::GetIO().NavVisible)
