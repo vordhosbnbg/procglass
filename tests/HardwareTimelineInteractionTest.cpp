@@ -1,9 +1,47 @@
 #include "app/HardwareTimeline.hpp"
 
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include <chrono>
 #include <cstdio>
+
+bool closeSettingsAtScale(int uiScale, int fontScale) {
+    procglass::SettingsDialog dialog;
+    procglass::Appearance appearance;
+    appearance.animateTransitions = false;
+    appearance.setScales(uiScale, fontScale);
+    appearance.apply(true);
+    auto& io = ImGui::GetIO();
+    auto frame = [&](bool open = false) {
+        ImGui::NewFrame();
+        ImGui::Begin("Settings test host");
+        if (open)
+            ImGui::OpenPopup("Settings###Settings dialog");
+        dialog.draw(ImGui::GetCursorScreenPos(), appearance, ImGui::GetTime());
+        ImGui::Dummy({0, 0});
+        ImGui::End();
+        ImGui::Render();
+    };
+    frame(true);
+    frame();
+    frame();
+    const auto* popup = ImGui::FindWindowByName("Settings###Settings dialog");
+    if (!popup || !dialog.open())
+        return false;
+    // Click just inside the content's top-right corner at each independent scale limit.
+    const ImVec2 hit{popup->ContentRegionRect.Max.x - 4, popup->ContentRegionRect.Min.y + 4};
+    if (hit.x >= io.DisplaySize.x || hit.y < 0 || hit.y >= io.DisplaySize.y)
+        return false;
+    io.AddMousePosEvent(hit.x, hit.y);
+    frame();
+    io.AddMouseButtonEvent(0, true);
+    frame();
+    io.AddMouseButtonEvent(0, false);
+    frame();
+    frame();
+    return !dialog.open() && dialog.buttonFocused();
+}
 
 int main() {
     using namespace std::chrono_literals;
@@ -182,6 +220,12 @@ int main() {
     const auto frozen = live.view().selection();
     if (!frozen || frozen->begin != 50049ms || live.displayedRange().end != 50050ms)
         return 1;
+    for (auto ui : {75, 200})
+        for (auto font : {75, 200})
+            if (!closeSettingsAtScale(ui, font)) {
+                std::fprintf(stderr, "Settings header close failed at %d%% UI and %d%% font\n", ui, font);
+                return 1;
+            }
     ImGui::DestroyContext();
     return 0;
 }

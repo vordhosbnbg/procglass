@@ -12,12 +12,6 @@ Add a **Stack CPU by core** checkbox to Settings. Start with the existing aggreg
 
 **Accept when** replay distinguishes one saturated CPU from four CPUs at 25% each, even though both have the same aggregate load. When zooming out, retain a measured stack at a peak timestamp so peaks from different instants cannot add up to a fictitious total. Verify switching views with a pinned interval, a CPU going offline and returning, and the five-minute history bound. Record collection, memory and redraw cost at 100 ms with a representative high CPU count.
 
-### R-024 · Close Settings from an X in the dialog header
-
-Replace the footer **Close** button with a single X at the top right of the Settings dialog. Align it with the title, give it a comfortably sized hit target, a **Close settings** tooltip and visible keyboard focus. Route the X and Escape through the existing close transition and restore focus to the Settings gear.
-
-**Accept when** pointer activation, keyboard activation and Escape dismiss only the dialog. Check both animation modes and the supported UI and font scale limits. The X stays inside the header and the dialog ends after its last setting.
-
 ### R-025 · Give chart labels stable positions and show throughput per second
 
 Reserve aligned slots for chart headings, series labels, values, units and scale bounds across hardware and workload plots. Size the layout from the available width, font metrics and supported formats. A changing number or unit must not move its label, a neighboring series or the plot itself. Choose compact or wrapped layouts on resize or scale changes. Keep Hack for numeric readouts.
@@ -99,6 +93,14 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-024 · Close Settings from an X in the dialog header
+
+Replace the footer **Close** button with a single X at the top right of the Settings dialog. Align it with the title, give it a comfortably sized hit target, a **Close settings** tooltip and visible keyboard focus. Route the X and Escape through the existing close transition and restore focus to the Settings gear.
+
+**Accept when** pointer activation, keyboard activation and Escape dismiss only the dialog. Check both animation modes and the supported UI and font scale limits. The X stays inside the header and the dialog ends after its last setting.
+
+**Completed 2026-12-07 in 0.6.8.** In nested Plasma Wayland, a pointer click and keyboard activation of the header X, and Escape, dismissed Settings and restored gear focus. Pointer dismissal also passed with motion disabled. The ImGui interaction test activated the header at all four combinations of 75% and 200% UI and font scale. Both Clang presets passed all 17 tests.
 
 ### R-022 · Set the hardware sampling interval in Settings
 

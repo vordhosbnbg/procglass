@@ -56,16 +56,30 @@ void SettingsDialog::draw(ImVec2 buttonPosition, Appearance& appearance, double 
     const auto* screen = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(screen->GetCenter(), ImGuiCond_Always, {.5f, .5f});
     // Keep the slider track stable under the pointer while fonts and padding change.
-    ImGui::SetNextWindowSize({std::min(screen->WorkSize.x, 340.f * appearance.scale()), 0}, ImGuiCond_Always);
+    ImGui::SetNextWindowSize(
+        {std::min(screen->WorkSize.x, 340.f * appearance.scale() * appearance.uiPercent() / 100.f), 0},
+        ImGuiCond_Always);
     ImGui::SetNextWindowSizeConstraints({0, 0}, screen->WorkSize);
     open_ = ImGui::BeginPopupModal("Settings###Settings dialog", nullptr,
-                                   ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove);
+                                   ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove |
+                                       ImGuiWindowFlags_NoTitleBar);
     if (!open_) {
         closing_ = false;
         opacity_.snap(0);
         return;
     }
     auto* vertices = &ImGui::GetWindowDrawList()->VtxBuffer;
+    const auto closeSize = std::max(ImGui::GetFrameHeight(), ImGui::GetFontSize() * 1.65f);
+    const auto closeX = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - closeSize;
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Settings");
+    ImGui::SameLine(closeX);
+    ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(0, 0, 0, 0));
+    if (ImGui::Button("×###Close settings", {closeSize, closeSize}))
+        closing_ = true;
+    ImGui::PopStyleColor();
+    ImGui::SetItemTooltip("Close settings");
+    ImGui::Separator();
     constexpr const char* themes[]{"System", "Light", "Dark"};
     auto choice = static_cast<int>(appearance.choice());
     ImGui::SetNextItemWidth(std::max(ImGui::GetFontSize() * 2, ImGui::GetContentRegionAvail().x -
@@ -101,7 +115,7 @@ void SettingsDialog::draw(ImVec2 buttonPosition, Appearance& appearance, double 
         ImGui::SameLine();
         ImGui::Text("%.1f s", samplingInterval_.duration().count() / 1000.);
     }
-    if (ImGui::Button("Close") || (ImGui::IsWindowFocused() && ImGui::Shortcut(ImGuiKey_Escape))) {
+    if (ImGui::IsWindowFocused() && ImGui::Shortcut(ImGuiKey_Escape)) {
         closing_ = true;
     }
     const float alpha = opacity_.approach(closing_ ? 0. : 1., now, appearance.animateTransitions);
