@@ -47,5 +47,21 @@ int main() {
     appearance.apply();
     if (!appearance.light() || appearance.palette().background != bright || appearance.pending())
         return 1;
+    appearance.setDesktop(false, 1.5f);
+    appearance.setScales(125, 120);
+    appearance.apply();
+    const auto& style = ImGui::GetStyle();
+    if (std::abs(style.FontScaleMain * style.FontScaleDpi - 2.25f) > .001f ||
+        style.WindowPadding.x != std::trunc(ImGuiStyle{}.WindowPadding.x * 1.5f * 1.25f))
+        return 1;
+    const auto spacing = style.WindowPadding.x;
+    appearance.setScales(125, 100);
+    appearance.apply();
+    if (style.WindowPadding.x != spacing || style.FontScaleMain != 1.25f)
+        return 1;
+    appearance.setScales(100, 100);
+    appearance.apply(true);
+    if (style.WindowPadding.x != ImGuiStyle{}.WindowPadding.x * 1.5f || style.FontScaleMain != 1.f)
+        return 1;
     ImGui::DestroyContext();
 }

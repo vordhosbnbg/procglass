@@ -8,6 +8,14 @@ struct PlotPalette {
 };
 class Appearance {
   public:
+    static constexpr int minimumPercent = 75, maximumPercent = 200;
+    void setScales(int ui, int font);
+    [[nodiscard]] int uiPercent() const {
+        return uiPercent_;
+    }
+    [[nodiscard]] int fontPercent() const {
+        return fontPercent_;
+    }
     void setDesktop(bool light, float logicalScale);
     void choose(ThemeChoice value);
     void apply(bool freshContext = false);
@@ -29,5 +37,6 @@ class Appearance {
     ThemeChoice choice_{};
     bool systemLight_{}, dirty_{true}, appliedLight_{};
     float scale_{1};
+    int uiPercent_{100}, fontPercent_{100};
 };
 } // namespace procglass

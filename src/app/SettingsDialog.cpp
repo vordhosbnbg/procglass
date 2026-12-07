@@ -1,4 +1,5 @@
 #include "app/SettingsDialog.hpp"
+#include "app/Typography.hpp"
 #include <algorithm>
 #include <array>
 
@@ -43,16 +44,34 @@ void SettingsDialog::draw(ImVec2 buttonPosition, Appearance& appearance) {
     ImGui::SetCursorScreenPos({resume.x, std::max(resume.y, ImGui::GetCursorScreenPos().y)});
 
     const auto* screen = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(screen->GetCenter(), ImGuiCond_Appearing, {.5f, .5f});
-    ImGui::SetNextWindowSize({std::min(screen->WorkSize.x, 19.f * ImGui::GetFontSize()), 0}, ImGuiCond_Always);
-    open_ = ImGui::BeginPopupModal("Settings###Settings dialog", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
+    ImGui::SetNextWindowPos(screen->GetCenter(), ImGuiCond_Always, {.5f, .5f});
+    // Keep the slider track stable under the pointer while fonts and padding change.
+    ImGui::SetNextWindowSize({std::min(screen->WorkSize.x, 340.f * appearance.scale()), 0}, ImGuiCond_Always);
+    ImGui::SetNextWindowSizeConstraints({0, 0}, screen->WorkSize);
+    open_ = ImGui::BeginPopupModal("Settings###Settings dialog", nullptr,
+                                   ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove);
     if (!open_)
         return;
     constexpr const char* themes[]{"System", "Light", "Dark"};
     auto choice = static_cast<int>(appearance.choice());
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.f);
+    ImGui::SetNextItemWidth(std::max(ImGui::GetFontSize() * 2, ImGui::GetContentRegionAvail().x -
+                                                                   ImGui::CalcTextSize("Theme").x -
+                                                                   ImGui::GetStyle().ItemInnerSpacing.x));
     if (ImGui::Combo("Theme", &choice, themes, 3))
         appearance.choose(static_cast<ThemeChoice>(choice));
+    auto slider = [](const char* label, int& value) {
+        ImGui::TextUnformatted(label);
+        ImGui::PushID(label);
+        ImGui::SetNextItemWidth(-1);
+        ValueFont values;
+        ImGui::SliderInt("##Percent", &value, Appearance::minimumPercent, Appearance::maximumPercent, "%d%%",
+                         ImGuiSliderFlags_AlwaysClamp);
+        ImGui::PopID();
+    };
+    int ui = appearance.uiPercent(), font = appearance.fontPercent();
+    slider("UI scale", ui);
+    slider("Font scale", font);
+    appearance.setScales(ui, font);
     if (ImGui::Button("Close") || (ImGui::IsWindowFocused() && ImGui::Shortcut(ImGuiKey_Escape))) {
         ImGui::CloseCurrentPopup();
         open_ = false;

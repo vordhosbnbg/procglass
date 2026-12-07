@@ -69,22 +69,22 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
     const auto toolbar = ImGui::GetCursorScreenPos();
     const auto& style = ImGui::GetStyle();
     const float gearX = toolbar.x + std::max(0.f, ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight());
-    auto sameLineIfFits = [&](float width) {
-        if (ImGui::GetItemRectMax().x + style.ItemSpacing.x * 2 + width <= gearX)
+    auto sameLineIfFits = [&](float width, float right) {
+        if (ImGui::GetItemRectMax().x + style.ItemSpacing.x * 2 + width <= right)
             ImGui::SameLine();
     };
     ImGui::TextUnformatted("Hardware history");
     const auto radioWidth = [&](const char* label) {
         return ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize(label).x;
     };
-    sameLineIfFits(radioWidth("30 s"));
+    sameLineIfFits(radioWidth("30 s"), gearX);
     if (ImGui::RadioButton("30 s", view_.duration() == 30s))
         view_.setDuration(30s);
-    sameLineIfFits(radioWidth("5 min"));
+    sameLineIfFits(radioWidth("5 min"), gearX);
     if (ImGui::RadioButton("5 min", view_.duration() == 5min))
         view_.setDuration(5min);
     if (!view_.following()) {
-        sameLineIfFits(ImGui::CalcTextSize("Follow live").x + 2 * style.FramePadding.x);
+        sameLineIfFits(ImGui::CalcTextSize("Follow live").x + 2 * style.FramePadding.x, gearX);
         if (ImGui::SmallButton("Follow live"))
             view_.follow();
     }
@@ -275,10 +275,10 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
     if (selected) {
         const char* resourceNames[]{"CPU", "Memory", "Disk", "Network"};
         int resourceIndex = static_cast<int>(focus_);
-        ImGui::SetNextItemWidth(105);
+        ImGui::SetNextItemWidth(std::min(width, ImGui::GetFontSize() * 7.f));
         if (ImGui::Combo("##Inspected resource", &resourceIndex, resourceNames, 4))
             focus_ = static_cast<Resource>(resourceIndex);
-        ImGui::SameLine();
+        sameLineIfFits(ImGui::CalcTextSize("Clear selection").x + 2 * style.FramePadding.x, origin.x + width);
         if (ImGui::SmallButton("Clear selection"))
             view_.clearSelection();
         const bool point = selected->begin == selected->end;
@@ -291,10 +291,10 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
         else {
             if (ImGui::RadioButton("Interval", inspection_ == Inspection::interval))
                 inspection_ = Inspection::interval;
-            ImGui::SameLine();
+            sameLineIfFits(radioWidth("Contributors"), origin.x + width);
             if (ImGui::RadioButton("Contributors", inspection_ == Inspection::contributors))
                 inspection_ = Inspection::contributors;
-            ImGui::SameLine();
+            sameLineIfFits(radioWidth("Observed workloads"), origin.x + width);
             if (ImGui::RadioButton("Observed workloads", inspection_ == Inspection::observed))
                 inspection_ = Inspection::observed;
             if (inspection_ == Inspection::contributors) {

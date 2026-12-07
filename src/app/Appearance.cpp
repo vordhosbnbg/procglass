@@ -19,6 +19,13 @@ void Appearance::setDesktop(bool light, float logicalScale) {
     dirty_ |= previous != this->light() || scale_ != scale;
     scale_ = scale;
 }
+void Appearance::setScales(int ui, int font) {
+    ui = std::clamp(ui, minimumPercent, maximumPercent);
+    font = std::clamp(font, minimumPercent, maximumPercent);
+    dirty_ |= ui != uiPercent_ || font != fontPercent_;
+    uiPercent_ = ui;
+    fontPercent_ = font;
+}
 void Appearance::choose(ThemeChoice value) {
     const bool previous = light();
     choice_ = value;
@@ -38,7 +45,8 @@ void Appearance::apply(bool freshContext) {
     else
         ImGui::StyleColorsDark();
     style.FontSizeBase = 15.f;
-    style.ScaleAllSizes(scale_);
+    style.ScaleAllSizes(scale_ * uiPercent_ / 100.f);
+    style.FontScaleMain = uiPercent_ * fontPercent_ / 10000.f;
     style.FontScaleDpi = scale_;
     style.Colors[ImGuiCol_NavCursor] = ImGui::ColorConvertU32ToFloat4(palette().focus);
     style.Colors[ImGuiCol_TextDisabled] =

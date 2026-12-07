@@ -16,14 +16,6 @@ Keep the capture time under the pointer at the same horizontal position on every
 
 **Accept when** fractional input produces distinct settled durations within the same whole second. With a deterministic clock, one wheel notch produces intermediate eased viewports and settles at the same target as instant mode. Reverse direction mid-animation over an off-center replay peak and verify its screen position, the pin and the selection through new samples. Check wheel and touchpad input, a recording gap and both limits on Plasma. Ctrl+Scroll over a plot consumes the gesture so the window stays in place.
 
-### R-019 · Add independent global UI and font scale sliders
-
-**Depends on** R-017, R-018. **Area** Desktop layout and accessibility.
-
-Add **UI scale** and **Font scale** sliders to Settings. Show their current percentages and use 100% for the desktop-derived defaults. UI scale changes the whole layout, including its type. Font scale applies an additional multiplier to both font families, with controls and rows accommodating the resulting text size. Apply changes live across the app, including the dialog and custom-drawn charts.
-
-**Accept when** each slider works by pointer and keyboard, alone and in combination. At 125% UI scale and 120% font scale, text is 150% of the desktop-derived size and layout spacing is 125%. Repeat on a 150% Plasma display to catch double scaling. Check text clipping, chart hit testing and the ability to reach both sliders in a narrow window. Returning both sliders to 100% restores the original layout.
-
 ### R-020 · Control all visual transitions with one animation checkbox
 
 **Depends on** R-017. **Area** Motion and desktop rendering.
@@ -75,6 +67,16 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-019 · Add independent global UI and font scale sliders
+
+**Depends on** R-017, R-018. **Area** Desktop layout and accessibility.
+
+Add **UI scale** and **Font scale** sliders to Settings. Show their current percentages and use 100% for the desktop-derived defaults. UI scale changes the whole layout, including its type. Font scale applies an additional multiplier to both font families, with controls and rows accommodating the resulting text size. Apply changes live across the app, including the dialog and custom-drawn charts.
+
+**Accept when** each slider works by pointer and keyboard, alone and in combination. At 125% UI scale and 120% font scale, text is 150% of the desktop-derived size and layout spacing is 125%. Repeat on a 150% Plasma display to catch double scaling. Check text clipping, chart hit testing and the ability to reach both sliders in a narrow window. Returning both sliders to 100% restores the original layout.
+
+**Completed 2026-12-07.** Two live 75–200% sliders control layout and text across the desktop. UI scale multiplies desktop-derived spacing and font size. Font scale applies to both typefaces. In a 460-pixel-wide Plasma window at 100% and 150%, both controls remained reachable. Keyboard edits and pointer drags changed the values independently. At 125% UI and 120% font scale the chart wrapped its legends, and clicking the scaled memory plot selected the expected row and capture time. Restoring both sliders to 100% restored the original sizes. The appearance test checks 1.25× spacing and 1.50× type relative to the desktop, including fractional desktop density. All 17 Clang Debug and Release CTests passed. R-017 through R-019 form the desktop settings and typography group in version 0.5.0.
 
 ### R-018 · Use bundled Inter and Hack throughout the desktop UI
 
