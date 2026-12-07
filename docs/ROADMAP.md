@@ -4,24 +4,6 @@ Updated 2026-12-07. The repository builds a headless CPU sampler and replay. The
 
 Stable IDs survive reordering. **Pending** items describe the implementation path. **Exploration** items preserve a question, its prerequisites, and the evidence needed to adopt a solution. Move an item to **In progress** when work begins and to **Done** after its acceptance checks pass. Record the date, preset, checks run, and outstanding platform limits. Keep long results in a linked report when needed. Run `python3 tools/checkRoadmap.py` after moving or adding items.
 
-## Execution plan
-
-| Step | Work | Evidence to carry forward |
-| --- | --- | --- |
-| 1. Prove the tray and recorder | Start R-002 with the existing CPU replay on a real Plasma panel. In parallel, R-003 can exercise resident sampling, bounded retention, and delayed readers headlessly. Take the first R-005 wakeup readings as soon as the tray works. | The fixture survives tray-host restart. With live sampling connected, a CPU burst recorded while the window was closed survives reopening. Record tray-only wakeups before the first window opens and after hiding it again. |
-| 2. Deliver an inspectable CPU timeline | Join those paths in R-004. Use the same timeline widget for replay and live history. Complete the R-005 Release baseline once the window supports scrubbing. | Open from the tray after a build, pin the burst, and inspect its duration and coverage while new samples arrive. Verify zero hidden-window submissions. Use the measured idle and interaction costs to set the budget for later collectors. |
-| 3. Explain a hardware interval | Add the resource rows in R-006 one at a time, then implement the metric-specific queries in R-007. Start R-010 keyboard and scale checks on the CPU view once R-004 lands. | In one selected interval, read disk bytes, distinguish I/O pressure from throughput, and see how much memory remained resident. Match the summaries to hand-calculated replay values, including gaps and clipped samples. |
-| 4. Preserve who did the work | R-008 can run alongside step 3 once the resident recorder and R-005 baseline are ready. Capture identity and ancestry before processes exit, then compare process scans and cgroup counters on the same workload. | Distinguish two builds launched from one shell after their workers exit. Exercise PID reuse, show unattributed work, and measure the incremental cost of attribution against the baseline. |
-| 5. Connect resources to workloads | After R-006, R-007, and R-008, implement R-009 contributor ranking and synchronized workload tracks. Finish R-010 across the complete inspection flow. | Inspect both a dominant build and twenty near-equal contributors. Change the selected resource, theme, and scale while keeping the time selection. Repeat with keyboard input and verify native window and tray behavior on Plasma. |
-
-R-011 through R-015 remain explorations. Use the results above to decide which question warrants a prototype. The sampled workload view can ship with the measurements already available.
-
-### Post-implementation comparison
-
-Design each feature from its ProcGlass work item, ownership boundaries, and fixtures. Implement it and run its own focused checks first. Then, before closing the item, inspect the analogous path in the local media viewer or game editor. Choose the application that exercises the same behavior. For a tray change, follow activation, hide/reopen, host loss, and quit. For timeline or appearance changes, follow input, DPI changes, redraw scheduling, and renderer teardown. Where neither application exercises a telemetry behavior such as PID reuse, use the Linux counters and deterministic replay as the comparison.
-
-Turn a possible omission into a concrete ProcGlass scenario. If it reproduces, fix it and rerun the relevant check, or record a follow-up when it falls outside the item's scope. Keep one short outcome on the owning item describing the behavior checked, any relevant difference, and its disposition. An intentional difference such as keeping Vulkan uninitialized in tray-only mode is a valid outcome.
-
 ## Pending
 
 ### R-002 · Prove the Plasma tray and desktop lifecycle
