@@ -300,17 +300,18 @@ class Desktop {
 
     void trace(const char* event) const {
         const auto selected = timeline_.view().selection();
-        std::fprintf(stderr,
-                     "procglass %s us=%" PRId64 " frames=%" PRIu64
-                     " visible=%d renderer=%d capture_ms=%ld from_ms=%ld to_ms=%ld lane_id=%" PRIu64
-                     " member_id=%" PRIu64 " theme=%d light=%d plot_focus=%d resource=%d zoom_ms=%ld scale_milli=%d\n",
-                     event, g_get_monotonic_time(),
-                     submittedBeforeClose_ + (renderer_ ? renderer_->submittedFrames() : 0), visible_, bool(renderer_),
-                     snapshot_.end.count(), selected ? selected->begin.count() : -1L,
-                     selected ? selected->end.count() : -1L, timeline_.selectedLane().serial,
-                     timeline_.selectedMember().serial, static_cast<int>(timeline_.appearance().choice()),
-                     timeline_.appearance().light(), timeline_.plotFocused(), static_cast<int>(timeline_.focus()),
-                     timeline_.view().duration().count(), static_cast<int>(timeline_.appearance().scale() * 1000));
+        std::fprintf(
+            stderr,
+            "procglass %s us=%" PRId64 " frames=%" PRIu64
+            " visible=%d renderer=%d capture_ms=%ld from_ms=%ld to_ms=%ld lane_id=%" PRIu64 " member_id=%" PRIu64
+            " theme=%d light=%d plot_focus=%d resource=%d zoom_ms=%ld scale_milli=%d settings=%d settings_focus=%d\n",
+            event, g_get_monotonic_time(), submittedBeforeClose_ + (renderer_ ? renderer_->submittedFrames() : 0),
+            visible_, bool(renderer_), snapshot_.end.count(), selected ? selected->begin.count() : -1L,
+            selected ? selected->end.count() : -1L, timeline_.selectedLane().serial, timeline_.selectedMember().serial,
+            static_cast<int>(timeline_.appearance().choice()), timeline_.appearance().light(), timeline_.plotFocused(),
+            static_cast<int>(timeline_.focus()), timeline_.view().duration().count(),
+            static_cast<int>(timeline_.appearance().scale() * 1000), timeline_.settings().open(),
+            timeline_.settings().buttonFocused());
     }
 
     DesktopSource source_;

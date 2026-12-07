@@ -65,30 +65,29 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
     const auto& colors = appearance_.palette();
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_T, ImGuiInputFlags_RouteGlobal))
         appearance_.choose(appearance_.light() ? ThemeChoice::dark : ThemeChoice::light);
+    const auto toolbar = ImGui::GetCursorScreenPos();
+    const auto& style = ImGui::GetStyle();
+    const float gearX = toolbar.x + std::max(0.f, ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight());
+    auto sameLineIfFits = [&](float width) {
+        if (ImGui::GetItemRectMax().x + style.ItemSpacing.x * 2 + width <= gearX)
+            ImGui::SameLine();
+    };
     ImGui::TextUnformatted("Hardware history");
-    ImGui::SameLine();
+    const auto radioWidth = [&](const char* label) {
+        return ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize(label).x;
+    };
+    sameLineIfFits(radioWidth("30 s"));
     if (ImGui::RadioButton("30 s", view_.duration() == 30s))
         view_.setDuration(30s);
-    ImGui::SameLine();
+    sameLineIfFits(radioWidth("5 min"));
     if (ImGui::RadioButton("5 min", view_.duration() == 5min))
         view_.setDuration(5min);
     if (!view_.following()) {
-        ImGui::SameLine();
+        sameLineIfFits(ImGui::CalcTextSize("Follow live").x + 2 * style.FramePadding.x);
         if (ImGui::SmallButton("Follow live"))
             view_.follow();
     }
-    const float themeWidth = ImGui::GetFontSize() * 6.f;
-    const auto& style = ImGui::GetStyle();
-    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
-    if (ImGui::GetItemRectMax().x + style.ItemSpacing.x + themeWidth + style.ItemInnerSpacing.x +
-            ImGui::CalcTextSize("Theme").x <=
-        right)
-        ImGui::SameLine();
-    constexpr const char* themes[]{"System", "Light", "Dark"};
-    auto choice = static_cast<int>(appearance_.choice());
-    ImGui::SetNextItemWidth(themeWidth);
-    if (ImGui::Combo("Theme", &choice, themes, 3))
-        appearance_.choose(static_cast<ThemeChoice>(choice));
+    settings_.draw({gearX, toolbar.y}, appearance_);
     const auto origin = ImGui::GetCursorScreenPos();
     const float line = ImGui::GetTextLineHeight();
     const float width = std::max(1.f, ImGui::GetContentRegionAvail().x);

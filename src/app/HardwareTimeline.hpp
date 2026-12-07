@@ -3,6 +3,7 @@
 #include "app/ContributorView.hpp"
 #include "app/HardwarePlot.hpp"
 #include "app/IntervalInspector.hpp"
+#include "app/SettingsDialog.hpp"
 #include "app/WorkloadInspector.hpp"
 
 namespace procglass {
@@ -18,6 +19,9 @@ class HardwareTimeline {
     }
     [[nodiscard]] bool plotFocused() const {
         return plotFocused_;
+    }
+    [[nodiscard]] const SettingsDialog& settings() const {
+        return settings_;
     }
     void finishDrag() {
         restorePlotFocus_ = plotFocused_ && ImGui::GetIO().NavVisible;
@@ -39,6 +43,7 @@ class HardwareTimeline {
 
   private:
     Appearance appearance_;
+    SettingsDialog settings_;
     bool plotFocused_{}, restorePlotFocus_{};
     TimelineView view_;
     HardwarePlot plot_;

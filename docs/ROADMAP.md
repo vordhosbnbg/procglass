@@ -16,14 +16,6 @@ Keep the capture time under the pointer at the same horizontal position on every
 
 **Accept when** fractional input produces distinct settled durations within the same whole second. With a deterministic clock, one wheel notch produces intermediate eased viewports and settles at the same target as instant mode. Reverse direction mid-animation over an off-center replay peak and verify its screen position, the pin and the selection through new samples. Check wheel and touchpad input, a recording gap and both limits on Plasma. Ctrl+Scroll over a plot consumes the gesture so the window stays in place.
 
-### R-017 · Open a dedicated Settings dialog from the top-right gear
-
-**Depends on** R-010. **Area** Desktop settings and navigation.
-
-Place a keyboard-focusable gear with the accessible name and tooltip **Settings** at the top right of the main window's content area. Move application preferences into the dialog, starting with the existing System, Light and Dark theme selector. Keep inspection actions such as selecting a range and following live data next to the charts. The dialog owns the controls for subsequent preferences in R-019 and R-020.
-
-**Accept when** the gear is reachable by pointer and keyboard in a narrow window at 100% and 150% Plasma scale. Open it from a pinned workload, change the theme, and close with Escape. The dialog closes, the main window stays open, and focus returns to the gear with the same workload and time range selected. Reopening the dialog reflects the active theme, including a change made with Ctrl+T.
-
 ### R-018 · Use bundled Inter and Hack throughout the desktop UI
 
 **Depends on** R-010. **Area** Typography and desktop dependencies.
@@ -91,6 +83,16 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-017 · Open a dedicated Settings dialog from the top-right gear
+
+**Depends on** R-010. **Area** Desktop settings and navigation.
+
+Place a keyboard-focusable gear with the accessible name and tooltip **Settings** at the top right of the main window's content area. Move application preferences into the dialog, starting with the existing System, Light and Dark theme selector. Keep inspection actions such as selecting a range and following live data next to the charts. The dialog owns the controls for subsequent preferences in R-019 and R-020.
+
+**Accept when** the gear is reachable by pointer and keyboard in a narrow window at 100% and 150% Plasma scale. Open it from a pinned workload, change the theme, and close with Escape. The dialog closes, the main window stays open, and focus returns to the gear with the same workload and time range selected. Reopening the dialog reflects the active theme, including a change made with Ctrl+T.
+
+**Completed 2026-12-07.** A named Settings gear opens a modal dialog containing the theme selector. In a 460-logical-pixel-wide window on native Plasma Wayland, both keyboard and pointer opened Settings at 100% and 150%. Choosing Light by keyboard applied it immediately. Reopening after Ctrl+T showed Dark. Escape returned focus to the gear and kept the 7.999–8.999 s selection, CMake job and compiler worker across all four dialog visits. All 16 Clang Debug and Release CTests passed.
 
 ### R-021 · Show used RAM as the primary Memory chart series
 
