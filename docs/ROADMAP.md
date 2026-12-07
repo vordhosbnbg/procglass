@@ -6,12 +6,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
-### R-023 · Toggle a stacked per-core CPU history in Settings
-
-Add a **Stack CPU by core** checkbox to Settings. Start with the existing aggregate CPU row. When checked, draw one band per Linux logical CPU (`cpuN` in `/proc/stat`) on the same timeline. The stack height represents busy time as a percentage of total machine capacity. On a four-CPU machine, one fully busy CPU occupies about 25% of the chart. Identify each CPU and its own utilization on hover. Keep the CPU pressure band separate. Use stable CPU IDs across hotplug and leave missing intervals visible as gaps. R-014 remains the exploration of a separate grid view.
-
-**Accept when** replay distinguishes one saturated CPU from four CPUs at 25% each, even though both have the same aggregate load. When zooming out, retain a measured stack at a peak timestamp so peaks from different instants cannot add up to a fictitious total. Verify switching views with a pinned interval, a CPU going offline and returning, and the five-minute history bound. Record collection, memory and redraw cost at 100 ms with a representative high CPU count.
-
 ### R-028 · Add a custom title bar with native window actions
 
 Give the main window a ProcGlass-drawn title bar with app identity and distinct minimize, maximize/restore and close buttons. Use SDL and compositor window actions for movement, edge resizing and window state. Keep interactive controls out of the draggable region. Reflect state changes initiated by Plasma, including maximizing by double-click or window-manager shortcut. Route close through the existing tray-aware close path.
@@ -19,6 +13,14 @@ Give the main window a ProcGlass-drawn title bar with app identity and distinct 
 **Accept when** dragging, resizing, minimizing, maximizing, restoring and closing work in a native Plasma Wayland session. Check tiled, restored and maximized geometry, fractional scaling, hit targets, keyboard access and hover/focus feedback. Closing to the tray and reopening must preserve capture and selection. Check the X11 backend where available and record any backend-specific limits.
 
 ## In progress
+
+### R-023 · Toggle a stacked per-core CPU history in Settings
+
+Add a **Stack CPU by core** checkbox to Settings. Start with the existing aggregate CPU row. When checked, draw one band per Linux logical CPU (`cpuN` in `/proc/stat`) on the same timeline. The stack height represents busy time as a percentage of total machine capacity. On a four-CPU machine, one fully busy CPU occupies about 25% of the chart. Identify each CPU and its own utilization on hover. Keep the CPU pressure band separate. Use stable CPU IDs across hotplug and leave missing intervals visible as gaps. R-014 remains the exploration of a separate grid view.
+
+**Accept when** replay distinguishes one saturated CPU from four CPUs at 25% each, even though both have the same aggregate load. When zooming out, retain a measured stack at a peak timestamp so peaks from different instants cannot add up to a fictitious total. Verify switching views with a pinned interval, a CPU going offline and returning, and the five-minute history bound. Record collection, memory and redraw cost at 100 ms with a representative high CPU count.
+
+**History verified 2026-12-07 in 0.6.12.** The portable ring keeps simultaneous utilization rows, stable CPU numbers and explicit offline values. An independent snapshot copies newly published rows and clips the oldest interval as retention advances. The focused fixture covers equal-total distributions, a sparse CPU set, growth, delayed publication after wraparound, missing time and five-minute retention. Both Clang presets passed all 18 tests. A Release microbenchmark with 256 CPUs and a full five-minute ring took 0.26–0.31 µs of thread CPU time per append, eviction and synchronized read over 100,000 iterations. Each populated ring used 864,288 bytes of frame and utilization storage. Linux input, display and end-to-end costs remain to be verified.
 
 ### R-029 · Design and implement an OLED dark theme from an ImageGen concept
 

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(ProcGlass VERSION 0.6.11 LANGUAGES C CXX)
+project(ProcGlass VERSION 0.6.12 LANGUAGES C CXX)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 option(PROCGLASS_BUILD_APP "Build the Linux executable and its desktop dependencies" ON)
@@ -13,7 +13,7 @@ function(configureProcGlassTarget target)
     endif()
 endfunction()
 
-add_library(procglass_core STATIC src/core/CpuHistory.cpp src/core/HardwareSummary.cpp src/core/WorkloadHistory.cpp src/core/WorkloadRanking.cpp src/core/WorkloadTracks.cpp)
+add_library(procglass_core STATIC src/core/CpuStackHistory.cpp src/core/CpuHistory.cpp src/core/HardwareSummary.cpp src/core/WorkloadHistory.cpp src/core/WorkloadRanking.cpp src/core/WorkloadTracks.cpp)
 target_include_directories(procglass_core PUBLIC src)
 configureProcGlassTarget(procglass_core)
 
@@ -65,6 +65,11 @@ if(PROCGLASS_BUILD_APP)
 endif()
 
 if(BUILD_TESTING)
+    add_executable(procglass_cpu_stack_test tests/CpuStackHistoryTest.cpp)
+    target_link_libraries(procglass_cpu_stack_test PRIVATE procglass_core)
+    configureProcGlassTarget(procglass_cpu_stack_test)
+    add_test(NAME core.cpu-stack-history COMMAND procglass_cpu_stack_test)
+
     add_executable(procglass_history_test tests/CpuHistoryTest.cpp)
     target_link_libraries(procglass_history_test PRIVATE procglass_core)
     configureProcGlassTarget(procglass_history_test)
