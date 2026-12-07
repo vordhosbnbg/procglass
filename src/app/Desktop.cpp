@@ -293,7 +293,7 @@ class Desktop {
                 closeWindow();
                 break;
             case SDL_EVENT_KEY_DOWN:
-                if (event.key.key == SDLK_ESCAPE &&
+                if (event.key.key == SDLK_ESCAPE && !timeline_.editing() &&
                     (!renderer_ ||
                      (!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) && !ImGui::GetIO().WantTextInput)))
                     closeWindow();
@@ -406,7 +406,7 @@ class Desktop {
                 break;
             ImGui::EndFrame();
         }
-        if (savedPreferences_ != timeline_.settings().preferences) {
+        if (timeline_.takePreferencesChanged()) {
             if (savedPreferences_.graphs != timeline_.settings().preferences.graphs) {
                 const auto& graphs = timeline_.settings().preferences.graphs;
                 if (recorder_)

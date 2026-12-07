@@ -1,6 +1,7 @@
 #pragma once
 #include "app/Appearance.hpp"
 #include "app/ContributorView.hpp"
+#include "app/GraphEditor.hpp"
 #include "app/HardwarePlot.hpp"
 #include "app/IntervalInspector.hpp"
 #include "app/SettingsDialog.hpp"
@@ -18,6 +19,13 @@ class HardwareTimeline {
     [[nodiscard]] const Appearance& appearance() const {
         return appearance_;
     }
+    [[nodiscard]] bool editing() const {
+        return editing_;
+    }
+    bool takePreferencesChanged() {
+        const auto dialog = settings_.takePreferencesChanged();
+        return std::exchange(graphsEdited_, false) || dialog;
+    }
     [[nodiscard]] bool plotFocused() const {
         return plotFocused_;
     }
@@ -31,7 +39,7 @@ class HardwareTimeline {
         if (view_.zooming() || appearance_.moving() || settings_.moving() || inspectorOpacity_.moving() ||
             reservedLines_.moving() || stackMix_.moving())
             return 16;
-        return view_.following() && liveEdge_.moving() ? liveFrameMs_ : 0;
+        return !editing_ && view_.following() && liveEdge_.moving() ? liveFrameMs_ : 0;
     }
     [[nodiscard]] bool animating() const {
         return animationDelayMs() != 0;
@@ -73,6 +81,8 @@ class HardwareTimeline {
   private:
     Appearance appearance_;
     SettingsDialog settings_;
+    GraphEditor editor_;
+    bool editing_{}, graphsEdited_{};
     bool plotFocused_{}, restorePlotFocus_{};
     TimelineView view_;
     LiveEdge liveEdge_;

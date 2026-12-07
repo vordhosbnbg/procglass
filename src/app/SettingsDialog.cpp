@@ -153,11 +153,13 @@ void SettingsDialog::draw(ImVec2 buttonPosition, Appearance& appearance, double 
     appearance.setScales(ui, font);
     ImGui::Separator();
     auto checkbox = [&](const char* label, bool& value) {
-        if (row(label, true))
+        const auto clicked = row(label, true);
+        if (clicked)
             value = !value;
         ImGui::PushID(label);
-        ImGui::Checkbox("##Enabled", &value);
+        const auto toggled = ImGui::Checkbox("##Enabled", &value);
         ImGui::PopID();
+        return clicked || toggled;
     };
     checkbox("Animate transitions", appearance.animateTransitions);
     checkbox("Stack CPU by core", stackCpuByCore_);
@@ -177,8 +179,10 @@ void SettingsDialog::draw(ImVec2 buttonPosition, Appearance& appearance, double 
         ImGui::Text("%.1f s", samplingInterval_.duration().count() / 1000.);
     }
     ImGui::Separator();
-    checkbox("Minimize to tray on close", preferences.minimizeToTrayOnClose);
-    checkbox("Start minimized in tray", preferences.startMinimizedInTray);
+    if (checkbox("Minimize to tray on close", preferences.minimizeToTrayOnClose))
+        preferencesChanged_ = true;
+    if (checkbox("Start minimized in tray", preferences.startMinimizedInTray))
+        preferencesChanged_ = true;
     if (ImGui::IsWindowFocused() && ImGui::Shortcut(ImGuiKey_Escape)) {
         closing_ = true;
     }

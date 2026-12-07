@@ -3,11 +3,15 @@
 #include "app/DesktopPreferences.hpp"
 #include "core/SamplingInterval.hpp"
 #include <optional>
+#include <utility>
 
 namespace procglass {
 class SettingsDialog {
   public:
     DesktopPreferences preferences;
+    bool takePreferencesChanged() {
+        return std::exchange(preferencesChanged_, false);
+    }
     static float buttonSize();
     void draw(ImVec2 buttonPosition, Appearance& appearance, double now);
     [[nodiscard]] SamplingInterval samplingInterval() const {
@@ -41,7 +45,7 @@ class SettingsDialog {
     std::optional<ScaleDrag> scaleDrag_;
     SamplingInterval samplingInterval_;
     EasedValue opacity_, gearHighlight_;
-    bool stackCpuByCore_{}, closing_{};
+    bool stackCpuByCore_{}, closing_{}, preferencesChanged_{};
     bool open_{}, returnFocus_{}, buttonFocused_{};
 };
 } // namespace procglass

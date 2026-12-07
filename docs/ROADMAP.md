@@ -6,12 +6,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
-### R-035 · Edit the graph layout with add, remove and drag handles
-
-Provide a dedicated graph edit mode in the main window. **+** opens a picker of available graphs and devices. **−** removes the chosen graph. Give each displayed graph a dedicated reorder handle. Show these controls only in edit mode. Dragging the handle changes row order and gives visible feedback about the drop position. Keep plot selection, middle-button panning and Ctrl+scroll zoom usable in normal viewing. Save the chosen rows, devices and order for the next launch.
-
-**Accept when** a user can add a second device graph, drag it from last to first, remove another row and recover the same layout after restart. A pin and the focused graph follow their identities through a reorder. Removing the last row leaves an accessible **+**. Check cancellation of a drag, scrolling through a long layout and handle hit targets at fractional desktop scale.
-
 ### R-036 · Show up to three contributors on chart hover
 
 Add a persistent integer **Hover contributors** setting from 0 through 3. On each main-window chart, resolve the resource, device or workload and time under the pointer. List up to the configured count in descending order, with an observed identity and a contribution in meaningful units. Reuse the CPU, RAM and device-scoped storage ranking in R-009. For Network, GPU and VRAM, use attributable counters for the displayed device where available. Document coverage and show a concise unavailable state when attribution is unsupported, disabled or missing. Clearly identify the covering workload scan interval when its cadence is coarser than the hardware chart.
@@ -85,6 +79,14 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-035 · Edit the graph layout with add, remove and drag handles
+
+Provide a dedicated graph edit mode in the main window. **+** opens a picker of available graphs and devices. **−** removes the chosen graph. Give each displayed graph a dedicated reorder handle. Show these controls only in edit mode. Dragging the handle changes row order and gives visible feedback about the drop position. Keep plot selection, middle-button panning and Ctrl+scroll zoom usable in normal viewing. Save the chosen rows, devices and order for the next launch.
+
+**Accept when** a user can add a second device graph, drag it from last to first, remove another row and recover the same layout after restart. A pin and the focused graph follow their identities through a reorder. Removing the last row leaves an accessible **+**. Check cancellation of a drag, scrolling through a long layout and handle hit targets at fractional desktop scale.
+
+**Completed 2026-12-07 in 0.7.10.** Edit graphs opens a list with dedicated grip and removal controls. The + picker identifies physical and virtual devices and partitions. In native Plasma replay a pointer added a second disk, cancelled a drag with Escape, moved the disk from last to first, and removed the network row. Done editing restored the same RAM focus and time selection. A fresh process recovered the saved order. At 150% desktop scale the grip reordered rows and a short window scrolled through the edit list. The ImGui fixture also removed every graph and opened the picker from the empty list. All 23 tests passed in both Clang presets.
 
 ### R-033 · Make startup and close-to-tray behavior independently configurable
 

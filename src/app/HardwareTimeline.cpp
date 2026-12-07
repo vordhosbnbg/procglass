@@ -108,10 +108,17 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
     ImGui::TextUnformatted("Hardware history");
     ImGui::PopTextWrapPos();
     ImGui::PopFont();
-    const bool showFollow = !view_.following();
+    const bool showFollow = !editing_ && !view_.following();
     if (showFollow)
         sameLineIfFits(ImGui::CalcTextSize("Follow live").x + 2 * style.FramePadding.x, gearX);
     const bool clickedFollow = showFollow && ImGui::SmallButton("Follow live");
+    const char* editLabel = editing_ ? "Done editing" : "Edit graphs";
+    sameLineIfFits(ImGui::CalcTextSize(editLabel).x + 2 * style.FramePadding.x, gearX);
+    if (ImGui::SmallButton(editLabel)) {
+        cancelDrag();
+        editing_ = !editing_;
+        layoutChanged_ = true;
+    }
     settings_.draw({gearX, toolbar.y}, appearance_, now);
     ImGui::Separator();
     const auto end =
@@ -136,6 +143,19 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
     const auto adapterCount = std::min(devices.gpus.size(), GpuPercentages::capacity);
     auto graphs = resolveGraphs(settings_.preferences.graphs, devices, gpuSlot_);
     const int rowCount = static_cast<int>(graphs.count);
+    if (editing_) {
+        if (editor_.draw(settings_.preferences.graphs, devices, graphs, focusIndex_))
+            graphsEdited_ = true;
+        if (!ImGui::GetDragDropPayload() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) &&
+            ImGui::Shortcut(ImGuiKey_Escape)) {
+            editing_ = false;
+            layoutChanged_ = true;
+        }
+        plotFocused_ = false;
+        scrollY_ = ImGui::GetScrollY();
+        ImGui::End();
+        return;
+    }
     if (!rowCount) {
         ImGui::TextDisabled("No graphs selected");
         ImGui::End();
@@ -496,7 +516,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
         ImGui::PopStyleColor();
     }
     ImGui::PopStyleVar();
-    layoutChanged_ = adapterChanged || inspectorState() != initialInspector ||
+    layoutChanged_ = layoutChanged_ || adapterChanged || inspectorState() != initialInspector ||
                      initialMode != appearance_.animateTransitions || settings_.needsFocus() ||
                      (!appearance_.animateTransitions && settingsWasOpen != settings_.open());
     scrollY_ = ImGui::GetScrollY();
