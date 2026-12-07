@@ -72,7 +72,9 @@ In the 60 Hz native six-row run, all 254 animation-only attempts performed zero 
 
 **Stationary pins, 0.8.17.** A data notification leaves the last frame on screen when the pinned observations, inspector inputs and ranked peak labels are unchanged. A late reading can still change a labelled summit from outside the viewport. The physical 119.88 Hz run collected 30 hardware samples in three seconds with zero pinned submissions, down from 30. Traced ProcGlass CPU fell from 2.81% to 1.48% of one core. Untraced virtual KWin runs measured 2.39% before and 1.13% after. Both Clang presets passed 25/25, including comparisons with fresh peak selection, a delayed VRAM observation, stacked CPU data, workload coverage and retention clipping. Native replay preserved the pin over minimize and restore. [Measurements and invalidation rules](performance/chart-rendering.md#stationary-pins)
 
-The remaining upload is primarily moving plot annotations. A pointer over a moving timeline still triggers the full layout, as do contributor inspection, stacked CPU while following and open dialogs. Make the tooltip and readouts follow the inspected time independently of window layout.
+**Stationary hover, 0.8.18.** With the pointer resting on a scalar hardware chart, the crosshair, values and inspection time follow the data underneath it. In a three-second physical 119.88 Hz run, zero of 327 animation-only frames ran a layout, down from 331 of 331 in 0.8.17. Median UI uploads fell from 95,980 to 26,596 bytes per animation frame. Both Clang presets passed 25/25, including scan boundaries and hardware gaps. Eight fresh-versus-retained window image pairs matched at 1× and 1.25×. [Hover measurements and remaining work](performance/chart-rendering.md#stationary-hover-on-live-hardware-charts)
+
+Pointer movement, changed tooltip content, the contributor inspector, stacked CPU while following and open dialogs still take the full layout path. In the scalar scrub trace, each pointer event reused chart history and geometry. Moving annotations still account for most of the per-refresh upload.
 
 ### R-042 · Pace moving charts to the active display and sleep when stationary
 

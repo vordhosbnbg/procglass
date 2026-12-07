@@ -451,6 +451,86 @@ bool pinnedObservations() {
     return unchanged(73s) && !unchanged(340s);
 }
 
+std::vector<ImDrawVert> vertices(const ImDrawList& list) {
+    return {list.VtxBuffer.begin(), list.VtxBuffer.end()};
+}
+
+bool sameVertices(const ImDrawList& list, const std::vector<ImDrawVert>& expected) {
+    return list.VtxBuffer.size() == static_cast<int>(expected.size()) &&
+           (expected.empty() ||
+            std::memcmp(list.VtxBuffer.Data, expected.data(), expected.size() * sizeof(ImDrawVert)) == 0);
+}
+
+bool retainedHover() {
+    using namespace procglass;
+    using namespace std::chrono_literals;
+    HardwareTimeline timeline;
+    timeline.appearance().animateTransitions = false;
+    timeline.appearance().apply(true);
+    TestPainter painter;
+    ChartLayer layer;
+    HardwareHistory history(64);
+    WorkloadHistory work;
+    auto& io = ImGui::GetIO();
+    const auto full = [&](Milliseconds capture, bool retain = true) {
+        ImGui::NewFrame();
+        layer.clear();
+        timeline.draw(history, capture, {}, &work, 12., nullptr, 0, &painter, retain ? &layer : nullptr);
+        ImGui::Render();
+    };
+    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    full(50s, false);
+    full(50s, false);
+    const auto bounds = plottedRow(timeline, 0);
+    const float x = std::floor(bounds.GetCenter().x);
+    const auto range = timeline.displayedRange();
+    const auto fraction = (x - bounds.Min.x) / bounds.GetWidth();
+    const auto hit =
+        range.begin + Milliseconds{static_cast<Milliseconds::rep>(fraction * (range.end - range.begin).count())};
+    work.beginFrame(hit - 4s, hit + 40ms);
+    work.beginFrame(hit + 40ms, hit + 4s);
+    const auto add = [&](Milliseconds begin, Milliseconds end, double busy) {
+        HardwareInterval interval{begin, end, {}};
+        interval.measured[Metric::cpu] = busy;
+        return history.append(interval);
+    };
+    if (!add(0s, hit + 12ms, .25) || !add(hit + 12ms, hit + 65ms, .75) || !add(hit + 85ms, 51s, .5))
+        return false;
+    io.AddMousePosEvent(x, bounds.GetCenter().y);
+    const auto settle = [&](Milliseconds captured) {
+        for (int i = 0; i < 4; ++i)
+            full(captured);
+    };
+    const auto motion = [&](Milliseconds capture) {
+        return timeline.drawMotion(history, capture, 12., painter, layer, &work);
+    };
+    settle(50s);
+    const auto initial = vertices(layer.numbers);
+    const auto frame = ImGui::GetFrameCount();
+    if (initial.empty() || !motion(50020ms) || ImGui::GetFrameCount() != frame || sameVertices(layer.numbers, initial))
+        return false;
+    const auto updated = vertices(layer.numbers), plots = vertices(layer.plots);
+    full(50020ms);
+    if (!sameVertices(layer.plots, plots) || !sameVertices(layer.numbers, updated))
+        return false;
+    // Contributor scan boundaries, hardware gaps and a new catalog publication can all change the tooltip.
+    for (auto end : {50045ms, 50070ms, 50090ms}) {
+        if (motion(end))
+            return false;
+        settle(end);
+        if (!motion(end + 1ms))
+            return false;
+    }
+    work.beginFrame(hit + 4s, hit + 8s);
+    if (motion(50092ms))
+        return false;
+    auto preferences = timeline.settings().preferences;
+    preferences.hoverContributors = 0;
+    timeline.setPreferences(preferences);
+    settle(50s);
+    return motion(50045ms) && motion(50070ms) && motion(50090ms);
+}
+
 bool retainedOverview(const procglass::HardwareHistory& history) {
     using namespace procglass;
     using namespace std::chrono_literals;
@@ -469,13 +549,6 @@ bool retainedOverview(const procglass::HardwareHistory& history) {
     for (int i = 0; i < 3; ++i)
         full(50s, 8.);
     full(50100ms, 8.1);
-    auto vertices = [](const ImDrawList& list) {
-        return std::vector<ImDrawVert>(list.VtxBuffer.begin(), list.VtxBuffer.end());
-    };
-    const auto sameVertices = [](const ImDrawList& list, const auto& expected) {
-        return list.VtxBuffer.size() == static_cast<int>(expected.size()) &&
-               std::memcmp(list.VtxBuffer.Data, expected.data(), expected.size() * sizeof(ImDrawVert)) == 0;
-    };
     const auto previous = vertices(layer.numbers);
     const int frame = ImGui::GetFrameCount();
     if (previous.empty() || !timeline.drawMotion(history, 50100ms, 8.14, painter, layer) ||
@@ -707,8 +780,13 @@ int main() {
     motionIo.IniFilename = nullptr;
     motionIo.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
     const bool retained = retainedOverview(history);
+    const bool hoverMatches = retainedHover();
     const bool observationsStable = pinnedObservations();
     ImGui::DestroyContext();
+    if (!hoverMatches) {
+        std::fputs("Retained hover diverged from the inspected reading or contributor scan\n", stderr);
+        return 1;
+    }
     if (!observationsStable) {
         std::fputs("Pinned view missed a visible change or rejected a stable interval\n", stderr);
         return 1;

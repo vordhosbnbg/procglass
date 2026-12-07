@@ -90,6 +90,31 @@ std::uint32_t metricMask(const Row& row) {
         mask |= 1u << static_cast<unsigned>(Metric::ramTotal);
     return mask;
 }
+Milliseconds inspectedTime(TimeRange range, float fraction) {
+    const auto duration = (range.end - range.begin).count();
+    return range.begin + Milliseconds{std::min(duration - 1, static_cast<Milliseconds::rep>(fraction * duration))};
+}
+std::array<char, 96> captureText(TimeRange range) {
+    std::array<char, 96> text{};
+    std::snprintf(text.data(), text.size(), "%.1f to %.1f s since capture", range.begin.count() / 1000.,
+                  range.end.count() / 1000.);
+    return text;
+}
+std::array<char, 96> inspectionText(Milliseconds time, bool observed, bool hovered) {
+    std::array<char, 96> text{};
+    if (time < 0ms)
+        std::snprintf(text.data(), text.size(), "Before capture");
+    else
+        std::snprintf(text.data(), text.size(),
+                      !observed ? "No observation at %.3f s"
+                      : hovered ? "Inspect %.3f s"
+                                : "Pinned %.3f s",
+                      time.count() / 1000.);
+    return text;
+}
+bool hasChartReading(Resource resource, const std::array<double, 3>& readings) {
+    return std::isfinite(readings[0]) || (resource == Resource::disk && std::isfinite(readings[1]));
+}
 void drawTicks(ImDrawList& draw, ImFont& face, float line, float x, float width, float y, TimeRange range,
                ImU32 color) {
     const auto duration = range.end - range.begin;
@@ -169,23 +194,32 @@ void HardwareTimeline::drawNumbers(ChartLayer& layer) {
     layer.end(layer.numbers);
 }
 
-void HardwareTimeline::drawLayer(TimeRange range, ChartPainter& painter, ChartLayer& layer) {
+HardwareTimeline::TooltipInput HardwareTimeline::tooltipInput(const WorkloadHistory* workloads, Milliseconds time,
+                                                              bool reading) {
+    if (!workloads || !reading)
+        return {.workloads = workloads};
+    const auto* frame = workloads->at(time);
+    return {workloads, frame ? frame->id : 0, frame ? workloads->latestFrameId() : 0, true};
+}
+
+void HardwareTimeline::drawLayer(TimeRange range, ChartPainter& painter, ChartLayer& layer, const char* captureLabel,
+                                 std::optional<Milliseconds> hover, bool observed) {
     layer.begin(layer.plots);
     for (unsigned i = 0; i < motion_.count; ++i)
-        paintPlot(layer.plots, i, motion_.rows[i], range, &painter);
+        paintPlot(layer.plots, i, motion_.rows[i], range, &painter, {}, hover);
     const auto& first = motion_.rows.front();
     if (motion_.ticks)
         drawTicks(layer.plots, *motion_.face, motion_.line, first.min.x, first.max.x - first.min.x, motion_.tickY,
                   range, motion_.muted);
-    char label[96];
-    std::snprintf(label, sizeof label, "%.1f to %.1f s since capture", range.begin.count() / 1000.,
-                  range.end.count() / 1000.);
-    layer.plots.AddText(motion_.face, motion_.line, motion_.footer, motion_.muted, label);
+    layer.plots.AddText(motion_.face, motion_.line, motion_.footer, motion_.muted, captureLabel);
+    if (hover)
+        layer.plots.AddText(motion_.face, motion_.line, motion_.hover->caption, ImGui::GetColorU32(ImGuiCol_Text),
+                            inspectionText(*hover, observed, true).data());
     layer.end(layer.plots);
 }
 
 bool HardwareTimeline::drawMotion(const HardwareHistory& history, Milliseconds captured, double now,
-                                  ChartPainter& painter, ChartLayer& layer) {
+                                  ChartPainter& painter, ChartLayer& layer, const WorkloadHistory* workloads) {
     if (!motion_.count)
         return false;
     const auto end =
@@ -193,7 +227,19 @@ bool HardwareTimeline::drawMotion(const HardwareHistory& history, Milliseconds c
     const auto oldest = std::max(0ms, captured - 5min);
     view_.advanceZoom(end, oldest, now, appearance_.animateTransitions);
     const auto range = view_.visibleRange(end, oldest);
-    const auto time = range.end - 1ms;
+    const auto hover = motion_.hover ? std::optional{inspectedTime(range, motion_.hover->fraction)} : std::nullopt;
+    const auto* texture = ImGui::GetIO().Fonts->TexData;
+    const auto label = captureText(range);
+    if (motion_.hover) {
+        auto& layout = *motion_.hover;
+        // Match ImGui::CalcTextSize's rounding with the font used for the footer.
+        const float width = std::trunc(motion_.face->CalcTextSizeA(motion_.line, FLT_MAX, 0, label.data()).x + .99999f);
+        if ((width <= layout.inlineWidth) != layout.sameLine)
+            return false;
+        if (layout.sameLine)
+            layout.caption.x = motion_.footer.x + width + layout.spacing;
+    }
+    const auto time = hover.value_or(range.end - 1ms);
     const auto* sample = history.at(time);
     bool numbersChanged = false;
     const auto same = [](double a, double b) { return a == b || (std::isnan(a) && std::isnan(b)); };
@@ -206,16 +252,18 @@ bool HardwareTimeline::drawMotion(const HardwareHistory& history, Milliseconds c
                      view_.following() ? ChartCapture::following : ChartCapture::pinned);
         const auto axis = axisLimit(plot, row);
         const auto readings = rowReadings(history, sample, time, pane.graph, row);
+        if (motion_.hover && motion_.hover->tooltipRow == static_cast<int>(i) &&
+            motion_.hover->tooltip != tooltipInput(workloads, time, hasChartReading(pane.graph.resource, readings)))
+            return false;
         if (!same(axis, pane.axis) || !std::ranges::equal(pane.readings, readings, same)) {
             numbersChanged = true;
             pane.axis = axis;
             pane.readings = readings;
         }
     }
-    const auto* texture = ImGui::GetIO().Fonts->TexData;
     if (numbersChanged)
         drawNumbers(layer);
-    drawLayer(range, painter, layer);
+    drawLayer(range, painter, layer, label.data(), hover, sample != nullptr);
     // ImGui publishes newly allocated atlas textures at EndFrame. A new glyph can grow the
     // atlas while shaping an updated reading. Rebuild the window against that atlas before submission.
     if (texture != ImGui::GetIO().Fonts->TexData)
@@ -333,6 +381,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
                             const WorkloadHistory* workloads, double now, const CpuStackHistory* stacks,
                             float titleHeight, ChartPainter* painter, ChartLayer* layer) {
     motion_.count = pinnedRows_ = 0;
+    motion_.hover.reset();
     const auto initialMode = appearance_.animateTransitions;
     const auto initialInspector = inspectorState();
     const bool settingsWasOpen = settings_.open();
@@ -494,9 +543,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
             view_.panByWheel(delta, end, oldest, now, appearance_.animateTransitions);
     }
     auto range = view_.visibleRange(end, oldest);
-    const auto pointerTime =
-        range.begin + Milliseconds{std::min(view_.duration().count() - 1,
-                                            static_cast<Milliseconds::rep>(relative * view_.duration().count()))};
+    const auto pointerTime = inspectedTime(range, relative);
     if (rowHovered && !grab_ && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         const int row = std::clamp(static_cast<int>((mouse.y - origin.y) / rowHeight), 0, rowCount - 1);
         setFocus(row);
@@ -565,10 +612,16 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
     std::optional<Milliseconds> hover;
     if (hovered)
         hover = pointerTime;
-    const bool retain = layer && painter && !rowHovered && !selected && !grab_ && !dragging_ && !settings_.open() &&
-                        !settings_.moving() && !appearance_.moving() && !inspectorOpacity_.moving() &&
-                        !reservedLines_.moving() && stackOpacity == 0 && !stackMix_.moving() &&
-                        !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) && !ImGui::IsAnyItemActive();
+    const int pointerRow =
+        hovered ? std::clamp(static_cast<int>((mouse.y - origin.y) / rowHeight), 0, rowCount - 1) : 0;
+    const float rowTop = origin.y + pointerRow * rowHeight;
+    const bool overPlot = hovered && mouse.y >= rowTop + plotOffset(pointerRow) &&
+                          mouse.y < rowTop + rowHeight - (readouts.wide() ? line * .5f : 5);
+    const bool retain = layer && painter && (!rowHovered || overPlot) && !selected && !grab_ && !dragging_ &&
+                        !settings_.open() && !settings_.moving() && !appearance_.moving() &&
+                        !inspectorOpacity_.moving() && !reservedLines_.moving() && stackOpacity == 0 &&
+                        !stackMix_.moving() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) &&
+                        !ImGui::IsAnyItemActive();
     motion_.face = &valueTypeface();
     motion_.line = line;
     motion_.muted = ImGui::GetColorU32(ImGuiCol_TextDisabled);
@@ -576,6 +629,8 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
         motion_.count = rowCount;
         motion_.pixels = pixels;
         motion_.ticks = readouts.wide();
+        if (overPlot)
+            motion_.hover = PlotLayout::Hover{.fraction = relative};
         layer->attach(*ImGui::GetWindowDrawList());
     }
     auto paintRows = [&](Milliseconds time) {
@@ -623,12 +678,16 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
                     unavailable = "Per-interface process traffic unavailable";
                 const bool namedDisk = resource == Resource::disk &&
                                        (slot >= devices.disks.size() || devices.disks[slot].name != devices.disk);
+                const bool reading = hasChartReading(resource, readings);
+                if (retain) {
+                    auto& tip = *motion_.hover;
+                    tip.tooltipRow = i;
+                    tip.tooltip = tooltipInput(workloads, time, reading);
+                }
                 drawContributorTooltip(
                     workloads, time,
                     {resource, {}, {}, (usesGpuAdapter(resource) || namedDisk) ? slot : primaryIoDevice}, hoverRanking_,
-                    settings_.preferences.hoverContributors,
-                    std::isfinite(readings[0]) || (resource == Resource::disk && std::isfinite(readings[1])),
-                    unavailable);
+                    settings_.preferences.hoverContributors, reading, unavailable);
             }
         }
     };
@@ -671,22 +730,26 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
                           : view_.following() ? ChartCapture::following
                                               : ChartCapture::pinned);
     }
+    const auto captureLabel = captureText(range);
     {
         ValueFont values;
         if (retain) {
             motion_.footer = ImGui::GetCursorScreenPos();
-            ImGui::Dummy({0, line});
+            ImGui::Dummy({hovered ? ImGui::CalcTextSize(captureLabel.data()).x : 0.f, line});
         } else
-            ImGui::TextDisabled("%.1f to %.1f s since capture", range.begin.count() / 1000.0,
-                                range.end.count() / 1000.0);
+            ImGui::TextDisabled("%s", captureLabel.data());
         if (hovered || selected) {
-            sameLineIfFits(ImGui::CalcTextSize("No observation at 99999.999 s").x, origin.x + width);
-            if (inspected < 0ms)
-                ImGui::TextUnformatted("Before capture");
-            else if (!observation)
-                ImGui::Text("No observation at %.3f s", inspected.count() / 1000.0);
-            else
-                ImGui::Text(hovered ? "Inspect %.3f s" : "Pinned %.3f s", inspected.count() / 1000.0);
+            const float reserve = ImGui::CalcTextSize("No observation at 99999.999 s").x;
+            sameLineIfFits(reserve, origin.x + width);
+            if (retain) {
+                auto& h = *motion_.hover;
+                h.caption = ImGui::GetCursorScreenPos();
+                h.sameLine = h.caption.y == motion_.footer.y;
+                h.spacing = style.ItemSpacing.x;
+                h.inlineWidth = origin.x + width - reserve - 2 * h.spacing - motion_.footer.x;
+                ImGui::Dummy({0, line});
+            } else
+                ImGui::TextUnformatted(inspectionText(inspected, observation != nullptr, hovered).data());
         }
     }
     const auto inspector = inspectorState();
@@ -766,17 +829,23 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
     paintRows(hover.value_or(selected ? cursor_ : range.end - 1ms));
     if (retain) {
         drawNumbers(*layer);
-        drawLayer(range, *painter, *layer);
-        if (ImGui::IsAnyItemHovered() || ImGui::IsAnyItemActive() ||
+        drawLayer(range, *painter, *layer, captureLabel.data(), hover, observation != nullptr);
+        if ((!overPlot && ImGui::IsAnyItemHovered()) || ImGui::IsAnyItemActive() ||
             ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))
             motion_.count = 0;
     }
     const auto pendingLayout = [](const ImGuiWindow* window) {
+        if (window->Active && (window->Flags & ImGuiWindowFlags_Tooltip) &&
+            (window->ContentSize.x != ImTrunc64(window->DC.CursorMaxPos.x - window->DC.CursorStartPos.x) ||
+             window->ContentSize.y != ImTrunc64(window->DC.CursorMaxPos.y - window->DC.CursorStartPos.y)))
+            return true;
         return window->Active &&
                (window->HiddenFramesCannotSkipItems > 0 || window->AutoFitFramesX > 0 || window->AutoFitFramesY > 0 ||
                 window->ScrollTarget.x != FLT_MAX || window->ScrollTarget.y != FLT_MAX);
     };
     const auto& context = *ImGui::GetCurrentContext();
+    if (overPlot && motion_.count && std::ranges::any_of(context.Windows, pendingLayout))
+        motion_.count = 0;
     if (painter && !view_.following() && !animating() && !layoutChanged_ && !dragging_ && !grab_ && !settings_.open() &&
         !ImGui::IsAnyItemActive() && (rowHovered || !ImGui::IsAnyItemHovered()) &&
         !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) && !context.NavMoveSubmitted &&

@@ -198,3 +198,23 @@ The pin remembers the identity, first and last serials, and clipped leading time
 The repeat used the same six-row overview and window-local input probe as the physical latency test. Its 30 pin checks took a median of 22 µs and read one new value across the peak indexes. All eight subsequent keyboard pin movements reached presentation, with a median of 17.06 ms from software input. Live following presented 241 distinct positions in two seconds. All 221 animation-only paints recorded zero layouts, plot scans, chart tessellations and history uploads.
 
 On the isolated virtual 119.85 Hz workload, one untraced observation per binary measured 2.39% and 1.13% ProcGlass CPU at the stationary pin. Voluntary switches fell from 273 to 65 per second. Closed-tray CPU measured 1.30% and 1.36%. In the separate traced run, 51 pinned notifications produced zero submissions or layouts and read one peak value. The baseline trace had 50 layouts, 50 submissions and 600 peak readings. Native workload replay also exercised a stationary hover, minimize, restore and return to live. The minimized window submitted zero frames during 20 hardware samples and restoration preserved the selection.
+
+## Stationary hover on live hardware charts
+
+Version 0.8.18 retains the position of a stationary pointer within a hardware chart. Each refresh maps that position into the displayed capture interval. The crosshair and peak labels use the resulting timestamp, the numeric fields use the observation covering it, and the footer reports gaps. A contributor tooltip keeps its layout while the covering workload scan, chart measurement availability and catalog publication that supplied its text stay the same. A change to those inputs or to the footer line wrap requests layout.
+
+| Three seconds hovering over a live scalar chart, physical 119.88 Hz | 0.8.17 | 0.8.18 |
+| --- | ---: | ---: |
+| Animation-only frames with a full layout | 331 of 331 | 0 of 327 |
+| Sample-triggered layouts | 30 | 30 |
+| Median UI geometry uploaded per animation frame | 95,980 bytes | 26,596 bytes |
+| Distinct positions presented / submissions discarded | 357 / 4 | 353 / 4 |
+| Median presentation interval | 8.342 ms | 8.343 ms |
+| ProcGlass CPU, one core = 100% | 14.18% | 9.87% |
+| KWin CPU, same scale, whole desktop | 15.98% | 13.96% |
+
+These traced Release runs used the physical window-local input probe, six default rows and 100 ms sampling. Every animation-only frame in both runs recorded zero plot scans, chart tessellations and history uploads. The new build displayed 241 distinct positions without a discard in a separate two-second unhovered interval. The stationary pin and minimized window submitted zero frames. An earlier 0.8.18 probe run during development measured 11.45% client CPU during hover and nine discards, so the physical tests still show occasional missed refreshes.
+
+On an isolated virtual 119.85 Hz output, one untraced five-second hover measured 11.65% ProcGlass CPU before and 8.39% after. The 90-move scrub measured 9.95% and 10.44%. In a separate traced scrub, 83 pointer updates coincided with animation and seven with a hardware sample. All 90 ran a layout, all reused the scalar plot geometry, and only the seven sample updates transferred history bytes.
+
+The Vulkan comparison used a stationary pointer in the CPU plot at four between-sample offsets, with peak and contributor limits from zero to three. It compared each full window against a fresh immediate-mode layout at the same timestamp, at 1200 × 820 logical pixels and 1× scale, then at 740 × 820 and 1.25× scale. All eight RGB image pairs matched exactly. The headless `app.timeline-interaction` regression also crosses a workload scan boundary, enters and leaves a hardware gap, publishes a new scan and disables contributor tooltips. It compares the numeric and plot vertices with a fresh layout after a reading changes beneath the pointer.

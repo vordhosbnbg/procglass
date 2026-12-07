@@ -18,7 +18,7 @@ class HardwareTimeline {
               const CpuStackHistory* stacks = nullptr, float titleHeight = 0, ChartPainter* painter = nullptr,
               ChartLayer* layer = nullptr);
     bool drawMotion(const HardwareHistory& history, Milliseconds captured, double now, ChartPainter& painter,
-                    ChartLayer& layer);
+                    ChartLayer& layer, const WorkloadHistory* workloads = nullptr);
     bool pinUnchanged(const HardwareHistory& history, Milliseconds captured, const DeviceNames& devices,
                       const WorkloadHistory* workloads, const CpuStackHistory* stacks);
     Appearance& appearance() {
@@ -38,7 +38,7 @@ class HardwareTimeline {
         return plotFocused_;
     }
     void setPreferences(const DesktopPreferences& preferences) {
-        pinnedRows_ = 0;
+        motion_.count = pinnedRows_ = 0;
         settings_.preferences = preferences;
     }
     [[nodiscard]] const SettingsDialog& settings() const {
@@ -99,6 +99,13 @@ class HardwareTimeline {
         ValueField summary, maximum;
         std::array<ValueField, 3> legends{};
     };
+    struct TooltipInput {
+        const WorkloadHistory* workloads{};
+        std::uint64_t scan{}, publication{};
+        bool reading{};
+        bool operator==(const TooltipInput&) const = default;
+    };
+    static TooltipInput tooltipInput(const WorkloadHistory* workloads, Milliseconds time, bool reading);
     struct PlotLayout {
         std::array<PlotRow, GraphLayout::limit> rows{};
         unsigned count{};
@@ -108,6 +115,14 @@ class HardwareTimeline {
         bool ticks{};
         ImFont* face{};
         ImU32 muted{};
+        struct Hover {
+            float fraction{}, inlineWidth{}, spacing{};
+            ImVec2 caption{};
+            int tooltipRow{-1};
+            TooltipInput tooltip{};
+            bool sameLine{};
+        };
+        std::optional<Hover> hover;
     } motion_;
     struct Slice {
         const void* ring{};
@@ -133,7 +148,8 @@ class HardwareTimeline {
                    std::optional<TimeRange> selection = {}, std::optional<Milliseconds> hover = {},
                    const CpuStackHistory* stacks = nullptr, float stackOpacity = 0);
     void drawNumbers(ChartLayer& layer);
-    void drawLayer(TimeRange range, ChartPainter& painter, ChartLayer& layer);
+    void drawLayer(TimeRange range, ChartPainter& painter, ChartLayer& layer, const char* captureLabel,
+                   std::optional<Milliseconds> hover, bool observed);
     Appearance appearance_;
     SettingsDialog settings_;
     GraphEditor editor_;
