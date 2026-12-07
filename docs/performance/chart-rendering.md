@@ -129,3 +129,18 @@ Two untraced observations per binary ran in the order previous, current, current
 | Closed to tray | 1.26%, 1.33% | 1.27%, 1.17% |
 
 The wide and compact overview fixtures matched fresh renders in all eight RGB comparisons. A second set of eight comparisons added a window above the plot. It exercised the retained draw order, fallback for a custom callback, and fallback for 5,200 added rectangles that exceeded the window budget. All images matched and Vulkan validation reported no errors.
+
+## Mapped plot uploads
+
+Version 0.8.16 copies moving ImGui plot geometry to coherent host-visible memory owned by the acquired swapchain image. The renderer waits for that image's fence before writing. Each allocation grows to the next power of two, typically 32 KiB in the six-row fixture, with a 512 KiB ceiling per image. Larger plots and devices without a compatible memory type use the ImGui backend. Replacing the swapchain releases the mappings. Window geometry and numeric fields keep their independent device-local regions.
+
+The virtual 119.85 Hz Release run presented 600 distinct positions in five seconds. All 599 intervals measured 8.344 ms, with a median of 12 positions per sample. All 550 animation-only frames recorded zero layouts, plot scans, chart tessellations and history uploads. The warmed window added zero plot-buffer mappings and copied a median of 25,032 UI bytes per animation frame. A stationary pin still submitted 50 identical viewport positions in five seconds. Closing to tray submitted zero frames.
+
+| Whole-process CPU, one core = 100% | 0.8.15 runs | 0.8.16 runs |
+| --- | --- | --- |
+| Following live | 9.26%, 8.66% | 8.95%, 8.60% |
+| Scrubbing | 11.69%, 11.52% | 12.87%, 11.92% |
+| Stationary pin | 2.68%, 2.61% | 2.51%, 2.51% |
+| Closed to tray | 1.30%, 1.26% | 1.34%, 1.24% |
+
+The uninstrumented runs alternated binaries in previous, current, current, previous order against live capture. They establish the steady mapping count and give overlapping live CPU readings. Eight full-window RGB comparisons against fresh draws matched at four fractional positions at 1× and 1.25×, including an overlapping window, a callback and an oversized draw list. Synchronization validation reported no errors.

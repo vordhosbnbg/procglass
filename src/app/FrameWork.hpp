@@ -6,7 +6,7 @@ namespace procglass {
 // Counts work performed during one paint attempt, including discarded layout passes.
 struct FrameWork {
     std::int64_t startedUs{};
-    unsigned plotScans{}, tessellations{}, chartVertices{}, layouts{}, submissions{}, presents{};
+    unsigned plotScans{}, tessellations{}, chartVertices{}, layouts{}, submissions{}, presents{}, plotBufferMaps{};
     std::size_t geometryBytes{}, windowBytes{}, numberBytes{}, historyBytes{}, scalarReadings{}, peakReadings{},
         workloadReadings{};
 

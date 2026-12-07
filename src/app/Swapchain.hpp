@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/DeviceBuffer.hpp"
 #include <vector>
 #include <volk.h>
 
@@ -11,6 +12,9 @@ struct FrameResources {
     VkCommandBuffer command{};
     VkFence fence{};
     VkSemaphore presented{};
+    DeviceBuffer ui;
+    void* mappedUi{};
+    VkDeviceSize uiCapacity{};
 };
 
 class Swapchain {

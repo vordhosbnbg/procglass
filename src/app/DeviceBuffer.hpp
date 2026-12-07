@@ -7,7 +7,7 @@ struct DeviceBuffer {
     VkBuffer handle{};
     VkDeviceMemory memory{};
     bool create(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties, VkDeviceSize bytes,
-                VkBufferUsageFlags usage);
+                VkBufferUsageFlags usage, VkMemoryPropertyFlags required = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     void destroy(VkDevice device);
 };
 } // namespace procglass

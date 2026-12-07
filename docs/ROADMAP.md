@@ -74,6 +74,8 @@ In the 60 Hz native six-row run, all 254 animation-only attempts performed zero 
 
 **Resident window and readout buffers, 0.8.15.** The retained overview uploads changes to window geometry and numeric fields independently. A five-second virtual 119.85 Hz Release run transferred zero bytes of window geometry after warm-up. Median UI uploads on motion frames fell from 83,952 to 25,216 bytes. Matched live CPU runs overlapped. Both Clang presets passed 25/25, and all 16 full-window image comparisons matched, including an overlapping window, a custom callback and a layout that exceeded the cache budget. [Upload and CPU measurements](performance/chart-rendering.md#resident-window-and-readout-buffers)
 
+**Mapped plot uploads, 0.8.16.** Moving annotations use a persistently mapped buffer per swapchain image. The acquired image fence protects the next write. The virtual 119.85 Hz Release run presented 600 distinct positions in five seconds and performed zero new mappings in the measured window. The median animation-frame upload was 25,032 bytes. Both Clang presets passed 25/25, and all eight fractional-motion and fallback image comparisons matched. Whole-process live CPU readings still overlap. [Buffer budget and timings](performance/chart-rendering.md#mapped-plot-uploads)
+
 The remaining upload is primarily moving plot annotations. Hovered charts, contributor inspection, stacked CPU and open dialogs still take the full UI path. Further work includes updating inspection as time moves beneath a stationary pointer and avoiding redraws for new samples outside a stationary pin.
 
 ### R-042 · Pace moving charts to the active display and sleep when stationary

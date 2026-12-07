@@ -1,5 +1,6 @@
 #include "app/VulkanUi.hpp"
 #include "app/FrameWork.hpp"
+#include "app/Swapchain.hpp"
 #include <bit>
 #include <cstring>
 #include <imgui_impl_vulkan.h>
@@ -11,7 +12,8 @@ constexpr std::size_t aligned(std::size_t bytes) {
 }
 } // namespace
 VulkanUi::VulkanUi(VkPhysicalDevice physical, VkDevice device)
-    : device_(device), before_(ImGui::GetDrawListSharedData()), after_(ImGui::GetDrawListSharedData()) {
+    : device_(device), before_(ImGui::GetDrawListSharedData()), after_(ImGui::GetDrawListSharedData()),
+      plotCommands_(ImGui::GetDrawListSharedData()) {
     vkGetPhysicalDeviceMemoryProperties(physical, &memory_);
 }
 VulkanUi::~VulkanUi() {
@@ -69,10 +71,7 @@ bool VulkanUi::collect(ImDrawData& data, ChartLayer& layers) {
         used += vertices + aligned(indices);
         if (used > (numbers ? numberBytes : windowBytes))
             return false;
-        ImDrawCmd cmd;
-        cmd.UserCallback = draw;
-        cmd.UserCallbackData = &batch;
-        (seenPlots ? after_ : before_).CmdBuffer.push_back(cmd);
+        commands(seenPlots ? after_ : before_, batch);
     }
     if (!seenPlots || !count_)
         return false;
@@ -86,7 +85,7 @@ bool VulkanUi::collect(ImDrawData& data, ChartLayer& layers) {
         output_.CmdLists.push_back(&list);
     };
     add(before_);
-    output_.CmdLists.push_back(&layers.plots);
+    output_.CmdLists.push_back(&plotCommands_);
     add(after_);
     output_.CmdListsCount = output_.CmdLists.Size;
     output_.DisplayPos = data.DisplayPos;
@@ -112,7 +111,7 @@ void VulkanUi::barrier(VkCommandBuffer command, bool before) const {
         before ? VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT : VK_PIPELINE_STAGE_TRANSFER_BIT,
         before ? VK_PIPELINE_STAGE_TRANSFER_BIT : VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, 0, 0, nullptr, 1, &b, 0, nullptr);
 }
-ImDrawData& VulkanUi::prepare(VkCommandBuffer command, ImDrawData& data, ChartLayer& layers) {
+ImDrawData& VulkanUi::prepare(VkCommandBuffer command, ImDrawData& data, ChartLayer& layers, FrameResources& target) {
     if (!layers.attached())
         return data;
     if (!storage_.handle && !storage_.create(device_, memory_, windowBytes + numberBytes,
@@ -151,39 +150,87 @@ ImDrawData& VulkanUi::prepare(VkCommandBuffer command, ImDrawData& data, ChartLa
         frame_ = frame;
         numbersAt_ = layers.numberRevision();
     }
-    output_.TotalVtxCount = layers.plots.VtxBuffer.Size;
-    output_.TotalIdxCount = layers.plots.IdxBuffer.Size;
+    if (!stream(target, layers.plots))
+        return data;
     return output_;
 }
 
-void VulkanUi::draw(const ImDrawList*, const ImDrawCmd* cmd) {
+bool VulkanUi::stream(FrameResources& frame, ImDrawList& list) {
+    const auto vertexBytes = static_cast<std::size_t>(list.VtxBuffer.size_in_bytes());
+    const auto indexBytes = static_cast<std::size_t>(list.IdxBuffer.size_in_bytes());
+    const auto bytes = vertexBytes + indexBytes;
+    if (!vertexBytes || !indexBytes || bytes > 512 * 1024)
+        return false;
+    // The acquired image fence has signalled. No outstanding command can read this mapping,
+    // including after a resize which waits for the device before replacing the image slots.
+    if (bytes > frame.uiCapacity) {
+        DeviceBuffer next;
+        const auto capacity = std::bit_ceil(bytes);
+        if (!next.create(device_, memory_, capacity,
+                         VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+                         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT))
+            return false;
+        void* mapped{};
+        if (vkMapMemory(device_, next.memory, 0, VK_WHOLE_SIZE, 0, &mapped) != VK_SUCCESS) {
+            next.destroy(device_);
+            return false;
+        }
+        if (frame.mappedUi)
+            vkUnmapMemory(device_, frame.ui.memory);
+        frame.ui.destroy(device_);
+        frame.ui = next;
+        frame.mappedUi = mapped;
+        frame.uiCapacity = capacity;
+        if (auto* work = FrameWork::current)
+            ++work->plotBufferMaps;
+    }
+    std::memcpy(frame.mappedUi, list.VtxBuffer.Data, vertexBytes);
+    std::memcpy(static_cast<std::byte*>(frame.mappedUi) + vertexBytes, list.IdxBuffer.Data, indexBytes);
+    if (auto* work = FrameWork::current)
+        work->geometryBytes += bytes;
+    moving_ = {&list, frame.ui.handle, 0, vertexBytes};
+    plotCommands_.CmdBuffer.resize(0);
+    commands(plotCommands_, moving_);
+    return true;
+}
+
+void VulkanUi::commands(ImDrawList& out, Batch& batch) {
+    // All output lists carry commands only. Original list-local indices and vertex offsets
+    // are relative to the buffer binding, independent of how many windows precede the plot.
+    const auto reset = ImGui::GetPlatformIO().DrawCallback_ResetRenderState;
+    bool needBinding = true;
+    const auto& source = batch.list->CmdBuffer;
+    for (int i = 0; i < source.Size; ++i) {
+        auto c = source[i];
+        if (c.UserCallback == reset) {
+            needBinding = true;
+        } else {
+            if (needBinding) {
+                ImDrawCmd binding;
+                binding.UserCallback = bind;
+                binding.UserCallbackData = &batch;
+                out.CmdBuffer.push_back(binding);
+                needBinding = false;
+            }
+            if (c.UserCallback) {
+                c.UserCallback = forward;
+                c.UserCallbackData = &batch;
+                c.IdxOffset = static_cast<unsigned>(i);
+            }
+        }
+        out.CmdBuffer.push_back(c);
+    }
+}
+void VulkanUi::bind(const ImDrawList*, const ImDrawCmd* cmd) {
     const auto& batch = *static_cast<const Batch*>(cmd->UserCallbackData);
     const auto& state = *static_cast<const ImGui_ImplVulkan_RenderState*>(ImGui::GetPlatformIO().Renderer_RenderState);
-    const auto command = state.CommandBuffer;
-    vkCmdBindVertexBuffers(command, 0, 1, &batch.buffer, &batch.vertices);
-    vkCmdBindIndexBuffer(command, batch.buffer, batch.indices,
+    vkCmdBindVertexBuffers(state.CommandBuffer, 0, 1, &batch.buffer, &batch.vertices);
+    vkCmdBindIndexBuffer(state.CommandBuffer, batch.buffer, batch.indices,
                          sizeof(ImDrawIdx) == 2 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
-    const auto& data = *ImGui::GetDrawData();
-    const auto pos = data.DisplayPos, scale = data.FramebufferScale;
-    const auto width = static_cast<int>(data.DisplaySize.x * scale.x);
-    const auto height = static_cast<int>(data.DisplaySize.y * scale.y);
-    VkDescriptorSet bound{};
-    for (const auto& c : batch.list->CmdBuffer) {
-        const float x = std::max(0.f, (c.ClipRect.x - pos.x) * scale.x),
-                    y = std::max(0.f, (c.ClipRect.y - pos.y) * scale.y);
-        const float right = std::min(float(width), (c.ClipRect.z - pos.x) * scale.x),
-                    bottom = std::min(float(height), (c.ClipRect.w - pos.y) * scale.y);
-        if (x >= right || y >= bottom || !c.ElemCount)
-            continue;
-        const VkRect2D rect{{static_cast<int>(x), static_cast<int>(y)},
-                            {static_cast<unsigned>(right - x), static_cast<unsigned>(bottom - y)}};
-        vkCmdSetScissor(command, 0, 1, &rect);
-        const auto texture = (VkDescriptorSet)c.GetTexID();
-        if (bound != texture)
-            vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS, state.PipelineLayout, 0, 1, &texture, 0,
-                                    nullptr);
-        bound = texture;
-        vkCmdDrawIndexed(command, c.ElemCount, 1, c.IdxOffset, c.VtxOffset, 0);
-    }
+}
+void VulkanUi::forward(const ImDrawList*, const ImDrawCmd* cmd) {
+    const auto* list = static_cast<const Batch*>(cmd->UserCallbackData)->list;
+    const auto* original = &list->CmdBuffer[cmd->IdxOffset];
+    original->UserCallback(list, original);
 }
 } // namespace procglass

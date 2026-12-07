@@ -6,15 +6,16 @@
 #include <vector>
 
 namespace procglass {
-// Only the plot layer streams through the ImGui backend on a retained overview. Ordinary
-// window commands still use its pipeline, font textures, sampler, vertex format and blending.
+struct FrameResources;
+// Window geometry survives submissions. Each swapchain image owns its writable plot
+// vertices. ImGui interprets all draw commands, including texture and scissor changes.
 class VulkanUi {
   public:
     VulkanUi(VkPhysicalDevice physical, VkDevice device);
     ~VulkanUi();
     VulkanUi(const VulkanUi&) = delete;
     VulkanUi& operator=(const VulkanUi&) = delete;
-    ImDrawData& prepare(VkCommandBuffer command, ImDrawData& data, ChartLayer& layers);
+    ImDrawData& prepare(VkCommandBuffer command, ImDrawData& data, ChartLayer& layers, FrameResources& frame);
 
   private:
     struct Mirror {
@@ -28,7 +29,10 @@ class VulkanUi {
         VkBuffer buffer{};
         VkDeviceSize vertices{}, indices{};
     };
-    static void draw(const ImDrawList*, const ImDrawCmd* cmd);
+    bool stream(FrameResources& frame, ImDrawList& list);
+    static void commands(ImDrawList& out, Batch& batch);
+    static void forward(const ImDrawList*, const ImDrawCmd* cmd);
+    static void bind(const ImDrawList*, const ImDrawCmd* cmd);
     bool collect(ImDrawData& data, ChartLayer& layers);
     void barrier(VkCommandBuffer command, bool before) const;
     static constexpr std::size_t windowBytes = 256 * 1024, numberBytes = 128 * 1024;
@@ -40,7 +44,8 @@ class VulkanUi {
     unsigned count_{};
     int frame_{-1};
     std::uint64_t numbersAt_{};
-    ImDrawList before_, after_;
+    Batch moving_{};
+    ImDrawList before_, after_, plotCommands_;
     ImDrawData output_;
 };
 } // namespace procglass

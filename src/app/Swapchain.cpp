@@ -9,7 +9,10 @@ namespace procglass {
 void Swapchain::destroy(VkDevice device) {
     for (auto sem : acquired)
         vkDestroySemaphore(device, sem, nullptr);
-    for (const auto& frame : frames) {
+    for (auto& frame : frames) {
+        if (frame.mappedUi)
+            vkUnmapMemory(device, frame.ui.memory);
+        frame.ui.destroy(device);
         vkDestroySemaphore(device, frame.presented, nullptr);
         vkDestroyFence(device, frame.fence, nullptr);
         vkDestroyCommandPool(device, frame.pool, nullptr);

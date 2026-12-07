@@ -2,7 +2,7 @@
 
 namespace procglass {
 bool DeviceBuffer::create(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties, VkDeviceSize bytes,
-                          VkBufferUsageFlags usage) {
+                          VkBufferUsageFlags usage, VkMemoryPropertyFlags required) {
     VkBufferCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
     info.size = bytes;
@@ -12,8 +12,7 @@ bool DeviceBuffer::create(VkDevice device, const VkPhysicalDeviceMemoryPropertie
     VkMemoryRequirements req{};
     vkGetBufferMemoryRequirements(device, handle, &req);
     for (unsigned i = 0; i < properties.memoryTypeCount; ++i) {
-        if (!(req.memoryTypeBits & (1u << i)) ||
-            !(properties.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT))
+        if (!(req.memoryTypeBits & (1u << i)) || (properties.memoryTypes[i].propertyFlags & required) != required)
             continue;
         VkMemoryAllocateInfo alloc{};
         alloc.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
