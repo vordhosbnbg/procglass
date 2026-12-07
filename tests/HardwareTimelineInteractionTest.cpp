@@ -33,7 +33,9 @@ bool stableChartReadouts(float width, int uiScale, int fontScale) {
             stable = false;
             break;
         }
-        const auto r = draw->VtxBuffer[start].pos, w = draw->VtxBuffer[next].pos;
+        // Wide legends draw a four-vertex rectangular swatch before each label.
+        const int swatch = layout.wide() ? 4 : 0;
+        const auto r = draw->VtxBuffer[start + swatch].pos, w = draw->VtxBuffer[next + swatch].pos;
         if (std::isnan(rate)) {
             read = r;
             write = w;
@@ -128,6 +130,39 @@ ImRect plottedRow(const procglass::HardwareTimeline& timeline, unsigned row) {
     }
     std::fputs("Missing rendered chart rectangle\n", stderr);
     std::abort();
+}
+
+bool wideChartInput(const procglass::HardwareHistory& history) {
+    using namespace std::chrono_literals;
+    procglass::HardwareTimeline timeline;
+    timeline.appearance().animateTransitions = false;
+    timeline.appearance().apply(true);
+    auto& io = ImGui::GetIO();
+    auto frame = [&] {
+        ImGui::NewFrame();
+        timeline.draw(history, 60s, {});
+        ImGui::Render();
+    };
+    auto click = [&](ImVec2 p) {
+        io.AddMousePosEvent(p.x, p.y);
+        frame();
+        io.AddMouseButtonEvent(0, true);
+        frame();
+        io.AddMouseButtonEvent(0, false);
+        frame();
+    };
+    frame();
+    frame();
+    const auto cpu = plottedRow(timeline, 0);
+    if (cpu.Min.x <= 100 || cpu.Max.x >= io.DisplaySize.x - 100)
+        return false;
+    click({cpu.Min.x + cpu.GetWidth() * .25f, cpu.GetCenter().y});
+    const auto selected = timeline.view().selection();
+    if (!selected || std::abs((selected->begin - 37500ms).count()) > 60)
+        return false;
+    const auto memory = plottedRow(timeline, 1);
+    click({memory.Min.x - 20, memory.GetCenter().y});
+    return timeline.focus() == procglass::Resource::memory && timeline.view().selection()->begin == selected->begin;
 }
 
 bool middlePan(const procglass::HardwareHistory& history, bool animate) {
@@ -380,6 +415,11 @@ int main() {
             }
     if (!stableChartReadouts(610, 100, 100) || !stableChartReadouts(300, 75, 150) || !stableChartReadouts(340, 175, 75))
         return 1;
+    io.DisplaySize = {1100, 800};
+    if (!wideChartInput(history) || !stableChartReadouts(1050, 100, 100)) {
+        std::fputs("Wide chart anchors or time selection moved outside the plot\n", stderr);
+        return 1;
+    }
     ImGui::DestroyContext();
     return 0;
 }

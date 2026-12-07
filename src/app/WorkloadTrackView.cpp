@@ -101,8 +101,8 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
     const bool process = lane.kind == SubjectKind::process;
     {
         ValueFont values;
-        ImGui::Text("%s   /   observed %.1f to %.1f s", memberLabel(lane).data(), lane.first.count() / 1000.,
-                    lane.last.count() / 1000.);
+        ImGui::TextWrapped("%s   /   observed %.1f to %.1f s", memberLabel(lane).data(), lane.first.count() / 1000.,
+                           lane.last.count() / 1000.);
     }
     tracks_.prepare(work, lane_, member_);
     chooseMember(work);
@@ -125,32 +125,35 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
     const char* ioLabel = process ? (member_.serial ? "Task I/O, all devices" : "Job root I/O, all devices")
                                   : (member_.serial ? "Cgroup residual I/O, selected disk" : "Unit I/O, selected disk");
     constexpr std::array first{WorkMetric::cpu, WorkMetric::reads, WorkMetric::resident};
-    const std::array<const char*, 3> names{"CPU", ioLabel, member_.serial ? "Task RSS" : "Observed task RSS sum"};
+    constexpr std::array names{"CPU", "Storage", "Memory"};
+    const std::array sources{member_.serial ? "Selected member" : (process ? "Whole job" : "Whole unit"), ioLabel,
+                             member_.serial ? "Task RSS" : "Observed task RSS sum"};
     const unsigned rows = process ? 3 : 2;
     const auto origin = ImGui::GetCursorScreenPos();
     const float width = std::max(1.f, ImGui::GetContentRegionAvail().x), line = ImGui::GetTextLineHeight();
     const ChartReadouts readouts(width, 2);
-    const auto rowHeight = [&](unsigned row) {
-        return line * (2.4f + readouts.headingLines() + readouts.legendLines(row == 1 ? 2 : 1));
-    };
+    const auto rowHeight = [&](unsigned row) { return readouts.minimumHeight(row == 1 ? 2 : 1, 2.4f); };
     float trackHeight = rowHeight(0) + rowHeight(1);
     if (rows == 3)
         trackHeight += rowHeight(2);
     ImGui::InvisibleButton("Workload history", {width, trackHeight}, ImGuiButtonFlags_EnableNav);
     plotMin_ = ImGui::GetItemRectMin();
     plotMax_ = ImGui::GetItemRectMax();
-    const bool hovered = ImGui::IsItemHovered();
+    plotMin_.x += readouts.plotLeft();
+    const float plotWidth = readouts.plotWidth();
+    plotMax_.x = plotMin_.x + plotWidth;
+    const bool hovered = ImGui::IsItemHovered() && ImGui::IsMouseHoveringRect(plotMin_, plotMax_);
     if (hovered) {
         ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
         ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelX);
     }
     const auto duration = (viewport.end - viewport.begin).count();
-    auto xAt = [&](Milliseconds t) { return origin.x + width * (t - viewport.begin).count() / duration; };
+    auto xAt = [&](Milliseconds t) { return plotMin_.x + plotWidth * (t - viewport.begin).count() / duration; };
     const auto mouse = ImGui::GetIO().MousePos;
     if (hovered)
-        hover =
-            viewport.begin +
-            Milliseconds{std::clamp<long>(static_cast<long>((mouse.x - origin.x) * duration / width), 0, duration - 1)};
+        hover = viewport.begin +
+                Milliseconds{std::clamp<long>(static_cast<long>((mouse.x - plotMin_.x) * duration / plotWidth), 0,
+                                              duration - 1)};
     const auto inspected = hover.value_or(cursor);
     const auto* at = tracks_.at(inspected);
     auto* draw = ImGui::GetWindowDrawList();
@@ -159,8 +162,9 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
         const auto m = first[row];
         const bool io = m == WorkMetric::reads;
         const auto unit = m == WorkMetric::cpu ? Unit::cores : (io ? Unit::bytesPerSecond : Unit::bytes);
-        const float legendY = y + readouts.headingLines() * line;
-        const float top = legendY + readouts.legendLines(io ? 2 : 1) * line + 2, bottom = y + rowHeight(row) - 4;
+        const float legendY = y + (readouts.wide() ? 0 : readouts.headingLines() * line);
+        const float top = y + readouts.plotTop(io ? 2 : 1),
+                    bottom = y + rowHeight(row) - (readouts.wide() ? line * .5f : 4);
         double max = 0;
         for (const auto& span : tracks_.spans())
             if (span.begin < viewport.end && span.end > viewport.begin) {
@@ -169,20 +173,23 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
                     max = std::max(max, span[WorkMetric::writes].sum);
             }
         const auto limit = std::exp2(std::ceil(std::log2(std::max(max, 1.))));
-        const auto reading = [&](WorkMetric metric) {
+        const auto value = [&](WorkMetric metric) {
             const auto v = at ? (*at)[metric] : WorkValue{};
-            return formatValue(v.reported ? v.sum : noReading, unit);
+            return v.reported ? v.sum : noReading;
         };
-        readouts.heading({origin.x, y}, names[row], formatValue(limit, unit));
+        const auto reading = [&](WorkMetric metric) { return formatValue(value(metric), unit); };
+        const auto summary = io ? value(m) + value(WorkMetric::writes) : value(m);
+        readouts.heading({origin.x, y}, names[row], sources[row], formatValue(summary, unit), formatValue(limit, unit));
         readouts.entry({origin.x, legendY}, 0, io ? "Read" : (m == WorkMetric::cpu ? "Running" : "Resident"),
                        reading(m), tint(palette.primary));
         if (io)
             readouts.entry({origin.x, legendY}, 1, "Write", reading(WorkMetric::writes), tint(palette.secondary));
-        draw->PushClipRect({origin.x, top}, {origin.x + width, bottom}, true);
-        draw->AddRectFilled({origin.x, top}, {origin.x + width, bottom}, tint(palette.background));
-        const auto grid = timeGridSpacing(viewport.end - viewport.begin);
-        for (auto tick = (viewport.begin / grid) * grid; tick < viewport.end; tick += grid)
-            draw->AddLine({xAt(tick), top}, {xAt(tick), bottom}, tint(palette.grid));
+        if (readouts.wide())
+            draw->AddLine({origin.x, y + rowHeight(row) - 1}, {origin.x + width, y + rowHeight(row) - 1},
+                          tint(palette.divider));
+        draw->PushClipRect({plotMin_.x, top}, {plotMax_.x, bottom}, true);
+        drawChartGrid({plotMin_.x, top}, {plotMax_.x, bottom}, bottom, viewport, tint(palette.background),
+                      tint(palette.grid));
         auto series = [&](WorkMetric metric, ImU32 color, bool fill) {
             for (const auto& span : tracks_.spans()) {
                 const auto& v = span[metric];

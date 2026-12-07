@@ -106,13 +106,15 @@ void IntervalInspector::draw(const HardwareHistory& history, TimeRange selection
                 ImGui::Text("No observation at %.3f s", selection.begin.count() / 1000.);
             return;
         }
-        ImGui::Text("Selected %.3f to %.3f s  (%.3f s)", selection.begin.count() / 1000., selection.end.count() / 1000.,
-                    duration.count() / 1000.);
+        ImGui::TextWrapped("Selected %.3f to %.3f s  (%.3f s)", selection.begin.count() / 1000.,
+                           selection.end.count() / 1000., duration.count() / 1000.);
     }
     ImGui::Checkbox("Compare previous interval", &comparing_);
     if (comparing_) {
         ValueFont values;
-        ImGui::SameLine();
+        if (ImGui::GetContentRegionAvail().x >
+            valueTextWidth("99999.999 to 99999.999 s") + ImGui::GetItemRectSize().x + ImGui::GetStyle().ItemSpacing.x)
+            ImGui::SameLine();
         ImGui::TextDisabled("%.3f to %.3f s", (selection.begin - duration).count() / 1000.,
                             selection.begin.count() / 1000.);
     }
@@ -125,6 +127,7 @@ void IntervalInspector::draw(const HardwareHistory& history, TimeRange selection
     if (comparing_)
         ImGui::TableSetupColumn("Previous", ImGuiTableColumnFlags_WidthStretch, 1);
     ImGui::TableHeadersRow();
+    ImGui::PushTextWrapPos(0);
     for (const auto& measure : measures(resource)) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
@@ -152,7 +155,10 @@ void IntervalInspector::draw(const HardwareHistory& history, TimeRange selection
         if (comparing_)
             cell(previous_[i]);
     }
+    ImGui::PopTextWrapPos();
     ImGui::EndTable();
+    ImGui::PushTextWrapPos(0);
     ImGui::TextDisabled("Values use the full selected duration unless marked with observed time.");
+    ImGui::PopTextWrapPos();
 }
 } // namespace procglass

@@ -172,7 +172,7 @@ class Desktop {
                 return reportSdlFailure();
             window_ = SDL_CreateWindow(
                 source_ != DesktopSource::replay ? "ProcGlass — Live hardware history" : "ProcGlass — Hardware replay",
-                780, 470,
+                900, 600,
                 SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_BORDERLESS | SDL_WINDOW_HIGH_PIXEL_DENSITY);
             if (!window_)
                 return reportSdlFailure();

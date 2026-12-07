@@ -44,9 +44,9 @@ void WorkloadInspector::drawIdentity(const WorkloadHistory& history, SubjectSlot
     if (identity.kind == SubjectKind::process) {
         {
             ValueFont values;
-            ImGui::Text("PID %u  /  start %llu ticks  /  observed %.1f to %.1f s", identity.process.pid,
-                        static_cast<unsigned long long>(identity.process.started), identity.first.count() / 1000.,
-                        identity.last.count() / 1000.);
+            ImGui::TextWrapped("PID %u  /  start %llu ticks  /  observed %.1f to %.1f s", identity.process.pid,
+                               static_cast<unsigned long long>(identity.process.started),
+                               identity.first.count() / 1000., identity.last.count() / 1000.);
         }
         std::array<SubjectSlot, 64> ancestry;
         std::size_t count = 0;
@@ -59,9 +59,12 @@ void WorkloadInspector::drawIdentity(const WorkloadHistory& history, SubjectSlot
         {
             ValueFont values;
             for (auto i = count; i > 0; --i) {
-                ImGui::SameLine();
                 const auto part = history.metadata(ancestry[i - 1]).name();
-                ImGui::Text("%.*s%s", int(part.size()), part.data(), i > 1 ? "  >" : "");
+                const auto textWidth = ImGui::CalcTextSize(part.data(), part.data() + part.size()).x;
+                if (ImGui::GetItemRectMax().x + textWidth + ImGui::GetFontSize() * 3 <
+                    ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x)
+                    ImGui::SameLine();
+                ImGui::TextWrapped("%.*s%s", int(part.size()), part.data(), i > 1 ? "  >" : "");
             }
         }
         ImGui::TextWrapped("Grouped at the %s.", reason(history.metadata(identity.lane).boundary));
@@ -80,8 +83,9 @@ void WorkloadInspector::drawIdentity(const WorkloadHistory& history, SubjectSlot
             ImGui::TextWrapped("%s%s", command.data(), identity.argumentsClipped ? " [clipped]" : "");
     } else {
         ValueFont values;
-        ImGui::Text("Cgroup inode %llu  /  observed %.1f to %.1f s", static_cast<unsigned long long>(identity.groupId),
-                    identity.first.count() / 1000., identity.last.count() / 1000.);
+        ImGui::TextWrapped("Cgroup inode %llu  /  observed %.1f to %.1f s",
+                           static_cast<unsigned long long>(identity.groupId), identity.first.count() / 1000.,
+                           identity.last.count() / 1000.);
     }
     if (!identity.cgroup.empty()) {
         ValueFont values;
@@ -96,7 +100,8 @@ void WorkloadInspector::draw(const WorkloadHistory& history, TimeRange selection
     }
     {
         ValueFont values;
-        ImGui::Text("Last overlapping scan  %.2f to %.2f s", frame->begin.count() / 1000., frame->end.count() / 1000.);
+        ImGui::TextWrapped("Last overlapping scan  %.2f to %.2f s", frame->begin.count() / 1000.,
+                           frame->end.count() / 1000.);
     }
     bool changed = ImGui::Checkbox("Cgroups", &groups_);
     ImGui::SameLine();
@@ -180,9 +185,10 @@ void WorkloadInspector::draw(const WorkloadHistory& history, TimeRange selection
                 ImGui::SameLine();
                 ImGui::Text("Resident  %s", formatValue(row.residentBytes, Unit::bytes).data());
             }
-            ImGui::Text("%s  read %s  /  write %s", process ? "Task I/O, all devices" : "Cgroup I/O, selected disk",
-                        formatValue(row.readRate, Unit::bytesPerSecond).data(),
-                        formatValue(row.writeRate, Unit::bytesPerSecond).data());
+            ImGui::TextWrapped("%s  read %s  /  write %s",
+                               process ? "Task I/O, all devices" : "Cgroup I/O, selected disk",
+                               formatValue(row.readRate, Unit::bytesPerSecond).data(),
+                               formatValue(row.writeRate, Unit::bytesPerSecond).data());
         }
     } else if (selected_.serial)
         ImGui::TextUnformatted("Selected identity has expired.");

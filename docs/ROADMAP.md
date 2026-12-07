@@ -22,6 +22,8 @@ Translate the concept into shared colors and layout measurements for the whole U
 
 **Settings verified 2026-12-07 in 0.6.18.** The modal aligns labels and controls in two columns and gives sliders their own line at narrower widths. A held scale slider keeps its track under the pointer while the rest of the window previews the new scale. In nested Plasma Wayland, a pointer edit selected 110% UI with font scale still at 100%. Settings opened and closed by keyboard at window sizes of 900 × 700 and 370 × 540 at 100% desktop scale and 700 × 440 at 150%. Both Clang presets passed all 19 tests, including a stationary-pointer regression and the close target at all nine combinations of 75%, 100% and 200% UI and font scales.
 
+**Charts verified 2026-12-07 in 0.6.19.** Wide views align a resource and its headline reading on the left, the shared time axis in the middle and a fixed legend on the right. Disk and network headlines combine the two transfer directions. Narrow views move the legend above a full-width plot. Hardware and inspected workloads use the same measured bounds for rendering, hover, selection, zoom and pan. The initial window is 900 × 600. Both Clang presets passed all 19 tests. A native Wayland replay selected a compiler worker, retained its interval on a switch to Light mode and on a move to 150% desktop scale. Live workload mode retained its selected job through the same checks. A separate startup-boundary check exposed a pinned viewport jumping forward on an older-directed drag while its first 30 seconds were still filling.
+
 ## Exploration
 
 ### R-011 · Arm a bounded high-resolution Linux capture

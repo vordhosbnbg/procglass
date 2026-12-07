@@ -31,8 +31,8 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
     const auto total = ranking_.attributed();
     {
         ValueFont values;
-        ImGui::Text("Contributors   %.2f to %.2f s   /   %.2f s scanned", ranking_.begin().count() / 1000.,
-                    ranking_.end().count() / 1000., ranking_.observed().count() / 1000.);
+        ImGui::TextWrapped("Contributors   %.2f to %.2f s   /   %.2f s scanned", ranking_.begin().count() / 1000.,
+                           ranking_.end().count() / 1000., ranking_.observed().count() / 1000.);
     }
     if (dragging)
         ImGui::TextDisabled("Release to rank the selected interval.");
