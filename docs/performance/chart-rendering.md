@@ -1,6 +1,8 @@
 # Chart rendering baseline
 
-The [interactive Callgrind comparison](callgrind-0.9.0.html) repeats the original 0.8.0 live workload on 0.9.0. Across six native intervals per version, median process CPU fell from 11.07% to 5.00% of one core. Separate eight-second traces recorded 481 and 482 submissions. The report includes both live Callgrind captures, both minimize paths and per-presentation-call normalization.
+The 0.10.0 Callgrind profile repeats the 0.9.0 six-chart workload at 60 Hz. The comparison also shows where the render thread spends CPU between samples at 119.85 Hz, including frames that cross a readout boundary. [Interactive comparison](callgrind-0.10.0.html)
+
+In the preceding comparison, median process CPU at 60 Hz fell from 11.07% of one core in 0.8.0 to 5.00% in 0.9.0. Separate eight-second traces recorded 481 and 482 submissions. [0.8.0 and 0.9.0 profiles](callgrind-0.9.0.html)
 
 ## Workload
 
@@ -640,3 +642,25 @@ On the physical 3840 × 2160 display at 119.88 Hz, Wayland presentation feedback
 Interaction latency ran from SDL input injection in the test window to presentation of the first matching changed viewport. All inputs were matched. Zoom had a 6.3 ms higher median and a 10.5 ms lower p95 in this run. The pan had zero discards on both versions. During zoom KWin discarded one frame on 0.9.0 and zero on 0.10.0. Both versions submitted zero frames during the measured pinned, minimized and tray intervals while continuing to collect 30, 31 and 20 hardware samples respectively.
 
 Clang Debug and Release each passed 26/26 CTest cases. The native Vulkan run enabled core, synchronization and object-lifetime validation and reported no warnings or errors across swapchain resizes, wrapped rings, overview, workload, navigation and transitions to fresh recording.
+
+## Follow-up Callgrind profile of 0.10.0
+
+The ten-second replication used the original six-chart workload at 60 Hz. In the primary live capture, 0.9.0 recorded 189.7 million instructions and 421 calls to the presentation routine. Version 0.10.0 recorded 113.5 million instructions and 401 calls, a **37.2% reduction per call**. The independent repeat showed a **38.2% reduction per call**. Both minimize paths recorded zero calls in both versions. Three separate eight-second native runs per version put median whole-process CPU at 4.91% and 5.16% of one core. The 60 Hz timing runs showed no reduction in whole-process CPU.
+
+Separate native probes measured two 12-second intervals per version at 119.85 Hz after 32 seconds of warm-up. They recorded 2,637 and 2,636 submitted scroll-only frames respectively. Stage probes averaged **362.0 µs in 0.9.0 and 256.3 µs in 0.10.0**. The single-clock Release qualification above used longer combined windows and fewer probe points.
+
+| Render-thread stage at 119.85 Hz | 0.9.0 | 0.10.0 |
+| --- | ---: | ---: |
+| Paint setup | 5.4 µs | 5.8 µs |
+| Advance the view and update readings | 33.7 µs | 20.0 µs |
+| Place series, overlays and captions | 62.0 µs | 26.8 µs |
+| Acquire the image and check its fence | 34.2 µs | 35.3 µs |
+| Prepare UI and uploads | 24.1 µs | 4.4 µs |
+| Build the draw plan and write parameters | — | 13.9 µs |
+| Record commands and restore draw lists | 70.6 µs | 11.2 µs |
+| Reset the fence and submit | 56.5 µs | 63.0 µs |
+| Queue presentation | 75.5 µs | 75.9 µs |
+
+Acquisition, submission and presentation together accounted for **174.2 µs**, or **68%** of the remaining CPU time in 0.10.0. That includes Vulkan driver and Wayland presentation work on the render thread. The 240 much costlier frames with a numerical readout change averaged **391.9 µs**, versus **242.7 µs** across the 2,396 scroll-only frames with unchanged values. Each group includes caption changes. [Interactive stage and function breakdown](callgrind-0.10.0.html)
+
+The 119.85 Hz Callgrind pair collected only inside animation-only paints. Instructions per presentation call fell from **302,185 to 135,287** across 1,109 and 1,102 calls, a **55.2% reduction**. In 0.10.0, NVIDIA libraries accounted for about 44,167 exclusive instructions per call. Among ProcGlass routines, draw-plan construction, cached command preparation and overlay queuing remain visible. At inclusive cost, `VulkanUi::describe` averaged 13,686 instructions per presentation call, `CachedDrawing::prepare` averaged 13,173 and `VulkanMarks::queue` averaged 9,565 across all marks. Callgrind measures user-space instructions. The stage timings above also account for CPU consumed in kernel calls on the render thread.

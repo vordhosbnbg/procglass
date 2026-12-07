@@ -1,0 +1,923 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Live chart CPU cost · ProcGlass 0.10.0</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f4f4ef;
+        --sheet: #fffffb;
+        --fg: #192b29;
+        --muted: #52645f;
+        --rule: #cdd5cc;
+        --soft: #e6ebe3;
+        --before: #6e7885;
+        --after: #067664;
+        --accent: #075c50;
+        --tint: #dceee5;
+        --font: Inter, "Segoe UI", system-ui, sans-serif;
+        --mono: Hack, "SFMono-Regular", Consolas, monospace;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #131c1b;
+          --sheet: #192523;
+          --fg: #e6eee8;
+          --muted: #adc0b7;
+          --rule: #384a45;
+          --soft: #263630;
+          --before: #a1adbf;
+          --after: #53d8ac;
+          --accent: #8be7c4;
+          --tint: #203e34;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      body {
+        margin: 0;
+        color: var(--fg);
+        background: var(--bg);
+        font: 16px/1.5 var(--font);
+        font-variant-numeric: tabular-nums;
+      }
+      main,
+      header > div,
+      footer > div {
+        max-width: 1120px;
+        padding-inline: clamp(16px, 4vw, 48px);
+        margin: auto;
+      }
+      header {
+        border-bottom: 1px solid var(--rule);
+        background: var(--sheet);
+      }
+      header > div {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+        min-height: 59px;
+      }
+      a {
+        color: var(--accent);
+        text-underline-offset: 3px;
+      }
+      .brand {
+        font-weight: 730;
+        letter-spacing: -0.04em;
+      }
+      .brand small {
+        font-weight: 450;
+        color: var(--muted);
+        letter-spacing: normal;
+        margin-left: 12px;
+      }
+      nav {
+        display: flex;
+        gap: 18px;
+      }
+      nav a {
+        font-size: 0.84rem;
+        text-decoration: none;
+      }
+      nav a:hover {
+        text-decoration: underline;
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(2.4rem, 5.4vw, 4.35rem);
+        line-height: 1.04;
+        font-weight: 625;
+        letter-spacing: -0.066em;
+      }
+      h2 {
+        font-size: clamp(1.35rem, 3vw, 1.9rem);
+        line-height: 1.17;
+        letter-spacing: -0.043em;
+        font-weight: 620;
+      }
+      h3 {
+        font-size: 1.04rem;
+        letter-spacing: -0.02em;
+      }
+      section {
+        scroll-margin: 20px;
+      }
+      .hero {
+        padding-block: clamp(36px, 6vw, 65px) 25px;
+      }
+      .hero > p {
+        max-width: 780px;
+        font-size: 1.1rem;
+        margin-top: 12px;
+        color: var(--muted);
+      }
+      .scope {
+        font: 500 0.77rem/1.5 var(--mono);
+        letter-spacing: 0.025em;
+        color: var(--accent);
+        margin-bottom: 13px;
+      }
+      .lab {
+        border: 1px solid var(--rule);
+        background: var(--sheet);
+        border-radius: 15px;
+        overflow: hidden;
+      }
+      .barhead,
+      .charthead,
+      .sectionhead,
+      .footrow {
+        display: flex;
+        justify-content: space-between;
+        gap: 16px;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      .barhead {
+        padding: 18px clamp(16px, 3vw, 30px);
+        border-bottom: 1px solid var(--rule);
+        background: color-mix(in srgb, var(--soft) 42%, var(--sheet));
+      }
+      .controls {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .controls label {
+        color: var(--muted);
+        font-size: 0.85rem;
+      }
+      select,
+      button {
+        font: inherit;
+        color: var(--fg);
+      }
+      select {
+        font-size: 0.88rem;
+        max-width: 100%;
+        border: 1px solid var(--rule);
+        background: var(--sheet);
+        border-radius: 6px;
+        padding: 8px;
+      }
+      .metrics {
+        display: grid;
+        grid-template-columns: 1.2fr 1fr 1.15fr;
+        padding: 24px clamp(16px, 3vw, 30px);
+        gap: 20px;
+      }
+      .metric {
+        border-left: 2px solid var(--rule);
+        padding-left: 15px;
+      }
+      .metric:first-child {
+        border-color: var(--after);
+      }
+      .metric h3 {
+        font-size: 0.84rem;
+        font-weight: 580;
+        color: var(--muted);
+      }
+      .metric strong {
+        display: block;
+        font-size: clamp(1.55rem, 4vw, 2.7rem);
+        font-weight: 570;
+        letter-spacing: -0.065em;
+        line-height: 1.2;
+        margin: 5px 0;
+      }
+      .metric small,
+      .notes,
+      .caption,
+      footer {
+        font-size: 0.84rem;
+        color: var(--muted);
+      }
+      .mainchart {
+        border-top: 1px solid var(--rule);
+        padding: 22px clamp(16px, 3vw, 30px);
+      }
+      .legend {
+        font-size: 0.79rem;
+        display: flex;
+        gap: 14px;
+        align-items: center;
+        color: var(--muted);
+        flex-wrap: wrap;
+      }
+      .legend span::before {
+        content: "";
+        width: 13px;
+        height: 7px;
+        display: inline-block;
+        background: var(--before);
+        margin-right: 5px;
+        border-radius: 1px;
+      }
+      .legend span:last-child::before {
+        background: var(--after);
+      }
+      .plot {
+        margin: 20px 0 12px;
+        display: grid;
+        gap: 12px;
+      }
+      .row {
+        display: grid;
+        grid-template-columns: minmax(110px, 1fr) minmax(40px, 3fr) minmax(64px, 0.85fr);
+        column-gap: 14px;
+        align-items: center;
+      }
+      .row > span {
+        font-size: 0.9rem;
+      }
+      .rails,
+      .amounts {
+        display: grid;
+        grid-template-rows: repeat(2, 17px);
+        align-items: center;
+        gap: 2px;
+      }
+      .rail {
+        background: var(--soft);
+        height: 7px;
+        border-radius: 2px;
+      }
+      .bar {
+        height: 100%;
+        display: block;
+        background: var(--before);
+        border-radius: 2px;
+      }
+      .rail:last-child .bar {
+        background: var(--after);
+      }
+      .amounts {
+        text-align: right;
+        font: 0.76rem/1 var(--mono);
+      }
+      .amounts span:last-child {
+        color: var(--accent);
+        font-weight: 650;
+      }
+      .note {
+        margin-top: 8px;
+        color: var(--muted);
+        font-size: 0.88rem;
+      }
+      .report-section {
+        margin-top: 36px;
+      }
+      .sectionhead {
+        align-items: flex-end;
+        margin-bottom: 12px;
+      }
+      .sectionhead p {
+        color: var(--muted);
+        font-size: 0.92rem;
+        margin-top: 5px;
+      }
+      .switch {
+        display: inline-flex;
+        gap: 3px;
+        padding: 3px;
+        border: 1px solid var(--rule);
+        border-radius: 7px;
+        background: var(--sheet);
+        flex-wrap: wrap;
+      }
+      .switch button {
+        border: 0;
+        border-radius: 4px;
+        padding: 6px 11px;
+        background: transparent;
+        font-size: 0.81rem;
+        cursor: pointer;
+      }
+      .switch button[aria-pressed="true"] {
+        background: var(--fg);
+        color: var(--bg);
+      }
+      .switch button:disabled {
+        opacity: 0.52;
+        cursor: default;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.89rem;
+      }
+      th,
+      td {
+        text-align: right;
+        padding: 10px 8px;
+        border-bottom: 1px solid var(--rule);
+        vertical-align: middle;
+      }
+      th {
+        font-size: 0.77rem;
+        color: var(--muted);
+        font-weight: 570;
+      }
+      th:first-child,
+      td:first-child {
+        text-align: left;
+        padding-left: 0;
+      }
+      td:last-child,
+      th:last-child {
+        padding-right: 0;
+      }
+      .num {
+        white-space: nowrap;
+        font-family: var(--mono);
+        font-size: 0.81rem;
+      }
+      td small {
+        display: block;
+        color: var(--muted);
+        font-size: 0.76rem;
+      }
+      .tablewrap {
+        overflow-x: auto;
+      }
+      .symbol {
+        font-family: var(--mono);
+        font-size: 0.82rem;
+        overflow-wrap: anywhere;
+      }
+      .subcontrols {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        justify-content: space-between;
+        margin: 9px 0;
+        flex-wrap: wrap;
+      }
+      .subcontrols p {
+        font-size: 0.84rem;
+        color: var(--muted);
+      }
+      .method {
+        background: var(--sheet);
+        padding: 17px clamp(14px, 2.5vw, 25px);
+        border: 1px solid var(--rule);
+        border-radius: 9px;
+      }
+      .method summary {
+        cursor: pointer;
+        font-weight: 600;
+      }
+      .method p {
+        margin: 12px 0;
+        max-width: 90ch;
+      }
+      .method code {
+        font: 0.84em var(--mono);
+        overflow-wrap: anywhere;
+      }
+      .footrow {
+        gap: 8px;
+      }
+      footer {
+        margin-top: 35px;
+        border-top: 1px solid var(--rule);
+        padding: 16px 0 26px;
+      }
+      .native small {
+        white-space: nowrap;
+      }
+      .takeaway {
+        margin: 15px 0 0;
+        padding-inline-start: 13px;
+        border-inline-start: 3px solid var(--after);
+        max-width: 90ch;
+      }
+      .sr {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+      }
+      :focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 3px;
+      }
+      @media (max-width: 670px) {
+        nav {
+          display: none;
+        }
+        .metrics {
+          grid-template-columns: 1fr 1fr;
+          gap: 16px;
+        }
+        .metric:last-child {
+          grid-column: span 2;
+        }
+        .row {
+          grid-template-columns: minmax(82px, 0.85fr) minmax(50px, 1.5fr) 60px;
+          column-gap: 7px;
+        }
+        .row > span {
+          font-size: 0.79rem;
+        }
+        .barhead {
+          gap: 10px;
+        }
+        .barhead .controls {
+          width: 100%;
+        }
+        .sectionhead {
+          align-items: start;
+        }
+        .native small {
+          white-space: normal;
+        }
+        th,
+        td {
+          padding: 8px 5px;
+        }
+        main {
+          padding-inline: 13px;
+        }
+      }
+      @media print {
+        body {
+          background: white;
+          color: black;
+        }
+        .barhead,
+        nav,
+        .switch,
+        .controls {
+          display: none;
+        }
+        .lab,
+        .method {
+          break-inside: avoid;
+        }
+        table {
+          font-size: 9pt;
+        }
+        .report-section {
+          margin-top: 16px;
+        }
+      }
+      .motion-summary {
+        margin-top: 10px;
+      }
+      .findings {
+        display: grid;
+        gap: 7px;
+        margin: 14px 0 0;
+        padding-left: 1.25rem;
+        color: var(--muted);
+        font-size: 0.9rem;
+      }
+      #motion .plot {
+        margin-bottom: 20px;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div>
+        <span class="brand">ProcGlass <small>Performance</small></span>
+        <nav aria-label="Report sections">
+          <a href="#motion">120 Hz</a><a href="#capture">Callgrind</a><a href="#hotspots">Hotspots</a
+          ><a href="#method">Method</a>
+        </nav>
+      </div>
+    </header>
+    <main>
+      <div class="hero">
+        <div class="scope">0.9.0 → 0.10.0 · 8 December 2026</div>
+        <h1>The cost of live chart rendering</h1>
+        <p>
+          The original 60 Hz Callgrind workload and a 120 Hz breakdown of the render thread between
+          hardware samples.
+        </p>
+      </div>
+      <noscript><p>Enable JavaScript to compare recordings and inspect the timing breakdown.</p></noscript>
+      <section id="motion" class="lab" aria-labelledby="motion-title">
+        <div class="barhead">
+          <h2 id="motion-title">What runs between samples at 120 Hz</h2>
+          <div class="controls">
+            <label for="cohort">Frames</label>
+            <select id="cohort">
+              <option value="all">All scroll-only frames</option>
+              <option value="steady">Readouts unchanged</option>
+              <option value="readout">Readout changed</option>
+            </select>
+          </div>
+        </div>
+        <div class="metrics" aria-live="polite">
+          <div class="metric">
+            <h3>Render-thread CPU in 0.10.0</h3>
+            <strong id="stage-cost"></strong><small id="stage-before"></small>
+          </div>
+          <div class="metric">
+            <h3>Vulkan acquire, submit and present</h3>
+            <strong id="api-share"></strong><small id="api-us"></small>
+          </div>
+          <div class="metric">
+            <h3>Frames in selection</h3>
+            <strong id="stage-frames"></strong><small>0.9.0 → 0.10.0</small>
+          </div>
+        </div>
+        <div class="mainchart">
+          <div class="charthead">
+            <h3>Mean render-thread CPU per submitted frame</h3>
+            <div class="legend"><span>0.9.0</span><span>0.10.0</span></div>
+          </div>
+          <div id="stages" class="plot"></div>
+          <p class="caption" id="stage-note"></p>
+          <ul class="findings">
+            <li id="finding-api"></li>
+            <li id="finding-overlays"></li>
+            <li id="finding-reuse"></li>
+            <li id="finding-crossing"></li>
+          </ul>
+        </div>
+      </section>
+      <section id="capture" class="lab report-section" aria-label="Compare Callgrind captures">
+        <div class="barhead">
+          <div class="controls">
+            <label for="scenario">Capture</label>
+            <select id="scenario">
+              <option value="live">60 Hz · Live charts</option>
+              <option value="repeat">60 Hz · Independent live repeat</option>
+              <option value="kwin">60 Hz · KWin minimize</option>
+              <option value="title">60 Hz · Title-bar minimize</option>
+              <option value="scroll120">120 Hz output · Scroll-only render thread</option>
+            </select>
+          </div>
+          <div class="switch" aria-label="Instruction units" role="group">
+            <button id="whole" type="button" aria-pressed="true">Per capture</button>
+            <button id="per" type="button" aria-pressed="false">Per present call</button>
+          </div>
+        </div>
+        <div class="metrics" aria-live="polite">
+          <div class="metric">
+            <h3 id="costlabel"></h3>
+            <strong id="cost"></strong><small id="costprev"></small>
+          </div>
+          <div class="metric">
+            <h3>Change from 0.9.0</h3>
+            <strong id="delta"></strong><small id="normalized"></small>
+          </div>
+          <div class="metric">
+            <h3>Presentation routine calls</h3>
+            <strong id="presents"></strong><small id="presentprev"></small>
+          </div>
+        </div>
+        <div class="mainchart">
+          <div class="charthead">
+            <h3>Where instructions ran</h3>
+            <div class="legend"><span>0.9.0</span><span>0.10.0</span></div>
+          </div>
+          <div id="groups" class="plot"></div>
+          <p class="caption" id="axisnote"></p>
+        </div>
+      </section>
+      <section class="report-section" id="hotspots">
+        <div class="sectionhead">
+          <div>
+            <h2>Hotspots</h2>
+            <p id="hotcontext"></p>
+          </div>
+          <div class="switch" role="group" aria-label="Hotspot view">
+            <button id="pathsBtn" type="button" aria-pressed="true">Call paths</button>
+            <button id="selfBtn" type="button" aria-pressed="false">Self costs</button>
+          </div>
+        </div>
+        <div id="pathsPanel">
+          <div class="tablewrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Named routine</th><th id="path-old">0.9.0 instructions</th><th>Calls</th>
+                  <th id="path-new">0.10.0 instructions</th><th>Calls</th>
+                </tr>
+              </thead>
+              <tbody id="paths"></tbody>
+            </table>
+          </div>
+          <p class="note">Inclusive costs include callees and can overlap. A zero also occurs when the compiler inlines a routine.</p>
+        </div>
+        <div id="selfPanel" hidden>
+          <div class="subcontrols">
+            <label for="rankversion">Rank functions by self cost</label>
+            <select id="rankversion"><option value="1">0.10.0</option><option value="0">0.9.0</option></select>
+          </div>
+          <div class="tablewrap">
+            <table>
+              <thead><tr><th>Function or unresolved symbols</th><th>Instructions</th><th>Share</th></tr></thead>
+              <tbody id="self"></tbody>
+            </table>
+          </div>
+          <p class="note">Self costs exclude callees. Unresolved addresses are grouped by shared library.</p>
+        </div>
+      </section>
+      <section class="report-section" id="native">
+        <div class="sectionhead"><div><h2>Whole-process CPU at native speed</h2><p>100% is one logical core.</p></div></div>
+        <div class="tablewrap">
+          <table>
+            <thead><tr><th>Workload</th><th>0.9.0</th><th>0.10.0</th><th>Change</th></tr></thead>
+            <tbody id="nativeRows"></tbody>
+          </table>
+        </div>
+        <p class="note">
+          The 60 Hz rows use the median of three eight-second runs per version. The 119.85 Hz row uses
+          one ten-second uninstrumented run per version from the Release qualification.
+          <a href="chart-rendering.md#release-qualification">Release qualification</a>
+        </p>
+      </section>
+      <section class="report-section" id="method">
+        <details class="method">
+          <summary>Workload, interpretation and source data</summary>
+          <p>
+            Both versions ran Clang Release on an i7-5820K with an RTX 3080 Ti and NVIDIA driver 620.85.02.
+            Private KWin 6.8.4 Wayland sessions used 1440 × 900 at 100% scale. A 1200 × 820 window displayed
+            six default hardware charts with aggregate CPU, one peak per chart, a stationary pointer,
+            a 30-second viewport and live samples every 100 ms. Workload capture was off.
+          </p>
+          <p>
+            <strong>60 Hz replication.</strong> The archived 0.9.0 captures use commit <code>e1ab993</code>.
+            The new captures use 0.10.0 at <code>3bba479</code> and the original harness. Each Callgrind
+            process warmed for 32 seconds, enabled instrumentation for two seconds, zeroed counters and
+            captured ten seconds of all-thread user-space instructions using Valgrind 3.28.0.GIT with cache
+            and branch simulation disabled. Valgrind emitted unhandled NVIDIA ioctl warnings. The two live captures came from
+            separate launches before the title-bar and KWin minimize captures, respectively.
+          </p>
+          <p>
+            <strong>119.85 Hz attribution.</strong> Separate paired native timing probes recorded the
+            render-thread CPU clock at stage boundaries. Each version ran twice for 12 seconds after a
+            32-second warm-up, in order ABBA. The probes include every successfully submitted animation-only
+            frame, including readout and caption changes. CPU time includes kernel work on the render thread
+            and excludes time asleep. Vulkan stages include the CPU work of the API, driver and WSI on that
+            thread. Probe overhead is included. Per-cohort means use each version’s own recorded frames.
+          </p>
+          <p>
+            The additional 119.85 Hz Callgrind pair collected only inside animation-only paints on the
+            render thread, using client requests to enable and disable counters. These ten-second captures
+            show function-level instruction cost. The output ran at 119.85 Hz. Presentation counts cover
+            the captured paint calls. Compare instruction costs per call and use the native probes for CPU time. Callgrind counts exclude kernel work, GPU execution and other processes, including KWin.
+            Vulkan driver functions with stripped symbols are attributable by library or inclusive caller.
+          </p>
+          <p>
+            <button id="download" type="button">Download data (JSON)</button>
+            <a href="callgrind-0.9.0.html">Earlier 0.8.0 → 0.9.0 comparison</a>
+          </p>
+        </details>
+      </section>
+    </main>
+    <footer><div class="footrow"><span>ProcGlass rendering profiles</span></div></footer>
+    <script id="data" type="application/json">{"versions":["0.9.0","0.10.0"],"commits":["e1ab993f7bf14d990779ffb3a9ebdfd4672ae6eb","3bba479"],"outputHz":[60,119.85],"instructionEvent":"Ir","profiles":{"live":[{"total":189718172,"paths":{"present":[421,78682338,163771],"series":[5468,4069038,694436],"line":[26502,9724334,1192590],"poly":[26502,8531744,7286150],"backend":[421,40527593,1422980],"prepare":[2520,11581665,2071214],"read":[75,269871,4575],"layout":[0,0,0],"motion":[420,68324674,367485],"tray":[75,1074317,1018653],"glyph":[8965,9614187,8734091],"queue":[5468,3117606,858476],"layer":[420,47647339,105162],"marks":[0,0,0],"describe":[0,0,0],"mesh":[0,0,0],"bindings":[0,0,0],"cached":[0,0,0],"vulkanUi":[421,11644083,39917],"observations":[0,0,0]},"groups":{"NVIDIA libraries":55906992,"Other user-space code":60166571,"ProcGlass symbols":28333322,"ImGui symbols":33425900,"libc memory copies":11885387},"hot":[{"name":"Unresolved addresses in libnvidia-glcore.so.620.85.02","object":"libnvidia-glcore.so.620.85.02","ir":55487670},{"name":"__memcpy_avx_unaligned_erms","object":"libc.so.6","ir":11465485},{"name":"ImFont::RenderText(ImDrawList*, float, ImVec2 const&, unsigned int, ImVec4 const&, char const*, char const*, float, int)","object":"procglass","ir":8734091},{"name":"ImDrawList::AddPolyline(ImVec2 const*, int, unsigned int, float, int)","object":"procglass","ir":7286150},{"name":"ImDrawList::AddConvexPolyFilled(ImVec2 const*, int, unsigned int)","object":"procglass","ir":4590450},{"name":"__printf_fp_buffer_1.isra.0","object":"libc.so.6","ir":4516976},{"name":"procglass::RecordedPeaks::select(procglass::TimeRange, unsigned int, bool, unsigned long)","object":"procglass","ir":2895543},{"name":"procglass::RecordedPeaks::consider(procglass::PlotParts\u003cprocglass::RecordedPeaks::Run>, unsigned long, unsigned int, procglass::ChartPeaks&)","object":"procglass","ir":2754465},{"name":"__printf_buffer","object":"libc.so.6","ir":2604949},{"name":"ImFontCalcTextSizeEx(ImFont*, float, float, float, char const*, char const*, char const*, char const**, ImVec2*, int)","object":"procglass","ir":2445701},{"name":"procglass::HardwarePlot::prepare(procglass::HardwareHistory const&, procglass::TimeRange, int, unsigned long, unsigned long, unsigned int, bool, procglass::ChartCapture)","object":"procglass","ir":2071214},{"name":"ImDrawList::PrimReserve(int, int)","object":"procglass","ir":2022927},{"name":"pthread_mutex_lock@@GLIBC_2.2.5","object":"libc.so.6","ir":1929151},{"name":"__pthread_mutex_unlock_usercnt","object":"libc.so.6","ir":1842005},{"name":"procglass::drawPeakLabels(ImDrawList&, ImFont&, float, procglass::TimeRange, ImVec2, ImVec2, std::span\u003cprocglass::PeakSeries const, 18446744073709551615ul>, unsigned int, std::optional\u003cfloat>)","object":"procglass","ir":1817570},{"name":"procglass::(anonymous namespace)::parseCpuRow[abi:cxx11](std::basic_string_view\u003cchar, std::char_traits\u003cchar> >, std::basic_string_view\u003cchar, std::char_traits\u003cchar> >)","object":"procglass","ir":1532175},{"name":"procglass::ChartSlice::select(procglass::ChartSpans const&, procglass::ChartView const&, procglass::TimeRange)","object":"procglass","ir":1499511},{"name":"wl_proxy_marshal_array_flags","object":"libwayland-client.so.0.26.0","ir":1486121},{"name":"ImGui_ImplVulkan_RenderDrawData(ImDrawData*, VkCommandBuffer_T*, VkPipeline_T*)","object":"procglass","ir":1422980},{"name":"hack_digit","object":"libc.so.6","ir":1405998},{"name":"__printf_buffer_write","object":"libc.so.6","ir":1365827},{"name":"free","object":"libc.so.6","ir":1265579},{"name":"ImDrawList::_PathArcToFastEx(ImVec2 const&, float, int, int, int)","object":"procglass","ir":1222100},{"name":"ImDrawList::AddLine(ImVec2 const&, ImVec2 const&, unsigned int, float)","object":"procglass","ir":1192590},{"name":"procglass::TrayGraph::draw(procglass::CpuHistory const&, std::chrono::duration\u003clong, std::ratio\u003c1l, 1000l> >)","object":"procglass","ir":1018653},{"name":"get_next_argument","object":"libwayland-client.so.0.26.0","ir":954249},{"name":"__mpn_divrem","object":"libc.so.6","ir":949554},{"name":"procglass::VulkanUi::commands(ImDrawList&, procglass::VulkanUi::Batch&)","object":"procglass","ir":906959},{"name":"procglass::VulkanCharts::queue(unsigned int, procglass::ChartSpans&, procglass::ChartView, procglass::TimeRange, procglass::ChartStyle, ImDrawList&)","object":"procglass","ir":858476},{"name":"arg_count_for_signature","object":"libwayland-client.so.0.26.0","ir":811212},{"name":"procglass::memoryReading(std::basic_string_view\u003cchar, std::char_traits\u003cchar> >)","object":"procglass","ir":808425},{"name":"g_variant_type_is_subtype_of","object":"libglib-2.0.so.0.9000.2","ir":798525}],"backendCopy":0,"trigger":"dump visible","file":"callgrind.out.432539.1","sha":"fa9ea677a54f44f497e5a3c6be47fc3673da7ebbbeee85c4c759e826a0163bde"},{"total":113532641,"paths":{"present":[401,42898985,158402],"series":[5213,2986580,662051],"line":[2,734,90],"poly":[2,644,550],"backend":[0,0,0],"prepare":[894,8726156,770338],"read":[73,262657,4453],"layout":[0,0,0],"motion":[401,29063070,231807],"tray":[73,1051049,997681],"glyph":[3598,2421104,2082024],"queue":[5213,2079518,902876],"layer":[401,12098866,111879],"marks":[13447,4323850,2353228],"describe":[401,6035766,824857],"mesh":[20665,2686450,1549875],"bindings":[25878,1423290,1423290],"cached":[401,6630945,882017],"vulkanUi":[401,989734,24949],"observations":[149,111132,111132]},"groups":{"NVIDIA libraries":22697962,"Other user-space code":46851026,"ProcGlass symbols":31918107,"ImGui symbols":5493737,"libc memory copies":6571809},"hot":[{"name":"Unresolved addresses in libnvidia-glcore.so.620.85.02","object":"libnvidia-glcore.so.620.85.02","ir":22294044},{"name":"__memcpy_avx_unaligned_erms","object":"libc.so.6","ir":6167083},{"name":"procglass::RecordedPeaks::consider(procglass::PlotParts\u003cprocglass::RecordedPeaks::Run>, unsigned long, unsigned int, procglass::ChartPeaks&)","object":"procglass","ir":3038078},{"name":"procglass::RecordedPeaks::select(procglass::TimeRange, unsigned int, bool, unsigned long)","object":"procglass","ir":2483932},{"name":"procglass::VulkanMarks::queue(ImDrawList&, procglass::OverlayMark const&)","object":"procglass","ir":2353228},{"name":"ImFont::RenderText(ImDrawList*, float, ImVec2 const&, unsigned int, ImVec4 const&, char const*, char const*, float, int)","object":"procglass","ir":2082024},{"name":"pthread_mutex_lock@@GLIBC_2.2.5","object":"libc.so.6","ir":1864774},{"name":"__pthread_mutex_unlock_usercnt","object":"libc.so.6","ir":1780252},{"name":"procglass::DrawPlan::mesh(VkBuffer_T*, unsigned long, VkBuffer_T*, unsigned long, VkDescriptorSet_T*, ImVec2, unsigned int, unsigned int, int)","object":"procglass","ir":1549875},{"name":"procglass::(anonymous namespace)::parseCpuRow[abi:cxx11](std::basic_string_view\u003cchar, std::char_traits\u003cchar> >, std::basic_string_view\u003cchar, std::char_traits\u003cchar> >)","object":"procglass","ir":1494675},{"name":"procglass::DrawPlan::add(procglass::DrawPlan::Bindings)","object":"procglass","ir":1423290},{"name":"wl_proxy_marshal_array_flags","object":"libwayland-client.so.0.26.0","ir":1413651},{"name":"ImDrawList::AddCallback(void (*)(ImDrawList const*, ImDrawCmd const*), void*, unsigned long)","object":"procglass","ir":1395480},{"name":"__printf_fp_buffer_1.isra.0","object":"libc.so.6","ir":1364575},{"name":"free","object":"libc.so.6","ir":1202183},{"name":"procglass::TrayGraph::draw(procglass::CpuHistory const&, std::chrono::duration\u003clong, std::ratio\u003c1l, 1000l> >)","object":"procglass","ir":997681},{"name":"get_next_argument","object":"libwayland-client.so.0.26.0","ir":907779},{"name":"procglass::VulkanCharts::queue(unsigned int, procglass::ChartSpans&, procglass::ChartView, procglass::TimeRange, procglass::ChartStyle, ImDrawList&)","object":"procglass","ir":902876},{"name":"procglass::CachedDrawing::prepare(procglass::FrameResources&, VkRenderPass_T*, VkExtent2D, procglass::DrawPlan const&)","object":"procglass","ir":882017},{"name":"procglass::VulkanUi::describe(procglass::DrawPlan&, ImDrawData const&) const","object":"procglass","ir":824857},{"name":"procglass::VulkanMarks::append(ImDrawList&)","object":"procglass","ir":798318},{"name":"procglass::memoryReading(std::basic_string_view\u003cchar, std::char_traits\u003cchar> >)","object":"procglass","ir":786867},{"name":"g_variant_type_is_subtype_of","object":"libglib-2.0.so.0.9000.2","ir":777231},{"name":"arg_count_for_signature","object":"libwayland-client.so.0.26.0","ir":771688},{"name":"procglass::HardwarePlot::prepare(procglass::HardwareHistory const&, procglass::TimeRange, int, unsigned long, unsigned long, unsigned int, bool, procglass::ChartCapture)","object":"procglass","ir":770338},{"name":"procglass::PeakLabelCache::draw(ImDrawList&, ImFont&, float, procglass::TimeRange, ImVec2, ImVec2, std::span\u003cprocglass::PeakSeries const, 18446744073709551615ul>, unsigned int, std::optional\u003cfloat>, procglass::ChartOverlay*)","object":"procglass","ir":743590},{"name":"procglass::(anonymous namespace)::Desktop::paint(unsigned int)","object":"procglass","ir":734736},{"name":"procglass::HardwareTimeline::paintPlot(ImDrawList&, unsigned int, procglass::HardwareTimeline::PlotRow const&, procglass::TimeRange, procglass::ChartPainter*, std::optional\u003cprocglass::TimeRange>, std::optional\u003cstd::chrono::duration\u003clong, std::ratio\u003c1l, 1000l> > >, procglass::CpuStackHistory const*, float, bool)","object":"procglass","ir":721399},{"name":"__printf_buffer","object":"libc.so.6","ir":689431},{"name":"ffi_call_int.lto_priv.0","object":"libffi.so.8.5.3","ir":679248},{"name":"wl_argument_from_va_list.constprop.0","object":"libwayland-client.so.0.26.0","ir":673162},{"name":"procglass::(anonymous namespace)::paintSeries(ImDrawList&, procglass::ChartPainter*, unsigned int, procglass::HardwarePlot&, procglass::TimeRange, procglass::Metric, double, ImVec2, float, float, unsigned int, bool, float)","object":"procglass","ir":662051}],"backendCopy":0,"trigger":"dump visible","file":"callgrind.out.479785.1","sha":"0dae1e1e1ca9827c867a9ab3c17836bc1c8d7f1f984849bc902f10bd58ff25de"}],"repeat":[{"total":147504846,"paths":{"present":[324,60630462,125965],"series":[4212,3127310,534924],"line":[20412,7489334,918540],"poly":[20412,6570794,5611430],"backend":[324,31229285,1095122],"prepare":[1944,9353039,1600938],"read":[61,219373,3721],"layout":[0,0,0],"motion":[324,53383952,282648],"tray":[61,833138,790102],"glyph":[7015,7513986,6825589],"queue":[4212,2394422,661284],"layer":[324,36811620,81000],"marks":[0,0,0],"describe":[0,0,0],"mesh":[0,0,0],"bindings":[0,0,0],"cached":[0,0,0],"vulkanUi":[324,9050335,31091],"observations":[0,0,0]},"groups":{"Other user-space code":46853198,"NVIDIA libraries":43103948,"ProcGlass symbols":22378926,"ImGui symbols":25920250,"libc memory copies":9248524},"hot":[{"name":"Unresolved addresses in libnvidia-glcore.so.620.85.02","object":"libnvidia-glcore.so.620.85.02","ir":42770998},{"name":"__memcpy_avx_unaligned_erms","object":"libc.so.6","ir":8920666},{"name":"ImFont::RenderText(ImDrawList*, float, ImVec2 const&, unsigned int, ImVec4 const&, char const*, char const*, float, int)","object":"procglass","ir":6825589},{"name":"ImDrawList::AddPolyline(ImVec2 const*, int, unsigned int, float, int)","object":"procglass","ir":5611430},{"name":"ImDrawList::AddConvexPolyFilled(ImVec2 const*, int, unsigned int)","object":"procglass","ir":3534192},{"name":"__printf_fp_buffer_1.isra.0","object":"libc.so.6","ir":3494747},{"name":"procglass::RecordedPeaks::consider(procglass::PlotParts\u003cprocglass::RecordedPeaks::Run>, unsigned long, unsigned int, procglass::ChartPeaks&)","object":"procglass","ir":2352012},{"name":"procglass::RecordedPeaks::select(procglass::TimeRange, unsigned int, bool, unsigned long)","object":"procglass","ir":2336495},{"name":"__printf_buffer","object":"libc.so.6","ir":2018925},{"name":"ImFontCalcTextSizeEx(ImFont*, float, float, float, char const*, char const*, char const*, char const**, ImVec2*, int)","object":"procglass","ir":1901834},{"name":"procglass::HardwarePlot::prepare(procglass::HardwareHistory const&, procglass::TimeRange, int, unsigned long, unsigned long, unsigned int, bool, procglass::ChartCapture)","object":"procglass","ir":1600938},{"name":"ImDrawList::PrimReserve(int, int)","object":"procglass","ir":1563173},{"name":"pthread_mutex_lock@@GLIBC_2.2.5","object":"libc.so.6","ir":1484940},{"name":"__pthread_mutex_unlock_usercnt","object":"libc.so.6","ir":1417330},{"name":"procglass::drawPeakLabels(ImDrawList&, ImFont&, float, procglass::TimeRange, ImVec2, ImVec2, std::span\u003cprocglass::PeakSeries const, 18446744073709551615ul>, unsigned int, std::optional\u003cfloat>)","object":"procglass","ir":1391746},{"name":"procglass::(anonymous namespace)::parseCpuRow[abi:cxx11](std::basic_string_view\u003cchar, std::char_traits\u003cchar> >, std::basic_string_view\u003cchar, std::char_traits\u003cchar> >)","object":"procglass","ir":1246169},{"name":"procglass::ChartSlice::select(procglass::ChartSpans const&, procglass::ChartView const&, procglass::TimeRange)","object":"procglass","ir":1147994},{"name":"wl_proxy_marshal_array_flags","object":"libwayland-client.so.0.26.0","ir":1141687},{"name":"hack_digit","object":"libc.so.6","ir":1111100},{"name":"ImGui_ImplVulkan_RenderDrawData(ImDrawData*, VkCommandBuffer_T*, VkPipeline_T*)","object":"procglass","ir":1095122},{"name":"__printf_buffer_write","object":"libc.so.6","ir":1057952},{"name":"free","object":"libc.so.6","ir":989134},{"name":"ImDrawList::_PathArcToFastEx(ImVec2 const&, float, int, int, int)","object":"procglass","ir":940896},{"name":"ImDrawList::AddLine(ImVec2 const&, ImVec2 const&, unsigned int, float)","object":"procglass","ir":918540},{"name":"procglass::TrayGraph::draw(procglass::CpuHistory const&, std::chrono::duration\u003clong, std::ratio\u003c1l, 1000l> >)","object":"procglass","ir":790102},{"name":"__mpn_divrem","object":"libc.so.6","ir":756816},{"name":"get_next_argument","object":"libwayland-client.so.0.26.0","ir":733239},{"name":"procglass::VulkanUi::commands(ImDrawList&, procglass::VulkanUi::Batch&)","object":"procglass","ir":698847},{"name":"procglass::VulkanCharts::queue(unsigned int, procglass::ChartSpans&, procglass::ChartView, procglass::TimeRange, procglass::ChartStyle, ImDrawList&)","object":"procglass","ir":661284},{"name":"procglass::memoryReading(std::basic_string_view\u003cchar, std::char_traits\u003cchar> >)","object":"procglass","ir":657519},{"name":"g_variant_type_is_subtype_of","object":"libglib-2.0.so.0.9000.2","ir":630569},{"name":"arg_count_for_signature","object":"libwayland-client.so.0.26.0","ir":623312}],"backendCopy":0,"trigger":"dump visible","file":"callgrind.out.433220.1","sha":"a61c37d79d65c31125162ac1c1439725d3b280740e2dacaf4b3b6ff9d76b9643"},{"total":114815248,"paths":{"present":[408,44090523,162178],"series":[5304,3026706,673608],"line":[35,12845,1575],"poly":[35,11270,9625],"backend":[0,0,0],"prepare":[894,8613193,771744],"read":[74,266264,4514],"layout":[0,0,0],"motion":[408,29331208,233939],"tray":[74,1065372,1010800],"glyph":[3668,2521560,2175760],"queue":[5304,2103810,919347],"layer":[408,12350550,113832],"marks":[13657,4469959,2389104],"describe":[408,6137245,839256],"mesh":[21001,2730130,1575075],"bindings":[26305,1446775,1446775],"cached":[408,6731457,898247],"vulkanUi":[408,1028715,25368],"observations":[149,110915,110915]},"groups":{"NVIDIA libraries":23494959,"Other user-space code":46737481,"ProcGlass symbols":32200969,"ImGui symbols":5674449,"libc memory copies":6707390},"hot":[{"name":"Unresolved addresses in libnvidia-glcore.so.620.85.02","object":"libnvidia-glcore.so.620.85.02","ir":23084419},{"name":"__memcpy_avx_unaligned_erms","object":"libc.so.6","ir":6299233},{"name":"procglass::RecordedPeaks::consider(procglass::PlotParts\u003cprocglass::RecordedPeaks::Run>, unsigned long, unsigned int, procglass::ChartPeaks&)","object":"procglass","ir":2863040},{"name":"procglass::RecordedPeaks::select(procglass::TimeRange, unsigned int, bool, unsigned long)","object":"procglass","ir":2556647},{"name":"procglass::VulkanMarks::queue(ImDrawList&, procglass::OverlayMark const&)","object":"procglass","ir":2389104},{"name":"ImFont::RenderText(ImDrawList*, float, ImVec2 const&, unsigned int, ImVec4 const&, char const*, char const*, float, int)","object":"procglass","ir":2175760},{"name":"pthread_mutex_lock@@GLIBC_2.2.5","object":"libc.so.6","ir":1832868},{"name":"__pthread_mutex_unlock_usercnt","object":"libc.so.6","ir":1751765},{"name":"procglass::DrawPlan::mesh(VkBuffer_T*, unsigned long, VkBuffer_T*, unsigned long, VkDescriptorSet_T*, ImVec2, unsigned int, unsigned int, int)","object":"procglass","ir":1575075},{"name":"procglass::(anonymous namespace)::parseCpuRow[abi:cxx11](std::basic_string_view\u003cchar, std::char_traits\u003cchar> >, std::basic_string_view\u003cchar, std::char_traits\u003cchar> >)","object":"procglass","ir":1515150},{"name":"procglass::DrawPlan::add(procglass::DrawPlan::Bindings)","object":"procglass","ir":1446775},{"name":"wl_proxy_marshal_array_flags","object":"libwayland-client.so.0.26.0","ir":1440205},{"name":"ImDrawList::AddCallback(void (*)(ImDrawList const*, ImDrawCmd const*), void*, unsigned long)","object":"procglass","ir":1419840},{"name":"__printf_fp_buffer_1.isra.0","object":"libc.so.6","ir":1386731},{"name":"free","object":"libc.so.6","ir":1211985},{"name":"procglass::TrayGraph::draw(procglass::CpuHistory const&, std::chrono::duration\u003clong, std::ratio\u003c1l, 1000l> >)","object":"procglass","ir":1010800},{"name":"get_next_argument","object":"libwayland-client.so.0.26.0","ir":924317},{"name":"procglass::VulkanCharts::queue(unsigned int, procglass::ChartSpans&, procglass::ChartView, procglass::TimeRange, procglass::ChartStyle, ImDrawList&)","object":"procglass","ir":919347},{"name":"procglass::CachedDrawing::prepare(procglass::FrameResources&, VkRenderPass_T*, VkExtent2D, procglass::DrawPlan const&)","object":"procglass","ir":898247},{"name":"procglass::VulkanUi::describe(procglass::DrawPlan&, ImDrawData const&) const","object":"procglass","ir":839256},{"name":"procglass::VulkanMarks::append(ImDrawList&)","object":"procglass","ir":810918},{"name":"procglass::memoryReading(std::basic_string_view\u003cchar, std::char_traits\u003cchar> >)","object":"procglass","ir":797646},{"name":"arg_count_for_signature","object":"libwayland-client.so.0.26.0","ir":785708},{"name":"g_variant_type_is_subtype_of","object":"libglib-2.0.so.0.9000.2","ir":778429},{"name":"procglass::HardwarePlot::prepare(procglass::HardwareHistory const&, procglass::TimeRange, int, unsigned long, unsigned long, unsigned int, bool, procglass::ChartCapture)","object":"procglass","ir":771744},{"name":"procglass::PeakLabelCache::draw(ImDrawList&, ImFont&, float, procglass::TimeRange, ImVec2, ImVec2, std::span\u003cprocglass::PeakSeries const, 18446744073709551615ul>, unsigned int, std::optional\u003cfloat>, procglass::ChartOverlay*)","object":"procglass","ir":755840},{"name":"procglass::(anonymous namespace)::Desktop::paint(unsigned int)","object":"procglass","ir":747554},{"name":"procglass::HardwareTimeline::paintPlot(ImDrawList&, unsigned int, procglass::HardwareTimeline::PlotRow const&, procglass::TimeRange, procglass::ChartPainter*, std::optional\u003cprocglass::TimeRange>, std::optional\u003cstd::chrono::duration\u003clong, std::ratio\u003c1l, 1000l> > >, procglass::CpuStackHistory const*, float, bool)","object":"procglass","ir":733992},{"name":"__printf_buffer","object":"libc.so.6","ir":697989},{"name":"ffi_call_int.lto_priv.0","object":"libffi.so.8.5.3","ir":690273},{"name":"wl_argument_from_va_list.constprop.0","object":"libwayland-client.so.0.26.0","ir":685894},{"name":"procglass::(anonymous namespace)::paintSeries(ImDrawList&, procglass::ChartPainter*, unsigned int, procglass::HardwarePlot&, procglass::TimeRange, procglass::Metric, double, ImVec2, float, float, unsigned int, bool, float)","object":"procglass","ir":673608}],"backendCopy":0,"trigger":"dump visible","file":"callgrind.out.480389.1","sha":"8adff4f65cf5dfab140e787de9b95b9157bae47e4f5871a834300a88467dba27"}],"kwin":[{"total":37842820,"paths":{"present":[0,0,0],"series":[0,0,0],"line":[0,0,0],"poly":[0,0,0],"backend":[0,0,0],"prepare":[0,0,0],"read":[101,26159,5199],"layout":[0,0,0],"motion":[0,0,0],"tray":[101,1495731,1425403],"glyph":[0,0,0],"queue":[0,0,0],"layer":[0,0,0],"marks":[0,0,0],"describe":[0,0,0],"mesh":[0,0,0],"bindings":[0,0,0],"cached":[0,0,0],"vulkanUi":[0,0,0],"observations":[0,0,0]},"groups":{"NVIDIA libraries":327743,"Other user-space code":30894938,"ProcGlass symbols":5844277,"libc memory copies":775862},"hot":[{"name":"procglass::(anonymous namespace)::parseCpuRow[abi:cxx11](std::basic_string_view\u003cchar, std::char_traits\u003cchar> >, std::basic_string_view\u003cchar, std::char_traits\u003cchar> >)","object":"procglass","ir":2083966},{"name":"procglass::TrayGraph::draw(procglass::CpuHistory const&, std::chrono::duration\u003clong, std::ratio\u003c1l, 1000l> >)","object":"procglass","ir":1425403},{"name":"procglass::memoryReading(std::basic_string_view\u003cchar, std::char_traits\u003cchar> >)","object":"procglass","ir":1089639},{"name":"g_variant_type_is_subtype_of","object":"libglib-2.0.so.0.9000.2","ir":1081191},{"name":"free","object":"libc.so.6","ir":968926},{"name":"g_variant_type_get_string_length","object":"libglib-2.0.so.0.9000.2","ir":845935},{"name":"g_bit_lock_and_get","object":"libglib-2.0.so.0.9000.2","ir":746064},{"name":"malloc","object":"libc.so.6","ir":730798},{"name":"_int_malloc","object":"libc.so.6","ir":658304},{"name":"g_hash_table_lookup","object":"libglib-2.0.so.0.9000.2","ir":641689},{"name":"g_memory_buffer_write.isra.0","object":"libgio-2.0.so.0.9000.2","ir":599345},{"name":"append_value_to_blob'2","object":"libgio-2.0.so.0.9000.2","ir":596245},{"name":"g_variant_type_peek_string","object":"libglib-2.0.so.0.9000.2","ir":485060},{"name":"utf8_verify_ascii","object":"libglib-2.0.so.0.9000.2","ir":479152},{"name":"__memcpy_avx_unaligned_erms","object":"libc.so.6","ir":457760},{"name":"g_variant_get_child_value","object":"libglib-2.0.so.0.9000.2","ir":380244},{"name":"g_atomic_ref_count_dec","object":"libglib-2.0.so.0.9000.2","ir":371070},{"name":"_int_free_merge_chunk","object":"libc.so.6","ir":366129},{"name":"g_malloc","object":"libglib-2.0.so.0.9000.2","ir":355250},{"name":"_int_free_create_chunk","object":"libc.so.6","ir":337227},{"name":"g_variant_type_info_get_type_string","object":"libglib-2.0.so.0.9000.2","ir":330730},{"name":"g_variant_builder_add_value","object":"libglib-2.0.so.0.9000.2","ir":325652},{"name":"pthread_mutex_lock@@GLIBC_2.2.5","object":"libc.so.6","ir":321738},{"name":"__memcpy_chk_avx_unaligned_erms","object":"libc.so.6","ir":318102},{"name":"g_main_context_prepare_unlocked.lto_priv.0","object":"libglib-2.0.so.0.9000.2","ir":311804},{"name":"__pthread_mutex_unlock_usercnt","object":"libc.so.6","ir":303247},{"name":"g_variant_type_info_get","object":"libglib-2.0.so.0.9000.2","ir":299826},{"name":"_g_variant_type_hash","object":"libglib-2.0.so.0.9000.2","ir":297194},{"name":"g_variant_n_children","object":"libglib-2.0.so.0.9000.2","ir":292966},{"name":"Unresolved addresses in libnvidia-ml.so.620.85.02","object":"libnvidia-ml.so.620.85.02","ir":291882},{"name":"g_source_iter_next.lto_priv.0","object":"libglib-2.0.so.0.9000.2","ir":290201},{"name":"g_bit_unlock","object":"libglib-2.0.so.0.9000.2","ir":290136}],"backendCopy":0,"trigger":"dump external","file":"callgrind.out.433220.2","sha":"4a09382f1da5656f02765248268b998efd2fc9901a642fa396fa329784a575d4"},{"total":37484868,"paths":{"present":[0,0,0],"series":[0,0,0],"line":[0,0,0],"poly":[0,0,0],"backend":[0,0,0],"prepare":[0,0,0],"read":[102,26386,5250],"layout":[0,0,0],"motion":[0,0,0],"tray":[102,1556831,1482074],"glyph":[0,0,0],"queue":[0,0,0],"layer":[0,0,0],"marks":[0,0,0],"describe":[0,0,0],"mesh":[0,0,0],"bindings":[0,0,0],"cached":[0,0,0],"vulkanUi":[0,0,0],"observations":[0,0,0]},"groups":{"NVIDIA libraries":327807,"Other user-space code":30484404,"ProcGlass symbols":5905190,"libc memory copies":767467},"hot":[{"name":"procglass::(anonymous namespace)::parseCpuRow[abi:cxx11](std::basic_string_view\u003cchar, std::char_traits\u003cchar> >, std::basic_string_view\u003cchar, std::char_traits\u003cchar> >)","object":"procglass","ir":2068196},{"name":"procglass::TrayGraph::draw(procglass::CpuHistory const&, std::chrono::duration\u003clong, std::ratio\u003c1l, 1000l> >)","object":"procglass","ir":1482074},{"name":"procglass::memoryReading(std::basic_string_view\u003cchar, std::char_traits\u003cchar> >)","object":"procglass","ir":1100418},{"name":"g_variant_type_is_subtype_of","object":"libglib-2.0.so.0.9000.2","ir":1070701},{"name":"free","object":"libc.so.6","ir":960166},{"name":"g_variant_type_get_string_length","object":"libglib-2.0.so.0.9000.2","ir":836933},{"name":"g_bit_lock_and_get","object":"libglib-2.0.so.0.9000.2","ir":738468},{"name":"malloc","object":"libc.so.6","ir":727600},{"name":"g_hash_table_lookup","object":"libglib-2.0.so.0.9000.2","ir":619481},{"name":"g_memory_buffer_write.isra.0","object":"libgio-2.0.so.0.9000.2","ir":590958},{"name":"append_value_to_blob'2","object":"libgio-2.0.so.0.9000.2","ir":587734},{"name":"_int_malloc","object":"libc.so.6","ir":553240},{"name":"g_variant_type_peek_string","object":"libglib-2.0.so.0.9000.2","ir":480130},{"name":"utf8_verify_ascii","object":"libglib-2.0.so.0.9000.2","ir":475002},{"name":"__memcpy_avx_unaligned_erms","object":"libc.so.6","ir":452746},{"name":"g_variant_get_child_value","object":"libglib-2.0.so.0.9000.2","ir":376548},{"name":"_int_free_merge_chunk","object":"libc.so.6","ir":372563},{"name":"g_atomic_ref_count_dec","object":"libglib-2.0.so.0.9000.2","ir":367500},{"name":"g_malloc","object":"libglib-2.0.so.0.9000.2","ir":352296},{"name":"_int_free_create_chunk","object":"libc.so.6","ir":332757},{"name":"g_variant_type_info_get_type_string","object":"libglib-2.0.so.0.9000.2","ir":327230},{"name":"g_variant_builder_add_value","object":"libglib-2.0.so.0.9000.2","ir":321688},{"name":"pthread_mutex_lock@@GLIBC_2.2.5","object":"libc.so.6","ir":320088},{"name":"__memcpy_chk_avx_unaligned_erms","object":"libc.so.6","ir":314721},{"name":"g_main_context_prepare_unlocked.lto_priv.0","object":"libglib-2.0.so.0.9000.2","ir":305470},{"name":"__pthread_mutex_unlock_usercnt","object":"libc.so.6","ir":301653},{"name":"g_variant_type_info_get","object":"libglib-2.0.so.0.9000.2","ir":296896},{"name":"_g_variant_type_hash","object":"libglib-2.0.so.0.9000.2","ir":294053},{"name":"Unresolved addresses in libnvidia-ml.so.620.85.02","object":"libnvidia-ml.so.620.85.02","ir":292029},{"name":"g_variant_n_children","object":"libglib-2.0.so.0.9000.2","ir":289825},{"name":"g_bit_unlock","object":"libglib-2.0.so.0.9000.2","ir":287182},{"name":"g_source_iter_next.lto_priv.0","object":"libglib-2.0.so.0.9000.2","ir":283390}],"backendCopy":0,"trigger":"dump external","file":"callgrind.out.480389.2","sha":"e6d57e2fcaea573157b147128eaef7f4bc95689c0a0c9b2969c81ffd28b29d1c"}],"title":[{"total":37495030,"paths":{"present":[0,0,0],"series":[0,0,0],"line":[0,0,0],"poly":[0,0,0],"backend":[0,0,0],"prepare":[0,0,0],"read":[102,26386,5253],"layout":[0,0,0],"motion":[0,0,0],"tray":[102,1549898,1474693],"glyph":[0,0,0],"queue":[0,0,0],"layer":[0,0,0],"marks":[0,0,0],"describe":[0,0,0],"mesh":[0,0,0],"bindings":[0,0,0],"cached":[0,0,0],"vulkanUi":[0,0,0],"observations":[0,0,0]},"groups":{"NVIDIA libraries":328502,"Other user-space code":30511620,"ProcGlass symbols":5887219,"libc memory copies":767689},"hot":[{"name":"procglass::(anonymous namespace)::parseCpuRow[abi:cxx11](std::basic_string_view\u003cchar, std::char_traits\u003cchar> >, std::basic_string_view\u003cchar, std::char_traits\u003cchar> >)","object":"procglass","ir":2063563},{"name":"procglass::TrayGraph::draw(procglass::CpuHistory const&, std::chrono::duration\u003clong, std::ratio\u003c1l, 1000l> >)","object":"procglass","ir":1474693},{"name":"procglass::memoryReading(std::basic_string_view\u003cchar, std::char_traits\u003cchar> >)","object":"procglass","ir":1100478},{"name":"g_variant_type_is_subtype_of","object":"libglib-2.0.so.0.9000.2","ir":1070701},{"name":"free","object":"libc.so.6","ir":959699},{"name":"g_variant_type_get_string_length","object":"libglib-2.0.so.0.9000.2","ir":836933},{"name":"g_bit_lock_and_get","object":"libglib-2.0.so.0.9000.2","ir":738468},{"name":"malloc","object":"libc.so.6","ir":728996},{"name":"g_hash_table_lookup","object":"libglib-2.0.so.0.9000.2","ir":647633},{"name":"g_memory_buffer_write.isra.0","object":"libgio-2.0.so.0.9000.2","ir":590958},{"name":"append_value_to_blob'2","object":"libgio-2.0.so.0.9000.2","ir":587734},{"name":"_int_malloc","object":"libc.so.6","ir":558262},{"name":"g_variant_type_peek_string","object":"libglib-2.0.so.0.9000.2","ir":480130},{"name":"utf8_verify_ascii","object":"libglib-2.0.so.0.9000.2","ir":475206},{"name":"__memcpy_avx_unaligned_erms","object":"libc.so.6","ir":452968},{"name":"g_variant_get_child_value","object":"libglib-2.0.so.0.9000.2","ir":376548},{"name":"g_atomic_ref_count_dec","object":"libglib-2.0.so.0.9000.2","ir":367500},{"name":"_int_free_merge_chunk","object":"libc.so.6","ir":362222},{"name":"g_malloc","object":"libglib-2.0.so.0.9000.2","ir":352296},{"name":"g_variant_type_info_get_type_string","object":"libglib-2.0.so.0.9000.2","ir":327230},{"name":"_int_free_create_chunk","object":"libc.so.6","ir":325720},{"name":"g_variant_builder_add_value","object":"libglib-2.0.so.0.9000.2","ir":321688},{"name":"pthread_mutex_lock@@GLIBC_2.2.5","object":"libc.so.6","ir":320088},{"name":"__memcpy_chk_avx_unaligned_erms","object":"libc.so.6","ir":314721},{"name":"g_main_context_prepare_unlocked.lto_priv.0","object":"libglib-2.0.so.0.9000.2","ir":307222},{"name":"__pthread_mutex_unlock_usercnt","object":"libc.so.6","ir":301653},{"name":"g_variant_type_info_get","object":"libglib-2.0.so.0.9000.2","ir":296896},{"name":"_g_variant_type_hash","object":"libglib-2.0.so.0.9000.2","ir":294053},{"name":"Unresolved addresses in libnvidia-ml.so.620.85.02","object":"libnvidia-ml.so.620.85.02","ir":292770},{"name":"g_variant_n_children","object":"libglib-2.0.so.0.9000.2","ir":289825},{"name":"g_bit_unlock","object":"libglib-2.0.so.0.9000.2","ir":287182},{"name":"g_source_iter_next.lto_priv.0","object":"libglib-2.0.so.0.9000.2","ir":285420}],"backendCopy":0,"trigger":"dump title","file":"callgrind.out.432539.2","sha":"4dac1d6f890f110fb9a181847adb0de6d2f6a9bec8f8035efde8df901ef33b67"},{"total":37757195,"paths":{"present":[0,0,0],"series":[0,0,0],"line":[0,0,0],"poly":[0,0,0],"backend":[0,0,0],"prepare":[0,0,0],"read":[102,26386,5250],"layout":[0,0,0],"motion":[0,0,0],"tray":[102,1540404,1466787],"glyph":[0,0,0],"queue":[0,0,0],"layer":[0,0,0],"marks":[0,0,0],"describe":[0,0,0],"mesh":[0,0,0],"bindings":[0,0,0],"cached":[0,0,0],"vulkanUi":[0,0,0],"observations":[0,0,0]},"groups":{"NVIDIA libraries":327921,"Other user-space code":30743171,"ProcGlass symbols":5913575,"libc memory copies":772528},"hot":[{"name":"procglass::(anonymous namespace)::parseCpuRow[abi:cxx11](std::basic_string_view\u003cchar, std::char_traits\u003cchar> >, std::basic_string_view\u003cchar, std::char_traits\u003cchar> >)","object":"procglass","ir":2088671},{"name":"procglass::TrayGraph::draw(procglass::CpuHistory const&, std::chrono::duration\u003clong, std::ratio\u003c1l, 1000l> >)","object":"procglass","ir":1466787},{"name":"procglass::memoryReading(std::basic_string_view\u003cchar, std::char_traits\u003cchar> >)","object":"procglass","ir":1100418},{"name":"g_variant_type_is_subtype_of","object":"libglib-2.0.so.0.9000.2","ir":1076545},{"name":"free","object":"libc.so.6","ir":965455},{"name":"g_variant_type_get_string_length","object":"libglib-2.0.so.0.9000.2","ir":841942},{"name":"g_bit_lock_and_get","object":"libglib-2.0.so.0.9000.2","ir":742788},{"name":"malloc","object":"libc.so.6","ir":730617},{"name":"g_hash_table_lookup","object":"libglib-2.0.so.0.9000.2","ir":625498},{"name":"g_memory_buffer_write.isra.0","object":"libgio-2.0.so.0.9000.2","ir":595716},{"name":"_int_malloc","object":"libc.so.6","ir":593485},{"name":"append_value_to_blob'2","object":"libgio-2.0.so.0.9000.2","ir":592523},{"name":"g_variant_type_peek_string","object":"libglib-2.0.so.0.9000.2","ir":482915},{"name":"utf8_verify_ascii","object":"libglib-2.0.so.0.9000.2","ir":477333},{"name":"__memcpy_avx_unaligned_erms","object":"libc.so.6","ir":455936},{"name":"g_variant_get_child_value","object":"libglib-2.0.so.0.9000.2","ir":378648},{"name":"g_atomic_ref_count_dec","object":"libglib-2.0.so.0.9000.2","ir":369516},{"name":"_int_free_merge_chunk","object":"libc.so.6","ir":366698},{"name":"g_malloc","object":"libglib-2.0.so.0.9000.2","ir":354046},{"name":"g_variant_type_info_get_type_string","object":"libglib-2.0.so.0.9000.2","ir":329205},{"name":"_int_free_create_chunk","object":"libc.so.6","ir":327356},{"name":"g_variant_builder_add_value","object":"libglib-2.0.so.0.9000.2","ir":323938},{"name":"pthread_mutex_lock@@GLIBC_2.2.5","object":"libc.so.6","ir":321606},{"name":"__memcpy_chk_avx_unaligned_erms","object":"libc.so.6","ir":316592},{"name":"g_main_context_prepare_unlocked.lto_priv.0","object":"libglib-2.0.so.0.9000.2","ir":315371},{"name":"__pthread_mutex_unlock_usercnt","object":"libc.so.6","ir":303138},{"name":"g_variant_type_info_get","object":"libglib-2.0.so.0.9000.2","ir":298570},{"name":"_g_variant_type_hash","object":"libglib-2.0.so.0.9000.2","ir":295822},{"name":"g_source_iter_next.lto_priv.0","object":"libglib-2.0.so.0.9000.2","ir":293730},{"name":"Unresolved addresses in libnvidia-ml.so.620.85.02","object":"libnvidia-ml.so.620.85.02","ir":292075},{"name":"g_variant_n_children","object":"libglib-2.0.so.0.9000.2","ir":291608},{"name":"g_bit_unlock","object":"libglib-2.0.so.0.9000.2","ir":288862}],"backendCopy":0,"trigger":"dump title","file":"callgrind.out.479785.2","sha":"a12e53428e6f40299993074a7baae599e1553cd53fd6c377f9678f25ae2ba0cc"}],"scroll120":[{"total":335123384,"paths":{"present":[1109,183762589,417046],"series":[14417,9761006,1664208],"line":[69867,23301758,2857680],"poly":[69867,20444078,17459390],"backend":[1109,97034007,3407040],"prepare":[6654,17869873,4885818],"read":[0,0,0],"layout":[0,0,0],"motion":[1109,148291343,901413],"tray":[0,0,0],"glyph":[19056,20865728,19158371],"queue":[14417,7480910,2057328],"layer":[1109,115097099,252000],"marks":[0,0,0],"describe":[0,0,0],"mesh":[0,0,0],"bindings":[0,0,0],"cached":[0,0,0],"vulkanUi":[1109,26119600,81604],"observations":[0,0,0]},"groups":{"Other user-space code":55645786,"libc memory copies":25578837,"NVIDIA libraries":129724505,"ImGui symbols":77571286,"ProcGlass symbols":46602970},"hot":[{"name":"Unresolved addresses in libnvidia-glcore.so.620.85.02","object":"libnvidia-glcore.so.620.85.02","ir":129288617},{"name":"__memcpy_avx_unaligned_erms","object":"libc.so.6","ir":25424460},{"name":"ImFont::RenderText(ImDrawList*, float, ImVec2 const&, unsigned int, ImVec4 const&, char const*, char const*, float, int)","object":"probe","ir":19158371},{"name":"ImDrawList::AddPolyline(ImVec2 const*, int, unsigned int, float, int)","object":"probe","ir":17459390},{"name":"ImDrawList::AddConvexPolyFilled(ImVec2 const*, int, unsigned int)","object":"probe","ir":10995264},{"name":"__printf_fp_buffer_1.isra.0","object":"libc.so.6","ir":10298904},{"name":"__printf_buffer","object":"libc.so.6","ir":5643108},{"name":"ImFontCalcTextSizeEx(ImFont*, float, float, float, char const*, char const*, char const*, char const**, ImVec2*, int)","object":"probe","ir":5577616},{"name":"procglass::HardwarePlot::prepare(procglass::HardwareHistory const&, procglass::TimeRange, int, unsigned long, unsigned long, unsigned int, bool, procglass::ChartCapture)","object":"probe","ir":4885818},{"name":"ImDrawList::PrimReserve(int, int)","object":"probe","ir":4671753},{"name":"procglass::drawPeakLabels(ImDrawList&, ImFont&, float, procglass::TimeRange, ImVec2, ImVec2, std::span\u003cprocglass::PeakSeries const, 18446744073709551615ul>, unsigned int, std::optional\u003cfloat>)","object":"probe","ir":4426167},{"name":"procglass::RecordedPeaks::select(procglass::TimeRange, unsigned int, bool, unsigned long)","object":"probe","ir":4317500},{"name":"procglass::ChartSlice::select(procglass::ChartSpans const&, procglass::ChartView const&, procglass::TimeRange)","object":"probe","ir":3603134},{"name":"ImGui_ImplVulkan_RenderDrawData(ImDrawData*, VkCommandBuffer_T*, VkPipeline_T*)","object":"probe","ir":3407040},{"name":"hack_digit","object":"libc.so.6","ir":3278991},{"name":"__printf_buffer_write","object":"libc.so.6","ir":2978404},{"name":"ImDrawList::_PathArcToFastEx(ImVec2 const&, float, int, int, int)","object":"probe","ir":2927232},{"name":"ImDrawList::AddLine(ImVec2 const&, ImVec2 const&, unsigned int, float)","object":"probe","ir":2857680},{"name":"wl_proxy_marshal_array_flags","object":"libwayland-client.so.0.26.0","ir":2705129},{"name":"procglass::RecordedPeaks::consider(procglass::PlotParts\u003cprocglass::RecordedPeaks::Run>, unsigned long, unsigned int, procglass::ChartPeaks&)","object":"probe","ir":2440622},{"name":"__mpn_divrem","object":"libc.so.6","ir":2312166},{"name":"procglass::VulkanUi::commands(ImDrawList&, procglass::VulkanUi::Batch&)","object":"probe","ir":2139348},{"name":"procglass::VulkanCharts::queue(unsigned int, procglass::ChartSpans&, procglass::ChartView, procglass::TimeRange, procglass::ChartStyle, ImDrawList&)","object":"probe","ir":2057328},{"name":"ImDrawList::_PathArcToN(ImVec2 const&, float, float, float, int)","object":"probe","ir":1991232},{"name":"pthread_mutex_lock@@GLIBC_2.2.5","object":"libc.so.6","ir":1891640},{"name":"procglass::(anonymous namespace)::Desktop::paint(unsigned int)","object":"probe","ir":1838937},{"name":"ImDrawList::AddCallback(void (*)(ImDrawList const*, ImDrawCmd const*), void*, unsigned long)","object":"probe","ir":1781136},{"name":"__pthread_mutex_unlock_usercnt","object":"libc.so.6","ir":1762443},{"name":"procglass::drawChartGrid(ImDrawList&, ImVec2, ImVec2, float, procglass::TimeRange, unsigned int, unsigned int)","object":"probe","ir":1717632},{"name":"procglass::(anonymous namespace)::paintSeries(ImDrawList&, procglass::ChartPainter*, unsigned int, procglass::HardwarePlot&, procglass::TimeRange, procglass::Metric, double, ImVec2, float, float, unsigned int, bool, float)","object":"probe","ir":1664208},{"name":"__cosf_fma","object":"libm.so.6","ir":1560384},{"name":"procglass::VulkanCharts::draw(ImDrawList const*, ImDrawCmd const*)","object":"probe","ir":1559376}],"backendCopy":0,"trigger":"dump scroll-only","file":"gated-ref-4.cg.482152.1","sha":"3d0bf49844bf3760723aa5c6e2c29a14843407e1964c2cc823b4265ebf74b9e5"},{"total":149086494,"paths":{"present":[1102,98101952,416648],"series":[14326,6693003,1652651],"line":[23,7330,900],"poly":[23,6430,5490],"backend":[0,0,0],"prepare":[1458,6299416,726780],"read":[0,0,0],"layout":[0,0,0],"motion":[1102,48342007,446918],"tray":[0,0,0],"glyph":[5163,3436321,2961872],"queue":[14326,4428741,2316587],"layer":[1102,29091460,279279],"marks":[37060,10541074,6060293],"describe":[1102,15082035,2059057],"mesh":[56896,6718660,3876150],"bindings":[71222,3558225,3558225],"cached":[1102,14517002,2161952],"vulkanUi":[1102,1445717,56950],"observations":[243,106806,106806]},"groups":{"ImGui symbols":10317479,"ProcGlass symbols":50817037,"Other user-space code":26011473,"libc memory copies":13268770,"NVIDIA libraries":48671735},"hot":[{"name":"Unresolved addresses in libnvidia-glcore.so.620.85.02","object":"libnvidia-glcore.so.620.85.02","ir":48239015},{"name":"__memcpy_avx_unaligned_erms","object":"libc.so.6","ir":13115464},{"name":"procglass::VulkanMarks::queue(ImDrawList&, procglass::OverlayMark const&)","object":"probe","ir":6060293},{"name":"procglass::DrawPlan::mesh(VkBuffer_T*, unsigned long, VkBuffer_T*, unsigned long, VkDescriptorSet_T*, ImVec2, unsigned int, unsigned int, int)","object":"probe","ir":3876150},{"name":"procglass::DrawPlan::add(procglass::DrawPlan::Bindings)","object":"probe","ir":3558225},{"name":"ImDrawList::AddCallback(void (*)(ImDrawList const*, ImDrawCmd const*), void*, unsigned long)","object":"probe","ir":3483480},{"name":"ImFont::RenderText(ImDrawList*, float, ImVec2 const&, unsigned int, ImVec4 const&, char const*, char const*, float, int)","object":"probe","ir":2961872},{"name":"wl_proxy_marshal_array_flags","object":"libwayland-client.so.0.26.0","ir":2686362},{"name":"__printf_fp_buffer_1.isra.0","object":"libc.so.6","ir":2469121},{"name":"procglass::VulkanCharts::queue(unsigned int, procglass::ChartSpans&, procglass::ChartView, procglass::TimeRange, procglass::ChartStyle, ImDrawList&)","object":"probe","ir":2316587},{"name":"procglass::CachedDrawing::prepare(procglass::FrameResources&, VkRenderPass_T*, VkExtent2D, procglass::DrawPlan const&)","object":"probe","ir":2161952},{"name":"procglass::VulkanUi::describe(procglass::DrawPlan&, ImDrawData const&) const","object":"probe","ir":2059057},{"name":"procglass::RecordedPeaks::select(procglass::TimeRange, unsigned int, bool, unsigned long)","object":"probe","ir":2018047},{"name":"procglass::VulkanMarks::append(ImDrawList&)","object":"probe","ir":1998036},{"name":"procglass::RecordedPeaks::consider(procglass::PlotParts\u003cprocglass::RecordedPeaks::Run>, unsigned long, unsigned int, procglass::ChartPeaks&)","object":"probe","ir":1993225},{"name":"procglass::PeakLabelCache::draw(ImDrawList&, ImFont&, float, procglass::TimeRange, ImVec2, ImVec2, std::span\u003cprocglass::PeakSeries const, 18446744073709551615ul>, unsigned int, std::optional\u003cfloat>, procglass::ChartOverlay*)","object":"probe","ir":1856326},{"name":"pthread_mutex_lock@@GLIBC_2.2.5","object":"libc.so.6","ir":1842574},{"name":"procglass::(anonymous namespace)::Desktop::paint(unsigned int)","object":"probe","ir":1830176},{"name":"procglass::HardwareTimeline::paintPlot(ImDrawList&, unsigned int, procglass::HardwareTimeline::PlotRow const&, procglass::TimeRange, procglass::ChartPainter*, std::optional\u003cprocglass::TimeRange>, std::optional\u003cstd::chrono::duration\u003clong, std::ratio\u003c1l, 1000l> > >, procglass::CpuStackHistory const*, float, bool)","object":"probe","ir":1800799},{"name":"__pthread_mutex_unlock_usercnt","object":"libc.so.6","ir":1716161},{"name":"procglass::(anonymous namespace)::paintSeries(ImDrawList&, procglass::ChartPainter*, unsigned int, procglass::HardwarePlot&, procglass::TimeRange, procglass::Metric, double, ImVec2, float, float, unsigned int, bool, float)","object":"probe","ir":1652651},{"name":"procglass::PeakLabelCache::rank(std::span\u003cprocglass::PeakSeries const, 18446744073709551615ul>)","object":"probe","ir":1516492},{"name":"procglass::VulkanCharts::describe(procglass::DrawPlan&, ImDrawCmd const&)","object":"probe","ir":1396395},{"name":"wl_argument_from_va_list.constprop.0","object":"libwayland-client.so.0.26.0","ir":1322640},{"name":"procglass::VulkanMarks::describe(procglass::DrawPlan&, ImDrawCmd const&)","object":"probe","ir":1299318},{"name":"get_next_argument","object":"libwayland-client.so.0.26.0","ir":1243482},{"name":"__printf_buffer","object":"libc.so.6","ir":1116355},{"name":"procglass::DrawPlan::clip(ImVec4 const&, procglass::DrawPlan::Clip)","object":"probe","ir":1104103},{"name":"procglass::VulkanGrid::queue(VkDevice_T*, VkPhysicalDeviceMemoryProperties const&, unsigned int, ImDrawList&, procglass::GridStyle const&, procglass::TimeRange)","object":"probe","ir":1093092},{"name":"arg_count_for_signature","object":"libwayland-client.so.0.26.0","ir":989964},{"name":"procglass::PeakLabelCache::place(procglass::PeakLabelCache::Layout const&, std::chrono::duration\u003clong, std::ratio\u003c1l, 1000l> >, std::optional\u003cfloat>, std::array\u003cfloat, 3ul> const&)","object":"probe","ir":973686},{"name":"procglass::DrawPlan::scalar(VkBuffer_T*, VkBuffer_T*, std::span\u003cstd::byte const, 128ul>, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int)","object":"probe","ir":923923}],"backendCopy":0,"trigger":"dump scroll-only","file":"gated-new-5.cg.482532.1","sha":"cb10c2090db9730731becb474605892178879fe471343a06040b5883f1b504bb"}]},"native":{"visible":[[4.912664555879451,5.079275743510552,4.790177277910692],[5.463432447214108,4.953703392747465,5.157191669821642]],"external":[[1.2472372796742617,1.2633453671168229,1.1355722546930143],[1.2895813269837157,1.3228092019722293,1.4146941188650344]]},"timing":[{"runs":[{"frames":1318,"meanUs":372.32881259484066,"seconds":12.000119439},{"frames":1319,"meanUs":351.6108582259287,"seconds":12.000070236}],"cohorts":{"all":{"frames":2637,"meanUs":[5.383152445961319,33.652729616989,61.9725900644672,34.209475919605616,24.143768297307545,0.0,70.63773568448995,56.473585513841485,75.49286954872962],"medianUs":[5.53,26.987,65.824,36.743,23.27,0.0,75.737,61.37,79.774]},"steady":{"frames":2397,"meanUs":[5.367224864413851,26.99020442219441,62.54691322486441,34.12960158531498,22.318334584897787,0.0,70.70605924071756,56.355088026700045,75.38100792657488],"medianUs":[5.517,26.424,66.16,36.604,22.93,0.0,75.68,61.173,79.57]},"readout":{"frames":240,"meanUs":[5.542229166666667,100.1947,56.2365375,35.007220833333335,42.3752875,0.0,69.95535416666667,57.65707916666667,76.6100875],"medianUs":[5.6585,106.59,61.572,38.03,44.198,0.0,76.2435,63.227000000000004,82.107]}}},{"runs":[{"frames":1318,"meanUs":236.17659256449164,"seconds":12.000095853},{"frames":1318,"meanUs":276.4181737481032,"seconds":12.000070441}],"cohorts":{"all":{"frames":2636,"meanUs":[5.8228448406676785,19.973001896813354,26.76649051593323,35.304531107738995,4.4161946130500755,13.858262518968134,11.244072078907436,63.04969119878604,75.86229438543248],"medianUs":[5.866,10.6655,25.563000000000002,37.015,4.147,14.407,2.34,67.557,79.67949999999999]},"steady":{"frames":2396,"meanUs":[5.784012103505843,10.477498747913188,26.720626460767946,35.083636477462434,3.9386585976627715,13.94478797996661,8.62550959933222,62.598651502504175,75.54120617696161],"medianUs":[5.833,10.293,25.4265,36.927,4.0385,14.4165,2.283,67.1685,79.5085]},"readout":{"frames":240,"meanUs":[6.210525,114.769775,27.22436666666667,37.509795833333335,9.183595833333333,12.99445,37.38605416666667,67.55257083333333,79.067825],"medianUs":[6.2455,117.492,26.3955,39.177,9.2615,14.3785,37.9115,71.833,81.74600000000001]}}}],"trace":{"frames":1099,"readouts":100,"rowReuse":999,"commandReuse":1092,"noUpload":825,"parameterBytesMedian":11440},"releaseQualification":[{"cpuPercent":8.72339179027028,"scroll":{"frames":4396,"meanUs":388.206601910828},"publication":{"frames":400,"meanUs":437.1054275}},{"cpuPercent":6.771900167748548,"publication":{"frames":400,"meanUs":347.903165},"scroll":{"frames":4395,"meanUs":245.36547463026167}}]}</script>
+    <script>
+      const data = JSON.parse(document.getElementById("data").textContent);
+      const el = (id) => document.getElementById(id);
+      const put = (id, value) => (el(id).textContent = value);
+      const fmt = (n) => Math.round(n).toLocaleString("en-US");
+      const us = (n) => n.toFixed(1) + " µs";
+      const percent = (n) => n.toFixed(1) + "%";
+      const signed = (n, digits = 1) => (n > 0 ? "+" : "") + n.toFixed(digits);
+      const sum = (values) => values.reduce((a, b) => a + b, 0);
+      const ir = (n) => n >= 1e6 ? (n / 1e6).toFixed(2) + " M" :
+        n >= 1e3 ? (n / 1e3).toFixed(1) + " k" : fmt(n);
+
+      function make(tag, className, value) {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (value !== undefined) node.textContent = value;
+        return node;
+      }
+
+      function tableRow(body, cells) {
+        const tr = make("tr");
+        for (const cell of cells) {
+          const td = make("td");
+          td.append(cell);
+          tr.append(td);
+        }
+        body.append(tr);
+      }
+
+      function plot(root, rows, max, format) {
+        root.replaceChildren();
+        for (const { label, detail, values } of rows) {
+          const r = make("div", "row");
+          const name = make("span", "", label);
+          if (detail) name.title = detail;
+          const rails = make("div", "rails");
+          rails.setAttribute("aria-hidden", "true");
+          const amounts = make("div", "amounts");
+          values.forEach((value, i) => {
+            const rail = make("div", "rail");
+            const bar = make("i", "bar");
+            bar.style.width = (100 * value) / max + "%";
+            rail.title = data.versions[i] + " · " + format(value);
+            rail.append(bar);
+            rails.append(rail);
+            const amount = make("span", "", format(value));
+            amount.prepend(make("span", "sr", data.versions[i] + " "));
+            amounts.append(amount);
+          });
+          r.append(name, rails, amounts);
+          root.append(r);
+        }
+      }
+
+      const stages = [
+        ["Paint setup", "Desktop entry through retained timeline entry."],
+        ["Readings and visible range", "Advance the viewport, query hardware rows when required, and update changed numerical labels."],
+        ["Chart and overlay placement", "Queue visible series, grids, peak annotations and captions at their current positions."],
+        ["Acquire image and wait for fence", "CPU time from renderer entry through acquiring a swapchain image and waiting for its prior fence."],
+        ["Prepare uploads and UI packet", "Prepare UI draw lists and check for uploads. In 0.9.0 this stage also opens the command buffer and records its transfers."],
+        ["Build draw plan and write parameters", "Translate draw lists into a Vulkan plan, match the cached recording, and write mapped parameters in 0.10.0."],
+        ["Record commands and restore draw lists", "In 0.9.0, record the drawing buffer. In 0.10.0, record transfer or fallback commands when required."],
+        ["Reset fence and submit", "Prepare and submit the Vulkan command buffers."],
+        ["Queue presentation", "Request the Wayland frame callback and call vkQueuePresentKHR."],
+      ];
+
+      const apiTime = (values) => values[3] + values[7] + values[8];
+
+      function refreshStages() {
+        const cohorts = data.timing.map((version) => version.cohorts[el("cohort").value]);
+        const values = cohorts.map((cohort) => cohort.meanUs);
+        const rows = stages.map(([label, detail], i) => ({ label, detail, values: values.map((v) => v[i]) }));
+        const max = Math.ceil(Math.max(...data.timing.flatMap((version) =>
+          Object.values(version.cohorts).flatMap((cohort) => cohort.meanUs))) / 10) * 10;
+        const total = sum(values[1]);
+        plot(el("stages"), rows, max, us);
+        put("stage-cost", us(total));
+        put("stage-before", "0.9.0 · " + us(sum(values[0])));
+        put("api-share", percent(100 * apiTime(values[1]) / total));
+        put("api-us", us(apiTime(values[1])) + " per scroll-only frame");
+        put("stage-frames", cohorts.map((cohort) => fmt(cohort.frames)).join(" → "));
+        put("stage-note", "Shared scale of 0–" + max + " µs. Stage descriptions appear on hover.");
+      }
+
+      const paths = [
+        ["present", "Presentation routine", "TimelineRenderer::present"],
+        ["motion", "Retained timeline update", "HardwareTimeline::drawMotion"],
+        ["layer", "Chart and overlay placement", "HardwareTimeline::drawLayer"],
+        ["prepare", "Hardware spans and peaks", "HardwarePlot::prepare"],
+        ["observations", "Find the next observation boundary", "HardwareTimeline::timeToObservationEdge"],
+        ["queue", "Retained chart instances", "VulkanCharts::queue"],
+        ["marks", "Overlay marks", "VulkanMarks::queue"],
+        ["describe", "Translate UI into draw plan", "VulkanUi::describe"],
+        ["mesh", "Describe indexed mesh draws", "DrawPlan::mesh"],
+        ["bindings", "Add draw bindings", "DrawPlan::add"],
+        ["cached", "Reuse commands and update parameters", "CachedDrawing::prepare"],
+        ["vulkanUi", "Prepare UI draw packet", "VulkanUi::prepare"],
+        ["backend", "ImGui Vulkan draw data", "ImGui_ImplVulkan_RenderDrawData"],
+        ["glyph", "Text drawing", "ImFont::RenderText"],
+        ["layout", "Full timeline layout", "HardwareTimeline::draw"],
+        ["read", "Snapshot delivery", "CpuRecorder::readLatest"],
+        ["tray", "Tray graph", "TrayGraph::draw"],
+      ];
+
+      function refreshCapture() {
+        const scenario = el("scenario");
+        const pair = data.profiles[scenario.value];
+        const calls = pair.map((p) => p.paths.present[0]);
+        const canNormalize = calls.every((n) => n > 0);
+        const per = canNormalize && el("per").getAttribute("aria-pressed") === "true";
+        const divisor = per ? calls : [1, 1];
+        const costs = pair.map((p, i) => p.total / divisor[i]);
+        const byCall = canNormalize ? 100 * ((pair[1].total / calls[1]) / (pair[0].total / calls[0]) - 1) : null;
+        const gated = scenario.value === "scroll120";
+        el("per").disabled = !canNormalize;
+        el("per").setAttribute("aria-pressed", String(per));
+        el("whole").setAttribute("aria-pressed", String(!per));
+        put("costlabel", per ? "Instructions per present call" : "Instructions in ten seconds");
+        put("cost", ir(costs[1]));
+        el("cost").title = fmt(costs[1]);
+        put("costprev", "0.9.0 · " + ir(costs[0]));
+        put("delta", signed(100 * (costs[1] / costs[0] - 1)) + "%");
+        put("normalized", per ? "Normalized by presentation calls" :
+          byCall === null ? "Equal-duration captures" : signed(byCall) + "% per present call");
+        put("presents", fmt(calls[1]));
+        put("presentprev", "0.9.0 · " + fmt(calls[0]));
+        const categories = ["ProcGlass symbols", "ImGui symbols", "libc memory copies", "NVIDIA libraries", "Other user-space code"];
+        const rows = categories.map((label) => ({label, values: pair.map((p, i) => (p.groups[label] || 0) / divisor[i])}));
+        const max = Math.max(...rows.flatMap((row) => row.values));
+        plot(el("groups"), rows, max, ir);
+        put("axisnote", gated
+          ? "This capture counts user-space instructions inside scroll-only paints on the render thread. The native timing chart reports CPU time."
+          : "These captures count all application threads, including collection and tray work. Callgrind changes presentation cadence.");
+        put("hotcontext", scenario.selectedOptions[0].textContent + (per ? " · per present call" : " · whole capture"));
+        put("path-old", "0.9.0 Ir" + (per ? "/call¹" : ""));
+        put("path-new", "0.10.0 Ir" + (per ? "/call¹" : ""));
+        const pathBody = el("paths");
+        pathBody.replaceChildren();
+        for (const [key,label,symbol] of paths) {
+          if (pair.every((p) => p.paths[key][0] === 0)) continue;
+          const name = make("span", "", label);
+          name.append(make("small", "symbol", symbol));
+          tableRow(pathBody, [name, ...pair.flatMap((p, i) =>
+            [make("span", "num", ir(p.paths[key][1] / divisor[i])), fmt(p.paths[key][0])])]);
+        }
+        const rank = Number(el("rankversion").value);
+        const selfBody = el("self");
+        selfBody.replaceChildren();
+        for (const entry of pair[rank].hot.slice(0, 12)) {
+          const fn = make("span", "symbol", entry.name);
+          if (!entry.name.includes(entry.object)) fn.append(make("small", "", entry.object));
+          tableRow(selfBody, [fn, make("span", "num", ir(entry.ir / divisor[rank])),
+            percent(100 * entry.ir / pair[rank].total)]);
+        }
+      }
+
+      function showSelf(enabled) {
+        el("selfPanel").hidden = !enabled;
+        el("pathsPanel").hidden = enabled;
+        el("selfBtn").setAttribute("aria-pressed", String(enabled));
+        el("pathsBtn").setAttribute("aria-pressed", String(!enabled));
+      }
+
+      function renderFindings() {
+        const now = data.timing[1].cohorts;
+        const work = now.all.meanUs;
+        const t = data.trace;
+        put("finding-api", "Swapchain acquisition and the fence check, queue submission and presentation account for " +
+          us(apiTime(work)) + " per frame. Presentation alone accounts for " + us(work[8]) + ".");
+        put("finding-overlays", "Series and overlay placement account for " + us(work[2]) +
+          ". Building the draw plan, checking the recording and writing current shader and indirect parameters cost " +
+          us(work[5]) + ".");
+        put("finding-reuse", "In a separate Release trace, " + fmt(t.commandReuse) + " of " + fmt(t.frames) +
+          " scroll-only frames reused drawing commands, " + fmt(t.rowReuse) +
+          " reused hardware row preparation and " + fmt(t.noUpload) +
+          " transferred no geometry or history. The median parameter write was " +
+          fmt(t.parameterBytesMedian) + " bytes.");
+        put("finding-crossing", "Frames with numerical readout changes averaged " + us(sum(now.readout.meanUs)) +
+          ", versus " + us(sum(now.steady.meanUs)) +
+          " when those readouts stayed the same. Both series include caption changes.");
+      }
+
+      function renderNative() {
+        const median = (series) => [...series].sort((a,b) => a-b)[Math.floor(series.length / 2)];
+        const body = el("nativeRows");
+        for (const [state, label] of [["visible", "Live · 60 Hz"], ["external", "KWin minimized · 60 Hz"],
+                                      ["qualification", "Live · 119.85 Hz"]]) {
+          const pair = state === "qualification"
+            ? data.releaseQualification.map((arm) => [arm.cpuPercent]) : data.native[state];
+          const values = pair.map(median);
+          const cells = pair.map((series, i) => {
+            const node = make("span", "num", values[i].toFixed(2) + "%");
+            if (series.length > 1)
+              node.append(make("small", "", Math.min(...series).toFixed(2) + "–" +
+                Math.max(...series).toFixed(2) + "%"));
+            return node;
+          });
+          tableRow(body, [label, ...cells, signed(values[1] - values[0], 2) + " pp"]);
+        }
+      }
+
+      el("cohort").addEventListener("change", refreshStages);
+      el("scenario").addEventListener("change", () => {
+        el("per").setAttribute("aria-pressed", String(el("scenario").value === "scroll120"));
+        refreshCapture();
+      });
+      el("whole").addEventListener("click", () => {
+        el("per").setAttribute("aria-pressed", "false");
+        refreshCapture();
+      });
+      el("per").addEventListener("click", () => {
+        el("per").setAttribute("aria-pressed", "true");
+        refreshCapture();
+      });
+      el("selfBtn").addEventListener("click", () => showSelf(true));
+      el("pathsBtn").addEventListener("click", () => showSelf(false));
+      el("rankversion").addEventListener("change", refreshCapture);
+      el("download").addEventListener("click", () => {
+        const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+        const a = make("a");
+        a.href = url;
+        a.download = "procglass-callgrind-0.10.0-comparison.json";
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 3000);
+      });
+      renderFindings();
+      renderNative();
+      refreshStages();
+      refreshCapture();
+    </script>
+  </body>
+</html>
