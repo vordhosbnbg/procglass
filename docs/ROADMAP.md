@@ -62,6 +62,8 @@ Both Clang presets passed 25/25. A running Wayland client followed a 60→120 Hz
 
 **Arbitrary motion, 0.8.28.** A full-window Vulkan fixture tested the best case for choosing the nearest of four chart raster offsets while drawing every overlay at the exact requested time. At 2× scale on the physical 119.88 Hz output, all eight off-grid poses exceeded the two-level RGB tolerance. At a 17.347-second zoom the difference affected 39,909–42,053 pixels beyond tolerance per frame. Both on-grid controls matched exactly. Keep the four-offset integer-crop scheme out of the shipping renderer. The integrated physical cost comparison with live sample and overlay preparation remains open. [Full-window phase comparisons](performance/chart-rendering.md#four-offset-accuracy-at-arbitrary-zoom)
 
+**Live compositor qualification, 0.8.28.** On physical 119.88 Hz KWin, both renderers prepared live samples, peaks, readouts and hover content. Retained Vulkan displayed 596 distinct positions in five seconds at 25.03% combined median client and compositor CPU. Four-offset cropping displayed 522 at 25.81%, required 87.7 MiB of raster slots and increased median scrub latency from 16.43 to 22.07 ms. Every physical off-grid image exceeded the two-level RGB tolerance. Keep retained Vulkan and omit the optional compositor backend. The matched physical comparison is complete. R-041 and R-042 retain their independent interaction and lifecycle checks. [Workload, costs, input latency and fidelity](performance/live-compositor.md)
+
 ## Exploration
 
 ### R-011 · Arm a bounded high-resolution Linux capture
