@@ -91,22 +91,12 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
             ImGui::SameLine();
     };
     ImGui::TextUnformatted("Hardware history");
-    const auto radioWidth = [&](const char* label) {
-        return ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize(label).x;
-    };
-    sameLineIfFits(radioWidth("30 s"), gearX);
     const auto navigate = [&](auto change) {
         const auto previous = view_.visibleRange(end, oldest);
         change();
         view_.easeNavigationFrom(previous, end, oldest, now, appearance_.animateTransitions);
     };
-    const auto preset = [&](Milliseconds span) { navigate([&] { view_.setDuration(span); }); };
     const auto follow = [&] { navigate([&] { view_.follow(); }); };
-    if (ImGui::RadioButton("30 s", view_.targetDuration() == 30s))
-        preset(30s);
-    sameLineIfFits(radioWidth("5 min"), gearX);
-    if (ImGui::RadioButton("5 min", view_.targetDuration() == 5min))
-        preset(5min);
     if (!view_.following()) {
         sameLineIfFits(ImGui::CalcTextSize("Follow live").x + 2 * style.FramePadding.x, gearX);
         if (ImGui::SmallButton("Follow live"))
@@ -178,7 +168,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
         if (resourceStep)
             focus_ = static_cast<Resource>(std::clamp(static_cast<int>(focus_) + resourceStep, 0, 3));
         if (ImGui::Shortcut(ImGuiKey_Z))
-            preset(view_.targetDuration() == 30s ? 5min : 30s);
+            navigate([&] { view_.setDuration(view_.targetDuration() == 30s ? 5min : 30s); });
         if (ImGui::Shortcut(ImGuiKey_End))
             follow();
         const int page = int(pressed(ImGuiKey_PageDown)) - int(pressed(ImGuiKey_PageUp));
@@ -325,6 +315,9 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds end, co
         else if (!workloads)
             inspector_.draw(history, *selected, end, focus_);
         else {
+            const auto radioWidth = [&](const char* label) {
+                return ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize(label).x;
+            };
             if (ImGui::RadioButton("Interval", inspection_ == Inspection::interval))
                 inspection_ = Inspection::interval;
             sameLineIfFits(radioWidth("Contributors"), origin.x + width);
