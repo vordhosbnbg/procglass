@@ -6,18 +6,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## In progress
 
-### R-004 · Open, scrub, and pin the CPU timeline
-
-**Depends on** R-002, R-003. **Area** UI and renderer.
-
-Use SDL3, Dear ImGui, and Vulkan via volk. Start with standard window decorations and one hardware row. A shared time cursor reads the CPU track, dragging selects a time range, and clicking pins an instant while collection continues. Show duration, CPU units, and coverage. Keep the selection anchored to capture time as live data arrives. Define what the user sees when selected history expires. Lay out in logical pixels and draw at the framebuffer’s density.
-
-**Accept when** replay and live inputs use the same widget, a user can find a finished build’s CPU burst after opening from the tray, and an intentional recording gap is visible. Exercise hide/restore, resize, fractional scaling, and shutdown. A hidden window submits zero main-window frames. An input event can redraw promptly between sample ticks.
-
-**Progress, 2026-12-07.** The replay window now uses lazy SDL3/ImGui/Vulkan rendering, anchored drag selection, pinning, and CPU coverage. The same widget now receives live input. The complete interaction and rendering checks remain pending.
-
-## Pending
-
 ### R-005 · Establish the cost of leaving ProcGlass running
 
 **Depends on** R-002 for the initial tray measurement and R-004 for the complete baseline. **Area** Performance and validation.
@@ -25,6 +13,8 @@ Use SDL3, Dear ImGui, and Vulkan via volk. Start with standard window decoration
 Use a repeatable Release workload with ProcGlass absent, sampler only, tray only before first open, tray after hiding a rendered window, visible idle, and active scrubbing. Separate timing runs from instrumented diagnostics. Record observation duration, sample cadence, retained history, revision, compiler, host, backend, and repetitions. Include an idle desktop and a parallel build.
 
 **Accept when** results report process CPU time, resident memory, wakeups, frame submissions, GPU activity where measurable, and build duration. Report unavailable counters explicitly. Use measurements to select the tray implementation and set background budgets. Repeat with process attribution and optional collectors as they land. Keep machine-specific performance thresholds out of correctness tests.
+
+## Pending
 
 ### R-006 · Give the main window a stable hardware overview
 
@@ -113,6 +103,18 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-004 · Open, scrub, and pin the CPU timeline
+
+**Depends on** R-002, R-003. **Area** UI and renderer.
+
+Use SDL3, Dear ImGui, and Vulkan via volk. Start with standard window decorations and one hardware row. A shared time cursor reads the CPU track, dragging selects a time range, and clicking pins an instant while collection continues. Show duration, CPU units, and coverage. Keep the selection anchored to capture time as live data arrives. Define what the user sees when selected history expires. Lay out in logical pixels and draw at the framebuffer’s density.
+
+**Accept when** replay and live inputs use the same widget, a user can find a finished build’s CPU burst after opening from the tray, and an intentional recording gap is visible. Exercise hide/restore, resize, fractional scaling, and shutdown. A hidden window submits zero main-window frames. An input event can redraw promptly between sample ticks.
+
+**Completed 2026-12-07.** The 30-second and five-minute views share the same widget for live and replay data. Scrolling moves through retained history. A pin or drag anchors the viewport and selected capture times while sampling continues. An expired selection stays visible with an explanation. The first desktop group, R-002, R-003 and R-004, ships as 0.2.0.
+
+**Verification** All seven Debug and Release CTests passed, including ImGui pointer input, selection during the initial partly filled viewport, and retention expiry. On Plasma/KWin at 150% scale, resized replay windows on native Wayland and Xwayland both preserved a dragged interval across new samples, close-to-tray and reopening. Both recorded zero submissions while hidden. A Wayland pointer move produced a frame in 2.8 ms between ticks. The Xwayland image showed a blank sample between two measured bars. R-003 records the live build-burst check. A post-implementation review of desktop event handling prompted an explicit redraw on display migration alongside scale and pixel-size changes. A physical multi-monitor move remains unverified.
 
 ### R-003 · Keep real CPU history while the window is closed
 

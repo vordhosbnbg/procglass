@@ -12,8 +12,10 @@
 
 #include <array>
 #include <chrono>
+#include <cinttypes>
 #include <cstdio>
 #include <memory>
+#include <string_view>
 
 namespace procglass {
 namespace {
@@ -34,6 +36,8 @@ class Desktop {
         g_main_loop_unref(loop_);
     }
     int run() {
+        const char* trace = g_getenv("PROCGLASS_TRACE_FRAMES");
+        traceFrames_ = trace && std::string_view(trace) == "1";
         SDL_SetAppMetadata("ProcGlass", PROCGLASS_VERSION, "org.procglass.ProcGlass");
         SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
         SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
@@ -105,6 +109,8 @@ class Desktop {
     }
 
     void updateViews() {
+        if (traceFrames_)
+            trace("sample");
         graph_.draw(snapshot_.history, snapshot_.end);
         tray_.publish();
         if (window_)
@@ -205,6 +211,7 @@ class Desktop {
                 visible_ = true;
                 [[fallthrough]];
             case SDL_EVENT_WINDOW_EXPOSED:
+            case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
             case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
             case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
                 redraw = true;
@@ -231,10 +238,22 @@ class Desktop {
         if (!*frame)
             return;
         timeline_.draw(snapshot_.history, snapshot_.end);
-        if (renderer_->present())
+        const auto before = renderer_->submittedFrames();
+        if (renderer_->present()) {
+            if (traceFrames_ && renderer_->submittedFrames() != before)
+                trace("frame");
             return;
+        }
         failed_ = true;
         g_main_loop_quit(loop_);
+    }
+
+    void trace(const char* event) const {
+        const auto selected = timeline_.view().selection();
+        std::fprintf(
+            stderr, "procglass %s us=%" PRId64 " frames=%" PRIu64 " visible=%d capture_ms=%ld from_ms=%ld to_ms=%ld\n",
+            event, g_get_monotonic_time(), renderer_ ? renderer_->submittedFrames() : std::uint64_t{0}, visible_,
+            snapshot_.end.count(), selected ? selected->begin.count() : -1L, selected ? selected->end.count() : -1L);
     }
 
     DesktopSource source_;
@@ -253,6 +272,7 @@ class Desktop {
     guint displaySource_{};
     bool visible_{};
     bool failed_{};
+    bool traceFrames_{};
 };
 } // namespace
 

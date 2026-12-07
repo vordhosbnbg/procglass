@@ -199,6 +199,7 @@ bool TimelineRenderer::present() {
     if (!checked(vkResetFences(device_, 1, &frame.fence), "reset fence") ||
         !checked(vkQueueSubmit(queue_, 1, &submit, frame.fence), "submit"))
         return false;
+    ++submittedFrames_;
     VkPresentInfoKHR present{};
     present.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
     present.waitSemaphoreCount = 1;

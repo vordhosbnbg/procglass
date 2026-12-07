@@ -2,6 +2,7 @@
 
 #include "app/Swapchain.hpp"
 #include <SDL3/SDL.h>
+#include <cstdint>
 #include <expected>
 #include <imgui_impl_vulkan.h>
 #include <string_view>
@@ -16,6 +17,9 @@ class TimelineRenderer {
     bool initialize(SDL_Window* window);
     std::expected<bool, std::string_view> beginFrame();
     bool present();
+    [[nodiscard]] std::uint64_t submittedFrames() const {
+        return submittedFrames_;
+    }
 
   private:
     bool chooseDevice();
@@ -31,5 +35,6 @@ class TimelineRenderer {
     bool sdlBackend_{};
     bool gpuBackend_{};
     bool rebuild_{};
+    std::uint64_t submittedFrames_{};
 };
 } // namespace procglass

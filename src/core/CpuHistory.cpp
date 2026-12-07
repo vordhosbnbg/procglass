@@ -46,7 +46,10 @@ CpuSummary CpuHistory::summarize(Milliseconds begin, Milliseconds end) const {
     CpuSummary summary{Milliseconds::zero(), std::nullopt};
     double weightedSum = 0;
     for (const auto segment : intervals()) {
-        for (const CpuInterval& interval : segment) {
+        const auto start = std::partition_point(segment.begin(), segment.end(),
+                                                [begin](const CpuInterval& i) { return i.end <= begin; });
+        for (auto it = start; it != segment.end() && it->begin < end; ++it) {
+            const auto& interval = *it;
             const auto first = std::max(begin, interval.begin);
             const auto last = std::min(end, interval.end);
             if (last > first) {

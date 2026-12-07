@@ -6,7 +6,7 @@ The main window will let you select a stretch of CPU, memory, disk, or network a
 
 ## What runs today
 
-The executable is `procglass`. Run it with no arguments to record live CPU history in the Plasma tray. It retains up to 300 observations over the last five minutes and displays the latest 30 seconds in the panel. Activate the tray icon to open the Vulkan timeline. Hover to inspect, click to pin, or drag to select an interval. Close returns to the tray and Quit exits. [Development roadmap](docs/ROADMAP.md)
+The executable is `procglass`. Run it with no arguments to record live CPU history in the Plasma tray. It retains up to 300 observations over the last five minutes and displays the latest 30 seconds in the panel. Activate the tray icon to open the Vulkan timeline. Hover to inspect, click to pin, or drag to select an interval. Scroll over the timeline to look back, select the five-minute view for the full recording, and use **Follow live** to return to the newest sample. Close returns to the tray and Quit exits. [Development roadmap](docs/ROADMAP.md)
 
 ## Build on Linux
 
@@ -37,6 +37,8 @@ In an existing checkout, run `git submodule update --init --recursive` after pul
 Replay reports **50.0% mean CPU over 3000 of 4000 ms**. The uncovered second is an intentional gap. A selected range is weighted by the duration of its observed intervals. For a selection that cuts an interval, the overlapping portion uses that interval’s measured average.
 
 The live check takes two readings of the aggregate `cpu` row in `/proc/stat`, about one second apart. Its percentage is normalized across the machine. Idle and I/O-wait ticks count as idle for this measure, and guest ticks are already included in the user and nice counters. Run `procglass --help` for the available commands.
+
+For frame diagnostics, launch the desktop with `PROCGLASS_TRACE_FRAMES=1`. Standard error records sample arrivals and successful window submissions with monotonic timestamps, the visible state, and the selected capture range. Leave tracing disabled for timing runs.
 
 ## Source layout
 
