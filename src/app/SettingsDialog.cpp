@@ -179,6 +179,12 @@ void SettingsDialog::draw(ImVec2 buttonPosition, Appearance& appearance, double 
         ImGui::Text("%.1f s", samplingInterval_.duration().count() / 1000.);
     }
     ImGui::Separator();
+    row("Peak labels");
+    ImGui::SetNextItemWidth(-1);
+    if (ImGui::SliderInt("##Peak labels", &preferences.peakLabels, 0, 3, "%d", ImGuiSliderFlags_NoInput))
+        preferencesChanged_ = true;
+    ImGui::SetItemTooltip("Maximum number of recorded peaks to label on each chart.");
+    ImGui::Separator();
     if (checkbox("Minimize to tray on close", preferences.minimizeToTrayOnClose))
         preferencesChanged_ = true;
     if (checkbox("Start minimized in tray", preferences.startMinimizedInTray))

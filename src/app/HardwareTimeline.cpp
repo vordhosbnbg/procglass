@@ -1,6 +1,7 @@
 #include "app/HardwareTimeline.hpp"
 #include "app/ChartReadouts.hpp"
 #include "app/CpuStackView.hpp"
+#include "app/PeakLabels.hpp"
 #include "app/Typography.hpp"
 #include <imgui.h>
 
@@ -384,6 +385,19 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
                 draw->AddLine({xAt(paintedSelection->begin), plotTop}, {xAt(paintedSelection->begin), plotEnd},
                               colors.selectionEdge);
             }
+            if (settings_.preferences.peakLabels) {
+                static constexpr ChartPeaks empty;
+                const std::array series{PeakSeries{plot.recordedPeaks(row.first), row.firstLabel, row.unit, limit,
+                                                   colors.primary, plotTop, plotEnd - band},
+                                        PeakSeries{row.second == absent ? empty : plot.recordedPeaks(row.second),
+                                                   row.secondLabel, row.unit, limit, colors.secondary, plotTop,
+                                                   plotEnd - band},
+                                        PeakSeries{row.stall == absent ? empty : plot.recordedPeaks(row.stall), "Stall",
+                                                   Unit::percent, 1, colors.pressure, plotEnd - band + 1, plotEnd}};
+                drawPeakLabels(range, {plotX, plotTop}, {plotX + plotWidth, plotEnd}, series,
+                               settings_.preferences.peakLabels,
+                               hover ? std::optional<float>(xAt(*hover)) : std::nullopt);
+            }
             if (hover)
                 draw->AddLine({xAt(*hover), plotTop}, {xAt(*hover), plotEnd}, textColor);
             draw->PopClipRect();
@@ -436,7 +450,8 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
                 mask |= 1u << static_cast<unsigned>(metric);
         if (row.first == Metric::usedRam)
             mask |= 1u << static_cast<unsigned>(Metric::ramTotal);
-        plots_[i].prepare(history, captured, range, pixels, visible[i].slot, ioSlotAt(i), mask);
+        plots_[i].prepare(history, captured, range, pixels, visible[i].slot, ioSlotAt(i), mask,
+                          settings_.preferences.peakLabels > 0);
     }
     {
         ValueFont values;
@@ -497,8 +512,9 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
             if (ImGui::RadioButton("Observed workloads", inspection_ == Inspection::observed))
                 inspection_ = Inspection::observed;
             if (inspection_ == Inspection::contributors) {
-                if (const auto time = contributors_.draw(*workloads, history, captured, *selected, range, cursor_,
-                                                         focus_, dragging_, hover, colors)) {
+                if (const auto time =
+                        contributors_.draw(*workloads, history, captured, *selected, range, cursor_, focus_, dragging_,
+                                           hover, colors, settings_.preferences.peakLabels)) {
                     cursor_ = *time;
                     if (ImGui::GetIO().KeyShift)
                         view_.extend(cursor_);

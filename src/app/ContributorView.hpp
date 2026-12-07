@@ -8,7 +8,8 @@ class ContributorView {
     [[nodiscard]] std::optional<Milliseconds> draw(const WorkloadHistory& work, const HardwareHistory& hardware,
                                                    Milliseconds latest, TimeRange selection, TimeRange viewport,
                                                    Milliseconds cursor, Resource resource, bool dragging,
-                                                   std::optional<Milliseconds>& hover, const PlotPalette& colors);
+                                                   std::optional<Milliseconds>& hover, const PlotPalette& colors,
+                                                   int peakLabels);
     std::optional<PlotHit> takePlotHit() {
         return details_.takePlotHit();
     }

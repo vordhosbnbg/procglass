@@ -1,5 +1,6 @@
 #include "app/WorkloadTrackView.hpp"
 #include "app/ChartReadouts.hpp"
+#include "app/PeakLabels.hpp"
 #include "app/Typography.hpp"
 #include <cmath>
 #include <cstdio>
@@ -90,7 +91,8 @@ void WorkloadTrackView::chooseMember(const WorkloadHistory& work) {
 }
 std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work, TimeRange viewport,
                                                     TimeRange selection, Milliseconds cursor,
-                                                    std::optional<Milliseconds>& hover, const PlotPalette& palette) {
+                                                    std::optional<Milliseconds>& hover, const PlotPalette& palette,
+                                                    int peakLabels) {
     const auto tint = [](ImU32 c) { return ImGui::GetColorU32(c); };
     using namespace std::chrono_literals;
     if (!work.contains(lane_)) {
@@ -209,6 +211,25 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
             series(WorkMetric::writes, tint(palette.secondary), false);
         draw->AddRectFilled({xAt(selection.begin), top}, {xAt(selection.end), bottom}, tint(palette.selectionFill));
         draw->AddLine({xAt(cursor), top}, {xAt(cursor), bottom}, tint(palette.selectionEdge));
+        if (peakLabels) {
+            ChartPeaks primary, secondary;
+            auto peaks = [&](WorkMetric metric, ChartPeaks& output) {
+                PeakFinder finder(viewport, output);
+                for (const auto& frame : tracks_.spans()) {
+                    const auto& v = frame[metric];
+                    finder.observe(frame.begin, frame.end, v.reported ? v.sum : noReading);
+                }
+                finder.finish();
+            };
+            peaks(m, primary);
+            if (io)
+                peaks(WorkMetric::writes, secondary);
+            const std::array labels{
+                PeakSeries{primary, io ? "Read" : names[row], unit, limit, tint(palette.primary), top, bottom},
+                PeakSeries{secondary, "Write", unit, limit, tint(palette.secondary), top, bottom}};
+            drawPeakLabels(viewport, {plotMin_.x, top}, {plotMax_.x, bottom}, labels, peakLabels,
+                           hover ? std::optional<float>(xAt(inspected)) : std::nullopt);
+        }
         if (hover)
             draw->AddLine({xAt(inspected), top}, {xAt(inspected), bottom}, ImGui::GetColorU32(ImGuiCol_Text));
         draw->PopClipRect();

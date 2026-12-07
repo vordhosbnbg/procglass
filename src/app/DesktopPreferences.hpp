@@ -7,6 +7,7 @@ struct DesktopPreferences {
     bool minimizeToTrayOnClose{true};
     bool startMinimizedInTray{true};
     GraphLayout graphs{};
+    int peakLabels{1};
     bool operator==(const DesktopPreferences&) const = default;
 };
 

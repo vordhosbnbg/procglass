@@ -8,7 +8,8 @@ namespace procglass {
 std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, const HardwareHistory& hardware,
                                                   Milliseconds latest, TimeRange selection, TimeRange viewport,
                                                   Milliseconds cursor, Resource resource, bool dragging,
-                                                  std::optional<Milliseconds>& hover, const PlotPalette& colors) {
+                                                  std::optional<Milliseconds>& hover, const PlotPalette& colors,
+                                                  int peakLabels) {
     if (detailResource_ != resource)
         detailOpen_ = false;
     if (detailOpen_) {
@@ -17,7 +18,7 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
             detailOpen_ = false;
             restoreRowFocus_ = ImGui::GetIO().NavVisible;
         } else
-            return details_.draw(work, viewport, selection, cursor, hover, colors);
+            return details_.draw(work, viewport, selection, cursor, hover, colors, peakLabels);
     }
     if (resource == Resource::network) {
         ImGui::TextWrapped("Network traffic is measured at the interface. Workload counters are unavailable.");
