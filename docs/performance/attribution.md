@@ -29,3 +29,24 @@ The table covers three alternating cold-tray runs per mode on the baseline host.
 The workload scans added 6.96 CPU ms/s to the median idle result and 0.80 MiB to early RSS. After 304.5 seconds of unopened workload capture, a separate 12-second measurement used 13.72 MiB RSS, 7.30 CPU ms/s and six voluntary switches/s with the full retention window. Workload capture stays opt-in to preserve the default 2 CPU ms/s tray budget. Process churn and permissions affect scan cost and coverage. Timing on this workstation includes other desktop activity.
 
 In a pseudo-terminal, one shell launched two simultaneous `cmake --build` processes and a standalone Clang invocation. Each Ninja runner started the same unfamiliar CPU worker in its own process group. A transient user service ran concurrently. A reader first requested the archive after both builds exited. Five scans remained at 17 seconds. Each worker had measured CPU and retained its own CMake PID through its Ninja parent. The independent compiler and the user service retained separate identities. A worker creating another process group inside an observed job keeps that job's ancestry. Workers missed entirely between scans can appear only in aggregate counters.
+
+## Experiment with workload scans every 100 ms
+
+Measured 2026-12-08 on the [CPU baseline host](cpu-baseline.md) with ProcGlass 0.10.0 and Clang 23.1.5 Release. A separate experimental build changed no-argument startup to enable workload capture, set its existing scan cadence to 100 ms, and raised the archive frame limit from 76 to 3,001 to preserve five minutes of retention. All three modes used 100 ms hardware sampling and the existing process, cgroup and GPU attribution paths.
+
+The private KWin 6.8.4 Wayland session ran at 1440 × 900 and 119.85 Hz. With the window open, the same six hardware charts followed a 30-second viewport in a 1200 × 820 window with one labeled peak and a stationary pointer. Two runs per mode used fresh processes in the order hardware-only, four-second capture, 100 ms capture, then the reverse. Each run measured 12 seconds in the unopened tray, the duration of a clean eight-job build of `procglass_core` and `procglass_linux` in the tray, 12 seconds in the warmed live window, and four seconds after closing back to the tray. CPU timings used the process CPU clock with tracing disabled. Voluntary context switches are a proxy for wakeups.
+
+| ProcGlass CPU, one core = 100% | Hardware only | Workloads every 4 s | Workloads every 100 ms |
+| --- | ---: | ---: | ---: |
+| Tray before first open | 1.20% | 2.03% | 30.91% |
+| Tray during an eight-job build | 0.89% | 1.34% | 23.91% |
+| Live overview at 119.85 Hz | 7.40% | 7.64% | 34.92% |
+| Tray after closing the overview | 1.23% | 2.02% | 33.51% |
+
+Values are medians of two observations. At 100 ms, cold-tray runs used 30.61% and 31.21% of a core. Live-window runs used 33.91% and 35.93%. Cold-tray voluntary context switches stayed near 60/s in all three modes. Main-thread CPU was about 5% of a core with the live window open in all three modes. The collector accounts for nearly all the increase.
+
+Clean build times were 11.91–11.95 seconds with hardware-only monitoring, 10.76–11.92 seconds with four-second capture, and 12.79–13.20 seconds with 100 ms capture. These are two observations per mode.
+
+The shorter 100 ms runs ended the unopened tray measurement at 54.3 MiB median RSS. The hardware-only and four-second modes measured 44.6 and 46.2 MiB. A separate 100 ms run warmed for 302 seconds before measuring mature retention. At the end of the unopened tray interval it used **159.9 MiB RSS and 36.46% of one core**. It used **392.3 MiB and 43.79%** in the live window, then **249.1 MiB and 37.17%** after closing. The window publishes its own workload history copy for inspection and retains it after closing. RSS includes shared mappings and varies with the graphics driver. Mature retention figures are from one run.
+
+A separate instrumented run observed about 430 processes and 132 cgroups per scan. Each tray scan used 23.2 ms of collector CPU on average and had a 31.2 ms p95 wall time. While the window was open, scan CPU averaged 31.8 ms and p95 wall time was 38.3 ms. Grouping and history append added 0.22–0.31 ms per scan. Publishing the workload archive to the window averaged 0.42 ms per update. The instrumented run recorded 120 consecutive workload scans in each 12-second tray and live interval, with no missed deadlines. The live interval submitted 1,439 frames, received 1,438 presentation confirmations and zero discards, and had 8.34 ms median presentation spacing. The remaining submission fell within 2.85 ms of the end of the interval. Closing the window stopped rendering while scans continued. The timed CPU comparison above uses separate uninstrumented runs.
