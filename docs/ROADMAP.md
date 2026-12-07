@@ -6,6 +6,26 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
+### R-044 · Cache peak-label text, geometry and placement
+
+**Depends on** R-037, R-041. In the 0.9.0 Callgrind live run, peak labels accounted for 23.3 million of the plot layer’s 47.6 million instructions. Keep a bounded cache per visible chart for the ranked observations, formatted values, glyph geometry and placement. Anchor each marker to its recorded timestamp. Reuse its label while it scrolls. Reconsider ranking when the visible candidates or series scales change, and placement when a label reaches a clip edge, another label or the hover cursor. Invalidate affected entries on graph, style, font or scale changes. [0.9.0 profile](performance/callgrind-0.9.0.html)
+
+**Accept when** a translation between those boundaries performs zero peak ranking, formatting, text measurement or glyph generation after warm-up. Compare hardware and workload charts against a fresh render with zero through three labels, including ties, gaps, cursor collisions and peaks entering or leaving the viewport. Record cache size and the change in scroll-only CPU time.
+
+### R-045 · Retain chart overlays across scroll-only frames
+
+**Depends on** R-044. The 0.9.0 live trace copied a median 24.5 KiB of moving geometry per animation-only frame while history uploads and full layouts were already zero. Keep row backgrounds, horizontal grid lines and dividers in screen coordinates. Keep time ticks, peak anchors and selection bounds in capture coordinates and move them with the same fractional time transform as the chart. Update glyphs, readouts and inspection when their displayed contents change. In the baseline, 70 of 350 animation-only frames crossed a readout boundary between publications.
+
+**Accept when** an ordinary translation updates the time transform with zero overlay mesh rebuilds or vertex/index copies. Exercise tick entry and exit, capture-time rounding, a stationary pointer over moving data, selection, pan and eased zoom. Compare complete frames at identical fractional positions and display scales against fresh draws, including clipping and draw order. Record bytes and CPU for both pure translations and boundary crossings.
+
+### R-046 · Reuse Vulkan drawing commands and qualify smooth 120 Hz scrolling
+
+**Depends on** R-045. The 0.9.0 render thread spent about 75 µs per scroll-only frame recording draws. Reuse the stable drawing commands for each swapchain image. Put the changing time transform and draw parameters in storage safe to update after that image’s fence signals. Refresh commands when geometry bindings, draw order or render targets change. Handle ring wrap, resize and swapchain recreation, and keep the existing fresh-recording path for unsupported draws. Verify repeated submissions and resource lifetimes with Vulkan validation.
+
+**Shared acceptance for R-044 through R-046.** Save at least **100 µs of mean render-thread CPU per scroll-only frame** against a matched 0.9.0 Clang Release run. Time paint entry through presentation return with the thread CPU clock. Include every submitted animation-only frame, including readout crossings. The reference measured 387 µs across 1,319 such frames on private KWin at 119.85 Hz. Repeat with the warmed 1200 × 820 six-chart overview, a 30-second viewport, 100 ms hardware samples, one peak per chart and a stationary pointer. Report the paired means, sample-frame costs and uninstrumented process CPU to expose work shifted to publication or another thread.
+
+On the physical 120 Hz display, use presentation feedback to verify that live following continues to show distinct fractional positions at refresh cadence. Compare frame spacing, discards and input-to-presentation latency with 0.9.0. Exercise sample arrivals, pan and eased zoom, check full-window pixels at matching times, and confirm pinned idle and minimize retain their existing behavior. Record the measured saving and pacing results before closing the group. [Physical comparison method](performance/live-compositor.md)
+
 ## In progress
 
 ## Exploration
