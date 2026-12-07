@@ -1,10 +1,12 @@
 #pragma once
 
+#include "collect/linux/GpuSampler.hpp"
 #include "collect/linux/HardwareCounters.hpp"
 #include "core/HardwareHistory.hpp"
 
 namespace procglass {
 struct HardwareReading {
+    GpuPercentages gpu;
     std::optional<MemoryReading> memory;
     std::optional<DeviceCounters> disk, network;
     std::optional<std::uint64_t> cpuStall, memoryStall, ioStall;
@@ -17,10 +19,11 @@ class HardwareSampler {
         return devices_;
     }
     [[nodiscard]] std::optional<DeviceCounters> readDisk() const;
-    [[nodiscard]] HardwareReading read() const;
+    [[nodiscard]] HardwareReading read();
 
   private:
     DeviceNames devices_;
+    GpuSampler gpus_;
     std::string diskGenerationPath_;
     std::string interfaceIndexPath_;
 };

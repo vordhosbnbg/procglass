@@ -8,6 +8,14 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## In progress
 
+### R-030 · Add a GPU utilization graph with an adapter selector
+
+Show one GPU row in the hardware timeline. Capture each detected adapter independently so the selector can switch the entire visible history, hover reading and interval summary while keeping the same zoom and pin. Use the driver-reported utilization percentage on a fixed 0–100% axis. Preserve measured zero and leave gaps across missing readings or suspend. R-012 owns the separate question of per-workload GPU attribution.
+
+**Accept when** a live supported adapter shows device-wide usage, a two-adapter replay switches between distinct histories at the same instant, and summaries and comparison intervals follow the selector. Verify single-adapter, missing-counter and suspended-device behavior. Keep the CPU tray and existing disk selection semantics.
+
+**Collection verified in 0.7.1.** Linux discovers up to 16 PCI graphics adapters at startup in bus-address order. NVIDIA uses the installed driver’s optional NVML library. Drivers exposing `gpu_busy_percent` use sysfs. The closed-window recorder retains the readings at hardware cadence. Each hardware interval adds 16 bytes, or 48,016 bytes in a full 3,001-slot ring. A live RTX 3080 Ti returned 16–34% during ten 100 ms polls. A Release probe measured 12.6 µs of CPU time per GPU poll over 2,000 reads on that host. Both Clang presets passed all 20 tests. The sysfs fixture checks distinct adapters, identical model labels, measured idle, suspend, invalid readings and an unsupported device.
+
 ## Exploration
 
 ### R-011 · Arm a bounded high-resolution Linux capture

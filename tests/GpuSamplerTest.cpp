@@ -1,0 +1,51 @@
+#include "collect/linux/HardwareSampler.hpp"
+#include <cmath>
+#include <cstdlib>
+#include <fstream>
+
+using namespace procglass;
+namespace fs = std::filesystem;
+using namespace std::chrono_literals;
+int main() {
+    char dir[] = "/tmp/procglass-gpu-XXXXXX";
+    if (!mkdtemp(dir))
+        return 1;
+    struct Fixture {
+        fs::path root;
+        ~Fixture() {
+            std::error_code ec;
+            fs::remove_all(root, ec);
+        }
+    } fixture{dir};
+    const auto card = [&](const char* bus, const char* type) {
+        const auto root = fixture.root / bus;
+        fs::create_directories(root / "power");
+        std::ofstream(root / "class") << type;
+        std::ofstream(root / "vendor") << "0x1002\n";
+        return root;
+    };
+    const auto second = card("0000:03:00.0", "0x038000");
+    const auto first = card("0000:01:00.0", "0x030000");
+    card("0000:01:00.1", "0x040300");
+    card("0000:04:00.0", "0x030200");
+    std::ofstream(first / "gpu_busy_percent") << "0\n";
+    std::ofstream(second / "gpu_busy_percent") << "75\n";
+    std::vector<GpuAdapter> names;
+    GpuSampler sampler(names, fixture.root);
+    if (names.size() != 3 || !names[0].label.ends_with("01:00.0") || !names[1].label.ends_with("03:00.0") ||
+        !names[0].hasUtilization || !names[1].hasUtilization || names[2].hasUtilization)
+        return 1;
+    HardwareReading before, after;
+    before.gpu = sampler.read();
+    std::ofstream(first / "gpu_busy_percent") << "100\n";
+    std::ofstream(second / "power/runtime_status") << "suspended\n";
+    after.gpu = sampler.read();
+    const auto interval = hardwareInterval(0ms, 100ms, before, after);
+    if (before.gpu.fraction(1) != .75 || after.gpu.fraction(0) != 1 || interval.gpu.fraction(0) != 0 ||
+        std::isfinite(interval.gpu.fraction(1)) || std::isfinite(before.gpu.fraction(2)))
+        return 1;
+    std::ofstream(first / "gpu_busy_percent") << "101\n";
+    std::ofstream(second / "power/runtime_status") << "active\n";
+    const auto resumed = sampler.read();
+    return std::isfinite(resumed.fraction(0)) || resumed.fraction(1) != .75;
+}

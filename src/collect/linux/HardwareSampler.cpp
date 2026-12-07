@@ -81,7 +81,8 @@ std::string selectDevice(const char* overrideKey, const char* directory) {
 } // namespace
 
 HardwareSampler::HardwareSampler()
-    : devices_{selectDevice("PROCGLASS_DISK", "/sys/block"), selectDevice("PROCGLASS_INTERFACE", "/sys/class/net")} {
+    : devices_{selectDevice("PROCGLASS_DISK", "/sys/block"), selectDevice("PROCGLASS_INTERFACE", "/sys/class/net")},
+      gpus_(devices_.gpus) {
     if (!devices_.disk.empty()) {
         auto base = "/sys/class/block/" + devices_.disk + "/";
         std::error_code error;
@@ -103,8 +104,9 @@ std::optional<DeviceCounters> HardwareSampler::readDisk() const {
     return counters;
 }
 
-HardwareReading HardwareSampler::read() const {
+HardwareReading HardwareSampler::read() {
     HardwareReading reading;
+    reading.gpu = gpus_.read();
     reading.memory = readRows("/proc/meminfo", memoryReading);
     reading.cpuStall = readRows("/proc/pressure/cpu", pressureMicros);
     reading.memoryStall = readRows("/proc/pressure/memory", pressureMicros);
@@ -126,6 +128,10 @@ HardwareReading HardwareSampler::read() const {
 HardwareInterval hardwareInterval(Milliseconds begin, Milliseconds end, const HardwareReading& before,
                                   const HardwareReading& after) {
     HardwareInterval interval{begin, end, {}};
+    // Driver utilization is a sampled gauge. Hold the observed start reading only across a valid pair.
+    for (std::size_t i = 0; i < GpuPercentages::capacity; ++i)
+        if (after.gpu.percent[i] <= 100)
+            interval.gpu.percent[i] = before.gpu.percent[i];
     auto& values = interval.measured;
     if (before.memory && after.memory) {
         const auto& start = *before.memory;
