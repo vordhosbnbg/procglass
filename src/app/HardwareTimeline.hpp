@@ -44,9 +44,13 @@ class HardwareTimeline {
     [[nodiscard]] float scrollY() const {
         return scrollY_;
     }
+    void cancelDrag() {
+        grab_.reset();
+        dragging_ = false;
+    }
     void finishDrag() {
         restorePlotFocus_ = plotFocused_ && ImGui::GetIO().NavVisible;
-        dragging_ = false;
+        cancelDrag();
         workloadInspector_.restoreSelection();
     }
     [[nodiscard]] const TimelineView& view() const {
@@ -88,6 +92,11 @@ class HardwareTimeline {
     std::optional<InspectorState> displayedInspector_;
     EasedValue inspectorOpacity_{1}, reservedLines_{4.5};
     bool layoutChanged_{};
+    struct Grab {
+        TimeRange range;
+        float startX, lastX, width;
+    };
+    std::optional<Grab> grab_;
     bool dragging_{};
     float dragX_{}, scrollY_{};
     Milliseconds cursor_{};

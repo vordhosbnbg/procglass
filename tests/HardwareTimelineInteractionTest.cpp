@@ -43,6 +43,57 @@ bool closeSettingsAtScale(int uiScale, int fontScale) {
     return !dialog.open() && dialog.buttonFocused();
 }
 
+bool middlePan(const procglass::HardwareHistory& history, bool animate) {
+    using namespace std::chrono_literals;
+    procglass::HardwareTimeline timeline;
+    timeline.appearance().animateTransitions = animate;
+    auto& io = ImGui::GetIO();
+    auto frame = [&] {
+        ImGui::NewFrame();
+        timeline.draw(history, 100s, {});
+        ImGui::Render();
+    };
+    auto button = [&](ImGuiMouseButton b, bool down) {
+        io.AddMouseButtonEvent(b, down);
+        frame();
+    };
+    auto move = [&](float x, float y) {
+        io.AddMousePosEvent(x, y);
+        frame();
+    };
+    move(210, 70);
+    frame();
+    button(ImGuiMouseButton_Middle, true);
+    button(ImGuiMouseButton_Middle, false);
+    if (!timeline.view().following() || timeline.view().selection())
+        return false;
+    button(ImGuiMouseButton_Left, true);
+    button(ImGuiMouseButton_Left, false);
+    const auto pin = timeline.view().selection();
+    if (!pin)
+        return false;
+    button(ImGuiMouseButton_Middle, true);
+    move(330, 70);
+    const auto first = timeline.displayedRange().end;
+    move(270, 70);
+    const auto second = timeline.displayedRange().end;
+    if (first >= second || std::abs((100s - first - 2 * (100s - second)).count()) > 1)
+        return false;
+    move(310, 570);
+    button(ImGuiMouseButton_Middle, false);
+    const auto stopped = timeline.displayedRange().end;
+    move(200, 70);
+    if (stopped >= second || timeline.displayedRange().end != stopped)
+        return false;
+    button(ImGuiMouseButton_Middle, true);
+    timeline.cancelDrag();
+    move(320, 70);
+    button(ImGuiMouseButton_Middle, false);
+    const auto selection = timeline.view().selection();
+    return timeline.displayedRange().end == stopped && selection && selection->begin == pin->begin &&
+           selection->end == pin->end;
+}
+
 int main() {
     using namespace std::chrono_literals;
     ImGui::CreateContext();
@@ -60,6 +111,8 @@ int main() {
         if (i != 40 && !history.append(item))
             return 1;
     }
+    if (!middlePan(history, false) || !middlePan(history, true))
+        return 1;
     procglass::HardwareTimeline timeline;
     timeline.appearance().animateTransitions = false;
     auto frame = [&](procglass::Milliseconds end) {

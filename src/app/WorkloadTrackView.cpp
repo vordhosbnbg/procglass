@@ -20,11 +20,11 @@ std::array<char, 128> memberLabel(const SubjectInfo& m) {
 
 // Input addresses the plot in the last displayed layout. Consume its bounds once,
 // so a collapsed, expired or scrolled-away track cannot capture a later gesture.
-std::optional<double> WorkloadTrackView::takeWheelAnchor() {
+std::optional<PlotHit> WorkloadTrackView::takePlotHit() {
     const auto left = plotMin_.x, width = plotMax_.x - left;
     const bool hit = width > 0 && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(plotMin_, plotMax_);
     plotMax_ = plotMin_;
-    return hit ? std::optional<double>{(ImGui::GetIO().MousePos.x - left) / width} : std::nullopt;
+    return hit ? std::optional<PlotHit>{{(ImGui::GetIO().MousePos.x - left) / width, width}} : std::nullopt;
 }
 void WorkloadTrackView::open(SubjectRef lane) {
     focusMember_ = ImGui::GetIO().NavVisible;
@@ -224,7 +224,7 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
         "%s GPU counters were not captured.",
         process ? "Task I/O includes waited-for children. Shared pages can occur in multiple RSS readings."
                 : "Unit storage and CPU exclude separately attributed nested units. Unit RSS was not captured.");
-    if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+    if (hovered && !ImGui::IsMouseDown(ImGuiMouseButton_Middle) && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
         return inspected;
     return {};
 }

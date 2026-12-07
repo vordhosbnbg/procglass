@@ -20,12 +20,6 @@ Use actual elapsed sample time to normalize disk and network counter deltas to r
 
 **Accept when** switching among `n/a`, zero, multi-digit values and KiB/s or MiB/s leaves label and plot positions fixed at each tested width. A fixture transferring 1 MiB in 100 ms, 10 MiB in one second or 100 MiB in ten seconds must show 10 MiB/s in every case. Exercise a narrow window and independent UI and font scaling.
 
-### R-026 · Pan the shared timeline with a middle-button drag
-
-Press and hold the middle mouse button over a hardware or workload plot to grab its time axis. Dragging right reveals older data, and dragging left reveals newer data. Keep the grabbed timestamp under the pointer at the current zoom, including during rapid reversals. The first movement leaves live following. Clamp at the retained bounds and use the existing follow-live behavior at the newest edge. Direct manipulation should track the pointer in both animation modes.
-
-**Accept when** all synchronized rows move together at short and long zoom spans and a stationary middle click leaves the viewport alone. Verify dragging across a plot boundary, release outside the plot, focus loss and window hide. Preserve any pin, selected interval and workload identity. Exercise left-drag selection, wheel panning and Ctrl+wheel zoom after release.
-
 ### R-027 · Deliver a sharp application icon at desktop display sizes
 
 Replace the single 32 × 32 static window icon with artwork that resolves cleanly at both small and high-DPI sizes. Retain the recognizable lens and trace. Derive appropriately sized representations from a scalable or high-resolution master and supply them to SDL and desktop integration wherever the application icon is displayed. The panel's live CPU history remains a distinct graphic.
@@ -93,6 +87,14 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-026 · Pan the shared timeline with a middle-button drag
+
+Press and hold the middle mouse button over a hardware or workload plot to grab its time axis. Dragging right reveals older data, and dragging left reveals newer data. Keep the grabbed timestamp under the pointer at the current zoom, including during rapid reversals. The first movement leaves live following. Clamp at the retained bounds and use the existing follow-live behavior at the newest edge. Direct manipulation should track the pointer in both animation modes.
+
+**Accept when** all synchronized rows move together at short and long zoom spans and a stationary middle click leaves the viewport alone. Verify dragging across a plot boundary, release outside the plot, focus loss and window hide. Preserve any pin, selected interval and workload identity. Exercise left-drag selection, wheel panning and Ctrl+wheel zoom after release.
+
+**Completed 2026-12-07 in 0.6.9.** Native Plasma Wayland replay verified a stationary middle click, a one-second hardware viewport, immediate direction reversal, and release outside the plot. A 100-pixel middle drag on a workload track moved its range by 113 ms and preserved the selected worker and interval. Minimizing or closing during a grab and reopening left no active drag. Left selection, wheel pan and Ctrl+wheel zoom worked after release. The ImGui fixture also exercised 30-second panning in both motion modes. Both Clang presets passed all 17 tests.
 
 ### R-024 · Close Settings from an X in the dialog header
 

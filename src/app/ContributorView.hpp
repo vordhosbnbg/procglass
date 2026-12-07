@@ -9,8 +9,8 @@ class ContributorView {
                                                    Milliseconds latest, TimeRange selection, TimeRange viewport,
                                                    Milliseconds cursor, Resource resource, bool dragging,
                                                    std::optional<Milliseconds>& hover, const PlotPalette& colors);
-    std::optional<double> takeWheelAnchor() {
-        return details_.takeWheelAnchor();
+    std::optional<PlotHit> takePlotHit() {
+        return details_.takePlotHit();
     }
     [[nodiscard]] bool expanded() const {
         return expanded_;

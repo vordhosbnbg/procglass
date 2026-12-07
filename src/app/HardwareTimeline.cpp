@@ -136,11 +136,26 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
         ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
         ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelX);
     }
-    const auto trackAnchor = contributors_.takeWheelAnchor();
+    const auto track = contributors_.takePlotHit();
     const auto relative = std::clamp((mouse.x - origin.x) / width, 0.f, 1.f);
-    if (!dragging_ && wheel != 0 && ImGui::GetIO().KeyCtrl && (hovered || trackAnchor)) {
-        view_.zoomByWheel(wheel, hovered ? relative : *trackAnchor, end, oldest, now, appearance_.animateTransitions);
-    } else if ((hovered || trackAnchor) && !dragging_ && !ImGui::GetIO().KeyCtrl) {
+    if (!dragging_ && (hovered || track) && ImGui::IsMouseClicked(ImGuiMouseButton_Middle))
+        grab_ = Grab{displayedRange_, mouse.x, mouse.x, hovered ? width : track->width};
+    if (grab_) {
+        if (ImGui::IsMousePosValid() && grab_->lastX != mouse.x) {
+            const auto span = grab_->range.end - grab_->range.begin;
+            const auto shift =
+                Milliseconds{std::lround((double(mouse.x) - grab_->startX) * span.count() / grab_->width)};
+            view_.setDuration(span);
+            view_.panTo(grab_->range.end - shift, end, oldest);
+            grab_->lastX = mouse.x;
+        }
+        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+        if (!ImGui::IsMouseDown(ImGuiMouseButton_Middle))
+            grab_.reset();
+    } else if (!dragging_ && wheel != 0 && ImGui::GetIO().KeyCtrl && (hovered || track)) {
+        view_.zoomByWheel(wheel, hovered ? relative : track->fraction, end, oldest, now,
+                          appearance_.animateTransitions);
+    } else if ((hovered || track) && !dragging_ && !ImGui::GetIO().KeyCtrl) {
         const float delta = std::abs(ImGui::GetIO().MouseWheelH) > std::abs(wheel) ? ImGui::GetIO().MouseWheelH : wheel;
         if (delta != 0)
             view_.panByWheel(delta, end, oldest, now, appearance_.animateTransitions);
@@ -152,7 +167,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
     const auto pointerTime =
         range.begin + Milliseconds{std::min(view_.duration().count() - 1,
                                             static_cast<Milliseconds::rep>(relative * view_.duration().count()))};
-    if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    if (hovered && !grab_ && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         const int row = std::clamp(static_cast<int>((mouse.y - origin.y) / rowHeight), 0, 3);
         focus_ = static_cast<Resource>(row);
         if (mouse.y >= origin.y + row * rowHeight + plotOffset(row)) {
@@ -171,7 +186,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
         dragging_ = ImGui::IsMouseDown(ImGuiMouseButton_Left);
     }
     plotFocused_ = ImGui::IsItemFocused();
-    if (plotFocused_) {
+    if (plotFocused_ && !grab_) {
         const auto pressed = [](ImGuiKeyChord key) { return ImGui::Shortcut(key, ImGuiInputFlags_Repeat); };
         const int resourceStep = int(pressed(ImGuiKey_DownArrow)) - int(pressed(ImGuiKey_UpArrow));
         if (resourceStep)

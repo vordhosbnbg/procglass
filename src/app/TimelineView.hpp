@@ -46,6 +46,7 @@ class TimelineView {
     [[nodiscard]] bool zooming() const {
         return zoom_.has_value();
     }
+    void panTo(Milliseconds right, Milliseconds latest, Milliseconds oldest);
     void pan(Milliseconds by, Milliseconds latest, Milliseconds oldest, double now = 0, bool animate = false);
     void panByWheel(double delta, Milliseconds latest, Milliseconds oldest, double now, bool animate);
     void pin(Milliseconds time, Milliseconds right);

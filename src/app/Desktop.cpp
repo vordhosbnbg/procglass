@@ -250,9 +250,13 @@ class Desktop {
                 if (event.key.key == SDLK_Q && (event.key.mod & SDL_KMOD_CTRL))
                     g_main_loop_quit(loop_);
                 break;
+            case SDL_EVENT_WINDOW_FOCUS_LOST:
+                timeline_.cancelDrag();
+                break;
             case SDL_EVENT_WINDOW_HIDDEN:
             case SDL_EVENT_WINDOW_MINIMIZED:
                 visible_ = false;
+                timeline_.cancelDrag();
                 timeline_.resetLiveEdge();
                 break;
             case SDL_EVENT_WINDOW_SHOWN:

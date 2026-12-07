@@ -129,11 +129,14 @@ void TimelineView::pan(Milliseconds by, Milliseconds latest, Milliseconds oldest
             if ((target > origin && by > 0ms) || (target < origin && by < 0ms))
                 origin = target;
         }
+    panTo(origin + by, latest, oldest);
+    easeNavigationFrom(previous, latest, oldest, now, animate);
+}
+void TimelineView::panTo(Milliseconds right, Milliseconds latest, Milliseconds oldest) {
     zoom_.reset();
-    right_ = std::clamp(origin + by, std::min(latest, oldest + duration_), latest);
+    right_ = std::clamp(right, std::min(latest, oldest + duration_), latest);
     if (*right_ >= latest)
         follow();
-    easeNavigationFrom(previous, latest, oldest, now, animate);
 }
 void TimelineView::panByWheel(double delta, Milliseconds latest, Milliseconds oldest, double now, bool animate) {
     const double by = panRemainder_ - delta * duration_.count() / 5.;
