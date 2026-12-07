@@ -3,6 +3,7 @@
 #include "collect/linux/HardwareSampler.hpp"
 #include "collect/linux/SystemCpu.hpp"
 #include "core/CpuHistory.hpp"
+#include "core/SamplingInterval.hpp"
 
 #include <memory>
 #include <mutex>
@@ -12,8 +13,8 @@ namespace procglass {
 
 struct CpuSnapshot {
     static constexpr Milliseconds retention = std::chrono::minutes(5);
-    CpuHistory history{300};
-    HardwareHistory hardware{300};
+    CpuHistory history{1 + retention / SamplingInterval{}.duration()};
+    HardwareHistory hardware{1 + retention / SamplingInterval{}.duration()};
     DeviceNames devices;
     Milliseconds end{};
 };
@@ -23,7 +24,7 @@ class CpuCapture {
   public:
     explicit CpuCapture(DeviceNames devices = {}, long ticksPerSecond = 0);
     void observe(Milliseconds bootTime, Milliseconds awakeTime, std::optional<CpuCounters> counters,
-                 const HardwareReading& hardware = {});
+                 const HardwareReading& hardware = {}, SamplingInterval interval = {});
     [[nodiscard]] const CpuSnapshot& snapshot() const {
         return snapshot_;
     }
@@ -32,6 +33,7 @@ class CpuCapture {
     CpuSnapshot snapshot_;
     long ticksPerSecond_;
     HardwareReading previousHardware_;
+    SamplingInterval previousInterval_;
     Milliseconds lastAwake_{};
     std::optional<CpuCounters> previous_;
 };

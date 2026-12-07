@@ -4,6 +4,14 @@ Updated 2026-12-07. The default executable records a CPU tray graph and four syn
 
 Stable IDs survive reordering. **Pending** items describe the implementation path. **Exploration** items preserve a question, its prerequisites, and the evidence needed to adopt a solution. Move an item to **In progress** when work begins and to **Done** after its acceptance checks pass. Record the date, preset, checks run, and outstanding platform limits. Keep long results in a linked report when needed. Run `python3 tools/checkRoadmap.py` after moving or adding items.
 
+## In progress
+
+### R-022 · Set the sampling interval in Settings
+
+Use a session-wide slider with 19 positions. Start at one second, offer tenths of a second from 0.1 to 1.0, then whole seconds through 10. Apply changes to the recorder while it runs, preserve recorded timestamps and selections, and keep sampling after closing to the tray. Check both endpoints, the step at one second, time-weighted readings and the five-minute hardware history at the fastest setting.
+
+**Capture model.** All 17 Clang Debug tests passed, including a 3,000-interval hardware history at 100 ms and valid ten-second observations followed by a late-sample gap.
+
 ## Exploration
 
 ### R-011 · Arm a bounded high-resolution Linux capture

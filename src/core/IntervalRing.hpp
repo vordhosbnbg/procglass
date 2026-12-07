@@ -13,6 +13,16 @@ using Milliseconds = std::chrono::milliseconds;
 template <class Interval> class IntervalRing {
   public:
     explicit IntervalRing(std::size_t capacity) : slots_(capacity) {}
+    void ensureCapacity(std::size_t capacity) {
+        if (slots_.size() >= capacity)
+            return;
+        std::vector<Interval> larger(capacity);
+        auto dest = larger.begin();
+        for (auto part : intervals())
+            dest = std::copy(part.begin(), part.end(), dest);
+        slots_.swap(larger);
+        first_ = 0;
+    }
     [[nodiscard]] bool append(const Interval& value) {
         if (slots_.empty() || value.begin < Milliseconds::zero() || value.end <= value.begin)
             return false;

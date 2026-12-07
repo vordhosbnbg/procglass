@@ -24,6 +24,9 @@ class CpuHistory {
 
     // Gaps are allowed. Invalid or overlapping input leaves existing history intact.
     [[nodiscard]] bool append(CpuInterval interval);
+    void ensureCapacity(std::size_t capacity) {
+        ring_.ensureCapacity(capacity);
+    }
     void discardBefore(Milliseconds cutoff) {
         ring_.discardBefore(cutoff);
     }

@@ -58,12 +58,19 @@ CpuRecorder::CpuRecorder(bool workloads) : capture_(sampler_.devices(), sysconf(
 }
 
 void CpuCapture::observe(Milliseconds bootTime, Milliseconds awakeTime, std::optional<CpuCounters> counters,
-                         const HardwareReading& hardware) {
+                         const HardwareReading& hardware, SamplingInterval interval) {
     const auto elapsed = bootTime - snapshot_.end;
     const auto awake = awakeTime - lastAwake_;
     if (elapsed < 0ms || awake < 0ms)
         return;
-    if (elapsed > 0ms && elapsed <= 2s && std::abs((elapsed - awake).count()) <= 2) {
+    if (interval != previousInterval_) {
+        const auto capacity = 1 + CpuSnapshot::retention / interval.duration();
+        snapshot_.hardware.ensureCapacity(capacity);
+        snapshot_.history.ensureCapacity(capacity);
+    }
+    const auto expected = std::max(interval.duration(), previousInterval_.duration());
+    previousInterval_ = interval;
+    if (elapsed > 0ms && elapsed <= 2 * expected && std::abs((elapsed - awake).count()) <= 2) {
         auto interval = hardwareInterval(snapshot_.end, bootTime, previousHardware_, hardware);
         if (previous_ && counters) {
             if (auto busy = cpuBusyFraction(*previous_, *counters)) {

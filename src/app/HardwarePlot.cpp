@@ -12,7 +12,8 @@ void HardwarePlot::prepare(const HardwareHistory& history, Milliseconds latest, 
     columns_.assign(pixels, HardwareValues{});
     peaks_ = {};
     const auto duration = (range.end - range.begin).count();
-    for (auto part : history.intervals()) {
+    const auto parts = history.intervals();
+    for (auto part : parts) {
         for (const auto& item : part) {
             const auto left = std::max(item.begin, range.begin), right = std::min(item.end, range.end);
             if (left >= right)
@@ -29,11 +30,12 @@ void HardwarePlot::prepare(const HardwareHistory& history, Milliseconds latest, 
             }
         }
     }
+    const auto spanBudget = std::min<size_t>(pixels, 4 * (parts[0].size() + parts[1].size()) + 1);
     for (unsigned m = 0; m < series_.size(); ++m) {
         auto& series = series_[m];
         series.clear();
-        // 300 retained observations bound the number of spans, including mixed edge columns.
-        series.reserve(std::min(pixels, 1201));
+        if (series.capacity() < spanBudget)
+            series.reserve(std::min<size_t>(pixels, std::max(spanBudget, 2 * series.capacity())));
         for (unsigned x = 0; x < columns_.size(); ++x) {
             const auto peak = columns_[x].values[m];
             if (!std::isfinite(peak))

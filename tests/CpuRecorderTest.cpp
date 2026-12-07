@@ -8,7 +8,34 @@
 using namespace std::chrono_literals;
 using namespace procglass;
 
+bool variableIntervals() {
+    CpuCapture capture;
+    constexpr SamplingInterval fast{1}, slow{19};
+    for (int step = 1; step <= 19; ++step) {
+        const auto expected = step <= 10 ? step * 100ms : (step - 9) * 1s;
+        if (SamplingInterval{step}.duration() != expected)
+            return false;
+    }
+    CpuCounters counters{100, 100};
+    auto sample = [&](Milliseconds t, SamplingInterval interval) {
+        ++counters.busyTicks;
+        capture.observe(t, t, counters, {}, interval);
+    };
+    for (int i = 0; i <= 350; ++i)
+        sample(i * 1s, {});
+    for (int i = 1; i <= 3000; ++i)
+        sample(350s + i * 100ms, fast);
+    const auto& snapshot = capture.snapshot();
+    if (snapshot.history.summarize(350s, 650s).covered != 300s || !snapshot.hardware.at(350s))
+        return false;
+    sample(660s, slow);
+    sample(670s, slow);
+    sample(691s, slow);
+    return snapshot.history.summarize(650s, 691s).covered == 20s && !snapshot.hardware.at(680s);
+}
 int main() {
+    if (!variableIntervals())
+        return 1;
     CpuCapture capture;
     capture.observe(0ms, 0ms, CpuCounters{10, 10});
     capture.observe(1500ms, 1500ms, CpuCounters{13, 11});
