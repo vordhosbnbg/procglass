@@ -6,6 +6,16 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
+### R-020 · Control all visual transitions with one animation checkbox
+
+**Depends on** R-017. **Area** Motion and desktop rendering.
+
+Add a single **Animate transitions** checkbox to Settings, enabled by default. Every ProcGlass-drawn transition between visual states uses this preference, including zoom, opening or closing a dialog, switching themes or views, and expanding a contributor. Enabled transitions ease to their destination. Disabled transitions show their final state on the first redraw. Animate presentation while preserving recorded values, timestamps and gaps.
+
+**Accept when** the same actions reach the same final viewport, selection and keyboard focus in both modes. Turn the checkbox off during an active transition and verify that it settles immediately. Exercise a zoom reversal and a dialog open/close in quick succession. Request animation frames only while a visible transition is active. Check frame diagnostics after it settles and verify zero hidden-window submissions.
+
+## In progress
+
 ### R-016 · Zoom the shared timeline smoothly with Ctrl+Scroll
 
 **Depends on** R-004, R-009, R-010. **Area** Timeline interaction.
@@ -16,13 +26,7 @@ Keep the capture time under the pointer at the same horizontal position on every
 
 **Accept when** fractional input produces distinct settled durations within the same whole second. With a deterministic clock, one wheel notch produces intermediate eased viewports and settles at the same target as instant mode. Reverse direction mid-animation over an off-center replay peak and verify its screen position, the pin and the selection through new samples. Check wheel and touchpad input, a recording gap and both limits on Plasma. Ctrl+Scroll over a plot consumes the gesture so the window stays in place.
 
-### R-020 · Control all visual transitions with one animation checkbox
-
-**Depends on** R-017. **Area** Motion and desktop rendering.
-
-Add a single **Animate transitions** checkbox to Settings, enabled by default. Every ProcGlass-drawn transition between visual states uses this preference, including zoom, opening or closing a dialog, switching themes or views, and expanding a contributor. Enabled transitions ease to their destination. Disabled transitions show their final state on the first redraw. Animate presentation while preserving recorded values, timestamps and gaps.
-
-**Accept when** the same actions reach the same final viewport, selection and keyboard focus in both modes. Turn the checkbox off during an active transition and verify that it settles immediately. Exercise a zoom reversal and a dialog open/close in quick succession. Request animation frames only while a visible transition is active. Check frame diagnostics after it settles and verify zero hidden-window submissions.
+**Viewport model verified 2026-12-07.** The Debug preset passed all 17 tests. A deterministic clock exercised intermediate and reversed gestures at a 27% anchor, new samples during a pinned selection, cumulative notches, retained-history limits, and settled spans of 12.375 and 12.411 seconds. Desktop input and frame scheduling are the next increment.
 
 ## Exploration
 

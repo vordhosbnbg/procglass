@@ -1,8 +1,68 @@
 #include "app/TimelineView.hpp"
 
 #include <chrono>
+#include <cmath>
 using namespace std::chrono_literals;
+// Exercise capture time independently of animation time and sampling cadence.
+bool continuousZoom() {
+    using procglass::Milliseconds;
+    procglass::TimelineView v, instant;
+    for (auto* view : {&v, &instant}) {
+        view->pin(78s, 100s);
+        view->extend(81s);
+    }
+    const double x = .27;
+    const auto anchor = 70000 + x * 30000;
+    auto anchored = [&](Milliseconds latest) {
+        return std::abs(v.visibleRange(latest, 0ms).begin.count() + x * v.duration().count() - anchor) <= 1;
+    };
+    v.zoomByWheel(1, x, 110s, 0ms, 1, true);
+    instant.zoomByWheel(1, x, 110s, 0ms, 1, false);
+    if (!v.zooming() || v.duration() != 30s || instant.zooming())
+        return false;
+    v.advanceZoom(111s, 0ms, 1.04, true);
+    if (v.duration() >= 30s || v.duration() <= instant.duration() || !anchored(111s))
+        return false;
+    v.advanceZoom(112s, 0ms, 1.17, true);
+    if (v.duration() != instant.duration() || v.zooming() || !anchored(112s))
+        return false;
+    v.zoomByWheel(1.5, x, 112s, 0ms, 2, true);
+    v.advanceZoom(113s, 0ms, 2.06, true);
+    const auto beforeReversal = v.duration();
+    v.zoomByWheel(-.25, x, 113s, 0ms, 2.06, true);
+    if (v.duration() != beforeReversal || !anchored(113s))
+        return false;
+    v.advanceZoom(114s, 0ms, 2.08, true);
+    if (v.duration() <= beforeReversal || !anchored(114s))
+        return false;
+    v.advanceZoom(115s, 0ms, 2.09, false);
+    if (v.zooming() || !anchored(115s) || v.selection()->begin != 78s || v.selection()->end != 81s)
+        return false;
+    for (auto target : {12375ms, 12411ms}) {
+        v.zoomByWheel(4 * std::log2(double(v.duration().count()) / target.count()), x, 115s, 0ms, 3, false);
+        if (v.duration() != target || !anchored(115s))
+            return false;
+    }
+    v.zoomByWheel(1000, x, 400s, 100s, 4, false);
+    if (v.duration() != 1s || v.visibleRange(400s, 100s).begin < 100s)
+        return false;
+    v.zoomByWheel(-1000, x, 400s, 100s, 5, false);
+    if (v.duration() != 5min || v.visibleRange(400s, 100s).begin != 100s)
+        return false;
+    v.follow();
+    v.zoomByWheel(1, 1., 410s, 110s, 6, true);
+    v.zoomByWheel(1, 1., 410s, 110s, 6, true);
+    v.advanceZoom(411s, 111s, 7, true);
+    if (!v.following() || v.visibleRange(411s, 111s).end != 411s ||
+        v.duration().count() != std::lround(300000 / std::sqrt(2.)))
+        return false;
+    v.zoomByWheel(.1, x, 411s, 111s, 8, false);
+    return !v.following();
+}
+
 int main() {
+    if (!continuousZoom())
+        return 1;
     procglass::TimelineView v;
     if (v.visibleRange(100s, 0ms).begin != 70s)
         return 1;

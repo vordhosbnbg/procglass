@@ -19,9 +19,15 @@ class TimelineView {
         return duration_;
     }
     void follow() {
+        zoom_.reset();
         right_.reset();
     }
     void setDuration(Milliseconds duration);
+    void zoomByWheel(double delta, double fraction, Milliseconds latest, Milliseconds oldest, double now, bool animate);
+    bool advanceZoom(Milliseconds latest, Milliseconds oldest, double now, bool animate);
+    [[nodiscard]] bool zooming() const {
+        return zoom_.has_value();
+    }
     void pan(Milliseconds by, Milliseconds latest, Milliseconds oldest);
     void pin(Milliseconds time, Milliseconds right);
     void extend(Milliseconds time);
@@ -30,6 +36,12 @@ class TimelineView {
     }
 
   private:
+    struct Zoom {
+        double start, target, time, anchor, fraction;
+        Milliseconds earliest;
+        bool followEdge;
+    };
+    std::optional<Zoom> zoom_;
     Milliseconds duration_{std::chrono::seconds(30)};
     std::optional<Milliseconds> right_;
     std::optional<Milliseconds> anchor_;
