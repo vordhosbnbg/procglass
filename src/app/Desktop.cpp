@@ -95,8 +95,9 @@ class Desktop {
             g_source_attach(replaySource_, nullptr);
             replayOriginUs_ = g_get_monotonic_time();
             advanceReplay();
-            // The replay opens with one full second of history.
-            replayOriginUs_ -= 1000000;
+            // Open with one complete hardware sample.
+            replayOriginUs_ -=
+                std::chrono::duration_cast<std::chrono::microseconds>(samplingInterval_.duration()).count();
             advanceReplay();
         }
         if (!tray_.start() && !openWindow())

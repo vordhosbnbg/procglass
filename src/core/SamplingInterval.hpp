@@ -18,6 +18,6 @@ class SamplingInterval {
     bool operator==(const SamplingInterval&) const = default;
 
   private:
-    int step_{10};
+    int step_{firstStep};
 };
 } // namespace procglass

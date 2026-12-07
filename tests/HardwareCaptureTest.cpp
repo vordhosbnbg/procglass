@@ -31,6 +31,7 @@ int main() {
         std::isfinite(hardwareInterval(5s, 6s, {}, replayHardware(6)).measured[Metric::usedRam]))
         return 1;
     CpuCapture capture({"diskA", "ethA"}, 100);
+    constexpr SamplingInterval oneSecond{10};
     HardwareReading a;
     a.memory = MemoryReading{8192, 4096, 2048};
     a.disk = DeviceCounters{1, 100, 200, 8};
@@ -41,8 +42,8 @@ int main() {
     b.disk->read += 1000;
     b.network->written += 1500;
     *b.ioStall += 250000;
-    capture.observe(0ms, 0ms, CpuCounters{0, 0}, a);
-    capture.observe(500ms, 500ms, CpuCounters{75, 25, 5}, b);
+    capture.observe(0ms, 0ms, CpuCounters{0, 0}, a, oneSecond);
+    capture.observe(500ms, 500ms, CpuCounters{75, 25, 5}, b, oneSecond);
     const auto saved = capture.snapshot();
     const auto* sample = saved.hardware.at(200ms);
     if (!sample || saved.devices.disk != "diskA" || sample->measured[Metric::cpu] != .75 ||
@@ -53,15 +54,15 @@ int main() {
         return 1;
     auto replacement = b;
     ++replacement.disk->generation;
-    capture.observe(1500ms, 1500ms, std::nullopt, replacement);
+    capture.observe(1500ms, 1500ms, std::nullopt, replacement, oneSecond);
     sample = capture.snapshot().hardware.at(1s);
     if (!sample || std::isfinite(sample->measured[Metric::diskRead]) || std::isfinite(sample->measured[Metric::cpu]) ||
         sample->measured[Metric::transmit] != 0)
         return 1;
-    capture.observe(5s, 2s, std::nullopt, replacement);
+    capture.observe(5s, 2s, std::nullopt, replacement, oneSecond);
     if (capture.snapshot().hardware.at(4s))
         return 1;
-    capture.observe(302s, 299s, std::nullopt, {});
+    capture.observe(302s, 299s, std::nullopt, {}, oneSecond);
     if (capture.snapshot().hardware.at(1s) || !saved.hardware.at(200ms))
         return 1;
 }

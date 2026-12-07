@@ -50,13 +50,15 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 
 ### R-022 · Set the hardware sampling interval in Settings
 
-Use a session-wide slider with 19 positions. Start at one second, offer tenths of a second from 0.1 to 1.0, then whole seconds through 10. Apply changes to hardware and tray sampling while the recorder runs. Preserve recorded timestamps and selections, keep sampling after closing to the tray, and keep optional process and service scans on their independent four-second cadence. Check both endpoints, the step at one second, time-weighted readings and the five-minute hardware history at the fastest setting.
+Use a session-wide slider with 19 positions. Start at 0.1 seconds, offer tenths of a second through 1.0, then whole seconds through 10. Apply changes to hardware and tray sampling while the recorder runs. Preserve recorded timestamps and selections, keep sampling after closing to the tray, and keep optional process and service scans on their independent four-second cadence. Check both endpoints, the step at one second, time-weighted readings and the five-minute hardware history at the fastest setting.
 
 **Capture model.** All 17 Clang Debug tests passed, including a 3,000-interval hardware history at 100 ms and valid ten-second observations followed by a late-sample gap.
 
 **Live recorder.** One boot-clock timer wakes at the earliest hardware or workload deadline. A settings change interrupts the wait. The Debug suite passed all 17 tests, including the ten-second hardware schedule with workload-only deadlines at four and eight seconds and switching the live worker to 100 ms.
 
 **Completed 2026-12-07 in 0.6.4.** Hardware polling and tray updates follow the Settings slider for the session, including after closing and reopening the window. Replay follows the same hardware and workload deadlines. Both Clang presets passed all 17 tests. In nested Plasma Wayland, pointer input in live workload mode and keyboard input in replay reached all 19 stops. At the ten-second setting, consecutive live hardware readings were 6.133 and 16.133 s into capture, while process and service observations landed at 12.017, 16.014 and 20.010 s. At 100 ms, capture continued in the tray with a flat window submission count.
+
+**0.6.5 default.** In nested Plasma Wayland, a fresh live session and a replay session both opened Settings at 0.1 s and showed a median hardware interval of 100 ms. Workload observations remained four seconds apart. All 17 tests passed in both Clang presets.
 
 ### R-020 · Control all visual transitions with one animation checkbox
 

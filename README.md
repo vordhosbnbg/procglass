@@ -18,7 +18,7 @@ Hold **Ctrl** and scroll up over a hardware or workload chart to zoom in at the 
 
 The window uses bundled Inter for controls and labels and Hack for measurements, timestamps and commands. It follows the desktop color scheme. Open the **Settings** gear at the top right and use **Theme** for a light or dark override during the current session, or **Ctrl+T** to switch while keeping keyboard focus. In Settings, **UI scale** sizes the layout and its text, and **Font scale** further adjusts both font families. Each slider uses the desktop-derived size as 100%. **Animate transitions** eases chart navigation, Settings, appearance changes and inspector views. Turn it off for immediate changes. The same colors identify each metric across hardware and workload tracks. Unmeasured time stays blank. The native title bar uses a static lens icon, while the panel icon shows recent CPU activity.
 
-In **Settings → Hardware sampling interval**, choose 0.1–1.0 seconds in tenths or 1–10 seconds in whole seconds. The default is one second. Changes apply immediately to hardware charts and the tray for the current session. With `--workloads`, process and service scans keep their four-second cadence.
+In **Settings → Hardware sampling interval**, choose 0.1–1.0 seconds in tenths or 1–10 seconds in whole seconds. The default is 0.1 seconds. Changes apply immediately to hardware charts and the tray for the current session. With `--workloads`, process and service scans keep their four-second cadence.
 
 ## Build on Linux
 
