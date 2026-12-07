@@ -2,6 +2,7 @@
 #include "app/Appearance.hpp"
 #include "app/ChartPainter.hpp"
 #include "app/ChartReadouts.hpp"
+#include "app/PeakLabels.hpp"
 #include "app/TimelineView.hpp"
 #include "app/WorkloadPlot.hpp"
 #include "core/WorkloadRanking.hpp"
@@ -21,6 +22,9 @@ class WorkloadTrackView {
                                                    Milliseconds cursor, std::optional<Milliseconds>& hover,
                                                    const PlotPalette& colors, int peakLabels, int hoverContributors,
                                                    ChartPainter* painter = nullptr, bool retain = false);
+    void releasePeakLabels() {
+        peakLabels_ = {};
+    }
     void resetLayout() {
         retained_ = hovered_ = false;
     }
@@ -41,8 +45,7 @@ class WorkloadTrackView {
     [[nodiscard]] bool coverageFits() const;
     void drawNumbers(ImDrawList& draw) const;
     void drawPlots(ImDrawList& draw, ChartPainter& painter, TimeRange viewport, TimeRange selection,
-                   Milliseconds cursor, std::optional<Milliseconds> hover, const PlotPalette& colors,
-                   int peakLabels) const;
+                   Milliseconds cursor, std::optional<Milliseconds> hover, const PlotPalette& colors, int peakLabels);
     [[nodiscard]] SubjectRef expandedMember() const {
         return expanded_;
     }
@@ -59,7 +62,7 @@ class WorkloadTrackView {
     };
     void paintRow(ImDrawList& draw, ChartPainter* painter, unsigned index, PlotParts<WorkSpan> visible,
                   TimeRange viewport, TimeRange selection, Milliseconds cursor, std::optional<Milliseconds> hover,
-                  const PlotPalette& colors, int peakLabels) const;
+                  const PlotPalette& colors, int peakLabels);
     void chooseMember(const WorkloadHistory& work);
     WorkloadTracks tracks_;
     WorkloadPlot plot_;
@@ -67,6 +70,7 @@ class WorkloadTrackView {
     SubjectRef lane_, member_, expanded_;
     ImVec2 plotMin_{}, plotMax_{};
     std::array<Row, 3> rows_{};
+    std::array<PeakLabelCache, 3> peakLabels_;
     unsigned rowCount_{};
     TimeRange preparedRange_{};
     WorkSpan sample_{};

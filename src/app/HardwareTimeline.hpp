@@ -7,6 +7,7 @@
 #include "app/GraphEditor.hpp"
 #include "app/HardwarePlot.hpp"
 #include "app/IntervalInspector.hpp"
+#include "app/PeakLabels.hpp"
 #include "app/SettingsDialog.hpp"
 #include "app/WorkloadInspector.hpp"
 
@@ -59,6 +60,8 @@ class HardwareTimeline {
         for (auto& plot : plots_)
             plot = {};
         stackPlot_ = {};
+        peakLabels_ = std::vector<PeakLabelCache>{};
+        contributors_.tracks().releasePeakLabels();
     }
     void resetLiveEdge() {
         liveEdge_ = {};
@@ -179,6 +182,7 @@ class HardwareTimeline {
     LiveEdge liveEdge_;
     TimeRange displayedRange_{};
     std::array<HardwarePlot, GraphLayout::limit> plots_;
+    std::vector<PeakLabelCache> peakLabels_;
     int focusIndex_{};
     CpuStackPlot stackPlot_;
     EasedValue stackMix_;

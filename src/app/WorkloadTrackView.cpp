@@ -203,7 +203,7 @@ void WorkloadTrackView::drawNumbers(ImDrawList& draw) const {
 
 void WorkloadTrackView::drawPlots(ImDrawList& draw, ChartPainter& painter, TimeRange viewport, TimeRange selection,
                                   Milliseconds cursor, std::optional<Milliseconds> hover, const PlotPalette& colors,
-                                  int peakLabels) const {
+                                  int peakLabels) {
     const PlotParts visible{tracks_.history().intervals(viewport.begin, viewport.end)};
     for (unsigned i = 0; i < rowCount_; ++i)
         paintRow(draw, &painter, i, visible, viewport, selection, cursor, hover, colors, peakLabels);
@@ -212,7 +212,7 @@ void WorkloadTrackView::drawPlots(ImDrawList& draw, ChartPainter& painter, TimeR
 
 void WorkloadTrackView::paintRow(ImDrawList& draw, ChartPainter* painter, unsigned index, PlotParts<WorkSpan> visible,
                                  TimeRange viewport, TimeRange selection, Milliseconds cursor,
-                                 std::optional<Milliseconds> hover, const PlotPalette& colors, int peakLabels) const {
+                                 std::optional<Milliseconds> hover, const PlotPalette& colors, int peakLabels) {
     const auto& row = rows_[index];
     const auto m = metrics[index];
     const bool io = index == 1;
@@ -240,9 +240,9 @@ void WorkloadTrackView::paintRow(ImDrawList& draw, ChartPainter* painter, unsign
                                            tint(colors.primary), top, bottom},
                                 PeakSeries{plot_.peaks(WorkMetric::writes), "Write", units[index], row.limit,
                                            tint(colors.secondary), top, bottom}};
-        drawPeakLabels(draw, *face_, line_, viewport, {plotMin_.x, top}, {plotMax_.x, bottom},
-                       std::span(labels).first(io ? 2 : 1), peakLabels,
-                       hover ? std::optional<float>(xAt(*hover)) : std::nullopt);
+        peakLabels_[index].draw(draw, *face_, line_, viewport, {plotMin_.x, top}, {plotMax_.x, bottom},
+                                std::span(labels).first(io ? 2 : 1), peakLabels,
+                                hover ? std::optional<float>(xAt(*hover)) : std::nullopt);
     }
     if (hover)
         draw.AddLine({xAt(*hover), top}, {xAt(*hover), bottom}, ImGui::GetColorU32(ImGuiCol_Text));

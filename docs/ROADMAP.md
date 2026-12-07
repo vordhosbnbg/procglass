@@ -6,12 +6,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
-### R-044 · Cache peak-label text, geometry and placement
-
-**Depends on** R-037, R-041. In the 0.9.0 Callgrind live run, peak labels accounted for 23.3 million of the plot layer’s 47.6 million instructions. Keep a bounded cache per visible chart for the ranked observations, formatted values, glyph geometry and placement. Anchor each marker to its recorded timestamp. Reuse its label while it scrolls. Reconsider ranking when the visible candidates or series scales change, and placement when a label reaches a clip edge, another label or the hover cursor. Invalidate affected entries on graph, style, font or scale changes. [0.9.0 profile](performance/callgrind-0.9.0.html)
-
-**Accept when** a translation between those boundaries performs zero peak ranking, formatting, text measurement or glyph generation after warm-up. Compare hardware and workload charts against a fresh render with zero through three labels, including ties, gaps, cursor collisions and peaks entering or leaving the viewport. Record cache size and the change in scroll-only CPU time.
-
 ### R-045 · Retain chart overlays across scroll-only frames
 
 **Depends on** R-044. The 0.9.0 live trace copied a median 24.5 KiB of moving geometry per animation-only frame while history uploads and full layouts were already zero. Keep row backgrounds, horizontal grid lines and dividers in screen coordinates. Keep time ticks, peak anchors and selection bounds in capture coordinates and move them with the same fractional time transform as the chart. Update glyphs, readouts and inspection when their displayed contents change. In the baseline, 70 of 350 animation-only frames crossed a readout boundary between publications.
@@ -27,6 +21,14 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 On the physical 120 Hz display, use presentation feedback to verify that live following continues to show distinct fractional positions at refresh cadence. Compare frame spacing, discards and input-to-presentation latency with 0.9.0. Exercise sample arrivals, pan and eased zoom, check full-window pixels at matching times, and confirm pinned idle and minimize retain their existing behavior. Record the measured saving and pacing results before closing the group. [Physical comparison method](performance/live-compositor.md)
 
 ## In progress
+
+### R-044 · Cache peak-label text, geometry and placement
+
+**Depends on** R-037, R-041. In the 0.9.0 Callgrind live run, peak labels accounted for 23.3 million of the plot layer’s 47.6 million instructions. Keep a bounded cache per visible chart for the ranked observations, formatted values, glyph geometry and placement. Anchor each marker to its recorded timestamp. Reuse its label while it scrolls. Reconsider ranking when the visible candidates or series scales change, and placement when a label reaches a clip edge, another label or the hover cursor. Invalidate affected entries on graph, style, font or scale changes. [0.9.0 profile](performance/callgrind-0.9.0.html)
+
+**Accept when** a translation between those boundaries performs zero peak ranking, formatting, text measurement or glyph generation after warm-up. Compare hardware and workload charts against a fresh render with zero through three labels, including ties, gaps, cursor collisions and peaks entering or leaving the viewport. Record cache size and the change in scroll-only CPU time.
+
+**Ranking and text widths, 0.9.1.** Each hardware or workload row now compares its visible candidates and scales before ranking. A measurement is formatted when its value, unit or series name changes. Font size and raster density also invalidate the measured width. A focused test compares cached and fresh vertices across motion, cursor movement, rescaling, equal peaks and a newly missing series. Clang Debug and Release passed 25/25. In matched six-row Release runs on private 119.85 Hz KWin, mean overlay CPU fell from 73.0 to 59.1 µs across 1,320 animation-only frames per version. Mean whole-paint CPU was 392.1 and 392.2 µs respectively. Glyph geometry and label placement still run on each frame.
 
 ## Exploration
 

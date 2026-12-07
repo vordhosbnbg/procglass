@@ -8,6 +8,53 @@
 #include <chrono>
 #include <cstdio>
 
+bool cachedPeakLabels() {
+    using namespace procglass;
+    using namespace std::chrono_literals;
+    ImGui::NewFrame();
+    ImGui::Begin("Peak annotation fixture");
+    ChartPeaks busy, stall;
+    busy.add({12s, .75, .75});
+    stall.add({17s, .75, .75});
+    PeakLabelCache cache;
+    std::array series{PeakSeries{busy, "Busy", Unit::percent, 1, IM_COL32_WHITE, 20, 140},
+                      PeakSeries{stall, "Pressure", Unit::percent, 1, IM_COL32_WHITE, 140, 180}};
+    float em = ImGui::GetFontSize();
+    auto paint = [&](PeakLabelCache& labels, Milliseconds begin, unsigned count, std::optional<float> cursor) {
+        auto& draw = *ImGui::GetWindowDrawList();
+        const int first = draw.VtxBuffer.Size;
+        labels.draw(draw, *ImGui::GetFont(), em, {begin, begin + 30s}, {20, 20}, {600, 180}, series, count, cursor);
+        if (draw.VtxBuffer.Size == first)
+            return std::vector<ImDrawVert>{};
+        return std::vector<ImDrawVert>(draw.VtxBuffer.Data + first, draw.VtxBuffer.end());
+    };
+    auto check = [&](Milliseconds begin, unsigned count, std::optional<float> cursor, unsigned ranks, unsigned formats,
+                     unsigned measures) {
+        FrameWork work{};
+        FrameWork::current = &work;
+        const auto actual = paint(cache, begin, count, cursor);
+        FrameWork::current = nullptr;
+        PeakLabelCache fresh;
+        const auto expected = paint(fresh, begin, count, cursor);
+        return (count == 0 ? actual.empty() : !actual.empty()) && actual.size() == expected.size() &&
+               (actual.empty() || !std::memcmp(actual.data(), expected.data(), actual.size() * sizeof(ImDrawVert))) &&
+               work.peakRankings == ranks && work.peakFormats == formats && work.peakMeasures == measures;
+    };
+    bool ok = check(0ms, 0, {}, 0, 0, 0) && check(0ms, 2, {}, 1, 2, 2) && check(17ms, 2, 270.f, 0, 0, 0);
+    em *= 1.25f;
+    ok &= check(42ms, 2, {}, 0, 0, 2);
+    series[0].limit = .5;
+    ok &= check(83ms, 1, {}, 1, 0, 0);
+    series[0].label = "Engine";
+    ok &= check(100ms, 1, {}, 0, 1, 1);
+    busy = {};
+    series[0].limit = noReading;
+    ok &= check(13s, 3, 92.f, 1, 1, 1) && check(13117ms, 3, {}, 0, 0, 0);
+    ImGui::End();
+    ImGui::Render();
+    return ok;
+}
+
 bool stableChartReadouts(float width, int uiScale, int fontScale) {
     using namespace procglass;
     Appearance appearance;
@@ -1305,6 +1352,7 @@ int main() {
     motionIo.DisplaySize = {1100, 800};
     motionIo.IniFilename = nullptr;
     motionIo.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    const bool peaksMatch = cachedPeakLabels();
     const bool retained = retainedOverview(history);
     const bool hoverMatches = retainedHover();
     const bool pointerMatches = retainedPointer();
@@ -1313,6 +1361,10 @@ int main() {
     const bool published = retainedPublication();
     const bool observationsStable = pinnedObservations();
     ImGui::DestroyContext();
+    if (!peaksMatch) {
+        std::fputs("Cached peak annotations differ from fresh labels or repeat preparation\n", stderr);
+        return 1;
+    }
     if (!modalMatches) {
         std::fputs("Settled Settings dialog diverged from a fresh chart frame\n", stderr);
         return 1;

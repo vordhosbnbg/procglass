@@ -179,8 +179,9 @@ void HardwareTimeline::paintPlot(ImDrawList& draw, unsigned i, const PlotRow& pa
     }
     if (settings_.preferences.peakLabels) {
         const auto series = peakSeries(plot, row, limit, colors, plotTop, plotEnd, band);
-        drawPeakLabels(draw, *motion_.face, motion_.line, range, {plotX, plotTop}, {plotX + plotWidth, plotEnd}, series,
-                       settings_.preferences.peakLabels, hover ? std::optional<float>(xAt(*hover)) : std::nullopt);
+        peakLabels_[i].draw(draw, *motion_.face, motion_.line, range, {plotX, plotTop}, {plotX + plotWidth, plotEnd},
+                            series, settings_.preferences.peakLabels,
+                            hover ? std::optional<float>(xAt(*hover)) : std::nullopt);
     }
     if (hover)
         draw.AddLine({xAt(*hover), plotTop}, {xAt(*hover), plotEnd}, ImGui::GetColorU32(ImGuiCol_Text));
@@ -308,7 +309,7 @@ void HardwareTimeline::drawLayer(TimeRange range, ChartPainter& painter, ChartLa
         drawTicks(layer.plots, *motion_.face, motion_.line, first.min.x, first.max.x - first.min.x, motion_.tickY,
                   range, motion_.muted);
     layer.plots.AddText(motion_.face, motion_.line, motion_.footer, motion_.muted, captureLabel);
-    const auto& tracks = contributors_.tracks();
+    auto& tracks = contributors_.tracks();
     const auto hardwareHover = tracks.hovered() ? std::nullopt : hover;
     if (hardwareHover || selection)
         layer.plots.AddText(
@@ -645,6 +646,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
         ImGui::End();
         return;
     }
+    peakLabels_.resize(settings_.preferences.peakLabels ? graphs.count : 0);
     if (!rowCount) {
         ImGui::TextDisabled("No graphs selected");
         ImGui::End();
