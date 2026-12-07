@@ -91,17 +91,21 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
         appearance_.choose(appearance_.light() ? ThemeChoice::dark : ThemeChoice::light);
     const auto toolbar = ImGui::GetCursorScreenPos();
     const auto& style = ImGui::GetStyle();
-    const float gearX = toolbar.x + std::max(0.f, ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight());
+    const float gearX = toolbar.x + std::max(0.f, ImGui::GetContentRegionAvail().x - SettingsDialog::buttonSize());
     auto sameLineIfFits = [&](float width, float right) {
         if (ImGui::GetItemRectMax().x + style.ItemSpacing.x * 2 + width <= right)
             ImGui::SameLine();
     };
+    ImGui::PushFont(nullptr, style.FontSizeBase * 1.4f);
+    ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Hardware history");
+    ImGui::PopFont();
     const bool showFollow = !view_.following();
     if (showFollow)
         sameLineIfFits(ImGui::CalcTextSize("Follow live").x + 2 * style.FramePadding.x, gearX);
     const bool clickedFollow = showFollow && ImGui::SmallButton("Follow live");
     settings_.draw({gearX, toolbar.y}, appearance_, now);
+    ImGui::Separator();
     const auto end =
         liveEdge_.advance(captured, settings_.samplingInterval().duration(), now, appearance_.animateTransitions);
     view_.advanceZoom(end, oldest, now, appearance_.animateTransitions);

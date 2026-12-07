@@ -1,10 +1,12 @@
 #pragma once
 #include "app/Appearance.hpp"
 #include "core/SamplingInterval.hpp"
+#include <optional>
 
 namespace procglass {
 class SettingsDialog {
   public:
+    static float buttonSize();
     void draw(ImVec2 buttonPosition, Appearance& appearance, double now);
     [[nodiscard]] SamplingInterval samplingInterval() const {
         return samplingInterval_;
@@ -29,6 +31,12 @@ class SettingsDialog {
     }
 
   private:
+    struct ScaleDrag {
+        ImGuiID id;
+        ImVec2 windowPos, windowSize, trackPos;
+        float trackWidth, grabSize;
+    };
+    std::optional<ScaleDrag> scaleDrag_;
     SamplingInterval samplingInterval_;
     EasedValue opacity_, gearHighlight_;
     bool stackCpuByCore_{}, closing_{};

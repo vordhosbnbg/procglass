@@ -61,6 +61,7 @@ bool closeSettingsAtScale(int uiScale, int fontScale) {
     appearance.apply(true);
     auto& io = ImGui::GetIO();
     auto frame = [&](bool open = false) {
+        appearance.apply();
         ImGui::NewFrame();
         ImGui::Begin("Settings test host");
         if (open)
@@ -76,6 +77,28 @@ bool closeSettingsAtScale(int uiScale, int fontScale) {
     const auto* popup = ImGui::FindWindowByName("Settings###Settings dialog");
     if (!popup || !dialog.open())
         return false;
+    if (uiScale == 100 && fontScale == 100) {
+        // Press to the right of the UI slider thumb and keep the pointer stationary
+        // through a live relayout. The new percentage must settle at the first reading.
+        const auto thumb = ImGui::GetColorU32(ImGuiCol_SliderGrab);
+        const auto& vertices = popup->DrawList->VtxBuffer;
+        const auto it =
+            std::find_if(vertices.begin(), vertices.end(), [&](const ImDrawVert& v) { return v.col == thumb; });
+        if (it == vertices.end())
+            return false;
+        io.AddMousePosEvent(it->pos.x + 27, it->pos.y + 3);
+        frame();
+        io.AddMouseButtonEvent(0, true);
+        frame();
+        const int chosen = appearance.uiPercent();
+        for (int i = 0; i < 6; ++i)
+            frame();
+        io.AddMouseButtonEvent(0, false);
+        frame();
+        frame();
+        if (chosen <= 100 || appearance.uiPercent() != chosen || appearance.fontPercent() != 100)
+            return false;
+    }
     // Click just inside the content's top-right corner at each independent scale limit.
     const ImVec2 hit{popup->ContentRegionRect.Max.x - 4, popup->ContentRegionRect.Min.y + 4};
     if (hit.x >= io.DisplaySize.x || hit.y < 0 || hit.y >= io.DisplaySize.y)
@@ -90,10 +113,28 @@ bool closeSettingsAtScale(int uiScale, int fontScale) {
     return !dialog.open() && dialog.buttonFocused();
 }
 
+// Use the painted chart boundaries so the input fixture exercises the same target
+// when the header, viewport, or font metrics change.
+ImRect plottedRow(const procglass::HardwareTimeline& timeline, unsigned row) {
+    const auto& vertices = ImGui::FindWindowByName("Hardware history")->DrawList->VtxBuffer;
+    for (int i = 0; i + 3 < vertices.Size; ++i) {
+        const auto a = vertices[i], b = vertices[i + 1], c = vertices[i + 2], d = vertices[i + 3];
+        if (a.col != timeline.appearance().palette().background || b.col != a.col || c.col != a.col || d.col != a.col ||
+            b.pos.x < a.pos.x + 64 || c.pos.y < a.pos.y + 2 || b.pos.y != a.pos.y || d.pos.x != a.pos.x ||
+            d.pos.y != c.pos.y)
+            continue;
+        if (row-- == 0)
+            return {a.pos, c.pos};
+    }
+    std::fputs("Missing rendered chart rectangle\n", stderr);
+    std::abort();
+}
+
 bool middlePan(const procglass::HardwareHistory& history, bool animate) {
     using namespace std::chrono_literals;
     procglass::HardwareTimeline timeline;
     timeline.appearance().animateTransitions = animate;
+    timeline.appearance().apply(true);
     auto& io = ImGui::GetIO();
     auto frame = [&] {
         ImGui::NewFrame();
@@ -108,7 +149,10 @@ bool middlePan(const procglass::HardwareHistory& history, bool animate) {
         io.AddMousePosEvent(x, y);
         frame();
     };
-    move(210, 70);
+    frame();
+    frame();
+    const auto plotY = plottedRow(timeline, 0).GetCenter().y;
+    move(210, plotY);
     frame();
     button(ImGuiMouseButton_Middle, true);
     button(ImGuiMouseButton_Middle, false);
@@ -120,21 +164,21 @@ bool middlePan(const procglass::HardwareHistory& history, bool animate) {
     if (!pin)
         return false;
     button(ImGuiMouseButton_Middle, true);
-    move(330, 70);
+    move(330, plotY);
     const auto first = timeline.displayedRange().end;
-    move(270, 70);
+    move(270, plotY);
     const auto second = timeline.displayedRange().end;
     if (first >= second || std::abs((100s - first - 2 * (100s - second)).count()) > 1)
         return false;
     move(310, 570);
     button(ImGuiMouseButton_Middle, false);
     const auto stopped = timeline.displayedRange().end;
-    move(200, 70);
+    move(200, plotY);
     if (stopped >= second || timeline.displayedRange().end != stopped)
         return false;
     button(ImGuiMouseButton_Middle, true);
     timeline.cancelDrag();
-    move(320, 70);
+    move(320, plotY);
     button(ImGuiMouseButton_Middle, false);
     const auto selection = timeline.view().selection();
     return timeline.displayedRange().end == stopped && selection && selection->begin == pin->begin &&
@@ -162,12 +206,16 @@ int main() {
         return 1;
     procglass::HardwareTimeline timeline;
     timeline.appearance().animateTransitions = false;
+    timeline.appearance().apply(true);
     auto frame = [&](procglass::Milliseconds end) {
         ImGui::NewFrame();
         timeline.draw(history, end, {});
         ImGui::Render();
     };
-    io.AddMousePosEvent(210, 70);
+    frame(60s);
+    frame(60s);
+    const auto plotY = plottedRow(timeline, 0).GetCenter().y;
+    io.AddMousePosEvent(210, plotY);
     frame(60s);
     frame(60s);
     io.AddMouseButtonEvent(0, true);
@@ -177,7 +225,7 @@ int main() {
         std::fputs("Pressing the plot did not pin the observed instant\n", stderr);
         return 1;
     }
-    io.AddMousePosEvent(390, 70);
+    io.AddMousePosEvent(390, plotY);
     frame(61s);
     io.AddMouseButtonEvent(0, false);
     frame(62s);
@@ -186,7 +234,7 @@ int main() {
         timeline.view().visibleRange(62s, 0ms).end != 60s)
         return 1;
     // Select the memory heading. The range is independent of the resource in focus.
-    io.AddMousePosEvent(210, 115);
+    io.AddMousePosEvent(210, plottedRow(timeline, 1).Min.y - 2);
     frame(63s);
     io.AddMouseButtonEvent(0, true);
     frame(63s);
@@ -201,16 +249,20 @@ int main() {
         return 1;
     // A release can be delivered on the following tick while the initial viewport is only partly filled.
     procglass::HardwareTimeline startup;
+    startup.appearance().apply(true);
     auto earlyFrame = [&](procglass::Milliseconds end) {
         ImGui::NewFrame();
         startup.draw(history, end, {});
         ImGui::Render();
     };
-    io.AddMousePosEvent(500, 70);
+    earlyFrame(15s);
+    earlyFrame(15s);
+    const auto earlyY = plottedRow(startup, 0).GetCenter().y;
+    io.AddMousePosEvent(500, earlyY);
     earlyFrame(15s);
     io.AddMouseButtonEvent(0, true);
     earlyFrame(15s);
-    io.AddMousePosEvent(560, 70);
+    io.AddMousePosEvent(560, earlyY);
     earlyFrame(15s);
     const auto beforeRelease = startup.view().selection();
     io.AddMouseButtonEvent(0, false);
@@ -277,7 +329,7 @@ int main() {
         keyboard.draw(history, 60s, {}, nullptr, now);
         ImGui::Render();
     };
-    io.AddMousePosEvent(619, 17);
+    io.AddMousePosEvent(605, 23);
     motionFrame(2);
     io.AddMouseButtonEvent(0, true);
     motionFrame(2.01);
@@ -320,8 +372,8 @@ int main() {
     const auto frozen = live.view().selection();
     if (!frozen || frozen->begin != 50049ms || live.displayedRange().end != 50050ms)
         return 1;
-    for (auto ui : {75, 200})
-        for (auto font : {75, 200})
+    for (auto ui : {75, 100, 200})
+        for (auto font : {75, 100, 200})
             if (!closeSettingsAtScale(ui, font)) {
                 std::fprintf(stderr, "Settings header close failed at %d%% UI and %d%% font\n", ui, font);
                 return 1;

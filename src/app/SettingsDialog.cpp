@@ -2,6 +2,7 @@
 #include "app/Typography.hpp"
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <imgui_internal.h>
 
 namespace procglass {
@@ -24,10 +25,13 @@ void drawGear(ImVec2 center, float size, ImU32 color) {
     draw->AddCircle(center, r * .78f, color, 24, .65f * r);
 }
 } // namespace
+float SettingsDialog::buttonSize() {
+    return std::max(ImGui::GetFrameHeight(), std::ceil(2.f * ImGui::GetFontSize()));
+}
 void SettingsDialog::draw(ImVec2 buttonPosition, Appearance& appearance, double now) {
     const auto resume = ImGui::GetCursorScreenPos();
     ImGui::SetCursorScreenPos(buttonPosition);
-    const auto size = ImGui::GetFrameHeight();
+    const auto size = buttonSize();
     if (returnFocus_)
         ImGui::SetKeyboardFocusHere();
     if (ImGui::InvisibleButton("Settings", {size, size}, ImGuiButtonFlags_EnableNav))
@@ -49,21 +53,38 @@ void SettingsDialog::draw(ImVec2 buttonPosition, Appearance& appearance, double 
         ImGui::GetWindowDrawList()->AddRectFilled(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
                                                   ImGui::GetColorU32(fill), ImGui::GetStyle().FrameRounding);
     }
+    ImGui::GetWindowDrawList()->AddRect(
+        ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
+        ImGui::GetColorU32(buttonFocused_ && ImGui::GetIO().NavVisible ? ImGuiCol_NavCursor : ImGuiCol_Border),
+        ImGui::GetStyle().FrameRounding);
     drawGear({buttonPosition.x + size / 2, buttonPosition.y + size / 2}, size, ImGui::GetColorU32(ImGuiCol_Text));
     ImGui::SetItemTooltip("Settings");
     ImGui::SetCursorScreenPos({resume.x, std::max(resume.y, ImGui::GetCursorScreenPos().y)});
 
     const auto* screen = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(screen->GetCenter(), ImGuiCond_Always, {.5f, .5f});
-    // Keep the slider track stable under the pointer while fonts and padding change.
-    ImGui::SetNextWindowSize(
-        {std::min(screen->WorkSize.x, 340.f * appearance.scale() * appearance.uiPercent() / 100.f), 0},
-        ImGuiCond_Always);
-    ImGui::SetNextWindowSizeConstraints({0, 0}, screen->WorkSize);
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
+        scaleDrag_.reset();
+    const auto& style = ImGui::GetStyle();
+    const auto outer = style.WindowPadding;
+    if (scaleDrag_) {
+        ImGui::SetNextWindowPos(scaleDrag_->windowPos);
+        ImGui::SetNextWindowSize(scaleDrag_->windowSize);
+    } else {
+        ImGui::SetNextWindowPos(screen->GetCenter(), ImGuiCond_Always, {.5f, .5f});
+        ImGui::SetNextWindowSize({std::min(std::max(1.f, screen->WorkSize.x - 2 * outer.x),
+                                           460.f * appearance.scale() * appearance.uiPercent() / 100.f),
+                                  0},
+                                 ImGuiCond_Always);
+    }
+    ImGui::SetNextWindowSizeConstraints({0, 0}, {screen->WorkSize.x, std::max(1.f, screen->WorkSize.y - 2 * outer.y)});
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, style.PopupRounding);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, style.PopupBorderSize);
     open_ = ImGui::BeginPopupModal("Settings###Settings dialog", nullptr,
                                    ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove |
                                        ImGuiWindowFlags_NoTitleBar);
+    ImGui::PopStyleVar(2);
     if (!open_) {
+        scaleDrag_.reset();
         closing_ = false;
         opacity_.snap(0);
         return;
@@ -71,8 +92,10 @@ void SettingsDialog::draw(ImVec2 buttonPosition, Appearance& appearance, double 
     auto* vertices = &ImGui::GetWindowDrawList()->VtxBuffer;
     const auto closeSize = std::max(ImGui::GetFrameHeight(), ImGui::GetFontSize() * 1.65f);
     const auto closeX = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - closeSize;
+    ImGui::PushFont(nullptr, style.FontSizeBase * 1.25f);
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Settings");
+    ImGui::PopFont();
     ImGui::SameLine(closeX);
     ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(0, 0, 0, 0));
     if (ImGui::Button("×###Close settings", {closeSize, closeSize}))
@@ -80,34 +103,72 @@ void SettingsDialog::draw(ImVec2 buttonPosition, Appearance& appearance, double 
     ImGui::PopStyleColor();
     ImGui::SetItemTooltip("Close settings");
     ImGui::Separator();
+    const float left = ImGui::GetCursorPosX(), width = ImGui::GetContentRegionAvail().x, em = ImGui::GetFontSize();
+    const float control = std::min(width * .46f, em * 12.f);
+    const bool sideBySide =
+        width >= ImGui::CalcTextSize("Hardware sampling interval").x + 2 * style.ItemSpacing.x + control &&
+        control >= em * 8.f;
+    auto row = [&](const char* label, bool check = false) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextWrapped("%s", label);
+        const bool clicked = ImGui::IsItemClicked();
+        if (sideBySide || (check && width > ImGui::CalcTextSize(label).x + em * 3))
+            ImGui::SameLine(left + width - (check ? ImGui::GetFrameHeight() : control));
+        return clicked;
+    };
     constexpr const char* themes[]{"System", "Light", "Dark"};
     auto choice = static_cast<int>(appearance.choice());
-    ImGui::SetNextItemWidth(std::max(ImGui::GetFontSize() * 2, ImGui::GetContentRegionAvail().x -
-                                                                   ImGui::CalcTextSize("Theme").x -
-                                                                   ImGui::GetStyle().ItemInnerSpacing.x));
-    if (ImGui::Combo("Theme", &choice, themes, 3))
+    row("Theme");
+    ImGui::SetNextItemWidth(-1);
+    if (ImGui::Combo("##Theme", &choice, themes, 3))
         appearance.choose(static_cast<ThemeChoice>(choice));
-    auto slider = [](const char* label, int& value) {
-        ImGui::TextUnformatted(label);
+    ImGui::Separator();
+    auto slider = [&](const char* label, int& value) {
+        row(label);
         ImGui::PushID(label);
-        ImGui::SetNextItemWidth(-1);
+        const auto id = ImGui::GetID("##Percent");
+        const bool dragging = scaleDrag_ && scaleDrag_->id == id;
+        // Changing the UI or font scale can move the track under a held pointer.
+        // Keep its hit geometry until release while the rest of the app previews the setting.
+        if (dragging)
+            ImGui::SetCursorScreenPos(scaleDrag_->trackPos);
+        ImGui::SetNextItemWidth(dragging ? scaleDrag_->trackWidth : -1.f);
+        ImGui::PushStyleVar(ImGuiStyleVar_GrabMinSize, dragging ? scaleDrag_->grabSize : style.GrabMinSize);
         ValueFont values;
         ImGui::SliderInt("##Percent", &value, Appearance::minimumPercent, Appearance::maximumPercent, "%d%%",
                          ImGuiSliderFlags_AlwaysClamp);
+        if (ImGui::IsItemActivated() && ImGui::IsMouseDown(ImGuiMouseButton_Left))
+            scaleDrag_ = ScaleDrag{id,
+                                   ImGui::GetWindowPos(),
+                                   ImGui::GetWindowSize(),
+                                   ImGui::GetItemRectMin(),
+                                   ImGui::GetItemRectSize().x,
+                                   style.GrabMinSize};
+        ImGui::PopStyleVar();
         ImGui::PopID();
     };
     int ui = appearance.uiPercent(), font = appearance.fontPercent();
     slider("UI scale", ui);
     slider("Font scale", font);
     appearance.setScales(ui, font);
-    ImGui::Checkbox("Animate transitions", &appearance.animateTransitions);
-    ImGui::TextUnformatted("Hardware sampling interval");
+    ImGui::Separator();
+    auto checkbox = [&](const char* label, bool& value) {
+        if (row(label, true))
+            value = !value;
+        ImGui::PushID(label);
+        ImGui::Checkbox("##Enabled", &value);
+        ImGui::PopID();
+    };
+    checkbox("Animate transitions", appearance.animateTransitions);
+    checkbox("Stack CPU by core", stackCpuByCore_);
+    ImGui::Separator();
+    row("Hardware sampling interval");
     {
         ValueFont values;
         int step = samplingInterval_.step();
         const auto valueWidth = ImGui::CalcTextSize("10.0 s").x;
-        ImGui::SetNextItemWidth(std::max(ImGui::GetFrameHeight(), ImGui::GetContentRegionAvail().x -
-                                                                      ImGui::GetStyle().ItemSpacing.x - valueWidth));
+        ImGui::SetNextItemWidth(
+            std::max(ImGui::GetFrameHeight(), ImGui::GetContentRegionAvail().x - style.ItemSpacing.x - valueWidth));
         if (ImGui::SliderInt("##Hardware sampling interval", &step, SamplingInterval::firstStep,
                              SamplingInterval::lastStep, "", ImGuiSliderFlags_NoInput))
             samplingInterval_ = SamplingInterval{step};
@@ -115,7 +176,6 @@ void SettingsDialog::draw(ImVec2 buttonPosition, Appearance& appearance, double 
         ImGui::SameLine();
         ImGui::Text("%.1f s", samplingInterval_.duration().count() / 1000.);
     }
-    ImGui::Checkbox("Stack CPU by core", &stackCpuByCore_);
     if (ImGui::IsWindowFocused() && ImGui::Shortcut(ImGuiKey_Escape)) {
         closing_ = true;
     }

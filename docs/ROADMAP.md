@@ -20,6 +20,8 @@ Translate the concept into shared colors and layout measurements for the whole U
 
 **Palette verified 2026-12-07 in 0.6.17.** The desktop uses charcoal window and popup surfaces, near-black plotting areas, teal primary measurements, lavender secondary measurements, amber pressure and a pale aqua focus outline. Light mode has its own surface and ink values. Shared padding, cell spacing, control borders, rounding and hit padding scale with the layout. The appearance fixture checks normal and muted text at 4.5:1 or better on window, popup, control, selected, hover and active backgrounds in both palettes. Both Clang presets passed all 19 tests. The two themes were also rendered in a native Plasma Wayland replay. Responsive chart and Settings layouts and the final visual review remain open.
 
+**Settings verified 2026-12-07 in 0.6.18.** The modal aligns labels and controls in two columns and gives sliders their own line at narrower widths. A held scale slider keeps its track under the pointer while the rest of the window previews the new scale. In nested Plasma Wayland, a pointer edit selected 110% UI with font scale still at 100%. Settings opened and closed by keyboard at window sizes of 900 × 700 and 370 × 540 at 100% desktop scale and 700 × 440 at 150%. Both Clang presets passed all 19 tests, including a stationary-pointer regression and the close target at all nine combinations of 75%, 100% and 200% UI and font scales.
+
 ## Exploration
 
 ### R-011 · Arm a bounded high-resolution Linux capture
