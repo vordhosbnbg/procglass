@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(ProcGlass VERSION 0.8.21 LANGUAGES C CXX)
+project(ProcGlass VERSION 0.8.22 LANGUAGES C CXX)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 option(PROCGLASS_BUILD_APP "Build the Linux executable and its desktop dependencies" ON)
@@ -34,7 +34,7 @@ if(PROCGLASS_BUILD_APP)
     include(cmake/Dependencies.cmake)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(Plasma REQUIRED IMPORTED_TARGET gio-unix-2.0 wayland-client x11)
-    add_library(procglass_presentation STATIC src/app/TrayGraph.cpp src/app/TimelineView.cpp src/app/HardwarePlot.cpp src/app/RecordedPeaks.cpp src/app/WorkloadPlot.cpp src/app/MetricFormat.cpp)
+    add_library(procglass_presentation STATIC src/app/TrayGraph.cpp src/app/TimelineView.cpp src/app/HardwarePlot.cpp src/app/ScalarWindow.cpp src/app/RecordedPeaks.cpp src/app/WorkloadPlot.cpp src/app/MetricFormat.cpp)
     target_link_libraries(procglass_presentation PUBLIC procglass_core)
     configureProcGlassTarget(procglass_presentation)
     add_executable(procglass src/app/main.cpp src/app/Desktop.cpp src/app/DesktopPreferences.cpp src/app/TitleBar.cpp src/app/WindowMove.cpp src/app/WindowIcon.cpp src/app/WaylandEventSource.cpp src/app/PlasmaTray.cpp src/app/TrayMenu.cpp

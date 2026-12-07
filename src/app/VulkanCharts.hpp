@@ -25,7 +25,7 @@ class VulkanCharts final : public ChartPainter {
         workloadCount_ = 0;
         workloadSource_ = nullptr;
     }
-    bool queue(unsigned slot, ChartSpans& captured, ChartSpans& visible, TimeRange range, ChartStyle style,
+    bool queue(unsigned slot, ChartSpans& captured, ChartView visible, TimeRange range, ChartStyle style,
                ImDrawList& list) override;
     bool queueWorkload(const IntervalRing<WorkSpan>& history, PlotParts<WorkSpan> visible, WorkMetric metric,
                        TimeRange range, WorkloadStyle style, ImDrawList& list) override;

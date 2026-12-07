@@ -62,7 +62,7 @@ void paintSeries(ImDrawList& draw, ChartPainter* painter, unsigned slot, Hardwar
     const auto rgb = color & ~IM_COL32_A_MASK;
     const auto stroke = rgb | (static_cast<ImU32>(255 * opacity) << IM_COL32_A_SHIFT);
     const auto fill = filled ? rgb | (static_cast<ImU32>(64 * opacity) << IM_COL32_A_SHIFT) : 0;
-    if (painter && painter->queue(slot, plot.capturedSpans(metric), plot.chartSpans(metric), range,
+    if (painter && painter->queue(slot, plot.capturedSpans(metric), plot.spans(metric), range,
                                   {origin, {width, height}, limit, stroke, fill}, draw))
         return;
     drawStaircase(draw, plot.spans(metric), range, origin, {width, height}, limit, stroke, fill);

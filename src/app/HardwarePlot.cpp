@@ -471,17 +471,44 @@ void HardwarePlot::prepare(const HardwareHistory& history, TimeRange range, int 
                         return PlotParts{ring.intervals(range.begin, range.end)};
                 }();
                 const auto adapter = metric == Metric::gpuBusy ? gpuSlot : 0;
-                if (series.ring != &ring || series.source != ring.identity() || series.slot != adapter)
+                const bool newSource =
+                    series.ring != &ring || series.source != ring.identity() || series.slot != adapter;
+                if (newSource)
                     series.peaks.reset();
-                const bool changed = series.update(ring, visible, metric, adapter, width, &series.maxima);
-                if (capture != ChartCapture::visible && metric != Metric::ramTotal) {
-                    if (capture == ChartCapture::following || changed || !series.captured) {
-                        if (!series.captured)
-                            series.captured = std::make_unique<SpanSeries>();
-                        series.captured->update(ring, PlotParts{ring.intervals()}, metric, adapter, width, nullptr);
+                if (capture == ChartCapture::visible) {
+                    if (series.window) {
+                        series.window.reset();
+                        series.ring = nullptr;
                     }
-                } else
-                    series.captured.reset();
+                    series.update(ring, visible, metric, adapter, width, &series.maxima);
+                } else {
+                    const auto first = visible.empty() ? 0 : ring.serialOf(visible[0]);
+                    const auto begin = visible.empty() ? Milliseconds{} : visible[0].begin;
+                    const bool reindex = !series.window || newSource;
+                    const bool reset = reindex || series.bucket != width;
+                    const bool select = reset || !series.window->matches(first, visible.size(), begin);
+                    if (select || capture == ChartCapture::following) {
+                        const PlotParts all{ring.intervals()};
+                        // A historical pan can keep drawing from its resident capture while newer samples arrive.
+                        // Expiration can also change the first retained interval's bounds without adding a sample.
+                        const bool outside =
+                            !visible.empty() &&
+                            (first < series.first || first + visible.size() - 1 > series.last ||
+                             (&visible[0] == &all[0] && (first != series.first || begin != series.firstBegin)));
+                        bool changed = false;
+                        if (reset || capture == ChartCapture::following || outside) {
+                            if (!series.window) {
+                                series.window = std::make_unique<ScalarWindow>();
+                                series.maxima = {};
+                                series.ring = nullptr;
+                            }
+                            series.window->sync(ring, all, metric, adapter, reindex);
+                            changed = series.update(ring, all, metric, adapter, width, nullptr);
+                        }
+                        if (select || changed)
+                            series.window->select(visible, first, series.spans.view(), width);
+                    }
+                }
                 if (markPeaks && metric != Metric::ramTotal && metric != Metric::vramTotal)
                     preparePeaks(series.peaks, ring, range, metric, adapter);
                 else

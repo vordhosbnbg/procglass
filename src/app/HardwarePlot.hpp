@@ -1,6 +1,7 @@
 #pragma once
 #include "app/ChartSpans.hpp"
 #include "app/RecordedPeaks.hpp"
+#include "app/ScalarWindow.hpp"
 #include "core/CpuStackHistory.hpp"
 #include "core/HardwareHistory.hpp"
 #include <memory>
@@ -65,18 +66,19 @@ class HardwarePlot {
     [[nodiscard]] const ChartPeaks& recordedPeaks(Metric metric) const {
         return series_[static_cast<unsigned>(metric)].peaks.labels();
     }
-    [[nodiscard]] PlotParts<PlotSpan> spans(Metric metric) const {
-        return series_[static_cast<unsigned>(metric)].spans.view();
-    }
-    ChartSpans& chartSpans(Metric metric) {
-        return series_[static_cast<unsigned>(metric)].spans;
+    [[nodiscard]] ChartView spans(Metric metric) const {
+        const auto& series = series_[static_cast<unsigned>(metric)];
+        const auto all = series.spans.view();
+        return series.window ? series.window->view(all) : ChartView(all);
     }
     ChartSpans& capturedSpans(Metric metric) {
-        auto& series = series_[static_cast<unsigned>(metric)];
-        return series.captured ? series.captured->spans : series.spans;
+        return series_[static_cast<unsigned>(metric)].spans;
     }
     [[nodiscard]] double peak(Metric metric) const {
-        auto maxima = series_[static_cast<unsigned>(metric)].maxima.view();
+        const auto& series = series_[static_cast<unsigned>(metric)];
+        if (series.window)
+            return series.window->peak();
+        auto maxima = series.maxima.view();
         return maxima.empty() ? noReading : maxima[0].value;
     }
 
@@ -103,7 +105,7 @@ class HardwarePlot {
     struct Series : SpanSeries {
         PlotDeque<Maximum> maxima;
         RecordedPeaks peaks;
-        std::unique_ptr<SpanSeries> captured;
+        std::unique_ptr<ScalarWindow> window;
     };
     std::array<Series, static_cast<unsigned>(Metric::count)> series_;
     std::uint32_t metrics_{};

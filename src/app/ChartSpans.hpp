@@ -2,11 +2,39 @@
 #include "app/PlotDeque.hpp"
 #include "core/IntervalRing.hpp"
 #include <cstdint>
+#include <utility>
 
 namespace procglass {
 struct PlotSpan {
     Milliseconds begin, end;
     double peak;
+};
+
+class ChartSpans;
+// A viewport can borrow both contiguous portions of a captured ring and replace
+// the two clipped ends with short, independently reduced span sequences.
+struct ChartView {
+    std::array<std::span<const PlotSpan>, 4> parts;
+    ChartSpans* storage{};
+
+    ChartView(PlotParts<PlotSpan> ring) : parts{ring.parts[0], ring.parts[1]} {}
+    ChartView(ChartSpans& owned);
+    ChartView(std::span<const PlotSpan> left, PlotParts<PlotSpan> middle, std::span<const PlotSpan> right)
+        : parts{left, middle.parts[0], middle.parts[1], right} {}
+    [[nodiscard]] std::size_t size() const {
+        return parts[0].size() + parts[1].size() + parts[2].size() + parts[3].size();
+    }
+    [[nodiscard]] bool empty() const {
+        return !size();
+    }
+    [[nodiscard]] const PlotSpan& operator[](std::size_t i) const {
+        for (auto part : parts) {
+            if (i < part.size())
+                return part[i];
+            i -= part.size();
+        }
+        std::unreachable();
+    }
 };
 
 // Each instance supplies one fill and two independent strokes. Capture times wrap
@@ -16,7 +44,7 @@ struct ChartInstance {
     float value, previous;
     bool operator==(const ChartInstance&) const = default;
 };
-inline ChartInstance chartInstance(PlotParts<PlotSpan> parts, std::size_t n) {
+inline ChartInstance chartInstance(const auto& parts, std::size_t n) {
     const auto& span = parts[n];
     const float prior = n && parts[n - 1].end == span.begin ? static_cast<float>(parts[n - 1].peak) : -1.f;
     return {static_cast<std::uint32_t>(span.begin.count()), static_cast<std::uint32_t>(span.end.count()),
@@ -98,4 +126,7 @@ class ChartSpans {
     Slot first_{}, cleanBegin_{}, cleanEnd_{};
     std::uint64_t owner_{};
 };
+inline ChartView::ChartView(ChartSpans& owned) : ChartView(owned.view()) {
+    storage = &owned;
+}
 } // namespace procglass

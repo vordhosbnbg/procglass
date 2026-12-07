@@ -51,8 +51,8 @@ template <bool horizontal> void writeStroke(ImDrawList& draw, ImVec2 a, ImVec2 b
 }
 } // namespace
 
-void drawStaircase(ImDrawList& draw, PlotParts<PlotSpan> spans, TimeRange range, ImVec2 origin, ImVec2 size,
-                   double limit, ImU32 stroke, ImU32 fill) {
+void drawStaircase(ImDrawList& draw, const ChartView& spans, TimeRange range, ImVec2 origin, ImVec2 size, double limit,
+                   ImU32 stroke, ImU32 fill) {
     if (((stroke | fill) & IM_COL32_A_MASK) == 0 || !(limit > 0) || !std::isfinite(limit) || range.end <= range.begin)
         return;
     const double pixelsPerMs = double(size.x) / (range.end - range.begin).count();

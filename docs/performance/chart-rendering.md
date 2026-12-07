@@ -318,3 +318,49 @@ The first version of the shader shifted one vertical boundary by a physical pixe
 A second native fixture reordered hardware graphs, switched between two GPUs and two I/O devices, resized the window and toggled stacked CPU. With the font atlas warmed through the same configuration changes, all four windows matched pixel for pixel with and without rebuilding the hardware plot caches. Separate cold-start comparisons with different atlas warm-up sequences differed at 3–43 pixels per window, concentrated on glyphs.
 
 A frozen scalar capture still exposes a preparation cost during reverse panning. A 900-pixel CPU chart over a 30-second window moved backward 600 times by 8 ms through an unchanged 3,000-sample history. It rebuilt the visible spans on 72 moves and read 21,648 scalar values. Returning forward through the same range performed zero scans and read 48 newly visible values. This leaves an R-040 requirement for bidirectional selection of prepared scalar geometry and its axis.
+
+## Bidirectional scalar navigation
+
+Version 0.8.22 keeps one set of merged, capture-aligned spans per drawn scalar series. A viewport borrows the interior of that ring. At either edge a partially visible bucket can change its maximum and split from or join its neighbor. A range-maximum tree over the original observations supplies the exact edge values and axis. Seeking within the resident capture can reuse it even after newer samples arrive. Seeking into newer data, changing devices or changing bucket width refreshes the affected geometry.
+
+For a 3,001-observation ring the index uses 4,096 leaves and 4,096 internal slots, totaling 64 KiB per prepared metric. Thirteen such indices use 832 KiB. This replaces a second set of visible spans and its rolling-maximum deque. The first draw allocates the index. Subsequent samples update a leaf and its ancestors until their maximum stays the same. A tray-only session maintains no viewport index.
+
+### Pan and seek costs
+
+The Release preparation benchmark used 13 scalar series, 100 ms observations with gaps, a 30-second viewport and peak labels enabled. Each value below is the median of five trials of 3,600 operations on one pinned CPU, in microseconds per operation. The 61-pixel case groups multiple observations per bucket. The checksums include the visible spans, axis and peak count and matched the earlier version in all ten scenarios.
+
+| Operation | 900 px, 0.8.21 | 900 px, 0.8.22 | 61 px, 0.8.21 | 61 px, 0.8.22 |
+| --- | ---: | ---: | ---: | ---: |
+| Pan backward by 8 ms | 12.91 | 1.97 | 9.71 | 1.58 |
+| Seek across the capture | 88.02 | 14.24 | 86.64 | 11.88 |
+| Pan forward by 8 ms | 1.36 | 1.56 | 1.47 | 1.61 |
+| Follow with twelve moves per sample | 2.02 | 2.56 | 2.26 | 2.65 |
+| Append and prepare on every operation | 10.08 | 11.32 | 11.64 | 12.19 |
+
+The frozen 600-step CPU regression recorded zero scans and zero scalar reads in both directions. The new index adds some preparation cost during live following. Its largest gain was on disjoint seeks, where the previous reducer repeatedly traversed the entire viewport.
+
+### Middle-button drag and pixel comparison
+
+A 1200 × 820 six-row replay followed live for 40 seconds on a virtual 119.85 Hz KWin output. The probe held the middle button, moved horizontally in 2-pixel steps, reversed, then released. The measured drag covered about nine seconds of capture time in each direction while new samples continued arriving. Each run recorded 228 pointer-only paints after the first 120 ms of the drag.
+
+| Work across pointer-only paints | 0.8.21 | 0.8.22 |
+| --- | ---: | ---: |
+| History scans | 1,204 | 0 |
+| Scalar observations read by chart preparation | 364,038 | 0 |
+| History bytes uploaded | 6,656 | 0 |
+| Chart tessellations | 0 | 0 |
+| ImGui layouts | 228 | 228 |
+| Median paint duration | 659 µs | 643 µs |
+
+A separate Vulkan test rendered the same six scalar series from a fresh visible reduction and the indexed capture. All 40 image pairs matched exactly across five quarter-pixel offsets, four viewport and detail combinations and display scales of 1× and 1.25×. Inputs included empty viewports, repeated equal bucket maxima, missing values, long observations and capture times across the low 32-bit wrap. Repeated retained draws uploaded zero history bytes. Vulkan validation reported no errors. Both Clang presets passed all 25 tests. The plot regression also passed AddressSanitizer and UndefinedBehaviorSanitizer.
+
+Two pairs of uninstrumented runs measured whole-process CPU as a percentage of one core. The first pair ran 0.8.22 first and the second ran 0.8.21 first. Each run warmed the replay for 31 seconds before the five-second live measurement.
+
+| Replay state | First pair, 0.8.21 → 0.8.22 | Second pair, 0.8.21 → 0.8.22 |
+| --- | ---: | ---: |
+| Following live | 5.79% → 7.94% | 7.42% → 8.34% |
+| Middle-button drag | 6.72% → 7.94% | 8.82% → 7.88% |
+| Stationary pin | 0.75% → 0.75% | 0.75% → 0.70% |
+| Closed tray | 0.68% → 0.74% | 0.69% → 0.72% |
+
+Live CPU was higher in both pairs, and the direction of the whole-process drag result varied. In the first pair the earlier binary averaged 1,048 voluntary context switches per second during live following. The other three live runs measured 917–918 per second. Closed-tray runs averaged 50–50.2 per second. Live RSS increased by 540 and 660 KiB in the two pairs. The repeatable gains here are the elimination of history work during prepared navigation and the lower CPU time in the isolated reverse-pan and seek benchmarks.

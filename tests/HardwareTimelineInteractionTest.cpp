@@ -329,7 +329,7 @@ struct TestPainter final : procglass::ChartPainter {
         ++stacks;
         return true;
     }
-    bool queue(unsigned, procglass::ChartSpans&, procglass::ChartSpans&, procglass::TimeRange, procglass::ChartStyle,
+    bool queue(unsigned, procglass::ChartSpans&, procglass::ChartView, procglass::TimeRange, procglass::ChartStyle,
                ImDrawList&) override {
         return true;
     }

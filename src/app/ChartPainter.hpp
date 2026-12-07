@@ -34,7 +34,7 @@ class ChartPainter {
     virtual bool queueStack(const CpuStackPlot&, const CpuStackHistory&, TimeRange, StackStyle, ImDrawList&) {
         return false;
     }
-    virtual bool queue(unsigned slot, ChartSpans& captured, ChartSpans& visible, TimeRange range, ChartStyle style,
+    virtual bool queue(unsigned slot, ChartSpans& captured, ChartView visible, TimeRange range, ChartStyle style,
                        ImDrawList& list) = 0;
 };
 } // namespace procglass

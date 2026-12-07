@@ -241,9 +241,10 @@ bool separateDevices() {
 }
 // Independent batch reference for scalar geometry, including the final equal-height join.
 std::vector<PlotSpan> referenceSpans(const HardwareHistory& history, TimeRange range, int pixels, Metric metric,
-                                     std::size_t gpu, std::size_t io) {
+                                     std::size_t gpu, std::size_t io, Milliseconds explicitWidth = 0ms) {
     std::vector<PlotSpan> buckets, joined;
-    const auto width = std::max(1ms, (range.end - range.begin) / std::clamp(pixels, 1, 2048));
+    const auto width =
+        explicitWidth.count() ? explicitWidth : std::max(1ms, (range.end - range.begin) / std::clamp(pixels, 1, 2048));
     history.forMetric(
         metric, gpu,
         [&](const auto& ring) {
@@ -305,7 +306,7 @@ struct ChartMirror {
     }
 };
 
-bool matchesSlice(const ChartSpans& captured, PlotParts<PlotSpan> visible, TimeRange range) {
+bool matchesSlice(const ChartSpans& captured, ChartView visible, TimeRange range) {
     const auto slice = ChartSlice::select(captured, visible, range);
     if (!slice || visible.size() != slice->count)
         return false;
@@ -336,6 +337,20 @@ bool matchesSlice(const ChartSpans& captured, PlotParts<PlotSpan> visible, TimeR
             return false;
     }
     return true;
+}
+
+bool matchesReference(HardwarePlot& plot, Metric metric, TimeRange range, std::span<const PlotSpan> expected) {
+    const auto visible = plot.spans(metric);
+    if (expected.size() != visible.size() || !matchesSlice(plot.capturedSpans(metric), visible, range))
+        return false;
+    double peak = noReading;
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        const auto& span = expected[i];
+        if (span.begin != visible[i].begin || span.end != visible[i].end || span.peak != visible[i].peak)
+            return false;
+        peak = std::fmax(peak, span.peak);
+    }
+    return plot.peak(metric) == peak || (std::isnan(peak) && std::isnan(plot.peak(metric)));
 }
 
 bool slidingScalarSpans() {
@@ -377,21 +392,14 @@ bool slidingScalarSpans() {
             for (auto metric : metrics) {
                 auto reference = referenceSpans(history, range, widths[k], metric, gpu, io);
                 const auto m = static_cast<std::size_t>(std::ranges::find(metrics, metric) - metrics.begin());
-                if (i % 9 != 4 && !mirrors[k][m].apply(plot.chartSpans(metric), reference, 1 + i / 73))
-                    return false;
-                auto result = plot.spans(metric);
-                if (!matchesSlice(plot.capturedSpans(metric), result, range))
-                    return false;
-                if (result.size() != reference.size())
-                    return false;
-                double peak = noReading;
-                for (std::size_t j = 0; j < result.size(); ++j) {
-                    const auto& wanted = reference[j];
-                    if (result[j].begin != wanted.begin || result[j].end != wanted.end || result[j].peak != wanted.peak)
+                if (i % 9 != 4) {
+                    const auto width = std::max(1ms, (range.end - range.begin) / widths[k]);
+                    // Use the same bucket width over the entire capture, independent of the viewport.
+                    const auto full = referenceSpans(history, {0ms, time + 1ms}, widths[k], metric, gpu, io, width);
+                    if (!mirrors[k][m].apply(plot.capturedSpans(metric), full, 1 + i / 73))
                         return false;
-                    peak = std::fmax(peak, wanted.peak);
                 }
-                if (plot.peak(metric) != peak && !(std::isnan(peak) && std::isnan(plot.peak(metric))))
+                if (!matchesReference(plot, metric, range, reference))
                     return false;
             }
         }
@@ -415,6 +423,68 @@ bool slidingScalarSpans() {
     return true;
 }
 
+bool bidirectionalScalarNavigation() {
+    // At coarse detail several consecutive buckets share a maximum. Clipping both
+    // ends can produce different edge heights even inside a single resident span.
+    HardwareHistory history(193);
+    const auto epoch = Milliseconds{4294967296LL - 1500};
+    auto time = epoch;
+    auto append = [&](int i) {
+        if (i % 95 == 0)
+            time += 199ms;
+        const auto end = time + (i % 29 == 0 ? 77ms : 3ms);
+        HardwareInterval in{time, end, {}};
+        in.measured[Metric::cpu] = i % 53 == 0 ? noReading : i % 5 == 0 ? 1. : .25;
+        in.measured[Metric::ramTotal] = (i / 9) % 4;
+        time = end;
+        return history.append(in);
+    };
+    for (int i = 0; i < 250; ++i)
+        if (!append(i))
+            return false;
+    const auto until = time;
+    const std::array metrics{Metric::cpu, Metric::ramTotal};
+    const auto mask = (1u << static_cast<unsigned>(metrics[0])) | (1u << static_cast<unsigned>(metrics[1]));
+    HardwarePlot plot;
+    for (int pixels : {900, 3, 1, 13}) {
+        for (int i = 0; i < 385; ++i) {
+            // Visit disjoint windows in both directions. A later publication stays
+            // outside the pin, including during moves after the publication.
+            if (i == 30 && pixels == 3 && !append(250))
+                return false;
+            const auto start = until - 1300ms + Milliseconds{(i * 197) % 1181};
+            const TimeRange range{start, start + 113ms};
+            const auto mode = i == 0 ? ChartCapture::following : ChartCapture::pinned;
+            FrameWork work;
+            FrameWork::current = &work;
+            plot.prepare(history, range, pixels, 0, primaryIoDevice, mask, false, mode);
+            FrameWork::current = nullptr;
+            if (i && (work.scalarReadings || work.plotScans))
+                return false;
+            for (auto metric : metrics) {
+                auto& captured = plot.capturedSpans(metric);
+                for (auto change : captured.changes(123))
+                    if (i && change.begin != change.end)
+                        return false;
+                captured.uploaded(123);
+                const auto expected = referenceSpans(history, range, pixels, metric, 0, primaryIoDevice);
+                if (!matchesReference(plot, metric, range, expected))
+                    return false;
+            }
+        }
+        // Switching to the fallback painter must invalidate the previous captured range.
+        const TimeRange latest{until - 100ms, time};
+        for (auto mode : {ChartCapture::pinned, ChartCapture::visible}) {
+            plot.prepare(history, latest, pixels, 0, primaryIoDevice, mask, false, mode);
+            for (auto metric : metrics)
+                if (!matchesReference(plot, metric, latest,
+                                      referenceSpans(history, latest, pixels, metric, 0, primaryIoDevice)))
+                    return false;
+        }
+    }
+    return true;
+}
+
 bool scalarAppendWork() {
     HardwareHistory history(64);
     HardwarePlot plot;
@@ -430,7 +500,7 @@ bool scalarAppendWork() {
         FrameWork::current = nullptr;
         if (work.scalarReadings != 1 || work.peakReadings != 1 || work.plotScans != (i == 0 ? 2u : 0u))
             return false;
-        auto& spans = plot.chartSpans(Metric::cpu);
+        auto& spans = plot.capturedSpans(Metric::cpu);
         std::size_t uploaded = 0;
         for (auto r : spans.changes(1))
             uploaded += r.end - r.begin;
@@ -633,7 +703,7 @@ bool recordedPeaks() {
     return plot.recordedPeaks(Metric::diskRead).entries().empty();
 }
 int main() {
-    if (!preloadedMotion())
+    if (!bidirectionalScalarNavigation() || !preloadedMotion())
         return 1;
     if (!simultaneousPeaks() || !slidingStacks() || !stackTiesAndSkippedCapture() || !stackRawResolution() ||
         !clippedStackJoin() || !stackAppendWork() || !separateDevices() || !recordedPeaks() || !slidingScalarSpans() ||

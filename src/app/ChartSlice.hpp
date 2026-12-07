@@ -13,7 +13,7 @@ struct ChartSlice {
     bool hasEdges{};
     std::array<ChartInstance, 4> edges{};
 
-    static std::optional<ChartSlice> select(const ChartSpans& captured, PlotParts<PlotSpan> visible, TimeRange range) {
+    static std::optional<ChartSlice> select(const ChartSpans& captured, const ChartView& visible, TimeRange range) {
         ChartSlice slice;
         if (visible.empty())
             return slice;

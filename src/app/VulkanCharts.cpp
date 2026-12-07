@@ -77,20 +77,22 @@ void VulkanCharts::destroy() {
     layout_ = {};
     indicesReady_ = false;
 }
-bool VulkanCharts::queue(unsigned slot, ChartSpans& captured, ChartSpans& visible, TimeRange range, ChartStyle style,
+bool VulkanCharts::queue(unsigned slot, ChartSpans& captured, ChartView visible, TimeRange range, ChartStyle style,
                          ImDrawList& list) {
     if (captured.empty() && visible.empty())
         return true;
-    if (!indices_.handle || slot >= maxDraws || count_ >= maxDraws || visible.view().size() > capacity ||
+    if (!indices_.handle || slot >= maxDraws || count_ >= maxDraws || visible.size() > capacity ||
         !(list.Flags & ImDrawListFlags_AntiAliasedLines) || list._FringeScale >= 1.3f)
         return false;
     auto* source = &captured;
-    auto slice = ChartSlice::select(captured, visible.view(), range);
+    auto slice = ChartSlice::select(captured, visible, range);
     if (!slice || captured.view().size() > capacity) {
         // A caller can supply a discontinuous or wider stream than the device ring.
         // Fall back to the exact visible instances if they fit.
-        source = &visible;
-        slice = ChartSlice{visible.range().begin, static_cast<unsigned>(visible.view().size())};
+        if (!visible.storage)
+            return false;
+        source = visible.storage;
+        slice = ChartSlice{source->range().begin, static_cast<unsigned>(visible.size())};
     }
     auto& buffer = series_[slot];
     if (!buffer.handle && !makeBuffer(buffer, capacity * sizeof(ChartInstance), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT))
