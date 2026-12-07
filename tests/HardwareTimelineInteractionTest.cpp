@@ -1,4 +1,4 @@
-#include "app/CpuTimeline.hpp"
+#include "app/HardwareTimeline.hpp"
 
 #include <imgui.h>
 
@@ -15,15 +15,17 @@ int main() {
     unsigned char* pixels = nullptr;
     int width{}, height{};
     io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
-    procglass::CpuHistory history(300);
+    procglass::HardwareHistory history(300);
     for (int i = 0; i < 60; ++i) {
-        if (i != 40 && !history.append({i * 1s, (i + 1) * 1s, i / 60.0}))
+        procglass::HardwareInterval item{i * 1s, (i + 1) * 1s, {}};
+        item.measured[procglass::Metric::cpu] = i / 60.0;
+        if (i != 40 && !history.append(item))
             return 1;
     }
-    procglass::CpuTimeline timeline;
+    procglass::HardwareTimeline timeline;
     auto frame = [&](procglass::Milliseconds end) {
         ImGui::NewFrame();
-        timeline.draw(history, end);
+        timeline.draw(history, end, {});
         ImGui::Render();
     };
     io.AddMousePosEvent(210, 90);
@@ -49,10 +51,10 @@ int main() {
     if (!expired || expired->end != range->end || expired->end >= 100s)
         return 1;
     // A release can be delivered on the following tick while the initial viewport is only partly filled.
-    procglass::CpuTimeline startup;
+    procglass::HardwareTimeline startup;
     auto earlyFrame = [&](procglass::Milliseconds end) {
         ImGui::NewFrame();
-        startup.draw(history, end);
+        startup.draw(history, end, {});
         ImGui::Render();
     };
     io.AddMousePosEvent(500, 90);

@@ -6,7 +6,9 @@ The main window will let you select a stretch of CPU, memory, disk, or network a
 
 ## What runs today
 
-The executable is `procglass`. Run it with no arguments to record live CPU history in the Plasma tray. It retains up to 300 observations over the last five minutes and displays the latest 30 seconds in the panel. Activate the tray icon to open the Vulkan timeline. Hover to inspect, click to pin, or drag to select an interval. Scroll over the timeline to look back, select the five-minute view for the full recording, and use **Follow live** to return to the newest sample. Close returns to the tray and Quit exits. [Development roadmap](docs/ROADMAP.md)
+The executable is `procglass`. Run it with no arguments to start the CPU tray graph and record CPU, memory, disk and network history. It retains up to 300 observations over the last five minutes and displays the latest 30 seconds in the panel. Activate the tray icon to open four synchronized hardware rows. The orange band shows the fraction of time any task stalled on CPU, memory or I/O, on a separate 0–100% scale. Hover to inspect, click to pin, or drag to select an interval. Scroll over the timeline to look back, select the five-minute view for the full recording, and use **Follow live** to return to the newest sample. Close returns to the tray and Quit exits. [Development roadmap](docs/ROADMAP.md)
+
+The memory row shows the kernel’s estimate of available RAM and its anonymous resident pages. Disk and network rows each name one device. The default is the first physical whole disk and physical interface in lexical order. Set `PROCGLASS_DISK` and `PROCGLASS_INTERFACE` before launch to inspect a particular partition, virtual device, or interface. Missing observations leave a gap. The `--tray-replay` fixture includes a 64 MiB/s read burst with little waiting and a slower read with 75% system I/O stall time.
 
 ## Build on Linux
 

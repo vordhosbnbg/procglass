@@ -1,8 +1,9 @@
 #include "app/Desktop.hpp"
-#include "app/CpuTimeline.hpp"
+#include "app/HardwareTimeline.hpp"
 #include "app/PlasmaTray.hpp"
 #include "app/TimelineRenderer.hpp"
 #include "collect/linux/CpuRecorder.hpp"
+#include "collect/linux/HardwareReplay.hpp"
 #include <imgui_impl_sdl3.h>
 
 #include <SDL3/SDL.h>
@@ -64,8 +65,8 @@ class Desktop {
                 this);
             graph_.draw(snapshot_.history, snapshot_.end);
         } else {
-            replay_ = std::make_unique<CpuCapture>();
-            replay_->observe(0ms, 0ms, fixtureCounters_);
+            replay_ = std::make_unique<CpuCapture>(DeviceNames{"replay disk", "replay interface"}, 100);
+            replay_->observe(0ms, 0ms, fixtureCounters_, replayHardware(0));
             advanceReplay();
             sampleSource_ = g_timeout_add(
                 1000,
@@ -103,7 +104,7 @@ class Desktop {
             fixtureCounters_.busyTicks += busy;
             fixtureCounters_.idleTicks += 100 - busy;
         }
-        replay_->observe(end, end, fixtureCounters_);
+        replay_->observe(end, end, fixtureCounters_, replayHardware(end.count()));
         snapshot_ = replay_->snapshot();
         updateViews();
     }
@@ -124,8 +125,8 @@ class Desktop {
             if (!SDL_Init(SDL_INIT_VIDEO))
                 return reportSdlFailure();
             window_ = SDL_CreateWindow(
-                source_ == DesktopSource::live ? "ProcGlass — Live CPU history" : "ProcGlass — CPU replay", 640, 260,
-                SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+                source_ == DesktopSource::live ? "ProcGlass — Live hardware history" : "ProcGlass — Hardware replay",
+                780, 470, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
             if (!window_)
                 return reportSdlFailure();
             attachDisplay();
@@ -258,7 +259,7 @@ class Desktop {
         }
         if (!*frame)
             return;
-        timeline_.draw(snapshot_.history, snapshot_.end);
+        timeline_.draw(snapshot_.hardware, snapshot_.end, snapshot_.devices);
         const auto before = renderer_->submittedFrames();
         if (renderer_->present()) {
             if (traceFrames_ && renderer_->submittedFrames() != before)
@@ -291,7 +292,7 @@ class Desktop {
     std::chrono::steady_clock::time_point start_;
     SDL_Window* window_{};
     std::unique_ptr<TimelineRenderer> renderer_;
-    CpuTimeline timeline_;
+    HardwareTimeline timeline_;
     guint sampleSource_{};
     guint displaySource_{};
     bool visible_{};

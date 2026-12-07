@@ -1,24 +1,10 @@
 # ProcGlass roadmap
 
-Updated 2026-12-07. The default executable records live CPU history for the Plasma tray and Vulkan timeline. The desktop also supports deterministic replay. [Build and run](../README.md) · [Ownership decision](architecture/0001-history-and-presentation.md)
+Updated 2026-12-07. The default executable records a CPU tray graph and four synchronized hardware rows for the Vulkan timeline. The desktop also supports deterministic replay. [Build and run](../README.md) · [Ownership decision](architecture/0001-history-and-presentation.md)
 
 Stable IDs survive reordering. **Pending** items describe the implementation path. **Exploration** items preserve a question, its prerequisites, and the evidence needed to adopt a solution. Move an item to **In progress** when work begins and to **Done** after its acceptance checks pass. Record the date, preset, checks run, and outstanding platform limits. Keep long results in a linked report when needed. Run `python3 tools/checkRoadmap.py` after moving or adding items.
 
 ## In progress
-
-### R-006 · Give the main window a stable hardware overview
-
-**Depends on** R-003, R-004. **Area** Linux telemetry and UI.
-
-Place CPU, memory, disk, and network on fixed rows sharing a time axis. Give each a meaningful unit and scale. Retain short peaks when compressing history to display pixels. Distinguish available memory from resident usage, reads from writes, and receive from transmit. Make device/interface selection explicit to avoid counting both a disk and its partitions or virtual and physical interfaces together. Use counter deltas from `/proc/diskstats` and per-interface network statistics. Where Linux supplies `/proc/pressure/{cpu,memory,io}`, show how much interval time tasks spent waiting alongside utilization.
-
-**Accept when** a busy disk with little waiting and a lower-throughput disk with I/O stalls are visually distinguishable. Fixtures cover counter reset, unavailable pressure, and device changes. Hover aligns all rows at the same time. Twenty simultaneous workloads still leave the top-level overview readable.
-
-**Progress, 2026-12-07.** Added parsers for a named disk, a named interface, available and anonymous resident memory, and system-wide pressure stall totals. All eight Debug and Release CTests passed. The new hardware-counter fixture covers units, elapsed time, resets, replacement identity, absent pressure and partition exclusion. An ordinary-user probe matched the kernel sector, byte and stall totals on the reference host. The next increment connects these readings to retained history and the fixed rows. [Block accounting](https://docs.kernel.org/block/stat.html) · [Memory fields](https://docs.kernel.org/filesystems/proc.html) · [Interface counters](https://docs.kernel.org/networking/statistics.html) · [Pressure counters](https://docs.kernel.org/accounting/psi.html)
-
-**Resident capture, 2026-12-07.** The worker now retains up to 300 synchronized hardware intervals over five minutes. It copies hardware history to the desktop on open and while visible. An inaccessible or replaced device leaves a gap in its own track. On Arch, live probes read the default whole disk and physical interface, explicit partition and loopback, and deliberately missing devices. All nine Debug and Release CTests passed, including delayed-reader ownership and per-metric coverage. In three eight-second cold-tray runs the new median was 1.13 CPU ms/s, 9.82 MiB RSS, and six voluntary switches/s (CPU-only reference 0.76 ms/s, 9.45 MiB, six switches/s).
-
-## Pending
 
 ### R-007 · Explain a selected interval and what persisted
 
@@ -27,6 +13,8 @@ Place CPU, memory, disk, and network on fixed rows sharing a time axis. Give eac
 Compute summaries appropriate to each metric. A throughput integrates to bytes, CPU time accumulates to core-seconds when available, and a gauge such as resident RAM has a start, peak, end, and net change. Report observed coverage. Offer comparison with the immediately preceding equal-length interval when available. Keep machine-normalized CPU percentage and work measured in core-seconds clearly labeled.
 
 **Accept when** a replay with a short peak, partial overlap, missing baseline, and retained memory produces hand-checkable results. The pin and interval survive new samples and changing the resource in focus. A zoomed-out peak remains discoverable, and zooming into sampled data respects its original resolution.
+
+## Pending
 
 ### R-008 · Retain workload identity and historical attribution
 
@@ -101,6 +89,22 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-006 · Give the main window a stable hardware overview
+
+**Depends on** R-003, R-004. **Area** Linux telemetry and UI.
+
+Place CPU, memory, disk, and network on fixed rows sharing a time axis. Give each a meaningful unit and scale. Retain short peaks when compressing history to display pixels. Distinguish available memory from resident usage, reads from writes, and receive from transmit. Make device/interface selection explicit to avoid counting both a disk and its partitions or virtual and physical interfaces together. Use counter deltas from `/proc/diskstats` and per-interface network statistics. Where Linux supplies `/proc/pressure/{cpu,memory,io}`, show how much interval time tasks spent waiting alongside utilization.
+
+**Accept when** a busy disk with little waiting and a lower-throughput disk with I/O stalls are visually distinguishable. Fixtures cover counter reset, unavailable pressure, and device changes. Hover aligns all rows at the same time. Twenty simultaneous workloads still leave the top-level overview readable.
+
+**Progress, 2026-12-07.** Added parsers for a named disk, a named interface, available and anonymous resident memory, and system-wide pressure stall totals. All eight Debug and Release CTests passed. The new hardware-counter fixture covers units, elapsed time, resets, replacement identity, absent pressure and partition exclusion. An ordinary-user probe matched the kernel sector, byte and stall totals on the reference host. The next increment connects these readings to retained history and the fixed rows. [Block accounting](https://docs.kernel.org/block/stat.html) · [Memory fields](https://docs.kernel.org/filesystems/proc.html) · [Interface counters](https://docs.kernel.org/networking/statistics.html) · [Pressure counters](https://docs.kernel.org/accounting/psi.html)
+
+**Resident capture, 2026-12-07.** The worker now retains up to 300 synchronized hardware intervals over five minutes. It copies hardware history to the desktop on open and while visible. An inaccessible or replaced device leaves a gap in its own track. On Arch, live probes read the default whole disk and physical interface, explicit partition and loopback, and deliberately missing devices. All nine Debug and Release CTests passed, including delayed-reader ownership and per-metric coverage. In three eight-second cold-tray runs the new median was 1.13 CPU ms/s, 9.82 MiB RSS, and six voluntary switches/s (CPU-only reference 0.76 ms/s, 9.45 MiB, six switches/s).
+
+**Completed 2026-12-07.** The four rows share one capture-time cursor, viewport and selection. Reads/writes and receive/transmit share their respective row scales. A separate 0–100% band shows system-wide stall time. Peak-per-pixel preparation preserves brief activity when zoomed out. On Xwayland a 780 × 470 replay showed the 64 MiB/s read burst with 1% I/O stalls and the later 2 MiB/s interval with 75% stalls. A capture on the same panel while twenty CPU workers ran retained the same four rows. The live Wayland tray lifecycle check passed.
+
+**Verification** All ten Debug and Release CTests passed. The plot fixture compresses 80 seconds to eight columns, retaining the read peak, stall peak and gap. At higher zoom each measured interval keeps its time bounds. Reviewing a diagnostics view after the initial render identified a missing distinction in the legend: the view now labels unavailable readings and pre-capture cursor positions and shows the scale bounds. Reference budgets and the measured collector increment are recorded above.
 
 ### R-005 · Establish the cost of leaving ProcGlass running
 

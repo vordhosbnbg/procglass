@@ -89,7 +89,7 @@ def exerciseTray(executable, live, trace):
             matches, = call("org.kde.KWin", "/WindowsRunner", "org.kde.krunner1", "Match",
                             "(s)", ("ProcGlass",))
             for match in matches:
-                if ("Live CPU history" if live else "CPU replay") in match[1]:
+                if ("Live hardware history" if live else "Hardware replay") in match[1]:
                     uuid = match[0].partition("_")[2]
                     info, = call("org.kde.KWin", "/KWin", "org.kde.KWin", "getWindowInfo", "(s)", (uuid,))
                     if info.get("pid") == app.pid:
