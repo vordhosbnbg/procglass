@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <cstdint>
 #include <imgui.h>
 
 namespace procglass {
@@ -24,7 +25,12 @@ class ChartLayer {
         list.PushTexture(ImGui::GetIO().Fonts->TexRef);
         list.PushClipRect(min_, max_);
     }
-    void end(ImDrawList& list) const {
+    [[nodiscard]] std::uint64_t numberRevision() const {
+        return numberRevision_;
+    }
+    void end(ImDrawList& list) {
+        if (&list == &numbers)
+            ++numberRevision_;
         list.PopClipRect();
         list.PopTexture();
         list._PopUnusedDrawCmd();
@@ -56,6 +62,7 @@ class ChartLayer {
     ImDrawList plots, numbers;
 
   private:
+    std::uint64_t numberRevision_{};
     ImDrawList* owner_{};
     ImVec2 min_{}, max_{};
 };

@@ -112,38 +112,14 @@ bool VulkanCharts::initialize(VkPhysicalDevice physical, VkDevice device, VkRend
     return ready && makeBuffer(indices_, sizeof(indices), VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
 }
 bool VulkanCharts::makeBuffer(Buffer& buffer, VkDeviceSize bytes, VkBufferUsageFlags usage) {
-    VkBufferCreateInfo info{};
-    info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-    info.size = bytes;
-    info.usage = usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-    if (vkCreateBuffer(device_, &info, nullptr, &buffer.handle) != VK_SUCCESS)
+    if (!buffer.create(device_, memory_, bytes, usage))
         return false;
-    VkMemoryRequirements req{};
-    vkGetBufferMemoryRequirements(device_, buffer.handle, &req);
-    for (unsigned i = 0; i < memory_.memoryTypeCount; ++i) {
-        if (!(req.memoryTypeBits & (1u << i)) ||
-            !(memory_.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT))
-            continue;
-        VkMemoryAllocateInfo alloc{};
-        alloc.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-        alloc.allocationSize = req.size;
-        alloc.memoryTypeIndex = i;
-        if (vkAllocateMemory(device_, &alloc, nullptr, &buffer.memory) != VK_SUCCESS)
-            continue;
-        if (vkBindBufferMemory(device_, buffer.handle, buffer.memory, 0) == VK_SUCCESS) {
-            static std::atomic_uint64_t next{1};
-            buffer.identity = next.fetch_add(1, std::memory_order_relaxed);
-            return true;
-        }
-        vkFreeMemory(device_, buffer.memory, nullptr);
-        buffer.memory = {};
-    }
-    release(buffer);
-    return false;
+    static std::atomic_uint64_t next{1};
+    buffer.identity = next.fetch_add(1, std::memory_order_relaxed);
+    return true;
 }
 void VulkanCharts::release(Buffer& buffer) {
-    vkDestroyBuffer(device_, buffer.handle, nullptr);
-    vkFreeMemory(device_, buffer.memory, nullptr);
+    buffer.destroy(device_);
     buffer = {};
 }
 void VulkanCharts::destroy() {

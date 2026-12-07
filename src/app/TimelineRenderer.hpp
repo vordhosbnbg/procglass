@@ -4,6 +4,7 @@
 #include "app/PresentationTrace.hpp"
 #include "app/Swapchain.hpp"
 #include "app/VulkanCharts.hpp"
+#include "app/VulkanUi.hpp"
 #include <SDL3/SDL.h>
 #include <cstdint>
 #include <expected>
@@ -49,6 +50,7 @@ class TimelineRenderer {
     Swapchain target_;
     VulkanCharts charts_;
     std::unique_ptr<ChartLayer> layer_;
+    std::unique_ptr<VulkanUi> ui_;
     bool retainedFrame_{};
     std::unique_ptr<PresentationTrace> presentationTrace_;
     bool sdlBackend_{};

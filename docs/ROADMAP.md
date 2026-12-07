@@ -72,7 +72,9 @@ In the 60 Hz native six-row run, all 254 animation-only attempts performed zero 
 
 **2026-12-07 · 0.8.14.** The unhovered scalar overview reuses its last ImGui window layout during motion. Numeric fields update when the visible reading or axis changes. The plot layer moves ticks, staircases, peak labels and capture times against fixed row bounds. The Clang Debug and Release suites exercise crossing a sample boundary between layouts. Eight full-window image pairs matched at 1× and 1.25×. In a five-second virtual 119.85 Hz run, all 550 animation-only frames recorded zero layouts, plot scans, chart tessellations and history uploads. [Rendering measurements](performance/chart-rendering.md#reusing-the-overview-layout)
 
-The hovered charts, contributor inspection, stacked CPU and open dialogs still take the full UI path. The Vulkan ImGui backend still copies unchanged UI vertices. Further work includes reusing static GPU buffers, updating the inspection overlay when time moves beneath a stationary pointer, and avoiding redraws for new samples outside a stationary pin.
+**Resident window and readout buffers, 0.8.15.** The retained overview uploads changes to window geometry and numeric fields independently. A five-second virtual 119.85 Hz Release run transferred zero bytes of window geometry after warm-up. Median UI uploads on motion frames fell from 83,952 to 25,216 bytes. Matched live CPU runs overlapped. Both Clang presets passed 25/25, and all 16 full-window image comparisons matched, including an overlapping window, a custom callback and a layout that exceeded the cache budget. [Upload and CPU measurements](performance/chart-rendering.md#resident-window-and-readout-buffers)
+
+The remaining upload is primarily moving plot annotations. Hovered charts, contributor inspection, stacked CPU and open dialogs still take the full UI path. Further work includes updating inspection as time moves beneath a stationary pointer and avoiding redraws for new samples outside a stationary pin.
 
 ### R-042 · Pace moving charts to the active display and sleep when stationary
 

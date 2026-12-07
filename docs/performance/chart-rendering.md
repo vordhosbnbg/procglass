@@ -112,3 +112,20 @@ A five-second live run at 1200 × 820 on a virtual KWin 119.85 Hz output present
 Each CPU column is a separate uninstrumented run against live samples. The measurements show little change in live whole-process CPU. Scrubbing still uses the interactive layout. The traced pin held one viewport position while presenting on sample updates, and the closed tray submitted no frames.
 
 A deterministic Vulkan fixture compared a fresh full layout with a retained viewport at 16, 33, 50 and 66 ms past the last capture boundary. It exercised gaps, utilization, rates, readouts, and zero through three peak labels. All eight captured RGB images matched exactly, including the wide 1200 × 820 layout at 1× and the compact 740 × 820 layout at 1.25×. The Vulkan validation layer reported no errors. Physical-display latency and total compositor cost remain unmeasured for this version.
+
+## Resident window and readout buffers
+
+Version 0.8.15 keeps 256 KiB of device-local storage for ordinary window geometry and 128 KiB for numeric fields. The renderer allocates this buffer on first use and releases it on close to tray. Host mirrors grow with actual content up to the same bounds. A new layout or readout revision compares its vertex and index bytes with the resident copy. A changed range is transferred once on the graphics queue, with barriers covering earlier draws and later reads. The plot layer continues through the ImGui Vulkan upload path. Layouts exceeding the bounds and windows with custom draw callbacks use the stock backend in their original painting order.
+
+On the six-row virtual 119.85 Hz workload the GPU received **zero window bytes** throughout the five-second live measurement. All 549 animation-only frames recorded zero layouts, history scans, chart tessellations and history uploads. The median UI transfer fell from 83,952 to 25,216 bytes. Changed numeric fields accounted for 661,892 bytes over the full five seconds. Total UI transfers fell from 50,438,728 to 15,667,192 bytes. KWin confirmed 599 presentations with 598 distinct positions and a median interval of 8.344 ms.
+
+Two untraced observations per binary ran in the order previous, current, current, previous. The percentages below use one CPU core as 100%. The reduction in transfer volume did not establish a corresponding reduction in whole-process CPU.
+
+| State | 0.8.14 runs | 0.8.15 runs |
+| --- | --- | --- |
+| Following live | 8.37%, 8.94% | 8.71%, 8.44% |
+| Scrubbing | 10.99%, 11.91% | 12.30%, 11.63% |
+| Stationary pin | 2.46%, 2.63% | 2.55%, 2.05% |
+| Closed to tray | 1.26%, 1.33% | 1.27%, 1.17% |
+
+The wide and compact overview fixtures matched fresh renders in all eight RGB comparisons. A second set of eight comparisons added a window above the plot. It exercised the retained draw order, fallback for a custom callback, and fallback for 5,200 added rectangles that exceeded the window budget. All images matched and Vulkan validation reported no errors.

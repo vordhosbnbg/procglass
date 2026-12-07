@@ -22,6 +22,7 @@ bool checked(VkResult result, const char* operation) {
 TimelineRenderer::~TimelineRenderer() {
     if (device_)
         vkDeviceWaitIdle(device_);
+    ui_.reset();
     layer_.reset();
     charts_.destroy();
     if (gpuBackend_)
@@ -135,8 +136,10 @@ bool TimelineRenderer::initialize(SDL_Window* window, bool traceFrames) {
     gpuBackend_ = ImGui_ImplVulkan_Init(&backend);
     if (gpuBackend_ && !charts_.initialize(physical_, device_, target_.pass))
         std::fputs("ProcGlass could not initialize retained Vulkan charts. Using ImGui chart geometry.\n", stderr);
-    if (gpuBackend_)
+    if (gpuBackend_) {
         layer_ = std::make_unique<ChartLayer>();
+        ui_ = std::make_unique<VulkanUi>(physical_, device_);
+    }
     return gpuBackend_;
 }
 
@@ -211,12 +214,13 @@ bool TimelineRenderer::present(WaylandFrameClock* clock) {
     const VkClearValue clear{};
     pass.pClearValues = &clear;
     charts_.upload(frame.command);
-    vkCmdBeginRenderPass(frame.command, &pass, VK_SUBPASS_CONTENTS_INLINE);
     auto* data = ImGui::GetDrawData();
     layer_->appendTo(*data);
-    ImGui_ImplVulkan_RenderDrawData(data, frame.command);
+    auto& packet = ui_->prepare(frame.command, *data, *layer_);
+    vkCmdBeginRenderPass(frame.command, &pass, VK_SUBPASS_CONTENTS_INLINE);
+    ImGui_ImplVulkan_RenderDrawData(&packet, frame.command);
     if (auto* work = FrameWork::current)
-        work->geometryBytes += data->TotalVtxCount * sizeof(ImDrawVert) + data->TotalIdxCount * sizeof(ImDrawIdx);
+        work->geometryBytes += packet.TotalVtxCount * sizeof(ImDrawVert) + packet.TotalIdxCount * sizeof(ImDrawIdx);
     layer_->detachFrom(*data);
     vkCmdEndRenderPass(frame.command);
     if (!checked(vkEndCommandBuffer(frame.command), "end frame"))

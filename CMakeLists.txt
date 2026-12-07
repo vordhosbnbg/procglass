@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(ProcGlass VERSION 0.8.14 LANGUAGES C CXX)
+project(ProcGlass VERSION 0.8.15 LANGUAGES C CXX)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 option(PROCGLASS_BUILD_APP "Build the Linux executable and its desktop dependencies" ON)
@@ -38,7 +38,7 @@ if(PROCGLASS_BUILD_APP)
     target_link_libraries(procglass_presentation PUBLIC procglass_core)
     configureProcGlassTarget(procglass_presentation)
     add_executable(procglass src/app/main.cpp src/app/Desktop.cpp src/app/DesktopPreferences.cpp src/app/TitleBar.cpp src/app/WindowMove.cpp src/app/WindowIcon.cpp src/app/WaylandEventSource.cpp src/app/PlasmaTray.cpp src/app/TrayMenu.cpp
-        src/app/WaylandFrameClock.cpp src/app/PresentationTrace.cpp src/app/VulkanCharts.cpp src/app/TimelineRenderer.cpp src/app/Swapchain.cpp src/app/HardwareTimeline.cpp src/app/Staircase.cpp src/app/GraphEditor.cpp src/app/CpuStackView.cpp src/app/IntervalInspector.cpp src/app/WorkloadInspector.cpp src/app/ContributorView.cpp src/app/WorkloadTrackView.cpp src/app/SettingsDialog.cpp src/app/Appearance.cpp)
+        src/app/WaylandFrameClock.cpp src/app/PresentationTrace.cpp src/app/VulkanCharts.cpp src/app/DeviceBuffer.cpp src/app/VulkanUi.cpp src/app/TimelineRenderer.cpp src/app/Swapchain.cpp src/app/HardwareTimeline.cpp src/app/Staircase.cpp src/app/GraphEditor.cpp src/app/CpuStackView.cpp src/app/IntervalInspector.cpp src/app/WorkloadInspector.cpp src/app/ContributorView.cpp src/app/WorkloadTrackView.cpp src/app/SettingsDialog.cpp src/app/Appearance.cpp)
     find_program(waylandScanner wayland-scanner REQUIRED)
     set(protocolDir "${CMAKE_CURRENT_BINARY_DIR}/generated/protocols")
     set(xdgShell "${PROJECT_SOURCE_DIR}/external/SDL/wayland-protocols/xdg-shell.xml")
