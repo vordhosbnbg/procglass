@@ -3,6 +3,7 @@
 #include "collect/linux/SystemCpu.hpp"
 
 namespace procglass {
+[[nodiscard]] DeviceNames replayDevices();
 // Deterministic cumulative counters, independent of how often the fixture is sampled.
 [[nodiscard]] HardwareReading replayHardware(Milliseconds elapsed);
 struct ReplayCpuReading {

@@ -159,10 +159,18 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
 struct GpuAdapter {
     std::string label; // Includes the PCI address to distinguish identical models.
     bool hasUtilization{};
+    std::string id{};
+};
+enum class DeviceKind { disk, partition, virtualDisk, interface, virtualInterface };
+struct IoDevice {
+    std::string name, id;
+    DeviceKind kind{};
 };
 struct DeviceNames {
+    static constexpr std::size_t maxIoDevices = 32;
     std::string disk;
     std::string network;
     std::vector<GpuAdapter> gpus{};
+    std::vector<IoDevice> disks{}, interfaces{};
 };
 } // namespace procglass

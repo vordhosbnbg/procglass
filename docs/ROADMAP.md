@@ -6,14 +6,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
-### R-034 · Identify available devices and track the chosen graph sources
-
-Give each configurable graph a resource identity and, where applicable, a device identity. Discover disks, network interfaces and graphics adapters for the editor in R-035. Support simultaneous histories for selected devices of the same kind. Disk and Network currently capture one startup-selected device each. Preserve their existing defaults and explicit environment overrides for an unconfigured layout. Distinguish whole disks, partitions and virtual devices in the picker. Each device-bound readout, interval summary and contributor query must use the named device.
-
-Make the tracking choice effective in the recorder, including while the window is closed. Share reads when multiple graphs need the same source. Release unneeded sampling work when its last consumer is removed, accounting for the CPU tray and the default GPU adapter selector. A newly tracked device starts with its first real observation. Reordering a graph preserves its retained history. Keep device identities and history storage bounded, and persist the chosen sources across restarts.
-
-**Accept when** two disks, interfaces or adapters with deliberately different activity can be distinguished at the same timestamp. Removing one source preserves the other’s history. Exercise a missing or replaced device and verify that an old pin never acquires the replacement’s data. Measure collection cost with one and several tracked devices.
-
 ### R-035 · Edit the graph layout with add, remove and drag handles
 
 Provide a dedicated graph edit mode in the main window. **+** opens a picker of available graphs and devices. **−** removes the chosen graph. Give each displayed graph a dedicated reorder handle. Show these controls only in edit mode. Dragging the handle changes row order and gives visible feedback about the drop position. Keep plot selection, middle-button panning and Ctrl+scroll zoom usable in normal viewing. Save the chosen rows, devices and order for the next launch.
@@ -33,6 +25,16 @@ Add a separate persistent integer **Peak labels** setting from 0 through 3. For 
 **Accept when** a replay with isolated spikes, a plateau, equal peaks and a gap produces the expected values and timestamps at both close and wide zoom. Check all four counts, live following, panning, adapter changes, narrow windows and fractional scaling. Labels must remain legible near the plot edges or near one another and leave the hover cursor usable. At zero, skip peak annotation work.
 
 ## In progress
+
+### R-034 · Identify available devices and track the chosen graph sources
+
+Give each configurable graph a resource identity and, where applicable, a device identity. Discover disks, network interfaces and graphics adapters for the editor in R-035. Support simultaneous histories for selected devices of the same kind. Disk and Network currently capture one startup-selected device each. Preserve their existing defaults and explicit environment overrides for an unconfigured layout. Distinguish whole disks, partitions and virtual devices in the picker. Each device-bound readout, interval summary and contributor query must use the named device.
+
+Make the tracking choice effective in the recorder, including while the window is closed. Share reads when multiple graphs need the same source. Release unneeded sampling work when its last consumer is removed, accounting for the CPU tray and the default GPU adapter selector. A newly tracked device starts with its first real observation. Reordering a graph preserves its retained history. Keep device identities and history storage bounded, and persist the chosen sources across restarts.
+
+**Accept when** two disks, interfaces or adapters with deliberately different activity can be distinguished at the same timestamp. Removing one source preserves the other’s history. Exercise a missing or replaced device and verify that an old pin never acquires the replacement’s data. Measure collection cost with one and several tracked devices.
+
+**Discovery verified 2026-12-07 in 0.7.7.** Startup now inventories up to 32 block devices, 32 interfaces and 16 PCI adapters. The configured disk or interface gets priority at the catalog limit. Whole disks, partitions, virtual disks and virtual interfaces carry distinct types. Disk identities use hardware IDs or device-mapper/RAID UUIDs where available. Hardware interfaces use their permanent address and port location, with sysfs location as fallback. PCI adapters keep their bus address independently of the model label. Replay has two devices of each kind. Both Clang presets passed all 22 tests, including renamed devices, replacement and duplicate disk IDs, partitions, virtual interfaces and bounded discovery. Per-device recording, selection persistence and collection measurements remain open.
 
 ## Exploration
 

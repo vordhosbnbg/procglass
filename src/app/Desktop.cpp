@@ -83,11 +83,7 @@ class Desktop {
                 this);
             graph_.draw(snapshot_.history, snapshot_.end);
         } else {
-            replay_ = std::make_unique<CpuCapture>(
-                DeviceNames{"replay disk",
-                            "replay interface",
-                            {{"Replay integrated GPU", true}, {"Replay discrete GPU", true}}},
-                ReplayCpuReading::ticksPerSecond);
+            replay_ = std::make_unique<CpuCapture>(replayDevices(), ReplayCpuReading::ticksPerSecond);
             workloadReplay_ = std::make_unique<WorkloadReplay>();
             static GSourceFuncs callbacks{
                 nullptr, nullptr, [](GSource*, GSourceFunc callback, gpointer data) {

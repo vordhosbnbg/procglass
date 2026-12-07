@@ -1,4 +1,5 @@
 #include "collect/linux/HardwareSampler.hpp"
+#include "collect/linux/DeviceDiscovery.hpp"
 
 #include <cerrno>
 #include <charconv>
@@ -83,6 +84,7 @@ std::string selectDevice(const char* overrideKey, const char* directory) {
 HardwareSampler::HardwareSampler()
     : devices_{selectDevice("PROCGLASS_DISK", "/sys/block"), selectDevice("PROCGLASS_INTERFACE", "/sys/class/net")},
       gpus_(devices_.gpus) {
+    discoverIoDevices(devices_);
     if (!devices_.disk.empty()) {
         auto base = "/sys/class/block/" + devices_.disk + "/";
         std::error_code error;

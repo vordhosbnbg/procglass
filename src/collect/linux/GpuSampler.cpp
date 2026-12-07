@@ -114,7 +114,8 @@ GpuSampler::GpuSampler(std::vector<GpuAdapter>& adapters, const fs::path& pciDev
         const bool sysfsTotal = faccessat(dir.fd, "mem_info_vram_total", R_OK, 0) == 0;
         devices_.push_back({std::move(dir), bus, source, handle, sysfsUsed, sysfsTotal});
         adapters.push_back({model + " · " + bus,
-                            source == Device::Source::sysfs || (source == Device::Source::nvml && nvidia_->rates)});
+                            source == Device::Source::sysfs || (source == Device::Source::nvml && nvidia_->rates),
+                            bus});
     }
 }
 GpuSampler::~GpuSampler() = default;

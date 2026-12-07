@@ -2,6 +2,15 @@
 #include <algorithm>
 namespace procglass {
 using namespace std::chrono_literals;
+DeviceNames replayDevices() {
+    return {"replay disk",
+            "replay interface",
+            {{"Replay integrated GPU", true, "replay-gpu-0"}, {"Replay discrete GPU", true, "replay-gpu-1"}},
+            {{"replay disk", "replay-disk-0", DeviceKind::disk}, {"replay SSD", "replay-disk-1", DeviceKind::disk}},
+            {{"replay interface", "replay-net-0", DeviceKind::interface},
+             {"replay wireless", "replay-net-1", DeviceKind::interface}}};
+}
+
 ReplayCpuReading replayCpuReading(Milliseconds elapsed) {
     // At 8 s one CPU saturates. At 20 s all four do equal work at the same machine load.
     static constexpr auto prefix = [] {
