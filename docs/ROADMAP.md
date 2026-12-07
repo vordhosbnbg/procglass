@@ -12,13 +12,15 @@ Add a persistent integer **Hover contributors** setting from 0 through 3. On eac
 
 **Accept when** moving across two known bursts changes the ranking at the correct historical interval, switching devices changes the ranking source, and gaps never reuse the last list. Exercise all four counts, ties, fewer contributors than requested and a workload that has already exited. At zero, skip the hover ranking query. Preserve the existing value and per-core tooltips, and check pointer latency on a busy replay.
 
+## In progress
+
 ### R-037 · Mark and label up to three recorded peaks per chart
 
 Add a separate persistent integer **Peak labels** setting from 0 through 3. For each chart, find up to that many distinct peaks in the visible time range and place the recorded value and unit beside each marker. Use the original measurement and timestamp even when several samples share a screen pixel. Treat a flat-topped burst as one peak, resolve ties consistently, and preserve gaps. On multi-series charts, identify the series and apply the count to the chart as a whole. Keep pressure on its separately labeled scale.
 
 **Accept when** a replay with isolated spikes, a plateau, equal peaks and a gap produces the expected values and timestamps at both close and wide zoom. Check all four counts, live following, panning, adapter changes, narrow windows and fractional scaling. Labels must remain legible near the plot edges or near one another and leave the hover cursor usable. At zero, skip peak annotation work.
 
-## In progress
+**Peak detection verified 2026-12-07 in 0.7.12.** The plot retains up to three original observations per series for annotation. The first observation on a flat summit identifies it. Equal heights use the earliest recorded time. Gaps terminate a run. A focused fixture resolves two equal spikes, a plateau and a gap in both one pixel and 800 pixels, checks viewport clipping, and exercises counts zero through three. Both Clang presets passed all 23 tests. On a Release replay of 3,000 two-direction disk samples, 2,000 plot preparations averaged 6.88 µs with peak detection off and 12.96 µs with it on for 30 seconds, and 67.27 and 109.50 µs for five minutes. Peak detection runs only in the open timeline.
 
 ## Exploration
 

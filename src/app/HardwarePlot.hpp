@@ -1,5 +1,5 @@
 #pragma once
-#include "app/TimelineView.hpp"
+#include "app/ChartPeaks.hpp"
 #include "core/CpuStackHistory.hpp"
 #include "core/HardwareHistory.hpp"
 
@@ -31,7 +31,11 @@ class HardwarePlot {
         peaks_.fill(noReading);
     }
     void prepare(const HardwareHistory& history, Milliseconds latest, TimeRange range, int pixels,
-                 std::size_t gpuSlot = 0, std::size_t ioSlot = primaryIoDevice, std::uint32_t metrics = UINT32_MAX);
+                 std::size_t gpuSlot = 0, std::size_t ioSlot = primaryIoDevice, std::uint32_t metrics = UINT32_MAX,
+                 bool markPeaks = false);
+    [[nodiscard]] const ChartPeaks& recordedPeaks(Metric metric) const {
+        return recorded_[static_cast<unsigned>(metric)];
+    }
     [[nodiscard]] std::span<const PlotSpan> spans(Metric metric) const {
         return series_[static_cast<unsigned>(metric)];
     }
@@ -45,6 +49,8 @@ class HardwarePlot {
     std::array<double, static_cast<unsigned>(Metric::count)> peaks_{};
     std::size_t gpuSlot_{GpuPercentages::capacity}, ioSlot_{primaryIoDevice};
     std::uint32_t metrics_{};
+    std::array<ChartPeaks, static_cast<unsigned>(Metric::count)> recorded_{};
+    bool markPeaks_{}, clippedStart_{}, pastEnd_{};
     Milliseconds latest_{-1};
     TimeRange samples_{};
     Milliseconds bucket_{};

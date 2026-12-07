@@ -39,8 +39,39 @@ bool separateDevices() {
     plot.prepare(history, 1s, {0s, 1s}, 100, 0, UINT16_MAX, mask);
     return plot.spans(Metric::diskRead).empty();
 }
+bool recordedPeaks() {
+    HardwareHistory h(32);
+    constexpr double levels[]{1, 8, 8, 2, 9, 1, 9, 1, noReading, 7, 2, 4, 0};
+    const auto mask = 1u << static_cast<unsigned>(Metric::diskRead);
+    for (unsigned i = 0; i < std::size(levels); ++i) {
+        HardwareInterval interval{i * 10ms, (i + 1) * 10ms, {}};
+        interval.measured[Metric::diskRead] = levels[i];
+        if (!h.append(interval))
+            return false;
+    }
+    HardwarePlot plot;
+    for (int pixels : {1, 800}) {
+        plot.prepare(h, 130ms, {0ms, 130ms}, pixels, 0, primaryIoDevice, mask, true);
+        const auto& peaks = plot.recordedPeaks(Metric::diskRead);
+        for (unsigned n = 0; n <= 3; ++n)
+            if (peaks.entries(n).size() != n)
+                return false;
+        const auto p = peaks.entries();
+        if (p[0].value != 9 || p[0].time != 40ms || p[1].time != 60ms || p[2].time != 10ms || p[2].value != 8)
+            return false;
+        plot.prepare(h, 130ms, {11ms, 39ms}, pixels, 0, primaryIoDevice, mask, true);
+        if (!plot.recordedPeaks(Metric::diskRead).entries().empty())
+            return false;
+        plot.prepare(h, 130ms, {80ms, 130ms}, pixels, 0, primaryIoDevice, mask, true);
+        const auto q = plot.recordedPeaks(Metric::diskRead).entries();
+        if (q.size() != 2 || q.front().time != 90ms || q.back().time != 110ms)
+            return false;
+    }
+    plot.prepare(h, 130ms, {80ms, 130ms}, 1, 0, primaryIoDevice, mask, false);
+    return plot.recordedPeaks(Metric::diskRead).entries().empty();
+}
 int main() {
-    if (!simultaneousPeaks() || !separateDevices())
+    if (!simultaneousPeaks() || !separateDevices() || !recordedPeaks())
         return 1;
     HardwareHistory history(300);
     for (int i = 0; i < 80; ++i) {
