@@ -22,6 +22,7 @@ bool checked(VkResult result, const char* operation) {
 TimelineRenderer::~TimelineRenderer() {
     if (device_)
         vkDeviceWaitIdle(device_);
+    layer_.reset();
     charts_.destroy();
     if (gpuBackend_)
         ImGui_ImplVulkan_Shutdown();
@@ -134,6 +135,8 @@ bool TimelineRenderer::initialize(SDL_Window* window, bool traceFrames) {
     gpuBackend_ = ImGui_ImplVulkan_Init(&backend);
     if (gpuBackend_ && !charts_.initialize(physical_, device_, target_.pass))
         std::fputs("ProcGlass could not initialize retained Vulkan charts. Using ImGui chart geometry.\n", stderr);
+    if (gpuBackend_)
+        layer_ = std::make_unique<ChartLayer>();
     return gpuBackend_;
 }
 
@@ -152,6 +155,8 @@ std::expected<bool, std::string_view> TimelineRenderer::beginFrame() {
             return false;
         rebuild_ = false;
     }
+    retainedFrame_ = false;
+    layer_->clear();
     charts_.beginFrame();
     ImGui_ImplVulkan_NewFrame();
     ImGui_ImplSDL3_NewFrame();
@@ -161,8 +166,20 @@ std::expected<bool, std::string_view> TimelineRenderer::beginFrame() {
     return true;
 }
 
+bool TimelineRenderer::beginMotion() {
+    auto* data = ImGui::GetDrawData();
+    int width{}, height{};
+    if (!layer_->attached() || rebuild_ || !data || !SDL_GetWindowSizeInPixels(window_, &width, &height) ||
+        width != static_cast<int>(target_.extent.width) || height != static_cast<int>(target_.extent.height))
+        return false;
+    charts_.beginFrame();
+    retainedFrame_ = true;
+    return true;
+}
+
 bool TimelineRenderer::present(WaylandFrameClock* clock) {
-    ImGui::Render();
+    if (!retainedFrame_)
+        ImGui::Render();
     const auto sem = target_.acquired[target_.next];
     uint32_t imageIndex{};
     // Choose the completion semaphore by acquired image to avoid recycling it before presentation has consumed it.
@@ -196,9 +213,11 @@ bool TimelineRenderer::present(WaylandFrameClock* clock) {
     charts_.upload(frame.command);
     vkCmdBeginRenderPass(frame.command, &pass, VK_SUBPASS_CONTENTS_INLINE);
     auto* data = ImGui::GetDrawData();
+    layer_->appendTo(*data);
     ImGui_ImplVulkan_RenderDrawData(data, frame.command);
     if (auto* work = FrameWork::current)
         work->geometryBytes += data->TotalVtxCount * sizeof(ImDrawVert) + data->TotalIdxCount * sizeof(ImDrawIdx);
+    layer_->detachFrom(*data);
     vkCmdEndRenderPass(frame.command);
     if (!checked(vkEndCommandBuffer(frame.command), "end frame"))
         return false;

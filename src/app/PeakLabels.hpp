@@ -13,8 +13,8 @@ struct PeakSeries {
     ImU32 color;
     float top, bottom;
 };
-inline void drawPeakLabels(TimeRange range, ImVec2 min, ImVec2 max, std::span<const PeakSeries> series, unsigned count,
-                           std::optional<float> cursor = {}) {
+inline void drawPeakLabels(ImDrawList& draw, ImFont& font, float em, TimeRange range, ImVec2 min, ImVec2 max,
+                           std::span<const PeakSeries> series, unsigned count, std::optional<float> cursor = {}) {
     if (!count || max.x <= min.x || max.y <= min.y)
         return;
     ChartPeaks ranked;
@@ -28,15 +28,12 @@ inline void drawPeakLabels(TimeRange range, ImVec2 min, ImVec2 max, std::span<co
             ranked.add(p);
         }
     }
-    ValueFont values;
-    const auto em = ImGui::GetTextLineHeight();
     const float pad = std::max(2.f, em * .15f), gap = std::max(3.f, em * .28f);
     struct Box {
         ImVec2 a, b;
     };
     std::array<Box, ChartPeaks::limit> placed{};
     unsigned used{};
-    auto* draw = ImGui::GetWindowDrawList();
     const auto background = ImGui::GetColorU32(ImGuiCol_PopupBg) | IM_COL32_A_MASK;
     for (const auto& peak : ranked.entries(count)) {
         const auto& s = series[peak.series];
@@ -46,7 +43,7 @@ inline void drawPeakLabels(TimeRange range, ImVec2 min, ImVec2 max, std::span<co
         const auto number = formatValue(peak.value, s.unit);
         char text[96];
         std::snprintf(text, sizeof text, "%s %s", s.label, number.data());
-        const float w = ImGui::CalcTextSize(text).x + 2 * pad, h = em + 2 * pad;
+        const float w = std::trunc(font.CalcTextSizeA(em, FLT_MAX, 0, text).x + .99999f) + 2 * pad, h = em + 2 * pad;
         if (w > max.x - min.x || h > max.y - min.y)
             continue;
         auto place = [&](float left, float top) {
@@ -82,10 +79,10 @@ inline void drawPeakLabels(TimeRange range, ImVec2 min, ImVec2 max, std::span<co
         if (!fits)
             continue;
         const auto& box = placed[used - 1];
-        draw->AddLine({x, y}, {std::clamp(x, box.a.x, box.b.x), std::clamp(y, box.a.y, box.b.y)}, s.color);
-        draw->AddCircleFilled({x, y}, pad, s.color, 8);
-        draw->AddRectFilled(box.a, box.b, background, pad);
-        draw->AddText({box.a.x + pad, box.a.y + pad}, ImGui::GetColorU32(ImGuiCol_Text), text);
+        draw.AddLine({x, y}, {std::clamp(x, box.a.x, box.b.x), std::clamp(y, box.a.y, box.b.y)}, s.color);
+        draw.AddCircleFilled({x, y}, pad, s.color, 8);
+        draw.AddRectFilled(box.a, box.b, background, pad);
+        draw.AddText(&font, em, {box.a.x + pad, box.a.y + pad}, ImGui::GetColorU32(ImGuiCol_Text), text);
     }
 }
 } // namespace procglass

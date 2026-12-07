@@ -322,6 +322,55 @@ bool middlePan(const procglass::HardwareHistory& history, bool animate) {
            selection->end == pin->end;
 }
 
+bool retainedOverview(const procglass::HardwareHistory& history) {
+    using namespace procglass;
+    using namespace std::chrono_literals;
+    struct Painter final : ChartPainter {
+        bool queue(unsigned, ChartSpans&, ChartSpans&, TimeRange, ChartStyle, ImDrawList&) override {
+            return true;
+        }
+    } painter;
+    HardwareTimeline timeline;
+    timeline.appearance().apply(true);
+    ChartLayer layer;
+    auto& io = ImGui::GetIO();
+    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    const auto full = [&](Milliseconds capture, double now) {
+        ImGui::NewFrame();
+        layer.clear();
+        timeline.draw(history, capture, {}, nullptr, now, nullptr, 0, &painter, &layer);
+        ImGui::Render();
+    };
+    for (int i = 0; i < 3; ++i)
+        full(50s, 8.);
+    full(50100ms, 8.1);
+    auto vertices = [](const ImDrawList& list) {
+        return std::vector<ImDrawVert>(list.VtxBuffer.begin(), list.VtxBuffer.end());
+    };
+    const auto sameVertices = [](const ImDrawList& list, const auto& expected) {
+        return list.VtxBuffer.size() == static_cast<int>(expected.size()) &&
+               std::memcmp(list.VtxBuffer.Data, expected.data(), expected.size() * sizeof(ImDrawVert)) == 0;
+    };
+    const auto previous = vertices(layer.numbers);
+    const int frame = ImGui::GetFrameCount();
+    if (previous.empty() || !timeline.drawMotion(history, 50100ms, 8.14, painter, layer) ||
+        timeline.displayedRange().end != 50040ms || ImGui::GetFrameCount() != frame ||
+        sameVertices(layer.numbers, previous))
+        return false;
+    const auto numbers = vertices(layer.numbers), plots = vertices(layer.plots);
+    auto* data = ImGui::GetDrawData();
+    const auto lists = data->CmdListsCount, total = data->TotalVtxCount;
+    layer.appendTo(*data);
+    if (data->CmdListsCount != lists + 2 ||
+        data->TotalVtxCount != total + layer.numbers.VtxBuffer.Size + layer.plots.VtxBuffer.Size)
+        return false;
+    layer.detachFrom(*data);
+    if (data->CmdListsCount != lists || data->TotalVtxCount != total)
+        return false;
+    full(50100ms, 8.14);
+    return sameVertices(layer.numbers, numbers) && sameVertices(layer.plots, plots);
+}
+
 int main() {
     using namespace std::chrono_literals;
     ImGui::CreateContext();
@@ -527,5 +576,16 @@ int main() {
         return 1;
     }
     ImGui::DestroyContext();
+    ImGui::CreateContext();
+    auto& motionIo = ImGui::GetIO();
+    motionIo.DisplaySize = {1100, 800};
+    motionIo.IniFilename = nullptr;
+    motionIo.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    const bool retained = retainedOverview(history);
+    ImGui::DestroyContext();
+    if (!retained) {
+        std::fputs("Retained viewport or readout disagrees with a fresh layout\n", stderr);
+        return 1;
+    }
     return 0;
 }

@@ -6,12 +6,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
-### R-041 · Update inspection and window controls independently of chart motion
-
-**Depends on** R-040. Keep chart motion independent of ImGui layout and text formatting. Reuse window chrome, labels and controls until their content or layout changes. Update moving ticks, time readouts, peak annotations and selection overlays where their displayed positions or values change. Pointer movement queries the hovered row and captured interval. A stationary pointer over a moving timeline still inspects the time passing underneath it.
-
-**Accept when** scroll-only frames cause zero ImGui layout passes, and pointer-only frames update the cursor, readouts and tooltip without rebuilding the plot. A pinned, stationary view sleeps between visible changes. Verify contributor and peak settings, keyboard pins, Settings, theme and font-scale changes, and responsive row layout against the existing UI.
-
 ### R-043 · Compare the retained renderer with compositor-only scrolling on physical 120 Hz hardware
 
 **Depends on** R-038 through R-042. Compare the integrated Release renderer with the KWin experiment that attaches one chart image containing four rasterized offsets and queues integer viewport crops through Wayland FIFO. A single fractional crop on the tested backend repeated pixels at ¼ pixel. The four-offset fixture matched fresh images at all four phases and presented 720 positions at 119.85 Hz on a virtual output. Its 13.2 MiB buffer held prepared data. Four-position batches used 0.15–0.19% of one client CPU core with about 33 ms queued. Twelve used 0.08–0.09% with about 100 ms queued and roughly 4.5% compositor CPU. These are comparison measurements for steady scrolling.
@@ -69,6 +63,16 @@ On the virtual 60 Hz live workload, whole-process CPU with the previous and batc
 **Preloaded scalar history, 0.8.12.** At the current zoom, live capture maintains the full retained span ring and uploads each completed sample before the animated viewport reaches it. A draw selects the visible slots. If clipping a bucket changes its maximum or its join, up to four edge instances fit in the draw’s 128-byte push constants. The pinned view keeps its resident capture until its visible history changes. Closing to the tray releases the hardware plot caches.
 
 In the 60 Hz native six-row run, all 254 animation-only attempts performed zero plot scans, zero chart tessellations and zero history-buffer uploads. The 50 sample-triggered paints uploaded a median of 208 bytes. KWin confirmed 300 presentations in five seconds with zero discards. Each animation frame still ran an ImGui layout and copied a median 84,872 bytes of UI geometry. A separate 4,700-sample regression checked motion across a wrapped device ring and timestamp rollover, and a 650-advance differential checked clipped bucket peaks, incoming joins, sparse readings and device switches. Both Clang presets passed 25/25 and the plot test passed AddressSanitizer and UndefinedBehaviorSanitizer. Native replay checked the reopened renderer and the stack and lane tooltips. [Resource costs and fractional-pixel checks](performance/chart-rendering.md#preloading-both-viewport-edges).
+
+### R-041 · Update inspection and window controls independently of chart motion
+
+**Depends on** R-040. Keep chart motion independent of ImGui layout and text formatting. Reuse window chrome, labels and controls until their content or layout changes. Update moving ticks, time readouts, peak annotations and selection overlays where their displayed positions or values change. Pointer movement queries the hovered row and captured interval. A stationary pointer over a moving timeline still inspects the time passing underneath it.
+
+**Accept when** scroll-only frames cause zero ImGui layout passes, and pointer-only frames update the cursor, readouts and tooltip without rebuilding the plot. A pinned, stationary view sleeps between visible changes. Verify contributor and peak settings, keyboard pins, Settings, theme and font-scale changes, and responsive row layout against the existing UI.
+
+**2026-12-07 · 0.8.14.** The unhovered scalar overview reuses its last ImGui window layout during motion. Numeric fields update when the visible reading or axis changes. The plot layer moves ticks, staircases, peak labels and capture times against fixed row bounds. The Clang Debug and Release suites exercise crossing a sample boundary between layouts. Eight full-window image pairs matched at 1× and 1.25×. In a five-second virtual 119.85 Hz run, all 550 animation-only frames recorded zero layouts, plot scans, chart tessellations and history uploads. [Rendering measurements](performance/chart-rendering.md#reusing-the-overview-layout)
+
+The hovered charts, contributor inspection, stacked CPU and open dialogs still take the full UI path. The Vulkan ImGui backend still copies unchanged UI vertices. Further work includes reusing static GPU buffers, updating the inspection overlay when time moves beneath a stationary pointer, and avoiding redraws for new samples outside a stationary pin.
 
 ### R-042 · Pace moving charts to the active display and sleep when stationary
 

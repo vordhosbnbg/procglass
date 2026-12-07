@@ -43,19 +43,180 @@ double axisLimit(const HardwarePlot& plot, const Row& row) {
     return std::isfinite(peak) ? std::exp2(std::ceil(std::log2(std::max(1.0, peak)))) : noReading;
 }
 
-void paintSeries(ChartPainter* painter, unsigned slot, HardwarePlot& plot, TimeRange range, Metric metric, double limit,
-                 ImVec2 origin, float width, float height, ImU32 color, bool filled, float opacity = 1.f) {
-    auto* draw = ImGui::GetWindowDrawList();
-    TraceChartVertices trace(draw->VtxBuffer.Size);
+void paintSeries(ImDrawList& draw, ChartPainter* painter, unsigned slot, HardwarePlot& plot, TimeRange range,
+                 Metric metric, double limit, ImVec2 origin, float width, float height, ImU32 color, bool filled,
+                 float opacity = 1.f) {
+    TraceChartVertices trace(draw.VtxBuffer.Size);
     const auto rgb = color & ~IM_COL32_A_MASK;
     const auto stroke = rgb | (static_cast<ImU32>(255 * opacity) << IM_COL32_A_SHIFT);
     const auto fill = filled ? rgb | (static_cast<ImU32>(64 * opacity) << IM_COL32_A_SHIFT) : 0;
     if (painter && painter->queue(slot, plot.capturedSpans(metric), plot.chartSpans(metric), range,
-                                  {origin, {width, height}, limit, stroke, fill}, *draw))
+                                  {origin, {width, height}, limit, stroke, fill}, draw))
         return;
-    drawStaircase(*draw, plot.spans(metric), range, origin, {width, height}, limit, stroke, fill);
+    drawStaircase(draw, plot.spans(metric), range, origin, {width, height}, limit, stroke, fill);
+}
+std::size_t ioSlot(GraphRow graph) {
+    return graph.resource == Resource::disk || graph.resource == Resource::network ? graph.slot : primaryIoDevice;
+}
+std::array<double, 3> rowReadings(const HardwareHistory& history, const HardwareInterval* sample, Milliseconds time,
+                                  GraphRow graph, const Row& row) {
+    const auto value = [&](Metric metric) {
+        if (metric == absent)
+            return noReading;
+        if (metric == Metric::vramUsed || metric == Metric::vramTotal || ioSlot(graph) != primaryIoDevice)
+            return history.valueAt(metric, time, graph.slot, ioSlot(graph));
+        return sample ? sample->value(metric, graph.slot) : noReading;
+    };
+    return {value(row.first), value(row.second), value(row.stall)};
+}
+std::uint32_t metricMask(const Row& row) {
+    std::uint32_t mask = 1u << static_cast<unsigned>(row.first);
+    for (auto m : {row.second, row.stall})
+        if (m != absent)
+            mask |= 1u << static_cast<unsigned>(m);
+    if (row.first == Metric::usedRam)
+        mask |= 1u << static_cast<unsigned>(Metric::ramTotal);
+    return mask;
+}
+void drawTicks(ImDrawList& draw, ImFont& face, float line, float x, float width, float y, TimeRange range,
+               ImU32 color) {
+    const auto duration = range.end - range.begin;
+    const auto grid = timeGridSpacing(duration);
+    auto lastRight = x - line;
+    for (auto tick = (range.begin / grid) * grid; tick < range.end; tick += grid) {
+        char label[32];
+        std::snprintf(label, sizeof label, "%.1f s", tick.count() / 1000.);
+        const auto w = std::trunc(face.CalcTextSizeA(line, FLT_MAX, 0, label).x + .99999f);
+        const auto left = x + width * (tick - range.begin).count() / duration.count() - w / 2;
+        if (left >= x && left + w <= x + width && left >= lastRight + line) {
+            draw.AddText(&face, line, {left, y}, color, label);
+            lastRight = left + w;
+        }
+    }
 }
 } // namespace
+
+void HardwareTimeline::paintPlot(ImDrawList& draw, unsigned i, const PlotRow& pane, TimeRange range,
+                                 ChartPainter* painter, std::optional<TimeRange> paintedSelection,
+                                 std::optional<Milliseconds> hover, const CpuStackHistory* stacks, float stackOpacity) {
+    const auto& row = rows[static_cast<unsigned>(pane.graph.resource)];
+    const float plotX = pane.min.x, plotTop = pane.min.y, plotEnd = pane.max.y, plotWidth = pane.max.x - plotX;
+    const auto band = pane.band;
+    const auto limit = pane.axis;
+    const auto xAt = [&](Milliseconds t) {
+        return plotX + plotWidth * (t - range.begin).count() / (range.end - range.begin).count();
+    };
+    const auto& colors = appearance_.palette();
+    auto& plot = plots_[i];
+    drawChartGrid(draw, {plotX, plotTop}, {plotX + plotWidth, plotEnd}, plotEnd - band, range, colors.background,
+                  colors.grid);
+    const bool cpu = row.first == Metric::cpu;
+    if (!cpu || stackOpacity < 1)
+        paintSeries(draw, painter, i * 3, plot, range, row.first, limit, {plotX, plotTop}, plotWidth,
+                    plotEnd - band - plotTop, colors.primary, true, cpu ? 1 - stackOpacity : 1);
+    if (cpu && stackOpacity > 0 && stacks)
+        drawCpuStack(stackPlot_, *stacks, range, {plotX, plotTop}, {plotWidth, plotEnd - band - plotTop}, colors,
+                     stackOpacity, settings_.stackCpuByCore() ? hover : std::nullopt);
+    if (row.second != absent)
+        paintSeries(draw, painter, i * 3 + 1, plot, range, row.second, limit, {plotX, plotTop}, plotWidth,
+                    plotEnd - band - plotTop, colors.secondary, false);
+    if (band) {
+        draw.AddLine({plotX, plotEnd - band}, {plotX + plotWidth, plotEnd - band}, colors.divider);
+        paintSeries(draw, painter, i * 3 + 2, plot, range, row.stall, 1, {plotX, plotEnd - band + 1}, plotWidth,
+                    band - 1, colors.pressure, true);
+    }
+    draw.PushClipRect({plotX, plotTop}, {plotX + plotWidth, plotEnd}, true);
+    if (paintedSelection) {
+        draw.AddRectFilled({xAt(paintedSelection->begin), plotTop}, {xAt(paintedSelection->end), plotEnd},
+                           colors.selectionFill);
+        draw.AddLine({xAt(paintedSelection->begin), plotTop}, {xAt(paintedSelection->begin), plotEnd},
+                     colors.selectionEdge);
+    }
+    if (settings_.preferences.peakLabels) {
+        static constexpr ChartPeaks empty;
+        const std::array series{PeakSeries{plot.recordedPeaks(row.first), row.firstLabel, row.unit, limit,
+                                           colors.primary, plotTop, plotEnd - band},
+                                PeakSeries{row.second == absent ? empty : plot.recordedPeaks(row.second),
+                                           row.secondLabel, row.unit, limit, colors.secondary, plotTop, plotEnd - band},
+                                PeakSeries{row.stall == absent ? empty : plot.recordedPeaks(row.stall), "Stall",
+                                           Unit::percent, 1, colors.pressure, plotEnd - band + 1, plotEnd}};
+        drawPeakLabels(draw, *motion_.face, motion_.line, range, {plotX, plotTop}, {plotX + plotWidth, plotEnd}, series,
+                       settings_.preferences.peakLabels, hover ? std::optional<float>(xAt(*hover)) : std::nullopt);
+    }
+    if (hover)
+        draw.AddLine({xAt(*hover), plotTop}, {xAt(*hover), plotEnd}, ImGui::GetColorU32(ImGuiCol_Text));
+    draw.PopClipRect();
+}
+
+void HardwareTimeline::drawNumbers(ChartLayer& layer) {
+    layer.begin(layer.numbers);
+    for (const auto& pane : std::span(motion_.rows).first(motion_.count)) {
+        const auto& row = rows[static_cast<unsigned>(pane.graph.resource)];
+        const auto summary = row.unit == Unit::bytesPerSecond ? pane.readings[0] + pane.readings[1] : pane.readings[0];
+        if (pane.summary.font)
+            pane.summary.draw(layer.numbers, formatValue(summary, row.unit));
+        pane.maximum.draw(layer.numbers, formatValue(pane.axis, row.unit));
+        for (unsigned i = 0; i < pane.legends.size(); ++i)
+            if (pane.legends[i].font)
+                pane.legends[i].draw(layer.numbers, formatValue(pane.readings[i], i == 2 ? Unit::percent : row.unit));
+    }
+    layer.end(layer.numbers);
+}
+
+void HardwareTimeline::drawLayer(TimeRange range, ChartPainter& painter, ChartLayer& layer) {
+    layer.begin(layer.plots);
+    for (unsigned i = 0; i < motion_.count; ++i)
+        paintPlot(layer.plots, i, motion_.rows[i], range, &painter);
+    const auto& first = motion_.rows.front();
+    if (motion_.ticks)
+        drawTicks(layer.plots, *motion_.face, motion_.line, first.min.x, first.max.x - first.min.x, motion_.tickY,
+                  range, motion_.muted);
+    char label[96];
+    std::snprintf(label, sizeof label, "%.1f to %.1f s since capture", range.begin.count() / 1000.,
+                  range.end.count() / 1000.);
+    layer.plots.AddText(motion_.face, motion_.line, motion_.footer, motion_.muted, label);
+    layer.end(layer.plots);
+}
+
+bool HardwareTimeline::drawMotion(const HardwareHistory& history, Milliseconds captured, double now,
+                                  ChartPainter& painter, ChartLayer& layer) {
+    if (!motion_.count)
+        return false;
+    const auto end =
+        liveEdge_.advance(captured, settings_.samplingInterval().duration(), now, appearance_.animateTransitions);
+    const auto oldest = std::max(0ms, captured - 5min);
+    view_.advanceZoom(end, oldest, now, appearance_.animateTransitions);
+    const auto range = view_.visibleRange(end, oldest);
+    const auto time = range.end - 1ms;
+    const auto* sample = history.at(time);
+    bool numbersChanged = false;
+    const auto same = [](double a, double b) { return a == b || (std::isnan(a) && std::isnan(b)); };
+    for (unsigned i = 0; i < motion_.count; ++i) {
+        auto& pane = motion_.rows[i];
+        const auto& row = rows[static_cast<unsigned>(pane.graph.resource)];
+        auto& plot = plots_[i];
+        plot.prepare(history, range, motion_.pixels, pane.graph.slot, ioSlot(pane.graph), metricMask(row),
+                     settings_.preferences.peakLabels > 0,
+                     view_.following() ? ChartCapture::following : ChartCapture::pinned);
+        const auto axis = axisLimit(plot, row);
+        const auto readings = rowReadings(history, sample, time, pane.graph, row);
+        if (!same(axis, pane.axis) || !std::ranges::equal(pane.readings, readings, same)) {
+            numbersChanged = true;
+            pane.axis = axis;
+            pane.readings = readings;
+        }
+    }
+    const auto* texture = ImGui::GetIO().Fonts->TexData;
+    if (numbersChanged)
+        drawNumbers(layer);
+    drawLayer(range, painter, layer);
+    // ImGui publishes newly allocated atlas textures at EndFrame. A new glyph can grow the
+    // atlas while shaping an updated reading. Rebuild the window against that atlas before submission.
+    if (texture != ImGui::GetIO().Fonts->TexData)
+        return false;
+    displayedRange_ = range;
+    return true;
+}
 
 HardwareTimeline::InspectorState HardwareTimeline::inspectorState() const {
     return {inspection_,
@@ -72,7 +233,8 @@ HardwareTimeline::InspectorState HardwareTimeline::inspectorState() const {
 }
 void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds captured, const DeviceNames& devices,
                             const WorkloadHistory* workloads, double now, const CpuStackHistory* stacks,
-                            float titleHeight, ChartPainter* painter) {
+                            float titleHeight, ChartPainter* painter, ChartLayer* layer) {
+    motion_.count = 0;
     const auto initialMode = appearance_.animateTransitions;
     const auto initialInspector = inspectorState();
     const bool settingsWasOpen = settings_.open();
@@ -185,10 +347,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
             return devices.network.c_str();
         return "Unavailable";
     };
-    const auto ioSlotAt = [&](int i) -> std::size_t {
-        const auto row = visible[i];
-        return row.resource == Resource::disk || row.resource == Resource::network ? row.slot : primaryIoDevice;
-    };
+    const auto ioSlotAt = [&](int i) { return ioSlot(visible[i]); };
     const float rowHeight =
         std::max(readouts.minimumHeight(3, 1.9f),
                  (ImGui::GetContentRegionAvail().y - inspectorLines * line - 12 - pickerHeight) / rowCount);
@@ -237,9 +396,6 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
             view_.panByWheel(delta, end, oldest, now, appearance_.animateTransitions);
     }
     auto range = view_.visibleRange(end, oldest);
-    const auto xAt = [&](Milliseconds t) {
-        return plotX + plotWidth * (t - range.begin).count() / view_.duration().count();
-    };
     const auto pointerTime =
         range.begin + Milliseconds{std::min(view_.duration().count() - 1,
                                             static_cast<Milliseconds::rep>(relative * view_.duration().count()))};
@@ -311,85 +467,57 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
     std::optional<Milliseconds> hover;
     if (hovered)
         hover = pointerTime;
+    const bool retain = layer && painter && !rowHovered && !selected && !grab_ && !dragging_ && !settings_.open() &&
+                        !settings_.moving() && !appearance_.moving() && !inspectorOpacity_.moving() &&
+                        !reservedLines_.moving() && stackOpacity == 0 && !stackMix_.moving() &&
+                        !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) && !ImGui::IsAnyItemActive();
+    motion_.face = &valueTypeface();
+    motion_.line = line;
+    motion_.muted = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+    if (retain) {
+        motion_.count = rowCount;
+        motion_.pixels = pixels;
+        motion_.ticks = readouts.wide();
+        layer->attach(*ImGui::GetWindowDrawList());
+    }
     auto paintRows = [&](Milliseconds time) {
+        const auto label = [retain](double value, Unit unit) { return retain ? Label{} : formatValue(value, unit); };
         const auto* sample = history.at(time);
         const auto paintedSelection = view_.selection();
         auto* draw = ImGui::GetWindowDrawList();
-        const auto textColor = ImGui::GetColorU32(ImGuiCol_Text);
         for (int i = 0; i < rowCount; ++i) {
             const auto& row = rowAt(i);
             const float top = origin.y + i * rowHeight;
             const auto slot = visible[i].slot;
             auto& plot = plots_[i];
             const auto limit = axisLimit(plot, row);
-            const auto maxLabel = formatValue(limit, row.unit);
             const auto* source = sourceAt(i);
-            const auto value = [&](Metric m) {
-                if (m == Metric::vramUsed || m == Metric::vramTotal || ioSlotAt(i) != primaryIoDevice)
-                    return history.valueAt(m, time, slot, ioSlotAt(i));
-                return sample ? sample->value(m, slot) : noReading;
-            };
-            const auto summary =
-                row.unit == Unit::bytesPerSecond ? value(row.first) + value(row.second) : value(row.first);
-            readouts.heading({origin.x, top}, row.name, *source ? source : "no device", formatValue(summary, row.unit),
-                             maxLabel);
+            const auto readings = rowReadings(history, sample, time, visible[i], row);
+            const auto summary = row.unit == Unit::bytesPerSecond ? readings[0] + readings[1] : readings[0];
+            const float plotTop = top + plotOffset(i), plotEnd = top + rowHeight - (readouts.wide() ? line * .5f : 5);
+            const float band = row.stall == absent ? 0 : std::clamp((plotEnd - plotTop) * .17f, .4f * line, line);
+            auto& pane = motion_.rows[i];
+            pane = {visible[i], {plotX, plotTop}, {plotX + plotWidth, plotEnd}, band, limit, readings, {}, {}, {}};
+            readouts.heading({origin.x, top}, row.name, *source ? source : "no device", label(summary, row.unit),
+                             label(limit, row.unit), retain ? &pane.summary : nullptr,
+                             retain ? &pane.maximum : nullptr);
             int column = 0;
-            auto legend = [&](const char* name, Metric m, Unit unit, ImU32 color) {
+            auto legend = [&](const char* name, unsigned index, Unit unit, ImU32 color) {
                 readouts.entry({origin.x, top + (readouts.wide() ? 0 : readouts.headingLines() * line)}, column++, name,
-                               formatValue(value(m), unit), color);
+                               label(readings[index], unit), color, true, retain ? &pane.legends[index] : nullptr);
             };
             legend(row.first == Metric::gpuBusy && (slot >= adapterCount || !devices.gpus[slot].hasUtilization)
                        ? "Unavailable"
                        : row.firstLabel,
-                   row.first, row.unit, colors.primary);
+                   0, row.unit, colors.primary);
             if (row.second != absent)
-                legend(row.secondLabel, row.second, row.unit, colors.secondary);
+                legend(row.secondLabel, 1, row.unit, colors.secondary);
             if (row.stall != absent)
-                legend("System stall", row.stall, Unit::percent, colors.pressure);
-            const float plotTop = top + plotOffset(i), plotEnd = top + rowHeight - (readouts.wide() ? line * .5f : 5);
-            const float band = row.stall == absent ? 0 : std::clamp((plotEnd - plotTop) * .17f, .4f * line, line);
-            drawChartGrid({plotX, plotTop}, {plotX + plotWidth, plotEnd}, plotEnd - band, range, colors.background,
-                          colors.grid);
+                legend("System stall", 2, Unit::percent, colors.pressure);
             if (readouts.wide())
                 draw->AddLine({origin.x, top + rowHeight - 1}, {origin.x + width, top + rowHeight - 1}, colors.divider);
-            const bool cpu = row.first == Metric::cpu;
-            if (!cpu || stackOpacity < 1)
-                paintSeries(painter, i * 3, plot, range, row.first, limit, {plotX, plotTop}, plotWidth,
-                            plotEnd - band - plotTop, colors.primary, true, cpu ? 1 - stackOpacity : 1);
-            if (cpu && stackOpacity > 0 && stacks)
-                drawCpuStack(stackPlot_, *stacks, range, {plotX, plotTop}, {plotWidth, plotEnd - band - plotTop},
-                             colors, stackOpacity, hovered && settings_.stackCpuByCore() ? hover : std::nullopt);
-            if (row.second != absent)
-                paintSeries(painter, i * 3 + 1, plot, range, row.second, limit, {plotX, plotTop}, plotWidth,
-                            plotEnd - band - plotTop, colors.secondary, false);
-            if (band) {
-                draw->AddLine({plotX, plotEnd - band}, {plotX + plotWidth, plotEnd - band}, colors.divider);
-                paintSeries(painter, i * 3 + 2, plot, range, row.stall, 1, {plotX, plotEnd - band + 1}, plotWidth,
-                            band - 1, colors.pressure, true);
-            }
-            draw->PushClipRect({plotX, plotTop}, {plotX + plotWidth, plotEnd}, true);
-            if (paintedSelection) {
-                draw->AddRectFilled({xAt(paintedSelection->begin), plotTop}, {xAt(paintedSelection->end), plotEnd},
-                                    colors.selectionFill);
-                draw->AddLine({xAt(paintedSelection->begin), plotTop}, {xAt(paintedSelection->begin), plotEnd},
-                              colors.selectionEdge);
-            }
-            if (settings_.preferences.peakLabels) {
-                static constexpr ChartPeaks empty;
-                const std::array series{PeakSeries{plot.recordedPeaks(row.first), row.firstLabel, row.unit, limit,
-                                                   colors.primary, plotTop, plotEnd - band},
-                                        PeakSeries{row.second == absent ? empty : plot.recordedPeaks(row.second),
-                                                   row.secondLabel, row.unit, limit, colors.secondary, plotTop,
-                                                   plotEnd - band},
-                                        PeakSeries{row.stall == absent ? empty : plot.recordedPeaks(row.stall), "Stall",
-                                                   Unit::percent, 1, colors.pressure, plotEnd - band + 1, plotEnd}};
-                drawPeakLabels(range, {plotX, plotTop}, {plotX + plotWidth, plotEnd}, series,
-                               settings_.preferences.peakLabels,
-                               hover ? std::optional<float>(xAt(*hover)) : std::nullopt);
-            }
-            if (hover)
-                draw->AddLine({xAt(*hover), plotTop}, {xAt(*hover), plotEnd}, textColor);
-            draw->PopClipRect();
+            if (!retain)
+                paintPlot(*draw, i, pane, range, painter, paintedSelection, hover, stacks, stackOpacity);
             if (settings_.preferences.hoverContributors && hovered && mouse.y >= plotTop && mouse.y < plotEnd) {
                 const auto resource = visible[i].resource;
                 const char* unavailable = nullptr;
@@ -401,7 +529,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
                     workloads, time,
                     {resource, {}, {}, (usesGpuAdapter(resource) || namedDisk) ? slot : primaryIoDevice}, hoverRanking_,
                     settings_.preferences.hoverContributors,
-                    std::isfinite(value(row.first)) || (resource == Resource::disk && std::isfinite(value(row.second))),
+                    std::isfinite(readings[0]) || (resource == Resource::disk && std::isfinite(readings[1])),
                     unavailable);
             }
         }
@@ -410,17 +538,9 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
         ValueFont values;
         if (readouts.wide()) {
             const float y = ImGui::GetCursorScreenPos().y;
-            const auto grid = timeGridSpacing(view_.duration());
-            auto lastRight = plotX - line;
-            for (auto tick = (range.begin / grid) * grid; tick < range.end; tick += grid) {
-                char label[32];
-                std::snprintf(label, sizeof label, "%.1f s", tick.count() / 1000.);
-                const float w = ImGui::CalcTextSize(label).x, x = xAt(tick) - w / 2;
-                if (x >= plotX && x + w <= plotX + plotWidth && x >= lastRight + line) {
-                    ImGui::GetWindowDrawList()->AddText({x, y}, ImGui::GetColorU32(ImGuiCol_TextDisabled), label);
-                    lastRight = x + w;
-                }
-            }
+            motion_.tickY = y;
+            if (!retain)
+                drawTicks(*ImGui::GetWindowDrawList(), *motion_.face, line, plotX, plotWidth, y, range, motion_.muted);
             ImGui::Dummy({width, line});
         }
     }
@@ -447,13 +567,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
     }
     for (int i = 0; i < rowCount; ++i) {
         const auto& row = rowAt(i);
-        std::uint32_t mask = 1u << static_cast<unsigned>(row.first);
-        for (auto metric : {row.second, row.stall})
-            if (metric != absent)
-                mask |= 1u << static_cast<unsigned>(metric);
-        if (row.first == Metric::usedRam)
-            mask |= 1u << static_cast<unsigned>(Metric::ramTotal);
-        plots_[i].prepare(history, range, pixels, visible[i].slot, ioSlotAt(i), mask,
+        plots_[i].prepare(history, range, pixels, visible[i].slot, ioSlotAt(i), metricMask(row),
                           settings_.preferences.peakLabels > 0,
                           !painter            ? ChartCapture::visible
                           : view_.following() ? ChartCapture::following
@@ -461,7 +575,12 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
     }
     {
         ValueFont values;
-        ImGui::TextDisabled("%.1f to %.1f s since capture", range.begin.count() / 1000.0, range.end.count() / 1000.0);
+        if (retain) {
+            motion_.footer = ImGui::GetCursorScreenPos();
+            ImGui::Dummy({0, line});
+        } else
+            ImGui::TextDisabled("%.1f to %.1f s since capture", range.begin.count() / 1000.0,
+                                range.end.count() / 1000.0);
         if (hovered || selected) {
             sameLineIfFits(ImGui::CalcTextSize("No observation at 99999.999 s").x, origin.x + width);
             if (inspected < 0ms)
@@ -543,6 +662,13 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
                      (!appearance_.animateTransitions && settingsWasOpen != settings_.open());
     scrollY_ = ImGui::GetScrollY();
     paintRows(hover.value_or(selected ? cursor_ : range.end - 1ms));
+    if (retain) {
+        drawNumbers(*layer);
+        drawLayer(range, *painter, *layer);
+        if (ImGui::IsAnyItemHovered() || ImGui::IsAnyItemActive() ||
+            ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))
+            motion_.count = 0;
+    }
     if (plotFocused_ && ImGui::GetIO().NavVisible)
         ImGui::TextWrapped("Arrows inspect   Shift+arrows select time   Space pins   Z zooms   Tab moves focus");
     ImGui::End();

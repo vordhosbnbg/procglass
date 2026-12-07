@@ -189,7 +189,7 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
             draw->AddLine({origin.x, y + rowHeight(row) - 1}, {origin.x + width, y + rowHeight(row) - 1},
                           tint(palette.divider));
         draw->PushClipRect({plotMin_.x, top}, {plotMax_.x, bottom}, true);
-        drawChartGrid({plotMin_.x, top}, {plotMax_.x, bottom}, bottom, viewport, tint(palette.background),
+        drawChartGrid(*draw, {plotMin_.x, top}, {plotMax_.x, bottom}, bottom, viewport, tint(palette.background),
                       tint(palette.grid));
         auto series = [&](WorkMetric metric, ImU32 color, bool fill) {
             TraceChartVertices trace(draw->VtxBuffer.Size);
@@ -219,8 +219,9 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
                 PeakSeries{plot_.peaks(m), io ? "Read" : names[row], unit, limit, tint(palette.primary), top, bottom},
                 PeakSeries{plot_.peaks(WorkMetric::writes), "Write", unit, limit, tint(palette.secondary), top,
                            bottom}};
-            drawPeakLabels(viewport, {plotMin_.x, top}, {plotMax_.x, bottom}, std::span(labels).first(io ? 2 : 1),
-                           peakLabels, hover ? std::optional<float>(xAt(inspected)) : std::nullopt);
+            drawPeakLabels(*draw, valueTypeface(), line, viewport, {plotMin_.x, top}, {plotMax_.x, bottom},
+                           std::span(labels).first(io ? 2 : 1), peakLabels,
+                           hover ? std::optional<float>(xAt(inspected)) : std::nullopt);
         }
         if (hover)
             draw->AddLine({xAt(inspected), top}, {xAt(inspected), bottom}, ImGui::GetColorU32(ImGuiCol_Text));

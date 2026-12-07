@@ -396,7 +396,7 @@ class Desktop {
                 if (traceFrames_)
                     paintTraced(paintCauses);
                 else
-                    paint();
+                    paint(paintCauses);
                 // Preserve the phase across ordinary timer jitter and skip missed deadlines.
                 if (!frameClock_.native()) {
                     if (!nextFrameUs_)
@@ -448,7 +448,7 @@ class Desktop {
         const int before = allocations();
         FrameWork work{.startedUs = start};
         FrameWork::current = &work;
-        paint();
+        paint(causes);
         FrameWork::current = nullptr;
         std::fprintf(stderr,
                      "procglass work us=%" PRId64 " duration_us=%" PRId64 " causes=%u moved=%d "
@@ -462,10 +462,20 @@ class Desktop {
                      timeline_.displayedRange().end.count(), snapshot_.end.count());
     }
 
-    void paint() {
+    void paint(unsigned causes) {
         if (!prepareRenderer()) {
             failed_ = true;
             g_main_loop_quit(loop_);
+            return;
+        }
+        const auto captured = std::max(snapshot_.end, latestWorkload());
+        const auto& io = ImGui::GetIO();
+        if (causes == animationTick && !titleBar_.moving() && !timeline_.appearance().pending() &&
+            ImGui::GetCurrentContext()->InputEventsQueue.empty() &&
+            std::ranges::none_of(io.KeysData, &ImGuiKeyData::Down) && renderer_->beginMotion() &&
+            timeline_.drawMotion(snapshot_.hardware, captured, g_get_monotonic_time() / 1000000., renderer_->charts(),
+                                 renderer_->layer())) {
+            present(WindowAction::none);
             return;
         }
         // Resolve discrete input before submission. A second layout can consume focus
@@ -493,9 +503,8 @@ class Desktop {
                 if (input != WindowAction::none)
                     action = input;
             }
-            timeline_.draw(snapshot_.hardware, std::max(snapshot_.end, latestWorkload()), snapshot_.devices,
-                           workloadHistory(), now, &snapshot_.stacks, customBar_ ? titleBar_.height() : 0,
-                           &renderer_->charts());
+            timeline_.draw(snapshot_.hardware, captured, snapshot_.devices, workloadHistory(), now, &snapshot_.stacks,
+                           customBar_ ? titleBar_.height() : 0, &renderer_->charts(), &renderer_->layer());
             if (pass || (!timeline_.layoutChanged() && !timeline_.appearance().pending()))
                 break;
             ImGui::EndFrame();
@@ -525,6 +534,10 @@ class Desktop {
                 armReplayTimer();
             }
         }
+        present(action);
+    }
+
+    void present(WindowAction action) {
         const auto before = renderer_->submittedFrames();
         if (renderer_->present(&frameClock_)) {
             retryPresentation_ = renderer_->submittedFrames() == before || renderer_->needsRebuild();

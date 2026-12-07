@@ -4,10 +4,31 @@
 #include "app/Typography.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
 namespace procglass {
+struct ValueField {
+    ImFont* font{};
+    ImVec2 pos{};
+    float size{}, right{}, digitsWidth{}, gap{};
+    ImU32 color{};
+    void draw(ImDrawList& list, const Label& value) const {
+        const char* text = value.data();
+        const char* unit = std::strpbrk(text, " %");
+        const auto digits = std::trunc(font->CalcTextSizeA(size, FLT_MAX, 0, text, unit).x + .99999f);
+        const auto part = [&](float x, float endX, const char* first, const char* last) {
+            if (x >= endX)
+                return;
+            const ImVec4 clip{x, pos.y, endX, pos.y + size};
+            list.AddText(font, size, {x, pos.y}, color, first, last, 0, &clip);
+        };
+        part(pos.x + std::max(0.f, digitsWidth - digits), std::min(pos.x + digitsWidth, right), text, unit);
+        if (unit)
+            part(pos.x + digitsWidth + gap, right, *unit == ' ' ? unit + 1 : unit, nullptr);
+    }
+};
 // Both timelines use the same plot bounds for painting and input. Labels and units
 // keep their anchors when readings change or a series has a gap.
 class ChartReadouts {
@@ -45,7 +66,8 @@ class ChartReadouts {
     [[nodiscard]] float minimumHeight(int entries, float compactPlotLines) const {
         return wide_ ? 5.7f * line_ : plotTop(entries) + compactPlotLines * line_;
     }
-    void heading(ImVec2 pos, const char* title, const char* source, const Label& current, const Label& maximum) const {
+    void heading(ImVec2 pos, const char* title, const char* source, const Label& current, const Label& maximum,
+                 ValueField* summary = nullptr, ValueField* axis = nullptr) const {
         const auto ink = ImGui::GetColorU32(ImGuiCol_Text), muted = ImGui::GetColorU32(ImGuiCol_TextDisabled);
         if (wide_) {
             const float right = pos.x + identityWidth_;
@@ -60,10 +82,10 @@ class ChartReadouts {
             {
                 ValueFont values;
                 ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.12f);
-                reading({pos.x, top + 3.25f * line_}, right, current, ink, numberWidth_ * 1.12f);
+                reading({pos.x, top + 3.25f * line_}, right, current, ink, summary, numberWidth_ * 1.12f);
                 ImGui::PopFont();
             }
-            entry(pos, 3, "Scale max", maximum, muted, false);
+            entry(pos, 3, "Scale max", maximum, muted, false, axis);
             return;
         }
         char text[384];
@@ -78,10 +100,10 @@ class ChartReadouts {
             ImGui::SetTooltip("%s", text);
         ValueFont font;
         clipped({axisX, axisY}, pos.x + width_, muted, "0 –");
-        reading({axisX + axisWidth_ - fieldWidth_, axisY}, pos.x + width_, maximum, muted);
+        reading({axisX + axisWidth_ - fieldWidth_, axisY}, pos.x + width_, maximum, muted, axis);
     }
-    void entry(ImVec2 origin, int index, const char* labelText, const Label& value, ImU32 color,
-               bool series = true) const {
+    void entry(ImVec2 origin, int index, const char* labelText, const Label& value, ImU32 color, bool series = true,
+               ValueField* field = nullptr) const {
         if (wide_) {
             const float left = origin.x + width_ - legendWidth_, right = origin.x + width_;
             const float y = origin.y + (.5f + 1.18f * index) * line_;
@@ -91,7 +113,8 @@ class ChartReadouts {
                                                           {left + .58f * line_, y + .66f * line_}, color);
             clipped({label, y}, label + labelWidth_, ImGui::GetColorU32(ImGuiCol_TextDisabled), labelText);
             ValueFont font;
-            reading({label + labelWidth_ + gap_, y}, right, value, series ? ImGui::GetColorU32(ImGuiCol_Text) : color);
+            reading({label + labelWidth_ + gap_, y}, right, value, series ? ImGui::GetColorU32(ImGuiCol_Text) : color,
+                    field);
             return;
         }
         const float left = origin.x + (index % columns_) * stride_;
@@ -99,7 +122,7 @@ class ChartReadouts {
         const float right = left + stride_ - line_;
         clipped({left, y}, stacked_ ? right : left + labelWidth_, color, labelText);
         ValueFont font;
-        reading({stacked_ ? left : left + labelWidth_ + gap_, stacked_ ? y + line_ : y}, right, value, color);
+        reading({stacked_ ? left : left + labelWidth_ + gap_, stacked_ ? y + line_ : y}, right, value, color, field);
     }
 
   private:
@@ -109,34 +132,32 @@ class ChartReadouts {
         const ImVec4 clip{pos.x, pos.y, right, pos.y + ImGui::GetTextLineHeight()};
         ImGui::GetWindowDrawList()->AddText(nullptr, 0, pos, color, text, end, 0, &clip);
     }
-    void reading(ImVec2 pos, float right, const Label& value, ImU32 color, float digitsWidth = 0.f) const {
-        if (digitsWidth == 0.f)
-            digitsWidth = numberWidth_;
-        const char* text = value.data();
-        const char* unit = std::strpbrk(text, " %");
-        const auto digits = ImGui::CalcTextSize(text, unit).x;
-        clipped({pos.x + std::max(0.f, digitsWidth - digits), pos.y}, std::min(pos.x + digitsWidth, right), color, text,
-                unit);
-        if (unit)
-            clipped({pos.x + digitsWidth + gap_, pos.y}, right, color, *unit == ' ' ? unit + 1 : unit);
+    void reading(ImVec2 pos, float right, const Label& value, ImU32 color, ValueField* retained,
+                 float digitsWidth = 0.f) const {
+        ValueField field{
+            ImGui::GetFont(), pos, ImGui::GetFontSize(), right, digitsWidth ? digitsWidth : numberWidth_, gap_, color};
+        if (retained)
+            *retained = field;
+        else
+            field.draw(*ImGui::GetWindowDrawList(), value);
     }
     float width_, line_, gap_, labelWidth_, numberWidth_, fieldWidth_, axisWidth_, stride_;
     float identityWidth_, legendWidth_;
     int columns_;
     bool stacked_, wide_;
 };
-inline void drawChartGrid(ImVec2 min, ImVec2 max, float metricBottom, TimeRange range, ImU32 background, ImU32 grid) {
-    auto* draw = ImGui::GetWindowDrawList();
-    draw->AddRectFilled(min, max, background);
+inline void drawChartGrid(ImDrawList& draw, ImVec2 min, ImVec2 max, float metricBottom, TimeRange range,
+                          ImU32 background, ImU32 grid) {
+    draw.AddRectFilled(min, max, background);
     for (float fraction : {.25f, .5f, .75f}) {
         const float y = min.y + (metricBottom - min.y) * fraction;
-        draw->AddLine({min.x, y}, {max.x, y}, grid);
+        draw.AddLine({min.x, y}, {max.x, y}, grid);
     }
     const auto duration = range.end - range.begin, step = timeGridSpacing(duration);
     for (auto tick = range.begin / step * step; tick < range.end; tick += step) {
         if (tick >= range.begin) {
             const float x = min.x + (max.x - min.x) * (tick - range.begin).count() / duration.count();
-            draw->AddLine({x, min.y}, {x, max.y}, grid);
+            draw.AddLine({x, min.y}, {x, max.y}, grid);
         }
     }
 }

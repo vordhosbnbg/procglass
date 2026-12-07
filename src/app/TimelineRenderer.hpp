@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/ChartLayer.hpp"
 #include "app/PresentationTrace.hpp"
 #include "app/Swapchain.hpp"
 #include "app/VulkanCharts.hpp"
@@ -20,6 +21,10 @@ class TimelineRenderer {
     TimelineRenderer& operator=(const TimelineRenderer&) = delete;
     bool initialize(SDL_Window* window, bool traceFrames);
     std::expected<bool, std::string_view> beginFrame();
+    bool beginMotion();
+    ChartLayer& layer() {
+        return *layer_;
+    }
     bool present(WaylandFrameClock* clock = nullptr);
     bool needsRebuild() const {
         return rebuild_;
@@ -43,6 +48,8 @@ class TimelineRenderer {
     VkSurfaceFormatKHR format_{};
     Swapchain target_;
     VulkanCharts charts_;
+    std::unique_ptr<ChartLayer> layer_;
+    bool retainedFrame_{};
     std::unique_ptr<PresentationTrace> presentationTrace_;
     bool sdlBackend_{};
     bool gpuBackend_{};

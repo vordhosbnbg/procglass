@@ -5,10 +5,14 @@ namespace procglass {
 bool loadDesktopFonts();
 
 // The atlas owns both faces and its application data identifies the technical face for that context.
+inline ImFont& valueTypeface() {
+    auto* face = static_cast<ImFont*>(ImGui::GetIO().Fonts->UserData);
+    return *(face ? face : ImGui::GetFont());
+}
 class ValueFont {
   public:
     ValueFont() {
-        ImGui::PushFont(static_cast<ImFont*>(ImGui::GetIO().Fonts->UserData), 0.f);
+        ImGui::PushFont(&valueTypeface(), 0.f);
     }
     ~ValueFont() {
         ImGui::PopFont();

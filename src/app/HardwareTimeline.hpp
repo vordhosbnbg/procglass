@@ -1,6 +1,8 @@
 #pragma once
 #include "app/Appearance.hpp"
+#include "app/ChartLayer.hpp"
 #include "app/ChartPainter.hpp"
+#include "app/ChartReadouts.hpp"
 #include "app/ContributorView.hpp"
 #include "app/GraphEditor.hpp"
 #include "app/HardwarePlot.hpp"
@@ -13,7 +15,10 @@ class HardwareTimeline {
   public:
     void draw(const HardwareHistory& history, Milliseconds end, const DeviceNames& devices,
               const WorkloadHistory* workloads = nullptr, double now = ImGui::GetTime(),
-              const CpuStackHistory* stacks = nullptr, float titleHeight = 0, ChartPainter* painter = nullptr);
+              const CpuStackHistory* stacks = nullptr, float titleHeight = 0, ChartPainter* painter = nullptr,
+              ChartLayer* layer = nullptr);
+    bool drawMotion(const HardwareHistory& history, Milliseconds captured, double now, ChartPainter& painter,
+                    ChartLayer& layer);
     Appearance& appearance() {
         return appearance_;
     }
@@ -80,6 +85,30 @@ class HardwareTimeline {
     }
 
   private:
+    struct PlotRow {
+        GraphRow graph{};
+        ImVec2 min{}, max{};
+        float band{};
+        double axis{};
+        std::array<double, 3> readings{};
+        ValueField summary, maximum;
+        std::array<ValueField, 3> legends{};
+    };
+    struct PlotLayout {
+        std::array<PlotRow, GraphLayout::limit> rows{};
+        unsigned count{};
+        int pixels{};
+        ImVec2 footer{};
+        float tickY{}, line{};
+        bool ticks{};
+        ImFont* face{};
+        ImU32 muted{};
+    } motion_;
+    void paintPlot(ImDrawList& draw, unsigned i, const PlotRow& pane, TimeRange range, ChartPainter* painter,
+                   std::optional<TimeRange> selection = {}, std::optional<Milliseconds> hover = {},
+                   const CpuStackHistory* stacks = nullptr, float stackOpacity = 0);
+    void drawNumbers(ChartLayer& layer);
+    void drawLayer(TimeRange range, ChartPainter& painter, ChartLayer& layer);
     Appearance appearance_;
     SettingsDialog settings_;
     GraphEditor editor_;

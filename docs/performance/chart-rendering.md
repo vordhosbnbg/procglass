@@ -95,3 +95,20 @@ A repeat using the final build confirmed 600 distinct presented viewports with z
 In a second live session the compositor changed from 60 to 120 Hz while ProcGlass was open. The client submitted 132 and 263 distinct viewport positions in the corresponding 2.2-second windows. Reversing Ctrl+wheel during an eased zoom changed its destination. Minimizing submitted zero frames during 20 hardware samples and restoration preserved the pin. With animations disabled the live view submitted once per sample. In a separate fixture the collector thread paused for two seconds while the desktop thread kept running. The chart reached the last measured endpoint and submitted zero frames during the final 1.7 seconds of the pause. It resumed on the next sample. The Xwayland run verified the refresh-rate deadline and minimize/restore separately using submission timestamps.
 
 KWin 6.8.4 behaved differently when another opaque fullscreen surface covered the entire mapped application. A capture confirmed the foreground color over ProcGlass. In two seconds the client still submitted 120 frames at 60 Hz, retained visible status and received positive presentation feedback. Frame callbacks alone cannot identify that case on this backend. The physical display and combined application/compositor cost remain separate qualification steps.
+
+## Reusing the overview layout
+
+Version 0.8.14 separates the scalar overview into window controls and labels, numeric fields with fixed anchors, and moving plots. A display tick can present a different viewport using the previous ImGui layout. The renderer reuses numeric glyph geometry until a reading or axis changes. A sample crossing, including the first display tick that reveals a newly captured interval, can change the numbers without laying out the window. Pointer input, settings, active interactions, and changes of window size still run the full layout.
+
+A five-second live run at 1200 × 820 on a virtual KWin 119.85 Hz output presented 600 distinct positions. All 599 presentation intervals were 8.344 ms, with a median of 12 positions per 100 ms sample. All 550 animation-only frames performed zero ImGui layouts, history scans, chart tessellations, history-buffer uploads and ImGui allocations. Their median paint time was 382 µs. The preceding 0.8.13 run took 457 µs with one layout per animation frame. The Vulkan UI backend still copied a median 83,952 bytes of UI geometry per animation frame, including unchanged text and chrome.
+
+| Whole-process CPU, one core = 100% | 0.8.13 | 0.8.14 |
+| --- | ---: | ---: |
+| Following live | 9.06% | 9.01% |
+| Scrubbing | 8.72% | 11.83% |
+| Stationary pin | 2.50% | 2.69% |
+| Closed to tray | 1.19% | 1.45% |
+
+Each CPU column is a separate uninstrumented run against live samples. The measurements show little change in live whole-process CPU. Scrubbing still uses the interactive layout. The traced pin held one viewport position while presenting on sample updates, and the closed tray submitted no frames.
+
+A deterministic Vulkan fixture compared a fresh full layout with a retained viewport at 16, 33, 50 and 66 ms past the last capture boundary. It exercised gaps, utilization, rates, readouts, and zero through three peak labels. All eight captured RGB images matched exactly, including the wide 1200 × 820 layout at 1× and the compact 740 × 820 layout at 1.25×. The Vulkan validation layer reported no errors. Physical-display latency and total compositor cost remain unmeasured for this version.
