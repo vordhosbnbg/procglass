@@ -19,15 +19,19 @@ Milliseconds LiveEdge::advance(Milliseconds latest, Milliseconds period, double 
         shown_ = target_ = latest;
         return shown_;
     }
+    const auto elapsed = now - since_;
     if (moving()) {
-        const auto progress = std::clamp((now - since_) * 1000. / travel_.count(), 0., 1.);
+        const auto progress = std::clamp(elapsed * 1000. / travel_.count(), 0., 1.);
         shown_ = start_ + Milliseconds{std::lround((target_ - start_).count() * progress)};
     }
     if (delta > 0ms) {
+        // A small advance can arrive while most of the previous interval is still unrevealed.
+        const auto remaining =
+            moving() ? std::chrono::ceil<Milliseconds>(travel_ - std::chrono::duration<double>{elapsed}) : 0ms;
         start_ = shown_;
         target_ = latest;
         since_ = now;
-        travel_ = std::min(delta, period);
+        travel_ = std::min(std::max(delta, remaining), period);
     }
     return shown_;
 }

@@ -161,9 +161,15 @@ The four-second trace warmed for 32 seconds and completed all eight scheduled sl
 
 #### Adoption decision
 
-Keep BPF as the preferred opt-in backend for 100 ms workload capture on qualified Linux kernels. Keep the standard workload mode at four seconds. The helper reduces CPU at 100 ms, and the fast BPF tray still uses 17–18% of one logical CPU and around 90 voluntary context switches per second compared with 2% and 60 switches per second at four seconds. The frame gaps in the mature BPF trace also warrant keeping the fast mode opt-in. The production BPF mode supplies CPU and unified cgroup membership. Use procfs modes for per-process RSS and storage I/O.
+Keep BPF as the preferred opt-in backend for 100 ms workload capture on qualified Linux kernels. Keep the standard workload mode at four seconds. The helper reduces CPU at 100 ms, and the fast BPF tray still uses 17–18% of one logical CPU and around 90 voluntary context switches per second compared with 2% and 60 switches per second at four seconds. The production BPF mode supplies CPU and unified cgroup membership. Use procfs modes for per-process RSS and storage I/O.
 
 The host run's raw timing JSON, parity log and traces are under `build/profiles/bpf-workloads/host-0.10.10/`.
+
+#### Live-scroll retargeting
+
+A workload timestamp 1 ms ahead of the hardware timestamp triggered each original 66.75 ms presentation gap. The chart used that advance as the duration for the whole remaining scroll animation and reached its target on the next frame. In 0.11.1 a retarget preserves the remaining animation time within the sampling period.
+
+The Clang Release rerun used the 1200 × 820 overview on a private 119.85 Hz KWin output. Each source warmed its history for 302 seconds and completed all 450 scheduled workload samples during the 45-second measurement. BPF presented 5,394 frames with 8.34 ms spacing throughout, including 11 real 1 ms timestamp advances. Procfs presented 5,390 frames with 8.34 ms median and p95 spacing and a 16.69 ms maximum. KWin discarded zero frames in either trace. A separate hardware-only diagnostic injected 160 advances in 16 seconds. The old build recorded 145 gaps of 66.75 ms. The fixed build presented every interval at 8.34 ms. The raw traces are under `build/profiles/bpf-pacing-0.11.1/`.
 
 ### Kernel and socket qualification
 

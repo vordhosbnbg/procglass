@@ -170,6 +170,8 @@ Both Clang presets passed 25/25. A running Wayland client followed a 60→120 Hz
 
 **Completed 2026-12-07 · 0.9.0.** Fully covered, mapped windows on KWin 6.8.4 are an accepted platform limitation. The Clang Debug and Release suites both passed 25/25 for the version bump. The display, sampling, suspension and lifecycle checks above complete R-042 and the R-038 through R-043 rendering milestone. [Renderer decision](architecture/0003-chart-rendering.md) · [Physical comparison](performance/live-compositor.md)
 
+**Live-scroll retargeting, 2026-12-08 · 0.11.1.** A small timestamp advance preserves the remaining animation time within the sampling period. The 1 ms fixture in `app.timeline-view` failed before the fix and passed afterward. Both Clang presets passed 27/27. In the warmed 119.85 Hz pair, all BPF presentation intervals were 8.34 ms across 11 real 1 ms advances. Procfs peaked at 16.69 ms. A separate diagnostic run injected 160 advances and presented every 8.34 ms. [Trace results](performance/attribution.md#live-scroll-retargeting)
+
 ### R-041 · Update inspection and window controls independently of chart motion
 
 **Depends on** R-040. Keep chart motion independent of ImGui layout and text formatting. Reuse window chrome, labels and controls until their content or layout changes. Update moving ticks, time readouts, peak annotations and selection overlays where their displayed positions or values change. Pointer movement queries the hovered row and captured interval. A stationary pointer over a moving timeline still inspects the time passing underneath it.

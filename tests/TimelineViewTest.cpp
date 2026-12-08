@@ -21,6 +21,23 @@ bool liveReveal() {
     return live.advance(5min, 100ms, 300, true) == 5min && !live.moving();
 }
 
+bool liveRevealTinyAdvance() {
+    procglass::LiveEdge live;
+    constexpr double sample = .1, refresh = .008343623;
+    live.advance(8s, 100ms, 0, true);
+    live.advance(8100ms, 100ms, sample, true);
+    auto edge = live.advance(8101ms, 100ms, sample + 2 * refresh, true);
+    if (edge != 8017ms || !live.moving())
+        return false;
+    for (int frame = 3; frame <= 11; ++frame) {
+        const auto next = live.advance(8101ms, 100ms, sample + frame * refresh, true);
+        if (next - edge < 7ms || next - edge > 9ms || !live.moving())
+            return false;
+        edge = next;
+    }
+    return live.advance(8101ms, 100ms, .202, true) == 8101ms && !live.moving();
+}
+
 bool continuousPan() {
     procglass::TimelineView view;
     view.pan(-5s, 80s, 0ms, 1, true);
@@ -140,7 +157,7 @@ bool continuousZoom() {
 }
 
 int main() {
-    if (!liveReveal() || !continuousPan() || !continuousZoom())
+    if (!liveReveal() || !liveRevealTinyAdvance() || !continuousPan() || !continuousZoom())
         return 1;
     procglass::TimelineView v;
     if (v.visibleRange(100s, 0ms).begin != 70s)
