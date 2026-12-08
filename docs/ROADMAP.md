@@ -6,6 +6,44 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
+### R-050 · Retain workload observations at independent cadences
+
+**Depends on** R-008, R-009 and R-049. Keep process CPU and BPF membership IDs at 100 ms in the fast workload mode. Preserve the hardware sampling setting and its 100 ms default while allowing service counters, process GPU utilization and per-process VRAM to arrive on their own schedules. Retain each observation's capture time, availability and any interval it covers through publication, history queries and inspection. Compute rates from consecutive observations of the same source and lifetime using their actual elapsed time. For example, 50 ms of service CPU across a 500 ms interval represents 10% of one core over that interval. Preserve source-specific coverage when a delayed batch arrives after newer process samples.
+
+**Accept when** a mixed-cadence fixture retains a 100 ms CPU burst alongside a 500 ms service total and delayed, timestamped GPU samples. The plots and inspector identify the contributing intervals, distinguish zero from missing data and handle counter resets, reconnects and expired buffers. Keep five minutes of history with bounded storage, preserve delayed-reader ownership and verify continuous live scrolling when supplemental observations arrive.
+
+### R-051 · Cache cgroup discovery and sample service counters separately
+
+**Depends on** R-047 and R-050. Reuse 100 ms BPF cgroup IDs to associate processes with cached paths and service identities. Resolve unfamiliar IDs promptly through a current member when available, verifying the directory identity before caching the path. Reconcile the cgroup tree on a slower schedule to discover groups without observed members and remove obsolete entries. Bound paths, cached descriptors and lookup work. Reuse validated directories for counter reads where that reduces measured cost. Start with a 500 ms service counter interval and retain exact cumulative `cpu.stat` and `io.stat` semantics at the observation boundaries.
+
+**Accept when** a known membership change is visible on the next BPF sample and discovering an unfamiliar ID leaves process CPU deadlines intact. Exercise migration, empty groups with charged work, removal and recreation at the same path, unreadable directories and cache limits. Show an unresolved path until the ID can be verified. Preserve cgroup counter rates and coverage across the longer intervals. Treat a process CPU delta that spans an observed migration as an uncertain split when rolling it up by service. Measure discovery, CPU and I/O read costs individually.
+
+### R-052 · Resolve invocation metadata on first sight and refresh selectively
+
+**Depends on** R-008 and R-047. Publish newly observed process CPU by PID and start ticks immediately. Queue targeted reads for invocation metadata independently of the 100 ms deadline, with a bound on pending work and retained bytes. Validate the process lifetime when joining the result. Keep its CPU history and counter baseline linked while metadata arrives or changes, and record when the metadata was observed. Reuse metadata for known lifetimes, revalidate them more slowly, and use an exec notification where practical to invalidate an entry promptly. Use the existing periodic path to recover from unavailable or missed notifications. Skip per-process I/O reads on the BPF metadata path when their results would be discarded.
+
+**Accept when** a short-lived build worker observed by BPF gets a prompt metadata attempt and keeps its CPU history if it exits before the read. Verify PID reuse, exec under the same PID and start time, delayed replies, inaccessible metadata and queue overflow. Report time to the first label, the fraction of observed workers that receive labels and CPU deadlines under churn. Compare selective refresh with the existing one-second sweep and document the chosen revalidation cadence.
+
+### R-053 · Batch timestamped GPU utilization and poll client VRAM separately
+
+**Depends on** R-009 and R-050. For NVIDIA process utilization, query buffered observations using a timestamp cursor. Start with a 500 ms polling interval and retain all returned samples at their original observation times, including samples between desktop polls. Resolve PIDs against lifetimes at the observation time. Bound batch sizes and handle duplicates, clock discontinuities, cursor resets and coverage lost to buffer expiry or overflow. Give process VRAM snapshots their own cadence and observation times. Preserve aggregate GPU and VRAM sampling at 100 ms. Use the driver-specific coverage rules in R-012.
+
+**Accept when** a burst between polls is visible at its recorded time when the driver returns the sample, multiple observations for one process survive a single poll, and late samples for a reused PID stay associated with the correct lifetime or are marked unresolved. Verify behavior during device loss and on drivers without the field. Demonstrate that slower per-process VRAM snapshots show their measured resolution and that the aggregate charts keep their cadence. Record CPU savings and coverage by driver and device.
+
+### R-054 · Prototype CPU accounting from scheduler events
+
+**Depends on** R-047, R-048 and R-049. Add an opt-in experimental backend in the Linux helper that accumulates scheduler-accounted CPU time and publishes bounded batches at 100 ms. Keep the task iterator as the matched baseline. Preserve lifetime identity through fork, exec and exit. Account for threads still running at a publication boundary, thread and CPU migration, and processes that start and exit between snapshots. Bound kernel state and published data, expose loss or unavailable coverage and reset accounting cleanly on restart. Reuse the authorized helper boundary and the versioned snapshot transport where the semantics match. Coordinate lifecycle observations with the bounded tracing exploration in R-011.
+
+**Accept when** the prototype is exercised natively and compared with iterator and procfs CPU totals for surviving multithreaded processes, long runs across multiple publication boundaries, migration and short-lived build workers. Check exit accounting, identity reuse, loss and recovery. Measure system-wide overhead attributable to the scheduler hooks as well as helper and desktop CPU. Compare idle and parallel-build workloads before deciding whether to retain or adopt the prototype. Record any coverage differences from the snapshot backend.
+
+### R-055 · Qualify the cost and fidelity of lower-overhead 100 ms capture
+
+**Depends on** R-005 and R-050 through R-054. Run paired, order-balanced Clang Release comparisons on the same host with the helper and desktop CPU included. Preserve 100 ms process CPU and hardware cadence, the five-minute archive and comparable workloads. Use the unopened tray as the primary cost target. Exercise the warmed 120 Hz overview and a parallel build for coverage, label availability and pacing. Compare each change where practical, and include the ordinary four-second procfs mode and the existing BPF iterator as controls. Separate diagnostic tracing from CPU timing.
+
+**Target** 4–5% of one logical CPU in the tray. The 0.11.1 prototype measured 14.60–17.18% for the existing BPF mode and 7.54–8.50% with cgroup scans and GPU client queries at 500 ms and metadata at one second. In the 7.76% phase trace, cgroups, GPU client queries and metadata used 4.16 percentage points. The prototype met all 200 CPU deadlines and left skipped supplemental observations empty. Qualify the production implementation with real coverage at the chosen cadence. Raw prototype results are under `build/profiles/bpf-tray-0.11.1/`. [Previous paired benchmark](performance/attribution.md#paired-100-ms-desktop-benchmark)
+
+**Accept when** the report records combined user and kernel CPU, scheduler-hook overhead where applicable, memory, wakeups, sample spacing and missed deadlines, per-source coverage, metadata latency, build duration and live frame pacing. Report the measured result against the tray target, attribute material residual costs, and record which backend and cadences to adopt based on the measurements. Follow the project verification and versioning rules for the completed group.
+
 ## In progress
 
 ## Exploration
