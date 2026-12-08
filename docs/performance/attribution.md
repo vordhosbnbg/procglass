@@ -231,3 +231,20 @@ Each timing arm used a five-second guest window with 50 requests. The build arms
 | Parallel compile | 0.61% | 0.41% | 10.15% | 10.25% |
 
 The scheduler hooks executed for 1.945 ms across 2,871 calls in a separate build window with BPF program runtime statistics enabled. That was 0.039% of one vCPU over the window. Counters stopped advancing when the last client disconnected. The event mode observed 11–14 process rows per idle snapshot on average. The iterator observed 142–150, including dormant processes. The event backend remains experimental because its cgroup observations depend on a process running. The iterator remains the production 100 ms backend. Raw logs are under `build/profiles/scheduler-events-0.11.8/`. [Kernel runtime accounting](https://raw.githubusercontent.com/torvalds/linux/master/kernel/sched/fair.c)
+
+### Warmed desktop comparison
+
+On the Arch/KDE host, Clang Release 0.11.1 and 0.11.8 used the same foreground iterator helper with CPU and cgroup membership requested at 100 ms. Both recorded aggregate hardware at 100 ms and warmed for 302 seconds before timing. The workload combined a 20-second unopened tray window, the same parallel build of the ProcGlass core and Linux targets while in the tray, and a 20-second overview window on a private 119.85 Hz KWin output. The order was reference, iterator, iterator, reference. Trace collection ran separately.
+
+| Mode | Workload | Combined CPU | User CPU | Kernel CPU | Helper CPU | RSS MiB | Voluntary switches / s | Build seconds |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| 0.11.1 | Tray | 18.80% | 2.85% | 15.98% | 1.53% | 111.22 | 90.3 | |
+| 0.11.8 | Tray | 5.90% | 1.20% | 4.70% | 1.50% | 116.35 | 88.5 | |
+| 0.11.1 | Parallel build | 13.04% | 1.60% | 11.40% | 1.12% | 111.24 | 94.4 | 11.883 |
+| 0.11.8 | Parallel build | 4.28% | 0.78% | 3.48% | 1.09% | 116.42 | 91.7 | 11.482 |
+| 0.11.1 | Live overview | 25.59% | 5.08% | 20.58% | 1.54% | 351.29 | 953.9 | |
+| 0.11.8 | Live overview | 12.91% | 4.03% | 8.85% | 1.58% | 327.21 | 958.5 | |
+
+CPU values are percentages of one logical CPU. Combined CPU includes the desktop and helper and uses their process CPU clocks. User and kernel columns use tick-based accounting, and helper CPU is already included in the other CPU totals. Voluntary context switches indicate how often each process blocks and resumes across the window. The two 0.11.8 tray readings were 6.02% and 5.77%. The 500 ms capture reduced mean tray CPU by 68.6% and remained above the 4–5% target. The helper accounted for about 1.50 percentage points. The separate phase diagnostic attributed about 1.63 points to GPU client queries at the 500 ms cadences. Raw CPU timing and pacing traces are under `build/profiles/workload-cost-host-0.11.8/`.
+
+A paired NVML query diagnostic tried a smaller caller buffer and the newer utilization API. The driver rejected 64 utilization entries with an insufficient-size result and requested 72. Using 32 entries for each VRAM query changed median CPU from 3.253 to 3.136 ms. The newer utilization API and the existing API each returned 88 samples over 48 trials. Their median CPU costs were 1.606 and 1.576 ms respectively. The collector continues to use the existing utilization query. Raw data are under `build/profiles/workload-client-cadence-0.11.8/query-capacity/`. [NVML query semantics](https://docs.nvidia.com/deploy/nvml-api/620/api/group__nvmlDeviceQueries.html)

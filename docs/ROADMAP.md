@@ -1,6 +1,6 @@
 # ProcGlass roadmap
 
-Updated 2026-12-08. The default executable records a CPU tray graph and synchronized CPU, RAM, disk, network and per-adapter GPU and VRAM history for the Vulkan timeline. Opt-in workload capture retains observed processes and service activity. The desktop also supports deterministic replay. [Build and run](../README.md) · [Ownership decision](architecture/0001-history-and-presentation.md)
+Updated 2026-12-09. The default executable records a CPU tray graph and synchronized CPU, RAM, disk, network and per-adapter GPU and VRAM history for the Vulkan timeline. Opt-in workload capture retains observed processes and service activity. The desktop also supports deterministic replay. [Build and run](../README.md) · [Ownership decision](architecture/0001-history-and-presentation.md)
 
 Stable IDs survive reordering. **Pending** items describe the implementation path. **Exploration** items preserve a question, its prerequisites, and the evidence needed to adopt a solution. Move an item to **In progress** when work begins and to **Done** after its acceptance checks pass. Record the date, preset, checks run, and outstanding platform limits. Keep long results in a linked report when needed. Run `python3 tools/checkRoadmap.py` after moving or adding items.
 
@@ -24,7 +24,7 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 **Accept when** the report records combined user and kernel CPU, scheduler-hook overhead where applicable, memory, wakeups, sample spacing and missed deadlines, per-source coverage, metadata latency, build duration and live frame pacing. Report the measured result against the tray target, attribute material residual costs, and record which backend and cadences to adopt based on the measurements. Follow the project verification and versioning rules for the completed group.
 
-**Paired host comparison in progress, 2026-12-08.** The first warmed tray pair measured 20.06% for 0.11.1 and 6.02% for 0.11.8, including the iterator helper. The reversed-order pair and final qualification are in progress. Raw host timing is under `build/profiles/workload-cost-host-0.11.8/`.
+**Paired host timing, 2026-12-09 · 0.11.8.** Two order-balanced Clang Release pairs with CPU and cgroup membership at 100 ms averaged 18.80% to 5.90% of one logical CPU in the warmed tray, 25.59% to 12.91% in the live overview, and 13.04% to 4.28% during the parallel build. The 500 ms GPU client cadences remained above the tray target. A slower client cadence comparison and the ordinary four-second control are in progress. [Warm timing and setup](performance/attribution.md#warmed-desktop-comparison)
 
 ## Exploration
 
