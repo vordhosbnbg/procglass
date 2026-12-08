@@ -6,12 +6,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
-### R-049 · Benchmark BPF and procfs workload capture at 100 ms
-
-**Depends on** R-005, R-047 and R-048. Run repeated, order-balanced Clang Release comparisons at exactly 100 ms on the same host. Compare the same process fields and coverage first in isolation, then through the desktop with identical hardware cadence, metadata and GPU settings, process and cgroup workload, and history retention. Include the unopened tray, the 120 Hz live overview and a parallel build from R-005. Include the existing four-second procfs mode as a reference.
-
-**Accept when** the report shows combined helper and desktop CPU including kernel time, per-process CPU, sample duration and spacing, missed deadlines, coverage and counter agreement, resident memory and a wakeup measure. Separate instrumented diagnostics from timing runs. Verify sustained capture after the archive warms and record build duration and live frame pacing. Report measured cost and available fields before recommending an adoption decision. [Earlier workload cadence experiment](performance/attribution.md#experiment-with-workload-scans-every-100-ms)
-
 ## In progress
 
 ### R-047 · Collect Linux process counters through a BPF iterator helper
@@ -35,6 +29,14 @@ Run the development helper manually in the foreground with `sudo` from the devel
 **Accept when** an authorized client activates the installed helper on its first connection, an unauthorized client is rejected, and the helper samples only on requests. Verify idle exit after the final disconnect, activation again on reconnect, disconnect recovery, and a useful diagnostic when the iterator fails to load. Document installation, access and logs. Verify activation using a staged package and a native systemd installation.
 
 **Staged deployment, 0.10.3.** A Release helper install staged the socket, service, sysusers definition and licenses. `systemd-analyze verify` accepted both units against the staging root. Native system activation and authorization remain to be verified. [Deployment](BPF-COLLECTOR.md#systemd-deployment)
+
+### R-049 · Benchmark BPF and procfs workload capture at 100 ms
+
+**Depends on** R-005, R-047 and R-048. Run repeated, order-balanced Clang Release comparisons at exactly 100 ms on the same host. Compare the same process fields and coverage first in isolation, then through the desktop with identical hardware cadence, metadata and GPU settings, process and cgroup workload, and history retention. Include the unopened tray, the 120 Hz live overview and a parallel build from R-005. Include the existing four-second procfs mode as a reference.
+
+**Accept when** the report shows combined helper and desktop CPU including kernel time, per-process CPU, sample duration and spacing, missed deadlines, coverage and counter agreement, resident memory and a wakeup measure. Separate instrumented diagnostics from timing runs. Verify sustained capture after the archive warms and record build duration and live frame pacing. Report measured cost and available fields before recommending an adoption decision. [Earlier workload cadence experiment](performance/attribution.md#experiment-with-workload-scans-every-100-ms)
+
+**Control runs, 0.10.6.** The matched CPU-only procfs mode and the BPF mode share the one-second metadata refresh and the existing cgroup and GPU readers. The isolated parity and timing probe and the order-balanced Plasma harness are documented. Clang Debug and Release passed 27/27. The 119.85 Hz smoke comparison completed the CPU-only and four-second procfs arms, including the parallel build. The host BTF exposes the task iterator and the required RCU functions. Native BPF loading and the paired measurements still need a privileged helper. [Control measurements](performance/attribution.md#bpf-comparison-controls)
 
 ## Exploration
 

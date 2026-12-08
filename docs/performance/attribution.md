@@ -104,3 +104,9 @@ An isolated comparison reused the same enumerated set of 302 task and 99 cgroup 
 | Replay 85.3 KiB of captured records through the same decoders in memory | 0.14 ms |
 
 For membership alone, the matching figures were 0.95, 0.40, 0.28 and 0.003 ms. Retaining descriptors reduced work even with identical EOF checks. The one-read arm decoded the same number of records on this corpus. Its result applies to these short records under the probe conditions. A live descriptor cache would also have to handle exits, PID reuse, cgroup removal and a fixed descriptor budget.
+
+### BPF comparison controls
+
+The first BPF snapshot carries process identities and CPU counters. ProcGlass 0.10.6 has a matched procfs control that reads those fields every 100 ms, refreshes invocation metadata once a second, and uses the same cgroup and GPU collectors and five-minute history as the BPF mode. The normal four-second procfs collector provides a reference with its usual field coverage. [Benchmark commands](../BPF-COLLECTOR.md#100-ms-parity-and-performance-checks)
+
+The harness smoke test on 2026-12-08 used Clang Release and a 119.85 Hz private KWin output with the 1200 × 820 live overview. Two runs per source used six-second tray and visible intervals and the same eight-job build. In the 100 ms CPU-only control, whole-process CPU was 17.84–24.43% of one core in the tray, 14.93–14.97% during the build and 27.93–30.60% in the live window. The corresponding four-second ranges were 2.35–2.40%, 1.18–1.21% and 7.77–8.65%. A separate 100 ms trace observed 60 samples per six-second tray and live interval and 716 confirmed live presentations with zero discards. An isolated procfs probe observed 339 process records per scan and recorded zero missed deadlines across two 20-scan runs. These are control and harness checks. The privileged helper is needed for the paired BPF results and the adoption decision.

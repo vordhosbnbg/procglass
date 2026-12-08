@@ -21,6 +21,7 @@ void printUsage(std::ostream& out) {
            "  With no arguments, record live CPU history in the system tray.\n"
            "  --workloads    Also retain process and service observations every four seconds\n"
            "  --workloads-procfs-100ms   Use procfs workload scans every 100 ms\n"
+           "  --workloads-procfs-cpu-100ms   Use 100 ms procfs CPU scans and 1 s metadata\n"
            "  --workloads-bpf [SOCKET]   Request BPF snapshots every 100 ms with procfs fallback\n"
            "  --workloads-bpf-strict [SOCKET]   Request BPF snapshots without procfs fallback\n"
            "  --tray-replay  Show the Plasma tray and window with deterministic hardware activity\n"
@@ -91,6 +92,9 @@ int main(int argc, char** argv) {
             return procglass::runDesktop(procglass::DesktopSource::workloads);
         if (command == "--workloads-procfs-100ms")
             return procglass::runDesktop(procglass::DesktopSource::workloads, {.fast = true, .collectorSocket = {}});
+        if (command == "--workloads-procfs-cpu-100ms")
+            return procglass::runDesktop(procglass::DesktopSource::workloads,
+                                         {.fast = true, .collectorSocket = {}, .cpuOnly = true});
         if (command == "--tray-replay") {
             return procglass::runDesktop(procglass::DesktopSource::replay);
         }

@@ -1,6 +1,6 @@
 # Linux BPF workload collector
 
-Build the optional helper with a BPF-capable Clang, GNU Make, pkg-config, and the Linux development packages for libelf and zlib. The build uses the pinned libbpf source and compiles the bundled CO-RE iterator offline. Runtime loading needs the host's kernel BTF and support for task iterators and open-coded task iteration. The first snapshot exports process lifetime identities and cumulative scheduler CPU time.
+Build the optional helper with a BPF-capable Clang, GNU Make, pkg-config, and the Linux development packages for libelf and zlib. The build uses the pinned libbpf source and compiles the bundled CO-RE iterator offline. [Ownership and privilege boundary](architecture/0002-workload-snapshot-helper.md). Runtime loading needs the host's kernel BTF and support for task iterators and open-coded task iteration. The first snapshot exports process lifetime identities and cumulative scheduler CPU time.
 
 ```sh
 git submodule update --init external/libbpf
@@ -46,3 +46,26 @@ procglass --workloads-bpf /run/procglass-dev/collector.sock
 The desktop requests a snapshot every 100 ms. A failed request resets the process counter baseline and normal four-second procfs workload capture can resume. `--workloads-bpf-strict [SOCKET]` keeps the fast workload path selected for measurement and records gaps on missed replies. The existing `--workloads` mode selects the ordinary four-second collector. `--workloads-procfs-100ms` selects the 100 ms procfs comparison.
 
 The BPF backend currently reports process identity and scheduler CPU time. ProcGlass refreshes invocation metadata through procfs once a second and joins it by PID and start ticks. Per-process RSS and storage counters require their own parity checks before the BPF backend can publish them. Existing cgroup counters and GPU driver telemetry still supply their own observations.
+
+## 100 ms parity and performance checks
+
+For the initial CPU comparison, both desktop arms collect per-process identity and CPU every 100 ms and refresh process metadata every second. Both use the same cgroup and GPU collectors, hardware interval and five-minute workload history. The faster all-field procfs mode is a separate reference. It has additional per-process RSS and storage coverage.
+
+```sh
+cmake --build --preset linux-clang-release --target procglass procglass_workload_cpu_probe
+build/linux-clang-release/procglass_workload_cpu_probe parity /run/procglass-dev/collector.sock
+build/linux-clang-release/procglass_workload_cpu_probe procfs 120
+build/linux-clang-release/procglass_workload_cpu_probe bpf /run/procglass-dev/collector.sock 120
+```
+
+The parity probe brackets each BPF observation with procfs observations of a process running two CPU workers. It checks start ticks and cumulative CPU, then repeats after the workers exit. The isolated timing probe reports records, omissions or unavailable counters, missed deadlines and render-independent client CPU. Its listener PID describes the peer that created the Unix socket. With systemd activation, take the actual service PID from `systemctl show -p MainPID --value procglass-collector.service`.
+
+On a Plasma test session set to 120 Hz, run the desktop comparison using the running collector's actual PID. The Python probe requires PyGObject, KWin, a StatusNotifier host, CMake and Ninja. It rotates the source order, warms each process, measures the unopened tray, an eight-job build and the visible six-row window, and runs an independent diagnostic pass with tracing. The default 32 seconds warms the displayed viewport. Use `--warmup 302` to qualify mature retention. Its JSON keeps both process CPU clocks and their combined result.
+
+```sh
+python3 tools/benchmarkWorkloadSources.py build/linux-clang-release/procglass \
+  build/profiles/workload-sources --helper-pid "$collectorPid" \
+  --probe build/linux-clang-release/procglass_workload_cpu_probe
+```
+
+Use `--baseline-only` for the procfs arms when the real iterator is unavailable. Successful tests with a synthetic socket peer establish transport and fallback behavior. Kernel CPU parity and the BPF half of the performance comparison require a live privileged helper.

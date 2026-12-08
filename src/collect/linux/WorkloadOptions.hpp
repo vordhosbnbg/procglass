@@ -7,5 +7,6 @@ struct WorkloadOptions {
     bool fast{};
     std::string_view collectorSocket;
     bool fallback{true};
+    bool cpuOnly{};
 };
 } // namespace procglass

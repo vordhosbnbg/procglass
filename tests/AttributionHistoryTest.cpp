@@ -58,7 +58,10 @@ bool extraDiskLifetimes() {
 bool fastSourceTransitions() {
     AttributionCapture capture(100, WorkloadHistory::fastFrameLimit);
     std::array tasks{proc(30, 0, "test")};
-    AttributionInput input{.processes = tasks, .coverage = {.processScan = true}, .period = 100ms};
+    AttributionInput input{};
+    input.processes = tasks;
+    input.coverage.processScan = true;
+    input.period = 100ms;
     input.coverage.source = WorkloadCounterSource::bpf;
     tasks[0].cpuNanoseconds = 20000000;
     capture.observe(100ms, 100ms, input);

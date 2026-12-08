@@ -71,7 +71,7 @@ std::string_view unifiedCgroup(std::string_view rows) {
 ProcessScan::ProcessScan(const char* root) : root_(root), pageSize_(sysconf(_SC_PAGESIZE)) {
     slots_.reserve(limit);
 }
-bool ProcessScan::sample() {
+bool ProcessScan::sample(ProcessRead read) {
     used_ = 0;
     coverage_ = {};
     DIR* dir = opendir(root_.c_str());
@@ -110,12 +110,18 @@ bool ProcessScan::sample() {
         if (used_ == slots_.size())
             slots_.emplace_back();
         auto& dst = slots_[used_++];
+        if (read == ProcessRead::cpuOnly)
+            dst = {};
         dst.key = stat->key;
+        dst.cpuTicks = stat->cpuTicks;
+        if (read == ProcessRead::cpuOnly) {
+            close(task);
+            continue;
+        }
         dst.parent = stat->parent;
         dst.group = stat->group;
         dst.session = stat->session;
         dst.terminal = stat->terminal;
-        dst.cpuTicks = stat->cpuTicks;
         dst.command.assign(stat->command.substr(0, 63));
         dst.residentBytes.reset();
         if (stat->residentPages >= 0 && pageSize_ > 0 &&

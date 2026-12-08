@@ -37,11 +37,13 @@ struct ScanCoverage {
     unsigned discovered{}, missed{}, overflow{}, missingIo{}, missingGroup{};
 };
 
+enum class ProcessRead { all, cpuOnly };
+
 class ProcessScan {
   public:
     static constexpr unsigned limit = 2048;
     explicit ProcessScan(const char* root = "/proc");
-    [[nodiscard]] bool sample();
+    [[nodiscard]] bool sample(ProcessRead read = ProcessRead::all);
     [[nodiscard]] std::span<const ProcessObservation> processes() const {
         return {slots_.data(), used_};
     }

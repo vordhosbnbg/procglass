@@ -76,6 +76,7 @@ struct CpuRecorder::WorkloadSampler {
     const bool fallback;
     std::unique_ptr<collector::Client> client;
     std::unique_ptr<std::array<collector::ProcessCounters, collector::recordLimit>> records;
+    std::unique_ptr<ProcessScan> cpuTasks;
     std::vector<const ProcessObservation*> identities;
     std::vector<ProcessObservation> merged;
     Milliseconds helperDeadline{}, retryAt{}, fallbackAt{}, metadataAt{};
@@ -87,6 +88,10 @@ struct CpuRecorder::WorkloadSampler {
         if (!options.collectorSocket.empty()) {
             client = std::make_unique<collector::Client>(options.collectorSocket);
             records = std::make_unique<std::array<collector::ProcessCounters, collector::recordLimit>>();
+        }
+        if (options.cpuOnly)
+            cpuTasks = std::make_unique<ProcessScan>();
+        if (client || cpuTasks) {
             identities.reserve(ProcessScan::limit);
             merged.reserve(ProcessScan::limit);
         }
@@ -137,28 +142,35 @@ struct CpuRecorder::WorkloadSampler {
         return true;
     }
 
-    std::span<const ProcessObservation> merge(const collector::SnapshotHeader& snapshot, Milliseconds elapsed) {
-        if (elapsed >= metadataAt) {
-            identities.clear();
-            if (tasks.sample())
-                for (const auto& observation : tasks.processes())
-                    identities.push_back(&observation);
-            std::ranges::sort(identities, {}, [](const ProcessObservation* task) { return task->key; });
-            metadataAt = elapsed + 1s;
+    void refreshMetadata(Milliseconds elapsed) {
+        if (elapsed < metadataAt)
+            return;
+        identities.clear();
+        if (tasks.sample())
+            for (const auto& observation : tasks.processes())
+                identities.push_back(&observation);
+        std::ranges::sort(identities, {}, [](const ProcessObservation* task) { return task->key; });
+        metadataAt = elapsed + 1s;
+    }
+
+    void joinMetadata(ProcessObservation& out, ProcessKey key) {
+        const auto at =
+            std::ranges::lower_bound(identities, key, {}, [](const ProcessObservation* task) { return task->key; });
+        if (at != identities.end() && (*at)->key == key) {
+            out = **at;
+        } else {
+            out = {};
+            out.key = key;
         }
+    }
+
+    std::span<const ProcessObservation> merge(const collector::SnapshotHeader& snapshot, Milliseconds elapsed) {
+        refreshMetadata(elapsed);
         merged.resize(snapshot.count);
         for (unsigned i = 0; i < snapshot.count; ++i) {
             const auto& row = (*records)[i];
             auto& out = merged[i];
-            const ProcessKey key{row.pid, row.startTicks};
-            const auto at =
-                std::ranges::lower_bound(identities, key, {}, [](const ProcessObservation* task) { return task->key; });
-            if (at != identities.end() && (*at)->key == key) {
-                out = **at;
-            } else {
-                out = {};
-                out.key = key;
-            }
+            joinMetadata(out, {row.pid, row.startTicks});
             out.cpuNanoseconds = row.available & collector::cpu ? std::optional{row.cpuNs} : std::nullopt;
             out.residentBytes = row.available & collector::resident ? std::optional{row.residentBytes} : std::nullopt;
             out.io = row.available & collector::storage ? std::optional{ProcessIo{row.readBytes, row.writtenBytes}}
@@ -196,6 +208,22 @@ struct CpuRecorder::WorkloadSampler {
             input.processes = merge(*snapshot, elapsed);
             input.coverage.missingTaskIo = static_cast<unsigned>(
                 std::ranges::count_if(input.processes, [](const ProcessObservation& task) { return !task.io; }));
+        } else if (cpuTasks) {
+            refreshMetadata(elapsed);
+            input.coverage.processScan = cpuTasks->sample(ProcessRead::cpuOnly);
+            const auto counters = cpuTasks->processes();
+            merged.resize(counters.size());
+            for (std::size_t i = 0; i < counters.size(); ++i) {
+                auto& out = merged[i];
+                joinMetadata(out, counters[i].key);
+                out.cpuTicks = counters[i].cpuTicks;
+                out.residentBytes.reset();
+                out.io.reset();
+            }
+            input.processes = merged;
+            input.coverage.missedProcesses = cpuTasks->coverage().missed;
+            input.coverage.missingTaskIo = static_cast<unsigned>(merged.size());
+            input.coverage.omitted = cpuTasks->coverage().overflow;
         } else {
             input.coverage.processScan = tasks.sample();
             input.processes = tasks.processes();
@@ -370,6 +398,8 @@ void CpuRecorder::collect() {
     const auto awakeOrigin = clockTime(CLOCK_MONOTONIC);
     CaptureSchedule schedule{bool(workloads_), workloads_ ? workloads_->period : AttributionCapture::cadence};
     const bool bpf = workloads_ && workloads_->client;
+    const char* trace = std::getenv("PROCGLASS_TRACE_FRAMES");
+    const bool traceWork = trace && std::string_view(trace) == "1";
     LogicalCpuCounters logical;
     do {
         const int step = requestedStep_.load();
@@ -452,6 +482,11 @@ void CpuRecorder::collect() {
                 capture_.observe(boot, awake, cpu, hardware, interval, logical);
             }
         }
+        if (traceWork && work)
+            std::fprintf(
+                stderr, "procglass workload-sample ms=%ld observed_ms=%ld source=%d records=%zu omitted=%u missed=%u\n",
+                clockTime(CLOCK_MONOTONIC).count(), workBoot.count(), static_cast<int>(work->coverage.source),
+                work->processes.size(), work->coverage.omitted, work->coverage.missingTaskCpu);
         notify(ready_);
     } while (
         waitForDeadline(timer_, control_, bootOrigin + schedule.nextDeadline(), bpf ? workloads_->pendingFd() : -1));
