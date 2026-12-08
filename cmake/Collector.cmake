@@ -53,3 +53,15 @@ target_include_directories(procglass-collector SYSTEM PRIVATE "${libbpfHeaders}"
 target_link_libraries(procglass-collector PRIVATE procglass_linux "${libbpfArchive}" PkgConfig::CollectorSystem)
 target_compile_definitions(procglass-collector PRIVATE PROCGLASS_VERSION="${PROJECT_VERSION}")
 configureProcGlassTarget(procglass-collector)
+
+configure_file("${PROJECT_SOURCE_DIR}/packaging/systemd/procglass-collector.service.in"
+    "${collectorBuild}/procglass-collector.service" @ONLY)
+install(TARGETS procglass-collector RUNTIME DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
+install(FILES "${collectorBuild}/procglass-collector.service"
+    "${PROJECT_SOURCE_DIR}/packaging/systemd/procglass-collector.socket"
+    DESTINATION "${CMAKE_INSTALL_LIBDIR}/systemd/system")
+install(FILES "${PROJECT_SOURCE_DIR}/packaging/systemd/procglass-collector.conf"
+    DESTINATION "${CMAKE_INSTALL_LIBDIR}/sysusers.d")
+install(FILES "${libbpfSource}/LICENSE.BSD-2-Clause" "${libbpfSource}/LICENSE.LGPL-2.1-only"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/procglass/libbpf")
+install(FILES "${PROJECT_SOURCE_DIR}/LICENSE" DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/procglass")

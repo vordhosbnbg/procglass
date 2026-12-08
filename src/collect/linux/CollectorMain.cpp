@@ -1,6 +1,7 @@
 #include "collect/linux/CollectorProtocol.hpp"
 #include "collect/linux/TaskIterator.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <charconv>
@@ -8,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <optional>
 #include <poll.h>
 #include <signal.h>
 #include <string_view>
@@ -106,13 +108,51 @@ struct DevSocket {
     }
 };
 
-bool authorized(int client, uid_t uid) {
+bool authorized(int client, std::optional<uid_t> developmentUid) {
     ucred peer{};
     socklen_t size = sizeof(peer);
-    return getsockopt(client, SOL_SOCKET, SO_PEERCRED, &peer, &size) == 0 && size == sizeof(peer) && peer.uid == uid;
+    // The deployed listener also enforces its filesystem group and mode when the client connects.
+    return getsockopt(client, SOL_SOCKET, SO_PEERCRED, &peer, &size) == 0 && size == sizeof(peer) &&
+           peer.uid != static_cast<uid_t>(-1) && peer.pid > 0 && (!developmentUid || peer.uid == *developmentUid);
 }
 
-int serve(int listener, uid_t uid, const TaskIterator& iterator, int signals) {
+template <typename Number> std::optional<Number> parseNumber(const char* text) {
+    if (!text)
+        return {};
+    Number value{};
+    const auto* end = text + std::strlen(text);
+    const auto parsed = std::from_chars(text, end, value);
+    if (parsed.ec != std::errc{} || parsed.ptr != end)
+        return {};
+    return value;
+}
+
+std::expected<File, int> activatedSocket() {
+    // systemd sets these values and hands off a single listening FD at index 3.
+    if (parseNumber<pid_t>(std::getenv("LISTEN_PID")) != getpid() ||
+        parseNumber<unsigned>(std::getenv("LISTEN_FDS")) != 1)
+        return std::unexpected(ENOTCONN);
+    File socket{3};
+    int accepting{}, type{};
+    socklen_t size = sizeof(accepting);
+    if (getsockopt(socket.get(), SOL_SOCKET, SO_ACCEPTCONN, &accepting, &size) < 0)
+        return std::unexpected(errno);
+    size = sizeof(type);
+    if (getsockopt(socket.get(), SOL_SOCKET, SO_TYPE, &type, &size) < 0)
+        return std::unexpected(errno);
+    sockaddr_un address{};
+    size = sizeof(address);
+    if (getsockname(socket.get(), reinterpret_cast<sockaddr*>(&address), &size) < 0)
+        return std::unexpected(errno);
+    if (!accepting || type != SOCK_SEQPACKET || address.sun_family != AF_UNIX ||
+        std::string_view(address.sun_path, strnlen(address.sun_path, sizeof(address.sun_path))) != systemSocket)
+        return std::unexpected(EPROTO);
+    if (fcntl(socket.get(), F_SETFD, FD_CLOEXEC) < 0 || fcntl(socket.get(), F_SETFL, O_NONBLOCK) < 0)
+        return std::unexpected(errno);
+    return socket;
+}
+
+int serve(int listener, std::optional<uid_t> uid, const TaskIterator& iterator, int signals) {
     std::array<ProcessCounters, recordLimit> records{};
     std::array<File, 8> clients;
     for (;;) {
@@ -121,12 +161,14 @@ int serve(int listener, uid_t uid, const TaskIterator& iterator, int signals) {
         pollItems[1] = {listener, POLLIN, 0};
         for (std::size_t i = 0; i < clients.size(); ++i)
             pollItems[i + 2] = {clients[i].get(), POLLIN, 0};
-        if (poll(pollItems.data(), pollItems.size(), -1) < 0) {
+        const bool idle = std::ranges::none_of(clients, [](const File& client) { return bool(client); });
+        const int ready = poll(pollItems.data(), pollItems.size(), !uid && idle ? 15000 : -1);
+        if (ready < 0) {
             if (errno == EINTR)
                 continue;
             return report("wait for a request", errno);
         }
-        if (pollItems[0].revents)
+        if (!ready || pollItems[0].revents)
             return 0;
         if (pollItems[1].revents & (POLLERR | POLLHUP | POLLNVAL))
             return report("listen for clients", EIO);
@@ -183,11 +225,10 @@ int main(int argc, char** argv) {
                     result->unavailable, result->omitted);
         return 0;
     }
-    uid_t uid{};
-    if (argc != 3 || std::string_view(argv[1]) != "--manual" ||
-        std::from_chars(argv[2], argv[2] + std::strlen(argv[2]), uid).ptr != argv[2] + std::strlen(argv[2]) || !uid ||
-        uid == static_cast<uid_t>(-1)) {
-        std::fputs("Usage: procglass-collector --manual CLIENT_UID | --check | --version\n", stderr);
+    const bool systemd = argc == 2 && std::string_view(argv[1]) == "--systemd";
+    const auto uid = argc == 3 && std::string_view(argv[1]) == "--manual" ? parseNumber<uid_t>(argv[2]) : std::nullopt;
+    if (!systemd && (!uid || !*uid || *uid == static_cast<uid_t>(-1))) {
+        std::fputs("Usage: procglass-collector --manual CLIENT_UID | --systemd | --check | --version\n", stderr);
         return argc == 2 && std::string_view(argv[1]) == "--help" ? 0 : 2;
     }
 
@@ -202,11 +243,18 @@ int main(int argc, char** argv) {
         return report("watch stop signals", errno);
 
     DevSocket endpoint;
-    if (auto result = endpoint.open(uid); !result)
+    File inherited;
+    if (systemd) {
+        auto result = activatedSocket();
+        if (!result)
+            return report("receive the systemd collector socket", result.error());
+        inherited = std::move(*result);
+    } else if (auto result = endpoint.open(*uid); !result) {
         return report("open the manual collector socket", result.error());
+    }
     TaskIterator iterator;
     if (auto result = iterator.attach(); !result)
         return report("load the bundled BPF task iterator", result.error());
-    std::fprintf(stderr, "procglass-collector: listening on %s for UID %u\n", developmentSocket, uid);
-    return serve(endpoint.listener.get(), uid, iterator, signals.get());
+    std::fprintf(stderr, "procglass-collector: listening on %s\n", systemd ? systemSocket : developmentSocket);
+    return serve(systemd ? inherited.get() : endpoint.listener.get(), uid, iterator, signals.get());
 }

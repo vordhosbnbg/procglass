@@ -27,3 +27,9 @@ sudo -n -- build/linux-collector-release/procglass-collector --manual "$(id -u)"
 The development listener lives at `/run/procglass-dev/collector.sock`. The directory belongs to root and the helper checks each client's socket credentials against the requested UID. Use a terminal that permits privilege elevation. The operating system can deny elevation in an inherited `NoNewPrivs` context even when sudo is passwordless.
 
 The iterator walks the CPU scheduler records of live threads and includes runtime already folded into the thread group for exited threads. It omits the CPU value when the thread group changes while it is being counted or exceeds the per-group work bound. When the transport record limit is reached, truncation reports a lower bound on omitted records. Kernel load and iterator failures appear in the helper log. Field parity and end-to-end performance qualification are tracked in roadmap items R-047 through R-049.
+
+## Systemd deployment
+
+Build with `PROCGLASS_BUILD_COLLECTOR=ON` and install the helper, its system units, and the sysusers group definition using the distribution's installation prefix. Apply the group definition with `systemd-sysusers` if the package manager does not do so automatically. Add the intended desktop user to the `procglass-monitor` group and refresh the login session so the new group takes effect.
+
+Enable `procglass-collector.socket` in the system manager. The socket at `/run/procglass/collector.sock` accepts clients authorized by its group. The first client starts a single service instance. It runs under a dedicated dynamic user with `CAP_BPF` and `CAP_PERFMON` for the iterator. It collects on request and exits after 15 seconds with no clients. The socket remains ready for another client. See service diagnostics with `journalctl -u procglass-collector.service`.

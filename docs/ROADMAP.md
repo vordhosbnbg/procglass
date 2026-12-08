@@ -6,12 +6,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
-### R-048 · Deploy the workload helper through systemd socket activation
-
-**Depends on** R-047. Package matching system-level `procglass-collector.socket` and `procglass-collector.service` units. Systemd owns the pathname socket and hands its listening FD to a single helper instance. Restrict socket access to an administrator-managed group and verify peer identity. Give the service a dedicated identity and the capabilities verified for the bundled iterator on supported kernels. Use the same request and reply protocol as the foreground development helper.
-
-**Accept when** an authorized client activates the installed helper on its first connection, an unauthorized client is rejected, and the helper samples only on requests. Verify idle exit after the final disconnect, activation again on reconnect, disconnect recovery, and a useful diagnostic when the iterator fails to load. Document installation, access and logs. Verify activation using a staged package and a native systemd installation.
-
 ### R-049 · Benchmark BPF and procfs workload capture at 100 ms
 
 **Depends on** R-005, R-047 and R-048. Run repeated, order-balanced Clang Release comparisons at exactly 100 ms on the same host. Compare the same process fields and coverage first in isolation, then through the desktop with identical hardware cadence, metadata and GPU settings, process and cgroup workload, and history retention. Include the unopened tray, the 120 Hz live overview and a parallel build from R-005. Include the existing four-second procfs mode as a reference.
@@ -29,6 +23,16 @@ Build an optional Linux helper that loads and attaches the bundled iterator once
 Run the development helper manually in the foreground with `sudo` from the developer’s terminal. It binds a Unix socket in a root-owned runtime directory and authorizes the development client UID using peer credentials. Use the same versioned protocol for both launch modes. A fixed snapshot request returns capture timestamps, bounded numeric records and counts for missing or omitted observations. Bound client work, transport buffers and the number of records. ProcGlass runs as the desktop user, owns cadence and history, and keeps hardware sampling independent of delayed helper replies.
 
 **Accept when** native checks compare the first supported fields against procfs using a multithreaded workload, and fixtures cover process exit, PID reuse, missing fields, truncation and protocol errors. A late reply or a disconnected helper leaves a gap. ProcGlass resumes the ordinary procfs workload path when configured to do so and starts new counter baselines when the source changes. Document how to start, restart and inspect the helper manually, including the need to launch from a terminal that permits elevation.
+
+**Foreground helper, 0.10.2.** The socket fixture verifies a full 2,048-record packet and rejects truncation, version and sequence mismatches. Clang Release passed 27/27. The optional helper and bundled CO-RE object build against the pinned libbpf. The local execution shell received `EPERM` when libbpf probed kernel program loading. Native loading and process parity remain to be verified. [Development launch](BPF-COLLECTOR.md#manual-development-launch)
+
+### R-048 · Deploy the workload helper through systemd socket activation
+
+**Depends on** R-047. Package matching system-level `procglass-collector.socket` and `procglass-collector.service` units. Systemd owns the pathname socket and hands its listening FD to a single helper instance. Restrict socket access to an administrator-managed group and verify peer identity. Give the service a dedicated identity and the capabilities verified for the bundled iterator on supported kernels. Use the same request and reply protocol as the foreground development helper.
+
+**Accept when** an authorized client activates the installed helper on its first connection, an unauthorized client is rejected, and the helper samples only on requests. Verify idle exit after the final disconnect, activation again on reconnect, disconnect recovery, and a useful diagnostic when the iterator fails to load. Document installation, access and logs. Verify activation using a staged package and a native systemd installation.
+
+**Staged deployment, 0.10.3.** A Release helper install staged the socket, service, sysusers definition and licenses. `systemd-analyze verify` accepted both units against the staging root. Native system activation and authorization remain to be verified. [Deployment](BPF-COLLECTOR.md#systemd-deployment)
 
 ## Exploration
 

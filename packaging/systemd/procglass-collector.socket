@@ -1,0 +1,13 @@
+[Unit]
+Description=ProcGlass workload collector socket
+
+[Socket]
+ListenSequentialPacket=/run/procglass/collector.sock
+SocketUser=root
+SocketGroup=procglass-monitor
+SocketMode=0660
+DirectoryMode=0755
+Accept=no
+
+[Install]
+WantedBy=sockets.target

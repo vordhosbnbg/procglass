@@ -1,0 +1,14 @@
+[Unit]
+Description=ProcGlass BPF workload collector
+Requires=procglass-collector.socket
+
+[Service]
+ExecStart=@CMAKE_INSTALL_FULL_LIBEXECDIR@/procglass-collector --systemd
+DynamicUser=yes
+CapabilityBoundingSet=CAP_BPF CAP_PERFMON
+AmbientCapabilities=CAP_BPF CAP_PERFMON
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX
