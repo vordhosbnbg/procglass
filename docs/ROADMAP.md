@@ -1,14 +1,12 @@
 # ProcGlass roadmap
 
-Updated 2026-12-09. The default executable records a CPU tray graph and synchronized CPU, RAM, disk, network and per-adapter GPU and VRAM history for the Vulkan timeline. Opt-in workload capture retains observed processes and service activity. The desktop also supports deterministic replay. [Build and run](../README.md) · [Ownership decision](architecture/0001-history-and-presentation.md)
+Updated 2026-12-09. The default executable records a CPU tray graph and synchronized CPU, RAM, disk, network and per-adapter GPU and VRAM history for the Vulkan timeline. Default workload capture uses the 100 ms BPF iterator when available and four-second procfs otherwise. The desktop also supports deterministic replay. [Build and run](../README.md) · [Ownership decision](architecture/0001-history-and-presentation.md)
 
 Stable IDs survive reordering. **Pending** items describe the implementation path. **Exploration** items preserve a question, its prerequisites, and the evidence needed to adopt a solution. Move an item to **In progress** when work begins and to **Done** after its acceptance checks pass. Record the date, preset, checks run, and outstanding platform limits. Keep long results in a linked report when needed. Run `python3 tools/checkRoadmap.py` after moving or adding items.
 
 ## Pending
 
 ## In progress
-
-## Exploration
 
 ### R-011 · Arm a bounded high-resolution Linux capture
 
@@ -51,6 +49,14 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-056 · Enable automatic workload capture at desktop startup
+
+**Depends on** R-048 and R-055. Launch workload capture by default. Use BPF at 100 ms with an available helper and the existing four-second procfs workload cadence otherwise. Keep hardware sampling independent, retry the helper while recording the fallback, and establish a fresh baseline on source changes. Preserve explicit procfs and hardware-only modes.
+
+## Exploration
+
+**Completed 2026-12-09 · 0.12.1.** A no-argument launch used the live helper through the manual socket and through the deployment path in a private mount namespace. Each trace captured 51 BPF samples at 100 ms and services at 500 ms. With both sockets hidden, the native startup captured process and service samples at 0, 4 and 8 seconds. `--no-workloads` emitted no workload samples. The `linux.cpu-recorder` fixture covered a delayed first reply, helper timeout, procfs fallback and BPF recovery with a fresh baseline. Clang Debug and Release each passed 27/27. Raw native traces are under `build/profiles/workload-auto-0.12.1/`. [Desktop capture](BPF-COLLECTOR.md#desktop-capture)
 
 ### R-055 · Qualify the cost and fidelity of lower-overhead 100 ms capture
 

@@ -36,14 +36,16 @@ Enable `procglass-collector.socket` in the system manager. The socket at `/run/p
 
 ## Desktop capture
 
-Use the deployment socket by default or pass the development socket explicitly.
+Launch `procglass` for automatic workload capture. It tries the deployment socket first and the manual development socket when it cannot connect to the deployment socket. When a helper responds, the desktop requests snapshots every 100 ms and reads cgroup service counters every 500 ms. It samples procfs and service counters every four seconds while the helper is unavailable, including during cold socket activation. It retries the helper and resumes fast capture with a fresh process CPU baseline. Hardware follows its own sampling setting.
+
+Use `--workloads-bpf` to select the deployment socket explicitly, or pass a specific socket path.
 
 ```sh
 procglass --workloads-bpf
 procglass --workloads-bpf /run/procglass-dev/collector.sock
 ```
 
-The desktop requests a snapshot every 100 ms. A failed request resets the process counter baseline and normal four-second procfs workload capture can resume. `--workloads-bpf-strict [SOCKET]` measures the CPU-only path and records gaps on missed replies. The existing `--workloads` mode selects the ordinary four-second collector. `--workloads-procfs-100ms` selects the 100 ms procfs comparison.
+`--workloads` forces the four-second collector and `--no-workloads` records hardware alone. `--workloads-bpf-strict [SOCKET]` measures the CPU-only path and records gaps on missed replies. `--workloads-procfs-100ms` selects the 100 ms procfs comparison.
 
 ## Experimental scheduler events
 
@@ -58,7 +60,7 @@ The desktop connects to `/run/procglass-dev/scheduler.sock`. The iterator can ru
 
 The helper returns process identity and cumulative scheduler CPU time. `--workloads-bpf` also requests unified cgroup IDs and looks up verified paths in a cgroup v2 cache. This tracks migration IDs at the sampling cadence. For new IDs, a background lookup uses a current member to verify the directory identity. The cache reconciles the tree every four seconds, and service counters are read every 500 ms. Paths stay unknown until a match is verified. CPU-only BPF capture can use procfs membership from the invocation metadata lookup. That lookup runs on first sight and revalidates successful entries every five seconds. Run the helper and client in the host PID, time and cgroup namespaces. Existing cgroup counters and GPU driver telemetry still supply their own observations. Per-process RSS and storage I/O are available in procfs modes. [RSS work bounds and storage access results](performance/attribution.md#rss-and-storage-io-experiments)
 
-Use the BPF mode when you explicitly need 100 ms workload capture and have a qualified helper. The regular `--workloads` mode uses four-second sampling for lower background overhead. [Paired benchmark and adoption decision](performance/attribution.md#paired-100-ms-desktop-benchmark)
+The production iterator cadence met the warmed tray CPU target. The regular `--workloads` mode remains available for lower background overhead. [Qualification](performance/attribution.md#procglass-0120-retention-qualification)
 
 ## 100 ms parity and performance checks
 

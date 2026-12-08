@@ -10,5 +10,6 @@ struct WorkloadOptions {
     bool cpuOnly{};
     bool kernelMembership{};
     bool schedulerEvents{};
+    std::string_view alternateCollectorSocket{};
 };
 } // namespace procglass

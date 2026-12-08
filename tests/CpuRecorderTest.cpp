@@ -74,6 +74,24 @@ bool independentDeadlines() {
         if (due.gpuUsage.has_value() != (now % 4s == 0ms) || due.gpuMemory != due.gpuUsage)
             return false;
     }
+    CaptureSchedule switching{true, std::nullopt, 4s, true};
+    switching.setInterval(SamplingInterval{19}, 0ms);
+    const auto slowStart = switching.takeDue(0ms);
+    if (slowStart.workloads || slowStart.services != 0ms || slowStart.gpuUsage != 0ms || slowStart.gpuMemory != 0ms ||
+        switching.nextDeadline() != 4s)
+        return false;
+    switching.setServicePeriod(500ms, 250ms);
+    if (switching.nextDeadline() != 500ms)
+        return false;
+    const auto fastService = switching.takeDue(500ms);
+    const auto fastGpu = switching.takeDue(1s);
+    const auto fastVram = switching.takeDue(2100ms);
+    if (fastService.services != 500ms || fastService.gpuUsage || fastGpu.gpuUsage != 1s || fastGpu.gpuMemory ||
+        fastVram.gpuMemory != 2100ms)
+        return false;
+    switching.setServicePeriod(4s, 2200ms);
+    if (switching.nextDeadline() != 6s || switching.takeDue(4s).services || switching.takeDue(6s).services != 6s)
+        return false;
     return true;
 }
 
@@ -169,7 +187,12 @@ bool asynchronousWorkloads() {
         bind(endpoint.listenFd, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) < 0 ||
         listen(endpoint.listenFd, 1) < 0)
         return false;
-    auto recorder = CpuRecorder::start(true, {}, {.fast = true, .collectorSocket = address.sun_path});
+    const auto missingSocket = std::string(directory) + "/missing";
+    auto recorder = CpuRecorder::start(true, {},
+                                       {.fast = true,
+                                        .collectorSocket = missingSocket,
+                                        .kernelMembership = true,
+                                        .alternateCollectorSocket = address.sun_path});
     if (!recorder)
         return false;
 
@@ -188,32 +211,36 @@ bool asynchronousWorkloads() {
         clock_gettime(clock, &ts);
         return std::uint64_t{1000000000} * ts.tv_sec + ts.tv_nsec;
     };
-    for (unsigned sample = 1; sample <= 3; ++sample) {
+    const auto respond = [&](unsigned sample) {
         if (!readable(endpoint.peer, 1000))
             return false;
         const auto request = receiveRequest(endpoint.peer);
-        if (!request)
+        if (!request || request->fields != (cpu | cgroup))
             return false;
+        if (sample == 1)
+            std::this_thread::sleep_for(200ms); // Allow a cold service to start while procfs is active.
         const auto boot = stamp(CLOCK_BOOTTIME);
         const auto awake = stamp(CLOCK_MONOTONIC);
         const ProcessCounters row{.startTicks = 1, .cpuNs = sample * 50000000u, .pid = 1, .available = cpu};
-        if (!sendSnapshot(endpoint.peer,
-                          {.request = *request,
-                           .bootBeginNs = boot,
-                           .bootEndNs = boot,
-                           .awakeBeginNs = awake,
-                           .awakeEndNs = awake,
-                           .count = 1},
-                          {&row, 1}))
+        return bool(sendSnapshot(endpoint.peer,
+                                 {.request = *request,
+                                  .bootBeginNs = boot,
+                                  .bootEndNs = boot,
+                                  .awakeBeginNs = awake,
+                                  .awakeEndNs = awake,
+                                  .count = 1},
+                                 {&row, 1}));
+    };
+    for (unsigned sample = 1; sample <= 3; ++sample)
+        if (!respond(sample))
             return false;
-    }
     // Leave the next request unanswered while hardware capture keeps running.
     if (!readable(endpoint.peer, 1000) || !receiveRequest(endpoint.peer))
         return false;
     CpuSnapshot hardware;
     WorkloadHistory history{WorkloadHistory::fastFrameLimit};
     Milliseconds latestBpf{};
-    bool hadCpu = false, gap = false, fallback = false;
+    bool startupFallback = false, hadCpu = false, gap = false, fallback = false;
     const auto end = std::chrono::steady_clock::now() + 2500ms;
     while (std::chrono::steady_clock::now() < end) {
         if (!readable((*recorder)->notificationFd(), 250) || !(*recorder)->readLatest(hardware, true, &history))
@@ -225,13 +252,27 @@ bool asynchronousWorkloads() {
                 hadCpu |= !frame.samples.empty() && std::isfinite(frame.samples.front().cpuCores);
             } else if (frame.coverage.source == WorkloadCounterSource::missing) {
                 gap = true;
-            } else if (gap && frame.coverage.source == WorkloadCounterSource::procfs && frame.coverage.processScan &&
+            } else if (frame.coverage.source == WorkloadCounterSource::procfs && frame.coverage.processScan &&
                        frame.begin == frame.end) {
-                fallback = true;
+                (gap ? fallback : startupFallback) = true;
             }
         }
-        if (hadCpu && gap && fallback && hardware.end - latestBpf >= 100ms)
-            return true;
+        if (startupFallback && hadCpu && gap && fallback && hardware.end - latestBpf >= 100ms)
+            break;
+    }
+    if (!(startupFallback && hadCpu && gap && fallback) || !readable(endpoint.listenFd, 2000))
+        return false;
+    close(endpoint.peer);
+    endpoint.peer = accept4(endpoint.listenFd, nullptr, nullptr, SOCK_CLOEXEC | SOCK_NONBLOCK);
+    if (endpoint.peer < 0 || !respond(4))
+        return false;
+    const auto retryEnd = std::chrono::steady_clock::now() + 1s;
+    while (std::chrono::steady_clock::now() < retryEnd) {
+        if (readable((*recorder)->notificationFd(), 250) && (*recorder)->readLatest(hardware, true, &history)) {
+            const auto& latest = history.frame(history.frameCount() - 1);
+            if (latest.coverage.source == WorkloadCounterSource::bpf && latest.end > latestBpf)
+                return latest.begin == latest.end;
+        }
     }
     return false;
 }

@@ -9,7 +9,7 @@ namespace procglass::collector {
 
 class Client {
   public:
-    explicit Client(std::string_view path) : path_(path) {}
+    explicit Client(std::string_view path, std::string_view alternate = {}) : path_(path), alternate_(alternate) {}
     ~Client();
     Client(const Client&) = delete;
     Client& operator=(const Client&) = delete;
@@ -22,8 +22,8 @@ class Client {
     }
 
   private:
-    std::expected<void, int> connect();
-    std::string path_;
+    std::expected<void, int> connect(std::string_view path);
+    std::string path_, alternate_;
     Request request_;
     int socket_{-1};
     bool pending_{};

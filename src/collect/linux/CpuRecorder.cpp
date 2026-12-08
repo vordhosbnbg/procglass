@@ -168,7 +168,7 @@ struct CpuRecorder::WorkloadSampler {
     CgroupScan groups;
     AttributionCapture capture;
     const Milliseconds period, servicePeriod;
-    const bool fallback;
+    const bool fallback, automatic;
     const std::uint16_t collectorFields;
     std::unique_ptr<collector::Client> client;
     std::unique_ptr<std::array<collector::ProcessCounters, collector::recordLimit>> records;
@@ -187,7 +187,7 @@ struct CpuRecorder::WorkloadSampler {
     std::unique_ptr<CgroupDiscovery> discovery;
     std::array<ResolvedCgroupPath, CgroupDiscovery::batchLimit> discoveredPaths;
     std::vector<ProcessObservation> merged;
-    Milliseconds requestedSlot{}, helperDeadline{}, retryAt{}, fallbackAt{}, metadataAt{};
+    Milliseconds requestedSlot{}, helperDeadline{}, helperRequestAt{}, fallbackAt{}, metadataAt{};
     Milliseconds topologyAt{};
     bool hadHelper{}, gap{}, failureReported{};
 
@@ -195,11 +195,11 @@ struct CpuRecorder::WorkloadSampler {
         : capture(sysconf(_SC_CLK_TCK), options.fast ? WorkloadHistory::fastFrameLimit : WorkloadHistory::frameLimit),
           period(options.fast ? 100ms : AttributionCapture::cadence),
           servicePeriod(options.fast ? AttributionCapture::fastServiceCadence : AttributionCapture::cadence),
-          fallback(options.fallback),
+          fallback(options.fallback), automatic(!options.alternateCollectorSocket.empty()),
           collectorFields(collector::cpu | (options.kernelMembership ? collector::cgroup : 0u) |
                           (options.schedulerEvents ? collector::scheduler : 0u)) {
         if (!options.collectorSocket.empty()) {
-            client = std::make_unique<collector::Client>(options.collectorSocket);
+            client = std::make_unique<collector::Client>(options.collectorSocket, options.alternateCollectorSocket);
             records = std::make_unique<std::array<collector::ProcessCounters, collector::recordLimit>>();
             invocations = std::make_unique<InvocationCache>(!(collectorFields & collector::cgroup));
             if (collectorFields & collector::cgroup) {
@@ -223,15 +223,27 @@ struct CpuRecorder::WorkloadSampler {
         return client ? client->pendingFd() : -1;
     }
 
+    Milliseconds nextHelperDeadline() const {
+        const auto next = pendingFd() >= 0 ? helperDeadline : helperRequestAt;
+        return fallback && !hadHelper ? std::min(next, fallbackAt) : next;
+    }
+
+    Milliseconds activeServicePeriod() const {
+        return fallback && client && !hadHelper ? AttributionCapture::cadence : servicePeriod;
+    }
+
     void loseHelper(Milliseconds elapsed, int error) {
         if (hadHelper || (!fallback && !failureReported))
             gap = true;
-        if (!failureReported)
+        if (hadHelper)
+            fallbackAt = elapsed + 1ms;
+        const bool unavailable = error == ENOENT || error == EACCES || error == ECONNREFUSED;
+        if (!failureReported && (!automatic || hadHelper || !unavailable))
             std::fprintf(stderr, "ProcGlass workload helper: %s\n", std::strerror(error));
         failureReported = true;
         hadHelper = false;
         client->disconnect();
-        retryAt = elapsed + 1s;
+        helperRequestAt = elapsed + 1s;
     }
 
     std::optional<collector::SnapshotHeader> receive(Milliseconds elapsed) {
@@ -248,19 +260,21 @@ struct CpuRecorder::WorkloadSampler {
         return {};
     }
 
-    void request(Milliseconds elapsed, Milliseconds slot) {
-        if (pendingFd() >= 0 || elapsed < retryAt)
+    void request(Milliseconds elapsed) {
+        if (pendingFd() >= 0 || elapsed < helperRequestAt)
             return;
         if (const auto sent = client->request(collectorFields); sent) {
-            requestedSlot = slot;
-            helperDeadline = elapsed + period;
+            requestedSlot = elapsed - elapsed % period;
+            helperRequestAt = requestedSlot + period;
+            // Socket activation can start and verify the iterator while procfs capture is running.
+            helperDeadline = elapsed + (fallback && !hadHelper ? 3s : period);
         } else {
             loseHelper(elapsed, sent.error());
         }
     }
 
     bool useFallback(Milliseconds elapsed) {
-        if (!fallback || hadHelper || pendingFd() >= 0 || elapsed < fallbackAt)
+        if (!fallback || hadHelper || elapsed < fallbackAt)
             return false;
         fallbackAt = elapsed + AttributionCapture::cadence;
         return true;
@@ -451,7 +465,7 @@ struct CpuRecorder::WorkloadSampler {
     };
 
     ServiceSample readServices(HardwareSampler& sampler, const TrackingSources& sources,
-                               const HardwareReading* hardware, Milliseconds slot) {
+                               const HardwareReading* hardware, Milliseconds slot, Milliseconds servicePeriod) {
         ServiceSample sample;
         auto& services = sample.input;
         unsigned diskCount = 0;
@@ -698,9 +712,9 @@ void CpuRecorder::collect() {
     using Microseconds = std::chrono::microseconds;
     const auto bootOrigin = clockTime(CLOCK_BOOTTIME);
     const auto awakeOrigin = clockTime(CLOCK_MONOTONIC);
-    CaptureSchedule schedule{bool(workloads_), workloads_ ? workloads_->period : AttributionCapture::cadence,
-                             workloads_ ? workloads_->servicePeriod : AttributionCapture::cadence, true};
     const bool bpf = workloads_ && workloads_->client;
+    CaptureSchedule schedule{bool(workloads_), workloads_ && !bpf ? std::optional{workloads_->period} : std::nullopt,
+                             workloads_ ? workloads_->activeServicePeriod() : AttributionCapture::cadence, true};
     const char* trace = std::getenv("PROCGLASS_TRACE_FRAMES");
     const bool traceWork = trace && std::string_view(trace) == "1";
     LogicalCpuCounters logical;
@@ -711,14 +725,15 @@ void CpuRecorder::collect() {
         const SamplingInterval interval{step};
         const auto elapsed = clockTime(CLOCK_BOOTTIME) - bootOrigin;
         schedule.setInterval(interval, elapsed);
-        const auto due = schedule.takeDue(elapsed);
         const auto snapshot = bpf ? workloads_->receive(elapsed) : std::nullopt;
-        const auto workSlot = snapshot ? workloads_->requestedSlot : due.workloads.value_or(elapsed);
-        if (bpf && due.workloads)
-            workloads_->request(elapsed, *due.workloads);
+        const auto workSlot = snapshot ? workloads_->requestedSlot : elapsed;
+        if (bpf) {
+            workloads_->request(elapsed);
+            schedule.setServicePeriod(workloads_->activeServicePeriod(), elapsed);
+        }
+        const auto due = schedule.takeDue(elapsed);
         const bool gap = bpf && std::exchange(workloads_->gap, false);
-        const bool scan = bpf ? due.workloads.has_value() && !snapshot && !gap && workloads_->useFallback(elapsed)
-                              : due.workloads.has_value();
+        const bool scan = bpf ? !snapshot && !gap && workloads_->useFallback(elapsed) : due.workloads.has_value();
         if (!due.hardware && !due.services && !due.gpuUsage && !due.gpuMemory && !snapshot && !scan && !gap)
             continue;
         HardwareReading hardware;
@@ -748,7 +763,8 @@ void CpuRecorder::collect() {
         const auto awake = clockTime(CLOCK_MONOTONIC) - awakeOrigin;
         std::optional<WorkloadSampler::ServiceSample> services;
         if (due.services)
-            services = workloads_->readServices(sampler_, sources, due.hardware ? &hardware : nullptr, *due.services);
+            services = workloads_->readServices(sampler_, sources, due.hardware ? &hardware : nullptr, *due.services,
+                                                workloads_->activeServicePeriod());
         std::optional<AttributionInput> work;
         Milliseconds workBoot{}, workAwake{};
         Microseconds desktopRead{};
@@ -816,10 +832,11 @@ void CpuRecorder::collect() {
                          "procglass workload-sample ms=%ld origin_ms=%ld observed_ms=%ld slot_ms=%ld completed_ms=%ld "
                          "desktop_us=%ld helper_us=%llu source=%d records=%zu omitted=%u missed=%u proc_missed=%u "
                          "scan_ok=%d unresolved_membership=%u unlabeled=%u\n",
-                         clockTime(CLOCK_MONOTONIC).count(), awakeOrigin.count(), workBoot.count(), workSlot.count(),
-                         completion.count(), desktopRead.count(), static_cast<unsigned long long>(helperRead),
-                         static_cast<int>(work->coverage.source), work->processes.size(), work->coverage.omitted,
-                         work->coverage.missingTaskCpu, work->coverage.missedProcesses, work->coverage.processScan,
+                         clockTime(CLOCK_MONOTONIC).count(), awakeOrigin.count(), workBoot.count(),
+                         due.workloads.value_or(workSlot).count(), completion.count(), desktopRead.count(),
+                         static_cast<unsigned long long>(helperRead), static_cast<int>(work->coverage.source),
+                         work->processes.size(), work->coverage.omitted, work->coverage.missingTaskCpu,
+                         work->coverage.missedProcesses, work->coverage.processScan,
                          work->coverage.unresolvedMembership, work->coverage.unlabeledTasks);
         }
         if (traceWork && services)
@@ -830,8 +847,10 @@ void CpuRecorder::collect() {
                          services->input.coverage.groupScan, services->input.groups.size(),
                          services->input.coverage.missedGroups, services->input.coverage.omitted);
         notify(ready_);
-    } while (
-        waitForDeadline(timer_, control_, bootOrigin + schedule.nextDeadline(), bpf ? workloads_->pendingFd() : -1));
+    } while (waitForDeadline(timer_, control_,
+                             bootOrigin + (bpf ? std::min(schedule.nextDeadline(), workloads_->nextHelperDeadline())
+                                               : schedule.nextDeadline()),
+                             bpf ? workloads_->pendingFd() : -1));
     {
         std::lock_guard lock(mutex_);
         failed_ = true;

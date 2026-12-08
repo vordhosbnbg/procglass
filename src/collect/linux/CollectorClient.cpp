@@ -19,11 +19,11 @@ void Client::disconnect() {
     pending_ = false;
 }
 
-std::expected<void, int> Client::connect() {
+std::expected<void, int> Client::connect(std::string_view path) {
     sockaddr_un address{.sun_family = AF_UNIX, .sun_path = {}};
-    if (path_.empty() || path_.size() >= sizeof(address.sun_path))
+    if (path.empty() || path.size() >= sizeof(address.sun_path))
         return std::unexpected(EINVAL);
-    std::memcpy(address.sun_path, path_.data(), path_.size());
+    std::memcpy(address.sun_path, path.data(), path.size());
     socket_ = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     if (socket_ < 0)
         return std::unexpected(errno);
@@ -38,9 +38,14 @@ std::expected<void, int> Client::connect() {
 std::expected<void, int> Client::request(std::uint16_t fields) {
     if (pending_)
         return std::unexpected(EBUSY);
-    if (socket_ < 0)
-        if (const auto connected = connect(); !connected)
-            return connected;
+    if (socket_ < 0) {
+        if (const auto primary = connect(path_); !primary) {
+            if (alternate_.empty())
+                return primary;
+            if (const auto alternate = connect(alternate_); !alternate)
+                return alternate.error() == ENOENT ? primary : alternate;
+        }
+    }
     request_.fields = fields;
     ++request_.sequence;
     const auto sent = sendRequest(socket_, request_);

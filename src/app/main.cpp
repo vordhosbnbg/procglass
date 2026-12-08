@@ -18,8 +18,9 @@ using namespace std::chrono_literals;
 
 void printUsage(std::ostream& out) {
     out << "Usage: procglass [OPTION [SOCKET]]\n"
-           "  With no arguments, record live CPU history in the system tray.\n"
-           "  --workloads    Also retain process and service observations every four seconds\n"
+           "  By default, use 100 ms BPF workload capture or four-second procfs sampling.\n"
+           "  --no-workloads   Record hardware history only\n"
+           "  --workloads   Use four-second procfs workload sampling\n"
            "  --workloads-procfs-100ms   Use procfs workload scans every 100 ms\n"
            "  --workloads-procfs-cpu-100ms   Use 100 ms procfs CPU scans and 1 s metadata\n"
            "  --workloads-bpf [SOCKET]   Request BPF CPU and membership every 100 ms with procfs fallback\n"
@@ -73,7 +74,11 @@ int sampleCpu() {
 
 int main(int argc, char** argv) {
     if (argc == 1)
-        return procglass::runDesktop(procglass::DesktopSource::live);
+        return procglass::runDesktop(procglass::DesktopSource::workloads,
+                                     {.fast = true,
+                                      .collectorSocket = procglass::collector::systemSocket,
+                                      .kernelMembership = true,
+                                      .alternateCollectorSocket = procglass::collector::developmentSocket});
     if (argc == 2 && std::string_view(argv[1]) == "--help") {
         printUsage(std::cout);
         return 0;
@@ -95,6 +100,8 @@ int main(int argc, char** argv) {
                                                                            .schedulerEvents = events});
     }
     if (argc == 2) {
+        if (command == "--no-workloads")
+            return procglass::runDesktop(procglass::DesktopSource::live);
         if (command == "--workloads")
             return procglass::runDesktop(procglass::DesktopSource::workloads);
         if (command == "--workloads-procfs-100ms")
