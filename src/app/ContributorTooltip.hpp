@@ -8,7 +8,7 @@ inline void writeContributors(TooltipText& out, const WorkloadHistory* work, Mil
                               HoverContributors& ranking, unsigned count, bool hasReading, const char* unavailable) {
     out.technical = false;
     out.line(out.normal, "Contributors");
-    const auto* frame = work ? work->at(time) : nullptr;
+    const auto* frame = work ? work->at(time, contributorKind(*work, scope)) : nullptr;
     if (!work)
         out.line(out.muted, "Workload capture is off");
     else if (!hasReading)

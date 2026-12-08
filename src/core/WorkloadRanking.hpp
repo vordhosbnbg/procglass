@@ -9,6 +9,7 @@ struct ContributorScope {
     std::size_t device{primaryIoDevice};
     bool operator==(const ContributorScope&) const = default;
 };
+[[nodiscard]] SubjectKind contributorKind(const WorkloadHistory& work, ContributorScope scope);
 // The cache belongs to the displayed history. Pointer motion inside one scan reuses its result.
 class HoverContributors {
   public:
@@ -17,7 +18,7 @@ class HoverContributors {
   private:
     const WorkloadHistory* history_{};
     std::uint64_t revision_{};
-    Milliseconds end_{};
+    std::uint64_t frameId_{};
     ContributorScope scope_;
     ContributorList list_;
     std::vector<double> totals_;

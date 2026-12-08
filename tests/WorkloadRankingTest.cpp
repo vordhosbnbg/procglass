@@ -67,22 +67,25 @@ bool incrementalTracks() {
         if (!i) {
             job = producer.create(SubjectKind::process, noSubject, LaneBoundary::root);
             member = producer.create(SubjectKind::process, job, LaneBoundary::inherited);
+        }
+        producer.record({job, (i % 7) / 8., 3, 7, 1300});
+        producer.record({member, i % 4 == 0 ? noReading : .25, 5, 11, 2200});
+        if (i % 21 == 0) {
+            auto transient = producer.create(SubjectKind::process, job, LaneBoundary::inherited);
+            producer.record({transient, .9, 1, 1, 100});
+        }
+        producer.beginFrame(begin, time, SubjectKind::cgroup);
+        if (!i) {
             unit = producer.create(SubjectKind::cgroup, noSubject, LaneBoundary::unit);
             producer.metadata(unit).cgroup = "/compile.service";
             child = producer.create(SubjectKind::cgroup, unit, LaneBoundary::inherited);
             producer.metadata(child).cgroup = "/compile.service/workers";
         }
-        producer.record({job, (i % 7) / 8., 3, 7, 1300});
-        producer.record({member, i % 4 == 0 ? noReading : .25, 5, 11, 2200});
         producer.record({unit, i % 11 == 0 ? noReading : .75, 4, 9, noReading});
         producer.record({child, .125, 1, 2, noReading});
-        if (i % 21 == 0) {
-            auto transient = producer.create(SubjectKind::process, job, LaneBoundary::inherited);
-            producer.record({transient, .9, 1, 1, 100});
-        }
         const auto copied = producer.publishTo(published);
-        if (copied != producer.frame(producer.frameCount() - 1).samples.size() || producer.publishTo(published) != 0 ||
-            published.frame(0).samples.data() == producer.frame(0).samples.data())
+        if (copied != producer.frame(producer.frameCount() - 1).samples.size() + 2 ||
+            producer.publishTo(published) != 0 || published.frame(0).samples.data() == producer.frame(0).samples.data())
             return false;
         const auto lane = published.metadata(job).ref;
         const auto visits = live.prepare(published, lane);
@@ -97,7 +100,7 @@ bool incrementalTracks() {
     live.prepare(producer, unitRef);
     // Changing the unit boundary of a retained subject invalidates its historical lane sums.
     producer.metadata(child).cgroup = "/compile.service/child.scope";
-    producer.beginFrame(time, time + 4s);
+    producer.beginFrame(time, time + 4s, SubjectKind::cgroup);
     producer.record({unit, .5, 1, 2, noReading});
     producer.record({child, .25, 3, 4, noReading});
     if (live.prepare(producer, unitRef) <= 2)
@@ -170,7 +173,9 @@ int main() {
     HoverContributors hover;
     const auto* burst = work.at(10s);
     const auto* diffuse = work.at(27s);
-    if (!burst || !diffuse || burst->begin != 8s || burst->end != 12s || work.at(12s)->begin != 12s || work.at(40s))
+    const auto* service = work.at(10s, SubjectKind::cgroup);
+    if (!burst || !diffuse || !service || burst->begin != 8s || burst->end != 12s || work.at(12s)->begin != 12s ||
+        work.at(40s))
         return 1;
     const auto& cpu = hover.prepare(work, *burst, {Resource::cpu});
     for (unsigned count = 0; count <= 3; ++count)
@@ -181,7 +186,7 @@ int main() {
     if (evenlyShared.size() != 3 || !(evenlyShared[0].subject.serial < evenlyShared[1].subject.serial) ||
         std::abs(evenlyShared[0].amount - .02) > 1e-8)
         return 1;
-    const auto io = hover.prepare(work, *burst, {Resource::disk}).rows(1);
+    const auto io = hover.prepare(work, *service, {Resource::disk}).rows(1);
     if (io.size() != 1 || io.front().subject != unit)
         return 1;
     const auto workerCpu = hover.prepare(work, *burst, {Resource::cpu, build.subject, worker}).rows(3);
@@ -205,7 +210,7 @@ int main() {
         gpu(14s, Resource::gpu, 1).measured || !gpu(10s, Resource::gpu, 0).measured ||
         gpu(10s, Resource::gpu, 0).count || gpu(2s, Resource::vram, 7).measured)
         return 1;
-    const auto extraDisk = hover.prepare(work, *burst, {Resource::disk, {}, {}, 1});
+    const auto extraDisk = hover.prepare(work, *service, {Resource::disk, {}, {}, 1});
     if (extraDisk.count != 3 || work.metadata(extraDisk.ranked[0].subject.slot).unit() != "job-03.scope" ||
         std::abs(extraDisk.ranked[0].amount - (2 * 1024 * 1024 * .65)) > 1)
         return 1;

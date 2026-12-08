@@ -13,6 +13,9 @@ void ioRates(WorkSample& dst, const std::optional<ProcessIo>& old, const std::op
         dst.writeRate = rate(old->writtenBytes, now->writtenBytes, seconds);
     }
 }
+bool continuous(Milliseconds elapsed, Milliseconds awakeElapsed, Milliseconds period) {
+    return elapsed <= 2 * period && std::abs((elapsed - awakeElapsed).count()) <= 2;
+}
 } // namespace
 AttributionCapture::AttributionCapture(long cpuTicksPerSecond, unsigned capacity)
     : history_(capacity), ticks_(cpuTicksPerSecond) {
@@ -193,7 +196,7 @@ SubjectSlot AttributionCapture::groupIdentity(std::size_t i, unsigned depth) {
     }
     return n.inclusive.subject = slot;
 }
-void AttributionCapture::groupSamples(const AttributionInput& input, double seconds) {
+void AttributionCapture::groupSamples(const ServiceAttributionInput& input, double seconds) {
     groupNodes_.clear();
     currentGroups_.clear();
     if (input.coverage.groupScan)
@@ -245,7 +248,8 @@ void AttributionCapture::subtractGroupCounter(double WorkSample::* counter) {
         }
 }
 
-void AttributionCapture::diskSamples(const AttributionInput& input, double seconds) {
+void AttributionCapture::diskSamples(const ServiceAttributionInput& input, double seconds) {
+    const auto revision = history_.frameRevision(SubjectKind::cgroup);
     for (const auto& source : input.otherDisks) {
         if (source.slot >= diskBaselines_.size())
             continue;
@@ -265,12 +269,12 @@ void AttributionCapture::diskSamples(const AttributionInput& input, double secon
                 continue;
             const auto serial = history_.metadata(slot).ref.serial;
             auto& prev = baseline.counters[slot];
-            if (sameDevice && prev.revision + 1 == history_.revision() && prev.serial == serial) {
+            if (sameDevice && prev.revision + 1 == revision && prev.serial == serial) {
                 ioRates(group.inclusive, prev.io, reading->io, seconds);
                 group.exclusive.readRate = group.inclusive.readRate;
                 group.exclusive.writeRate = group.inclusive.writeRate;
             }
-            prev = {serial, history_.revision(), reading->io};
+            prev = {serial, revision, reading->io};
         }
         subtractGroupCounter(&WorkSample::readRate);
         subtractGroupCounter(&WorkSample::writeRate);
@@ -294,25 +298,37 @@ void AttributionCapture::observe(Milliseconds boot, Milliseconds awake, const At
     if (boot <= boot_ || awake < awake_)
         return;
     const auto elapsed = boot - boot_;
-    const bool contiguous = boot_ >= 0ms && source_ == input.coverage.source && elapsed <= 2 * input.period &&
-                            std::abs((elapsed - (awake - awake_)).count()) <= 2;
+    const bool contiguous =
+        boot_ >= 0ms && source_ == input.coverage.source && continuous(elapsed, awake - awake_, input.period);
     history_.beginFrame(contiguous ? boot_ : boot, boot);
     history_.coverage() = input.coverage;
     if (input.processes.size() > ProcessScan::limit)
         history_.coverage().omitted += input.processes.size() - ProcessScan::limit;
-    if (input.groups.size() > CgroupScan::limit)
-        history_.coverage().omitted += input.groups.size() - CgroupScan::limit;
     std::erase_if(knownProcesses_, [&](const auto& p) { return !history_.contains(p.second); });
-    std::erase_if(knownGroups_, [&](const auto& p) { return !history_.contains(p.second); });
     const double seconds = contiguous ? elapsed.count() / 1000.0 : 0;
     processSamples(input, seconds);
-    groupSamples(input, seconds);
-    if (input.coverage.groupScan)
-        diskSamples(input, seconds);
     if (seconds > 0 && input.gpuClients && input.coverage.processScan)
         gpuSamples(input);
     boot_ = boot;
     awake_ = awake;
     source_ = input.coverage.source;
+}
+void AttributionCapture::observeServices(Milliseconds boot, Milliseconds awake, const ServiceAttributionInput& input) {
+    using namespace std::chrono_literals;
+    if (boot <= serviceBoot_ || awake < serviceAwake_)
+        return;
+    const auto elapsed = boot - serviceBoot_;
+    const bool contiguous = serviceBoot_ >= 0ms && continuous(elapsed, awake - serviceAwake_, input.period);
+    history_.beginFrame(contiguous ? serviceBoot_ : boot, boot, SubjectKind::cgroup);
+    history_.coverage() = input.coverage;
+    if (input.groups.size() > CgroupScan::limit)
+        history_.coverage().omitted += input.groups.size() - CgroupScan::limit;
+    std::erase_if(knownGroups_, [&](const auto& p) { return !history_.contains(p.second); });
+    const auto seconds = contiguous ? elapsed.count() / 1000. : 0.;
+    groupSamples(input, seconds);
+    if (input.coverage.groupScan)
+        diskSamples(input, seconds);
+    serviceBoot_ = boot;
+    serviceAwake_ = awake;
 }
 } // namespace procglass

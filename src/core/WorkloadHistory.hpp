@@ -81,10 +81,10 @@ class WorkloadHistory {
     explicit WorkloadHistory(unsigned capacity = frameLimit);
     // Publish owned frame storage. Returns the number of numeric sample records copied.
     unsigned publishTo(WorkloadHistory& destination) const;
-    [[nodiscard]] std::uint64_t latestFrameId() const {
-        return count_ ? frames_[current_].id : 0;
+    [[nodiscard]] std::uint64_t publicationId() const {
+        return publicationId_;
     }
-    void beginFrame(Milliseconds begin, Milliseconds end);
+    void beginFrame(Milliseconds begin, Milliseconds end, SubjectKind kind = SubjectKind::process);
     // A created subject must receive an observation in the current frame.
     [[nodiscard]] SubjectSlot create(SubjectKind kind, SubjectSlot parent, LaneBoundary boundary);
     void record(WorkSample sample);
@@ -103,26 +103,23 @@ class WorkloadHistory {
     [[nodiscard]] std::size_t slots() const {
         return subjects_.size();
     }
-    [[nodiscard]] std::size_t frameCapacity() const {
-        return frames_.size();
-    }
-    [[nodiscard]] std::size_t frameCount() const {
-        return count_;
-    }
-    [[nodiscard]] const WorkFrame& frame(std::size_t chronological) const {
-        return frames_[(first_ + chronological) % frames_.size()];
-    }
-    [[nodiscard]] const WorkFrame* at(Milliseconds time) const;
-    WorkCoverage& coverage() {
-        if (!writer_.owned)
-            identifyFrame();
-        return frames_[current_].coverage;
-    }
-    [[nodiscard]] std::uint64_t revision() const {
-        return revision_;
-    }
+    [[nodiscard]] std::size_t frameCapacity(SubjectKind kind = SubjectKind::process) const;
+    [[nodiscard]] std::size_t frameCount(SubjectKind kind = SubjectKind::process) const;
+    [[nodiscard]] const WorkFrame& frame(std::size_t chronological, SubjectKind kind = SubjectKind::process) const;
+    [[nodiscard]] const WorkFrame* at(Milliseconds time, SubjectKind kind = SubjectKind::process) const;
+    WorkCoverage& coverage();
+    [[nodiscard]] std::uint64_t frameRevision(SubjectKind kind) const;
 
   private:
+    struct FrameSeries {
+        std::vector<WorkFrame> frames;
+        std::size_t first{}, count{}, current{};
+        std::uint64_t revision{};
+        [[nodiscard]] const WorkFrame& frame(std::size_t chronological) const {
+            return frames[(first + chronological) % frames.size()];
+        }
+        unsigned publishTo(FrameSeries& destination) const;
+    };
     // Copies can share the identity of a completed scan. Editing the copied scan forks it.
     struct ActiveWriter {
         bool owned{};
@@ -133,14 +130,18 @@ class WorkloadHistory {
             return *this;
         }
     } writer_;
-    void identifyFrame();
-    void removeOldest();
+    [[nodiscard]] const FrameSeries& series(SubjectKind kind) const;
+    [[nodiscard]] WorkFrame& currentFrame();
+    void identifyFrame(WorkFrame& frame);
+    void expire(FrameSeries& series, Milliseconds cutoff);
+    void removeOldest(FrameSeries& series);
     void release(SubjectSlot slot);
     std::vector<SubjectInfo> subjects_;
     std::vector<std::uint32_t> references_;
     std::vector<SubjectSlot> free_;
-    std::vector<WorkFrame> frames_;
-    std::size_t first_{}, count_{}, current_{};
-    std::uint64_t nextSerial_{1}, revision_{};
+    FrameSeries processes_, services_;
+    SubjectKind writing_{SubjectKind::process};
+    Milliseconds latest_{};
+    std::uint64_t nextSerial_{1}, publicationId_{};
 };
 } // namespace procglass

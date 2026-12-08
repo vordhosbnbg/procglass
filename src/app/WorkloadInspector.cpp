@@ -8,9 +8,9 @@
 
 namespace procglass {
 namespace {
-const WorkFrame* lastObservation(const WorkloadHistory& history, TimeRange selection) {
-    for (auto i = history.frameCount(); i > 0; --i) {
-        const auto& f = history.frame(i - 1);
+const WorkFrame* lastObservation(const WorkloadHistory& history, TimeRange selection, SubjectKind kind) {
+    for (auto i = history.frameCount(kind); i > 0; --i) {
+        const auto& f = history.frame(i - 1, kind);
         if (selection.begin == selection.end) {
             if (f.begin <= selection.begin && selection.begin <= f.end)
                 return &f;
@@ -93,9 +93,16 @@ void WorkloadInspector::drawIdentity(const WorkloadHistory& history, SubjectSlot
     }
 }
 void WorkloadInspector::draw(const WorkloadHistory& history, TimeRange selection) {
-    const auto* frame = lastObservation(history, selection);
+    bool changed = ImGui::Checkbox("Cgroups", &groups_);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(-1);
+    changed |= ImGui::InputTextWithHint("##Workload filter", "Filter by executable, PID or unit", filter_.data(),
+                                        filter_.size());
+    const auto* frame = lastObservation(history, selection, groups_ ? SubjectKind::cgroup : SubjectKind::process);
     if (!frame) {
-        ImGui::TextUnformatted("No workload observation covers this time.");
+        observed_ = 0;
+        ImGui::TextUnformatted(groups_ ? "No cgroup observation covers this time."
+                                       : "No process observation covers this time.");
         return;
     }
     {
@@ -103,13 +110,8 @@ void WorkloadInspector::draw(const WorkloadHistory& history, TimeRange selection
         ImGui::TextWrapped("Last overlapping scan  %.2f to %.2f s", frame->begin.count() / 1000.,
                            frame->end.count() / 1000.);
     }
-    bool changed = ImGui::Checkbox("Cgroups", &groups_);
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(-1);
-    changed |= ImGui::InputTextWithHint("##Workload filter", "Filter by executable, PID or unit", filter_.data(),
-                                        filter_.size());
     int reveal = -1;
-    if (changed || revealSelection_ || frame->end != observed_) {
+    if (changed || revealSelection_ || frame->id != observed_) {
         selectedSample_ = frame->samples.size();
         rows_.clear();
         const std::string_view needle = filter_.data();
@@ -130,7 +132,7 @@ void WorkloadInspector::draw(const WorkloadHistory& history, TimeRange selection
                 reveal = static_cast<int>(rows_.size());
             rows_.push_back(sample.subject);
         }
-        observed_ = frame->end;
+        observed_ = frame->id;
     }
     bool openedIdentity = false;
     if (ImGui::BeginListBox("##Observed identities", {-1, ImGui::GetTextLineHeightWithSpacing() * 5.5f})) {
@@ -195,10 +197,11 @@ void WorkloadInspector::draw(const WorkloadHistory& history, TimeRange selection
     // A recreated context learns its scroll bounds after its first layout.
     revealSelection_ = revealSelection_ && ImGui::IsWindowAppearing();
     const auto& c = frame->coverage;
-    ImGui::TextWrapped("Observed %zu matching %s. Missed %u processes and %u cgroups. Unavailable I/O for %u processes "
-                       "and %u cgroups. Omitted %u. Counter discrepancies %u.",
-                       rows_.size(), groups_ ? "cgroups" : "processes", c.missedProcesses, c.missedGroups,
-                       c.missingTaskIo, c.missingGroupIo, c.omitted, c.skew);
+    ImGui::TextWrapped("Observed %zu matching %s. Missed %u. Unavailable I/O for %u. Omitted %u.", rows_.size(),
+                       groups_ ? "cgroups" : "processes", groups_ ? c.missedGroups : c.missedProcesses,
+                       groups_ ? c.missingGroupIo : c.missingTaskIo, c.omitted);
+    if (c.skew)
+        ImGui::TextDisabled("%u counter discrepancies", c.skew);
     if (c.source == WorkloadCounterSource::bpf)
         ImGui::TextDisabled("BPF snapshot · %u unavailable process CPU values", c.missingTaskCpu);
     if (c.source == WorkloadCounterSource::missing)

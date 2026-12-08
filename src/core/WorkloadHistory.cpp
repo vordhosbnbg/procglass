@@ -33,26 +33,23 @@ std::string_view SubjectInfo::unit() const {
     }
     return {};
 }
-WorkloadHistory::WorkloadHistory(unsigned capacity) : frames_(std::clamp(capacity, 1u, fastFrameLimit)) {
+WorkloadHistory::WorkloadHistory(unsigned capacity) {
+    processes_.frames.resize(std::clamp(capacity, 1u, fastFrameLimit));
     // Grow the catalog on discovery. Spare slots retain their bounded strings for future identities.
     free_.reserve(catalogLimit);
 }
-unsigned WorkloadHistory::publishTo(WorkloadHistory& destination) const {
-    if (this == &destination)
-        return 0;
-    destination.subjects_ = subjects_;
-    destination.references_ = references_;
-    destination.free_ = free_;
-    destination.frames_.resize(frames_.size());
+unsigned WorkloadHistory::FrameSeries::publishTo(FrameSeries& destination) const {
+    destination.frames.resize(frames.size());
     unsigned copied = 0;
-    for (std::size_t i = 0; i < frames_.size(); ++i) {
-        const auto& src = frames_[i];
-        auto& dst = destination.frames_[i];
+    auto i = first;
+    for (std::size_t n = 0; n < count; ++n) {
+        const auto& src = frames[i];
+        auto& dst = destination.frames[i];
         if (src.id != dst.id) {
             dst = src;
             copied += static_cast<unsigned>(src.samples.size());
         } else {
-            // Same scan, possibly clipped, expired or published while still growing.
+            // Same scan, possibly clipped or published while still growing.
             copied += static_cast<unsigned>(src.samples.size() - std::min(src.samples.size(), dst.samples.size()));
             copySuffix(src.samples, dst.samples);
             copySuffix(src.devices, dst.devices);
@@ -60,25 +57,55 @@ unsigned WorkloadHistory::publishTo(WorkloadHistory& destination) const {
             dst.end = src.end;
             dst.coverage = src.coverage;
         }
+        if (++i == frames.size())
+            i = 0;
     }
-    destination.first_ = first_;
-    destination.count_ = count_;
-    destination.current_ = current_;
-    destination.revision_ = revision_;
+    destination.first = first;
+    destination.count = count;
+    destination.current = current;
+    destination.revision = revision;
+    return copied;
+}
+unsigned WorkloadHistory::publishTo(WorkloadHistory& destination) const {
+    if (this == &destination)
+        return 0;
+    destination.subjects_ = subjects_;
+    destination.references_ = references_;
+    destination.free_ = free_;
+    const auto copied = processes_.publishTo(destination.processes_) + services_.publishTo(destination.services_);
+    destination.latest_ = latest_;
+    destination.publicationId_ = publicationId_;
     destination.nextSerial_ = nextSerial_;
+    destination.writing_ = writing_;
     destination.writer_.owned = false;
     return copied;
 }
-const WorkFrame* WorkloadHistory::at(Milliseconds time) const {
-    std::size_t lo = 0, hi = count_;
+const WorkloadHistory::FrameSeries& WorkloadHistory::series(SubjectKind kind) const {
+    return kind == SubjectKind::cgroup ? services_ : processes_;
+}
+std::size_t WorkloadHistory::frameCapacity(SubjectKind kind) const {
+    return series(kind).frames.size();
+}
+std::size_t WorkloadHistory::frameCount(SubjectKind kind) const {
+    return series(kind).count;
+}
+std::uint64_t WorkloadHistory::frameRevision(SubjectKind kind) const {
+    return series(kind).revision;
+}
+const WorkFrame& WorkloadHistory::frame(std::size_t chronological, SubjectKind kind) const {
+    return series(kind).frame(chronological);
+}
+const WorkFrame* WorkloadHistory::at(Milliseconds time, SubjectKind kind) const {
+    const auto& source = series(kind);
+    std::size_t lo = 0, hi = source.count;
     while (lo < hi) {
         const auto mid = lo + (hi - lo) / 2;
-        if (frame(mid).end <= time)
+        if (source.frame(mid).end <= time)
             lo = mid + 1;
         else
             hi = mid;
     }
-    return lo < count_ && frame(lo).begin <= time ? &frame(lo) : nullptr;
+    return lo < source.count && source.frame(lo).begin <= time ? &source.frame(lo) : nullptr;
 }
 SubjectSlot WorkloadHistory::owningUnit(SubjectSlot group) const {
     for (; group != noSubject; group = metadata(group).parent) {
@@ -99,34 +126,57 @@ void WorkloadHistory::release(SubjectSlot slot) {
         slot = info.parent;
     }
 }
-void WorkloadHistory::removeOldest() {
-    auto& old = frames_[first_];
+void WorkloadHistory::removeOldest(FrameSeries& series) {
+    auto& old = series.frames[series.first];
     for (const auto& item : old.samples)
         release(item.subject);
     old.samples.clear();
     old.devices.clear();
-    first_ = (first_ + 1) % frames_.size();
-    --count_;
+    series.first = (series.first + 1) % series.frames.size();
+    --series.count;
 }
-void WorkloadHistory::identifyFrame() {
+void WorkloadHistory::expire(FrameSeries& series, Milliseconds cutoff) {
+    while (series.count && series.frame(0).end <= cutoff)
+        removeOldest(series);
+    if (series.count) {
+        auto& first = series.frames[series.first];
+        first.begin = std::max(first.begin, cutoff);
+    }
+}
+WorkFrame& WorkloadHistory::currentFrame() {
+    auto& current = writing_ == SubjectKind::process ? processes_ : services_;
+    return current.frames[current.current];
+}
+void WorkloadHistory::identifyFrame(WorkFrame& frame) {
     static std::atomic_uint64_t next{1};
-    frames_[current_].id = next.fetch_add(1, std::memory_order_relaxed);
+    frame.id = publicationId_ = next.fetch_add(1, std::memory_order_relaxed);
     writer_.owned = true;
 }
-void WorkloadHistory::beginFrame(Milliseconds begin, Milliseconds end) {
-    const auto cutoff = end - retention;
-    while (count_ && (frame(0).end <= cutoff || count_ == frames_.size()))
-        removeOldest();
-    current_ = (first_ + count_) % frames_.size();
-    ++count_;
-    auto& latest = frames_[current_];
-    identifyFrame();
-    latest.begin = std::max(begin, cutoff);
+void WorkloadHistory::beginFrame(Milliseconds begin, Milliseconds end, SubjectKind kind) {
+    latest_ = std::max(latest_, end);
+    const auto cutoff = latest_ - retention;
+    expire(processes_, cutoff);
+    expire(services_, cutoff);
+    writing_ = kind;
+    auto& source = kind == SubjectKind::process ? processes_ : services_;
+    if (source.frames.empty())
+        source.frames.resize(processes_.frames.size());
+    if (source.count == source.frames.size())
+        removeOldest(source);
+    source.current = (source.first + source.count) % source.frames.size();
+    ++source.count;
+    ++source.revision;
+    auto& latest = currentFrame();
+    identifyFrame(latest);
+    latest.begin = std::min(end, std::max(begin, cutoff));
     latest.end = end;
     latest.coverage = {};
-    if (count_ > 1)
-        frames_[first_].begin = std::max(frames_[first_].begin, cutoff);
-    ++revision_;
+}
+WorkCoverage& WorkloadHistory::coverage() {
+    auto& frame = currentFrame();
+    if (!writer_.owned)
+        identifyFrame(frame);
+    return frame.coverage;
 }
 SubjectSlot WorkloadHistory::create(SubjectKind kind, SubjectSlot parent, LaneBoundary boundary) {
     SubjectSlot slot;
@@ -148,7 +198,7 @@ SubjectSlot WorkloadHistory::create(SubjectKind kind, SubjectSlot parent, LaneBo
     info.parent = parent;
     info.boundary = boundary;
     info.lane = parent != noSubject && boundary == LaneBoundary::inherited ? subjects_[parent].lane : slot;
-    info.first = info.last = frames_[current_].end;
+    info.first = info.last = currentFrame().end;
     info.process = {};
     info.parentPid = 0;
     info.groupId = 0;
@@ -162,24 +212,25 @@ SubjectSlot WorkloadHistory::create(SubjectKind kind, SubjectSlot parent, LaneBo
     return slot;
 }
 void WorkloadHistory::record(DeviceContributors contributors) {
-    auto& devices = frames_[current_].devices;
+    auto& frame = currentFrame();
+    auto& devices = frame.devices;
     // At most one ranked summary per disk and two per graphics adapter in a scan.
     if (devices.size() < DeviceNames::maxIoDevices + 2 * GpuPercentages::capacity) {
         if (!writer_.owned)
-            identifyFrame();
+            identifyFrame(frame);
         devices.push_back(std::move(contributors));
     }
 }
 void WorkloadHistory::record(WorkSample sample) {
     if (sample.subject == noSubject)
         return;
-    auto& f = frames_[current_];
+    auto& f = currentFrame();
     if (f.samples.size() == samplesPerFrame) {
         ++f.coverage.omitted;
         return;
     }
     if (!writer_.owned)
-        identifyFrame();
+        identifyFrame(f);
     ++references_[sample.subject];
     subjects_[sample.subject].last = f.end;
     f.samples.push_back(sample);

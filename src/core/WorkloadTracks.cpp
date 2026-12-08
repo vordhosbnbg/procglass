@@ -52,26 +52,30 @@ bool WorkloadTracks::groupMembers(const WorkloadHistory& work, SubjectSlot lane)
     return regrouped;
 }
 unsigned WorkloadTracks::prepare(const WorkloadHistory& work, SubjectRef lane, SubjectRef member) {
-    const auto count = work.frameCount();
-    const auto* latest = count ? &work.frame(count - 1) : nullptr;
+    const auto kind = work.contains(lane) ? work.metadata(lane.slot).kind : SubjectKind::process;
+    const auto count = work.frameCount(kind);
+    const auto* latest = count ? &work.frame(count - 1, kind) : nullptr;
     const auto id = latest ? latest->id : 0;
     const auto samples = latest ? latest->samples.size() : 0;
     const bool sameLane = lane_ == lane;
     const bool sameSelection = sameLane && member_ == member;
-    if (sameSelection && id == latestId_ && samples == latestSamples_)
+    if (sameSelection && id == latestId_ && samples == latestSamples_) {
+        if (count)
+            spans_.discardBefore(work.frame(0, kind).begin);
         return 0;
+    }
 
     // Revisions count capture frames. The unique frame ID verifies that two equal revisions
     // really overlap, including when a different capture is published into the same snapshot.
-    const auto added = work.revision() - revision_;
+    const auto added = work.frameRevision(kind) - revision_;
     auto next = std::size_t{0};
     if (sameSelection && valid_ && added < count) {
-        const auto& previous = work.frame(count - 1 - added);
+        const auto& previous = work.frame(count - 1 - added, kind);
         if (previous.id == latestId_ && previous.samples.size() == latestSamples_)
             next = count - added;
     }
     const bool catalogChanged = !sameLane || id != latestId_ || samples != latestSamples_;
-    revision_ = work.revision();
+    revision_ = work.frameRevision(kind);
     latestId_ = id;
     latestSamples_ = samples;
     lane_ = lane;
@@ -90,16 +94,16 @@ unsigned WorkloadTracks::prepare(const WorkloadHistory& work, SubjectRef lane, S
         return 0;
     }
     if (next)
-        spans_.discardBefore(work.frame(0).begin);
+        spans_.discardBefore(work.frame(0, kind).begin);
     else {
         spans_.clear();
-        spans_.ensureCapacity(work.frameCapacity());
+        spans_.ensureCapacity(work.frameCapacity(kind));
     }
     valid_ = true;
     unsigned visited = 0;
-    const bool processes = work.metadata(lane.slot).kind == SubjectKind::process;
+    const bool processes = kind == SubjectKind::process;
     for (std::size_t n = next; n < count; ++n) {
-        const auto& frame = work.frame(n);
+        const auto& frame = work.frame(n, kind);
         if (frame.end <= frame.begin)
             continue;
         visited += static_cast<unsigned>(frame.samples.size());

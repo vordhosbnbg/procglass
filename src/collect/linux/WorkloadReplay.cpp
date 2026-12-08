@@ -98,13 +98,16 @@ void WorkloadReplay::observe(Milliseconds time, std::uint64_t machineBusyTicks, 
     }
     capture_.observe(time, time,
                      {std::span(tasks_).first(tasks_.size() - (extraWorker ? 0 : 1)),
-                      groups_,
-                      {.processScan = true, .groupScan = true},
-                      DiskStamp{hardware.disk->identity, hardware.disk->generation},
+                      {.processScan = true},
                       &gpuClients_,
-                      sources ? &continuous_ : nullptr,
-                      otherDisks,
-                      0});
+                      sources ? &continuous_ : nullptr});
+    capture_.observeServices(time, time,
+                             {groups_,
+                              {.groupScan = true},
+                              DiskStamp{hardware.disk->identity, hardware.disk->generation},
+                              sources ? &continuous_ : nullptr,
+                              otherDisks,
+                              0});
     if (sources)
         continuous_ = *sources;
     last_ = time;

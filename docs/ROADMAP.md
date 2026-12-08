@@ -6,12 +6,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
-### R-050 · Retain workload observations at independent cadences
-
-**Depends on** R-008, R-009 and R-049. Keep process CPU and BPF membership IDs at 100 ms in the fast workload mode. Preserve the hardware sampling setting and its 100 ms default while allowing service counters, process GPU utilization and per-process VRAM to arrive on their own schedules. Retain each observation's capture time, availability and any interval it covers through publication, history queries and inspection. Compute rates from consecutive observations of the same source and lifetime using their actual elapsed time. For example, 50 ms of service CPU across a 500 ms interval represents 10% of one core over that interval. Preserve source-specific coverage when a delayed batch arrives after newer process samples.
-
-**Accept when** a mixed-cadence fixture retains a 100 ms CPU burst alongside a 500 ms service total and delayed, timestamped GPU samples. The plots and inspector identify the contributing intervals, distinguish zero from missing data and handle counter resets, reconnects and expired buffers. Keep five minutes of history with bounded storage, preserve delayed-reader ownership and verify continuous live scrolling when supplemental observations arrive.
-
 ### R-051 · Cache cgroup discovery and sample service counters separately
 
 **Depends on** R-047 and R-050. Reuse 100 ms BPF cgroup IDs to associate processes with cached paths and service identities. Resolve unfamiliar IDs promptly through a current member when available, verifying the directory identity before caching the path. Reconcile the cgroup tree on a slower schedule to discover groups without observed members and remove obsolete entries. Bound paths, cached descriptors and lookup work. Reuse validated directories for counter reads where that reduces measured cost. Start with a 500 ms service counter interval and retain exact cumulative `cpu.stat` and `io.stat` semantics at the observation boundaries.
@@ -45,6 +39,14 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 **Accept when** the report records combined user and kernel CPU, scheduler-hook overhead where applicable, memory, wakeups, sample spacing and missed deadlines, per-source coverage, metadata latency, build duration and live frame pacing. Report the measured result against the tray target, attribute material residual costs, and record which backend and cadences to adopt based on the measurements. Follow the project verification and versioning rules for the completed group.
 
 ## In progress
+
+### R-050 · Retain workload observations at independent cadences
+
+**Depends on** R-008, R-009 and R-049. Keep process CPU and BPF membership IDs at 100 ms in the fast workload mode. Preserve the hardware sampling setting and its 100 ms default while allowing service counters, process GPU utilization and per-process VRAM to arrive on their own schedules. Retain each observation's capture time, availability and any interval it covers through publication, history queries and inspection. Compute rates from consecutive observations of the same source and lifetime using their actual elapsed time. For example, 50 ms of service CPU across a 500 ms interval represents 10% of one core over that interval. Preserve source-specific coverage when a delayed batch arrives after newer process samples.
+
+**Accept when** a mixed-cadence fixture retains a 100 ms CPU burst alongside a 500 ms service total and delayed, timestamped GPU samples. The plots and inspector identify the contributing intervals, distinguish zero from missing data and handle counter resets, reconnects and expired buffers. Keep five minutes of history with bounded storage, preserve delayed-reader ownership and verify continuous live scrolling when supplemental observations arrive.
+
+**Service intervals, 2026-12-08 · 0.11.2.** Process and cgroup observations have separate bounded histories and counter baselines. Service rates use the elapsed time between cgroup reads. Service lanes, disk contributor queries and the inspector use those intervals. The mixed-cadence fixture checked a late 500 ms service observation alongside 100 ms CPU, resets, measured zero, a missing scan, retention and an owned delayed reader. Clang Debug and Release passed 27/27. The cgroup read schedule changes in R-051. Independent GPU and VRAM observations and native live-scroll qualification remain open.
 
 ## Exploration
 

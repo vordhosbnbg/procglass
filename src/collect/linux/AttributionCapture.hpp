@@ -11,10 +11,15 @@ struct DiskStamp {
 };
 struct AttributionInput {
     std::span<const ProcessObservation> processes;
+    WorkCoverage coverage;
+    const GpuClientScan* gpuClients{};
+    const TrackingSources* continuous{};
+    Milliseconds period{std::chrono::seconds(4)};
+};
+struct ServiceAttributionInput {
     std::span<const CgroupObservation> groups;
     WorkCoverage coverage;
     std::optional<DiskStamp> disk;
-    const GpuClientScan* gpuClients{};
     const TrackingSources* continuous{};
     std::span<const TrackedDisk> otherDisks{};
     unsigned primaryDisk{DeviceNames::maxIoDevices};
@@ -26,6 +31,7 @@ class AttributionCapture {
     static constexpr Milliseconds cadence = std::chrono::seconds(4);
     explicit AttributionCapture(long cpuTicksPerSecond, unsigned capacity = WorkloadHistory::frameLimit);
     void observe(Milliseconds boot, Milliseconds awake, const AttributionInput& input);
+    void observeServices(Milliseconds boot, Milliseconds awake, const ServiceAttributionInput& input);
     [[nodiscard]] const WorkloadHistory& history() const {
         return history_;
     }
@@ -64,9 +70,9 @@ class AttributionCapture {
     SubjectSlot groupIdentity(std::size_t index, unsigned depth);
     void processSamples(const AttributionInput& input, double seconds);
     void subtractGroupCounter(double WorkSample::* counter);
-    void diskSamples(const AttributionInput& input, double seconds);
+    void diskSamples(const ServiceAttributionInput& input, double seconds);
     void gpuSamples(const AttributionInput& input);
-    void groupSamples(const AttributionInput& input, double seconds);
+    void groupSamples(const ServiceAttributionInput& input, double seconds);
     WorkloadHistory history_;
     std::vector<ProcessNode> processNodes_;
     std::vector<GroupNode> groupNodes_;
@@ -88,5 +94,6 @@ class AttributionCapture {
     WorkloadCounterSource source_{WorkloadCounterSource::procfs};
     long ticks_;
     Milliseconds boot_{-1}, awake_{-1};
+    Milliseconds serviceBoot_{-1}, serviceAwake_{-1};
 };
 } // namespace procglass

@@ -42,13 +42,18 @@ void ContributorList::add(Contribution item) {
     std::move_backward(pos, ranked.begin() + count - 1, ranked.begin() + count);
     *pos = item;
 }
+SubjectKind contributorKind(const WorkloadHistory& work, ContributorScope scope) {
+    if (work.contains(scope.lane))
+        return work.metadata(scope.lane.slot).kind;
+    return scope.resource == Resource::disk ? SubjectKind::cgroup : SubjectKind::process;
+}
 const ContributorList& HoverContributors::prepare(const WorkloadHistory& work, const WorkFrame& frame,
                                                   ContributorScope scope) {
-    if (history_ == &work && revision_ == work.revision() && end_ == frame.end && scope_ == scope)
+    if (history_ == &work && revision_ == work.publicationId() && frameId_ == frame.id && scope_ == scope)
         return list_;
     history_ = &work;
-    revision_ = work.revision();
-    end_ = frame.end;
+    revision_ = work.publicationId();
+    frameId_ = frame.id;
     scope_ = scope;
     list_ = {};
     if (usesGpuAdapter(scope.resource) || (scope.resource == Resource::disk && scope.device != primaryIoDevice)) {
@@ -93,17 +98,18 @@ const ContributorList& HoverContributors::prepare(const WorkloadHistory& work, c
 
 void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory& hardware, Milliseconds latest,
                               Milliseconds from, Milliseconds to, Resource resource) {
-    if (revision_ == work.revision() && latest_ == latest && requestedFrom_ == from && requestedTo_ == to &&
+    if (revision_ == work.publicationId() && latest_ == latest && requestedFrom_ == from && requestedTo_ == to &&
         resource_ == resource)
         return;
-    const bool rebuildOwners = work.revision() != revision_ || resource_ != resource;
-    revision_ = work.revision();
+    const bool rebuildOwners = work.publicationId() != revision_ || resource_ != resource;
+    revision_ = work.publicationId();
     latest_ = latest;
     requestedFrom_ = from;
     requestedTo_ = to;
     resource_ = resource;
+    const auto kind = contributorKind(work, {resource});
     if (from == to) {
-        if (const auto* frame = work.at(from)) {
+        if (const auto* frame = work.at(from, kind)) {
             from = frame->begin;
             to = frame->end;
         }
@@ -127,8 +133,8 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
     totals_.assign(work.slots(), 0);
     if (to <= from || resource == Resource::network || usesGpuAdapter(resource))
         return;
-    for (std::size_t i = 0; i < work.frameCount(); ++i) {
-        const auto& f = work.frame(i);
+    for (std::size_t i = 0; i < work.frameCount(kind); ++i) {
+        const auto& f = work.frame(i, kind);
         const auto overlap = std::min(to, f.end) - std::max(from, f.begin);
         if (overlap.count() <= 0)
             continue;

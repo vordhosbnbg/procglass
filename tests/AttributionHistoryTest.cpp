@@ -22,7 +22,7 @@ ProcessObservation proc(unsigned pid, unsigned parent, const char* exe, std::str
     return p;
 }
 const WorkSample* find(const WorkloadHistory& h, std::size_t frame, unsigned pid, bool group = false) {
-    for (const auto& v : h.frame(frame).samples) {
+    for (const auto& v : h.frame(frame, group ? SubjectKind::cgroup : SubjectKind::process).samples) {
         const auto& meta = h.metadata(v.subject);
         if (group ? meta.kind == SubjectKind::cgroup && meta.groupId == pid
                   : meta.kind == SubjectKind::process && meta.process.pid == pid)
@@ -37,15 +37,15 @@ bool extraDiskLifetimes() {
     std::array devices{TrackedDisk{3, 73, 1}};
     TrackingSources continuous;
     continuous.disks.set(3);
-    AttributionInput input{{}, groups, {.groupScan = true}, {}, nullptr, &continuous, devices};
+    ServiceAttributionInput input{groups, {.groupScan = true}, {}, &continuous, devices};
     for (int tick = 0; tick <= 6; ++tick) {
         groups[0].otherDisks[0].io.readBytes += 4000;
         groups[1].otherDisks[0].io.readBytes += 3000;
         if (tick == 2)
             ++devices[0].generation;
         continuous.disks[3] = tick != 4;
-        capture.observe(tick * 4s, tick * 4s, input);
-        const auto& frame = capture.history().frame(tick);
+        capture.observeServices(tick * 4s, tick * 4s, input);
+        const auto& frame = capture.history().frame(tick, SubjectKind::cgroup);
         if (tick == 0 || tick == 2 || tick == 4) {
             if (!frame.devices.empty())
                 return false;
@@ -94,11 +94,55 @@ bool fastSourceTransitions() {
            reader.frame(0).begin == 10s && reader.frame(reader.frameCount() - 1).end == 310s &&
            reader.contains(identity);
 }
+bool independentServiceIntervals() {
+    AttributionCapture capture(100, WorkloadHistory::fastFrameLimit);
+    std::array tasks{proc(30, 0, "test")};
+    std::array groups{CgroupObservation{42, 0, "/parent.service", 200000, ProcessIo{100, 200}, {}}};
+    AttributionInput process{tasks, {.processScan = true, .source = WorkloadCounterSource::bpf}, {}, {}, 100ms};
+    ServiceAttributionInput service{groups, {.groupScan = true}, DiskStamp{1, 1}, {}, {}, 0, 500ms};
+    capture.observeServices(100ms, 100ms, service);
+    for (unsigned tick = 1; tick <= 8; ++tick) {
+        tasks[0].cpuNanoseconds = tick < 4 ? 100000000 : 150000000;
+        capture.observe(tick * 100ms, tick * 100ms, process);
+    }
+    const auto& h = capture.history();
+    WorkloadHistory reader;
+    h.publishTo(reader);
+    const auto before = h.publicationId();
+    groups[0].cpuMicros = 250000;
+    groups[0].deviceIo = ProcessIo{600, 200};
+    capture.observeServices(600ms, 600ms, service);
+    if (h.publicationId() == before || reader.at(450ms, SubjectKind::cgroup) ||
+        h.frame(h.frameCount() - 1).end != 800ms || h.publishTo(reader) != 1)
+        return false;
+    const auto* group = reader.at(350ms, SubjectKind::cgroup);
+    const auto* task = reader.at(350ms);
+    if (!group || !task || group->begin != 100ms || group->end != 600ms || !group->coverage.groupScan ||
+        task->begin != 300ms || task->end != 400ms || task->samples.front().cpuCores != .5 ||
+        group->samples.front().cpuCores != .1 || group->samples.front().readRate != 1000 ||
+        group->samples.front().writeRate != 0 || reader.at(600ms, SubjectKind::cgroup))
+        return false;
+    const auto identity = reader.metadata(group->samples.front().subject).ref;
+    groups[0].cpuMicros = 5000; // A counter reset supplies a baseline.
+    capture.observeServices(1100ms, 1100ms, service);
+    capture.observeServices(1600ms, 1600ms, service);
+    if (std::isfinite(h.at(900ms, SubjectKind::cgroup)->samples.front().cpuCores) ||
+        h.at(1350ms, SubjectKind::cgroup)->samples.front().cpuCores != 0)
+        return false;
+    service.coverage.groupScan = false;
+    capture.observeServices(2100ms, 2100ms, service);
+    if (h.at(1800ms, SubjectKind::cgroup)->coverage.groupScan)
+        return false;
+    capture.observe(302s, 302s, process);
+    return !h.contains(identity) && reader.contains(identity) && !h.at(350ms, SubjectKind::cgroup);
+}
 } // namespace
 int main() {
     if (!fastSourceTransitions())
         return 1;
     if (!extraDiskLifetimes())
+        return 1;
+    if (!independentServiceIntervals())
         return 1;
     AttributionCapture capture(100);
     std::vector processes{proc(30, 21, "cc-we-have-never-seen"),
@@ -114,12 +158,17 @@ int main() {
     std::vector<CgroupObservation> groups{{3, 2, "/jobs.service/workers", 500, ProcessIo{200, 80}},
                                           {1, 0, "/", 1000, ProcessIo{1000, 1000}},
                                           {2, 1, "/jobs.service", 700, std::nullopt}};
-    AttributionInput in{processes, groups, {.processScan = true, .groupScan = true}, DiskStamp{1, 1}};
+    AttributionInput in{processes, {.processScan = true}};
+    ServiceAttributionInput service{groups, {.groupScan = true}, DiskStamp{1, 1}};
+    const auto observe = [&](Milliseconds time) {
+        capture.observe(time, time, in);
+        capture.observeServices(time, time, service);
+    };
     GpuClientScan gpu;
     gpu[0].memoryAvailable = true;
     gpu[0].clients.push_back({30, noReading, 2048});
     in.gpuClients = &gpu;
-    capture.observe(0s, 0s, in);
+    observe(0s);
     processes[0].cpuTicks += 200;
     processes[6].cpuTicks += 100;
     groups[0].cpuMicros = 1000500;
@@ -127,7 +176,7 @@ int main() {
     groups[1].cpuMicros = 4001000;
     groups[1].deviceIo = ProcessIo{17000, 1000};
     groups[2].cpuMicros = 3000700;
-    capture.observe(4s, 4s, in);
+    observe(4s);
     const auto& h = capture.history();
     const auto* unknown = find(h, 1, 30);
     const auto* other = find(h, 1, 42);
@@ -152,13 +201,13 @@ int main() {
         return 1;
     const auto saved = h;
     processes[0].parent = 1;
-    capture.observe(8s, 8s, in);
+    observe(8s);
     if (!h.metadata(ref.slot).reparented || h.metadata(ref.slot).lane != originalLane)
         return 1;
     processes[0].key.started = 123456;
     processes[0].executable = "/opt/new-tool";
-    in.disk = DiskStamp{1, 2};
-    capture.observe(12s, 12s, in);
+    service.disk = DiskStamp{1, 2};
+    observe(12s);
     const auto* recycled = find(h, 3, 30);
     if (h.frame(3).devices.size() != 1 || h.frame(3).devices.front().list.measured)
         return 1;
@@ -166,20 +215,20 @@ int main() {
         std::isfinite(find(h, 3, 3, true)->readRate) || !h.contains(ref))
         return 1;
     processes[0].arguments.assign(4096, 'z');
-    capture.observe(16s, 16s, in);
+    observe(16s);
     const auto& clipped = h.metadata(find(h, 4, 30)->subject);
     if (!clipped.argumentsClipped || clipped.arguments.size() != 384)
         return 1;
     in.processes = {};
-    in.groups = {};
+    service.groups = {};
     for (int tick = 5; tick <= 81; ++tick)
-        capture.observe(tick * 4s, tick * 4s, in);
+        observe(tick * 4s);
     if (h.contains(ref) || !saved.contains(ref) || saved.metadata(ref.slot).reparented ||
         saved.metadata(ref.slot).executable != "/opt/bin/cc-we-have-never-seen")
         return 1;
     // Reuse a catalog slot after five minutes. A previously selected handle must expire.
     in.processes = processes;
-    capture.observe(328s, 328s, in);
+    observe(328s);
     if (h.contains(ref) || !saved.contains(ref))
         return 1;
 }

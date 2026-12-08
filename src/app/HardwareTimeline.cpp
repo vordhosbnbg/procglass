@@ -241,10 +241,11 @@ bool HardwareTimeline::updateTooltip(ChartLayer& layer, const DeviceNames& devic
     input.workloads = count ? workloads : nullptr;
     input.reading =
         count && (pane ? hasChartReading(pane->graph.resource, pane->readings) : tracks.hasReading(hover.row));
-    const auto* frame = input.workloads && input.reading ? workloads->at(time) : nullptr;
+    const auto* frame =
+        input.workloads && input.reading ? workloads->at(time, contributorKind(*workloads, input.scope)) : nullptr;
     if (frame) {
         input.scan = frame->id;
-        input.publication = workloads->latestFrameId();
+        input.publication = workloads->publicationId();
     }
     const auto* span = cores ? stackPlot_.at(time) : nullptr;
     if (cores) {
@@ -516,14 +517,14 @@ HardwareTimeline::PinInputs HardwareTimeline::pinInputs(const HardwareHistory& h
         bounds.begin = std::min(bounds.begin, selection->begin - (inspector_.comparing() ? duration : 0ms));
         // The cursor can sit on the right endpoint of an interval selection.
         bounds.end = std::max(bounds.end, selection->end + 1ms);
-        if (workloads && duration == 0ms) {
-            if (const auto* frame = workloads->at(selection->begin)) {
-                bounds.begin = std::min(bounds.begin, frame->begin);
-                bounds.end = std::max(bounds.end, frame->end);
-            }
-        }
+        if (workloads && duration == 0ms)
+            for (const auto kind : {SubjectKind::process, SubjectKind::cgroup})
+                if (const auto* frame = workloads->at(selection->begin, kind)) {
+                    bounds.begin = std::min(bounds.begin, frame->begin);
+                    bounds.end = std::max(bounds.end, frame->end);
+                }
     }
-    inputs.workFrame = workloads ? workloads->latestFrameId() : 0;
+    inputs.workFrame = workloads ? workloads->publicationId() : 0;
     // Records are immutable between append and eviction except for clipping the first begin.
     // These keys detect changes throughout the queried slice, including wrap and source replacement.
     const auto slice = [&](const auto& ring) {

@@ -21,7 +21,7 @@ class WorkloadInspector {
     std::array<char, 96> filter_{};
     std::vector<SubjectSlot> rows_;
     SubjectRef selected_;
-    Milliseconds observed_{-1};
+    std::uint64_t observed_{};
     std::size_t selectedSample_{};
     bool groups_{};
     bool revealSelection_{};
