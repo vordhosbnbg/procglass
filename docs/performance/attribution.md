@@ -112,3 +112,22 @@ The first BPF snapshot carries process identities and CPU counters. ProcGlass 0.
 The harness smoke test on 2026-12-08 used Clang Release and a 119.85 Hz private KWin output with the 1200 × 820 live overview. Two runs per source used six-second tray and visible intervals and the same eight-job build. In the 100 ms CPU-only control, whole-process CPU was 17.84–24.43% of one core in the tray, 14.93–14.97% during the build and 27.93–30.60% in the live window. The corresponding four-second ranges were 2.35–2.40%, 1.18–1.21% and 7.77–8.65%. A separate 100 ms trace observed 60 samples per six-second tray and live interval and 716 confirmed live presentations with zero discards. An isolated procfs probe observed 339 process records per scan and recorded zero missed deadlines across two 20-scan runs. These are control and harness checks. The privileged helper is needed for the paired BPF results and the adoption decision.
 
 A separate CPU-only procfs trace warmed the archive for 302 seconds. The following 12-second intervals observed 120 tray samples and 119 live samples. Median sample spacing was 100 ms in each interval. KWin confirmed 1,437 live presentations with zero discards and 8.34 ms median spacing. Resident memory was 106.3 MiB in the unopened tray and 361.5 MiB with the overview open. These diagnostic observations establish the mature procfs control.
+
+### Kernel and socket qualification
+
+On 2026-12-08, the 0.10.7 Clang Release helper and probe ran in a networkless Arch Linux QEMU/KVM guest with four virtual CPUs, two GiB of RAM, the host's Linux 7.3.7-zen1-1-zen kernel image and systemd 262.2. The foreground helper and the staged service each passed the kernel verifier and the parity test as an unprivileged client. In each mode, 12 snapshots returned 154 process rows and zero omitted or unavailable CPU records. The test process had identical PID and start ticks on both paths. CPU stayed monotonic and within the three-tick allowance of bracketed procfs reads while two workers ran and after they exited.
+
+The manual socket rejected a different UID. With systemd, the installed socket was owned by `root:procglass-monitor` with mode 0660. A nonmember could not connect and the service remained inactive. A group member activated the service, which ran with a dynamic UID, `CAP_BPF` and `CAP_PERFMON`, and `NoNewPrivs`. The first reply required longer than 100 ms during service startup. After the last client left, the helper exited and the socket remained active. Reconnecting launched a new helper PID and returned ten valid 100 ms samples. An override in the guest removed the capabilities for a negative check. The client saw a connection reset and the service journal reported that loading the bundled iterator failed with `EPERM`.
+
+### Isolated 100 ms guest comparison
+
+Four order-balanced rounds compared the CPU-only sources in the same guest, with 150 additional sleeping userspace processes. Each arm warmed for ten samples and timed 50 samples at 100 ms. The probe accounts for its own user and kernel CPU with `getrusage`. BPF also includes the change in helper runtime from `/proc/PID/schedstat`. Values are milliseconds per sample. Capture latency is wall time in the probe, including the Unix socket on the BPF path.
+
+| Round | Procfs CPU | BPF CPU, combined | BPF helper CPU | Procfs p50 / p95 latency | BPF p50 / p95 latency |
+|---|---:|---:|---:|---:|---:|
+| 1 | 5.892 | 0.493 | 0.384 | 6.340 / 7.120 | 0.571 / 0.699 |
+| 2 | 4.694 | 0.446 | 0.337 | 5.547 / 6.460 | 0.532 / 0.725 |
+| 3 | 6.643 | 0.456 | 0.344 | 6.399 / 8.796 | 0.556 / 0.676 |
+| 4 | 6.251 | 0.492 | 0.373 | 6.323 / 7.551 | 0.580 / 0.785 |
+
+Procfs returned 14,500 rows per round. BPF returned 14,500 or 14,501. Both sources reported zero omissions, unavailable CPU records and missed deadlines over all measured samples. The helper used 5,028 KiB of RSS and made 50 voluntary context switches per 50 requests. Its measured runtime and switch count stayed flat during all four procfs arms. These runs measured process identity and CPU collection. The desktop runs on the host still need to measure the shared cgroup and metadata work, archive, tray, live frame pacing and build impact before the adoption decision.

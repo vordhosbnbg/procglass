@@ -22,6 +22,8 @@ Run the development helper manually in the foreground with `sudo` from the devel
 
 **Desktop transport, 0.10.5.** The recorder polls the helper socket alongside the hardware deadline. A socket fixture delivered three BPF-format snapshots, delayed the next reply and verified a gap followed by procfs fallback while hardware advanced. History fixtures verify CPU units, resetting the baseline on a source change and independence across five minutes of 100 ms frames. Clang Release passed 27/27. [Desktop capture options](BPF-COLLECTOR.md#desktop-capture)
 
+**Kernel parity, 0.10.7.** The generated iterator passed the Linux 7.3.7-zen1-1-zen verifier in an Arch KVM guest. PID and lifetime start ticks matched procfs in both launch modes. All 12 observations in each run passed the CPU check, including four observations after the two worker threads exited. Each snapshot returned 154 rows and zero omissions or unavailable CPU values. RSS, storage I/O and cgroup identity still require field-specific qualification. [Native qualification](performance/attribution.md#kernel-and-socket-qualification)
+
 ### R-048 · Deploy the workload helper through systemd socket activation
 
 **Depends on** R-047. Package matching system-level `procglass-collector.socket` and `procglass-collector.service` units. Systemd owns the pathname socket and hands its listening FD to a single helper instance. Restrict socket access to an administrator-managed group and verify peer identity. Give the service a dedicated identity and the capabilities verified for the bundled iterator on supported kernels. Use the same request and reply protocol as the foreground development helper.
@@ -30,6 +32,8 @@ Run the development helper manually in the foreground with `sudo` from the devel
 
 **Staged deployment, 0.10.3.** A Release helper install staged the socket, service, sysusers definition and licenses. `systemd-analyze verify` accepted both units against the staging root. Native system activation and authorization remain to be verified. [Deployment](BPF-COLLECTOR.md#systemd-deployment)
 
+**Socket qualification, 0.10.7.** A native systemd 262.2 guest activated the staged service for a group member and denied a nonmember before activation. The running service had a dynamic UID and only `CAP_BPF` and `CAP_PERFMON`. It idled out and gave the reconnecting client a fresh service PID and ten valid 100 ms samples. Removing capabilities in the guest produced the expected journal diagnostic. The probe allows for kernel load on the first request before timing steady-state snapshots. Clang Release passed 27/27. [Native qualification](performance/attribution.md#kernel-and-socket-qualification)
+
 ### R-049 · Benchmark BPF and procfs workload capture at 100 ms
 
 **Depends on** R-005, R-047 and R-048. Run repeated, order-balanced Clang Release comparisons at exactly 100 ms on the same host. Compare the same process fields and coverage first in isolation, then through the desktop with identical hardware cadence, metadata and GPU settings, process and cgroup workload, and history retention. Include the unopened tray, the 120 Hz live overview and a parallel build from R-005. Include the existing four-second procfs mode as a reference.
@@ -37,6 +41,8 @@ Run the development helper manually in the foreground with `sudo` from the devel
 **Accept when** the report shows combined helper and desktop CPU including kernel time, per-process CPU, sample duration and spacing, missed deadlines, coverage and counter agreement, resident memory and a wakeup measure. Separate instrumented diagnostics from timing runs. Verify sustained capture after the archive warms and record build duration and live frame pacing. Report measured cost and available fields before recommending an adoption decision. [Earlier workload cadence experiment](performance/attribution.md#experiment-with-workload-scans-every-100-ms)
 
 **Control runs, 0.10.6.** The matched CPU-only procfs mode and the BPF mode share the one-second metadata refresh and the existing cgroup and GPU readers. The isolated parity and timing probe and the order-balanced Plasma harness are documented. Clang Debug and Release passed 27/27. The 119.85 Hz smoke comparison completed the CPU-only and four-second procfs arms, including the parallel build. The host BTF exposes the task iterator and the required RCU functions. Native BPF loading and the paired measurements still need a privileged helper. [Control measurements](performance/attribution.md#bpf-comparison-controls)
+
+**Isolated comparison, 0.10.7.** Four alternating 50-sample runs at 100 ms in the same Arch KVM guest observed about 290 process records per sample. Combined BPF helper and probe CPU was 0.45–0.49 ms per sample. CPU-only procfs used 4.69–6.64 ms. Neither source missed a deadline. The desktop comparison on the host still needs both backends in the tray, visible 120 Hz overview and parallel build. [Guest timings and scope](performance/attribution.md#isolated-100-ms-guest-comparison)
 
 ## Exploration
 

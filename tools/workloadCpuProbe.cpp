@@ -21,6 +21,9 @@ using namespace procglass;
 using namespace procglass::collector;
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
+constexpr auto samplePeriod = 100ms;
+// Socket activation loads the BPF object before servicing the first request.
+constexpr auto activationTimeout = 3s;
 
 struct Batch {
     std::span<const ProcessCounters> rows;
@@ -35,7 +38,7 @@ class Probe {
             client_ = std::make_unique<Client>(path);
     }
 
-    std::expected<Batch, int> read() {
+    std::expected<Batch, int> read(std::chrono::milliseconds timeout = samplePeriod) {
         if (!client_) {
             if (!proc_.sample(ProcessRead::cpuOnly))
                 return std::unexpected(EIO);
@@ -55,7 +58,7 @@ class Probe {
         socklen_t size = sizeof(peer);
         if (getsockopt(ready.fd, SOL_SOCKET, SO_PEERCRED, &peer, &size) < 0)
             return std::unexpected(errno);
-        const auto polled = poll(&ready, 1, 100);
+        const auto polled = poll(&ready, 1, static_cast<int>(timeout.count()));
         if (polled <= 0) {
             client_->disconnect();
             return std::unexpected(!polled ? ETIMEDOUT : errno);
@@ -104,7 +107,7 @@ int parity(const char* path) {
         if (!beforeBatch)
             return 1;
         const auto before = find(*beforeBatch, pid);
-        const auto bpfBatch = kernel.read();
+        const auto bpfBatch = kernel.read(sample == 0 ? activationTimeout : samplePeriod);
         if (!bpfBatch) {
             std::fprintf(stderr, "BPF sample %u: %s\n", sample, std::strerror(bpfBatch.error()));
             return 1;
@@ -125,7 +128,7 @@ int parity(const char* path) {
         if (!sample)
             first = bpf->cpuNs;
         last = bpf->cpuNs;
-        std::this_thread::sleep_for(100ms);
+        std::this_thread::sleep_for(samplePeriod);
     }
     return last - first < 100000000u;
 }
@@ -137,11 +140,11 @@ double ms(timeval t) {
 int measure(const char* path, unsigned count) {
     Probe probe(path);
     for (unsigned i = 0; i < 10; ++i) {
-        if (const auto loaded = probe.read(); !loaded) {
+        if (const auto loaded = probe.read(i == 0 ? activationTimeout : samplePeriod); !loaded) {
             std::fprintf(stderr, "warm workload source: %s\n", std::strerror(loaded.error()));
             return 1;
         }
-        std::this_thread::sleep_for(100ms);
+        std::this_thread::sleep_for(samplePeriod);
     }
 
     std::vector<double> duration;
@@ -155,16 +158,16 @@ int measure(const char* path, unsigned count) {
     std::fflush(stdout);
     const auto start = Clock::now();
     for (unsigned i = 0; i < count; ++i) {
-        std::this_thread::sleep_until(start + i * 100ms);
+        std::this_thread::sleep_until(start + i * samplePeriod);
         const auto sample = Clock::now();
-        if (sample >= start + (i + 1) * 100ms) {
+        if (sample >= start + (i + 1) * samplePeriod) {
             ++misses;
             continue;
         }
         const auto batch = probe.read();
         const auto cost = std::chrono::duration<double, std::milli>(Clock::now() - sample).count();
         duration.push_back(cost);
-        misses += !batch || cost >= 100.;
+        misses += !batch || cost >= samplePeriod.count();
         if (batch) {
             records += batch->rows.size();
             skipped += batch->skipped;
