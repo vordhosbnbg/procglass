@@ -58,9 +58,12 @@ struct DeviceContributors {
     std::size_t device{};
     ContributorList list;
 };
+enum class WorkloadCounterSource { procfs, bpf, missing };
 struct WorkCoverage {
     unsigned missedProcesses{}, missedGroups{}, missingTaskIo{}, missingGroupIo{}, omitted{}, skew{};
     bool processScan{}, groupScan{};
+    WorkloadCounterSource source{WorkloadCounterSource::procfs};
+    unsigned missingTaskCpu{};
 };
 struct WorkFrame {
     std::uint64_t id{};
@@ -74,7 +77,8 @@ class WorkloadHistory {
   public:
     static constexpr unsigned catalogLimit = 6144, frameLimit = 76, samplesPerFrame = 3072;
     static constexpr Milliseconds retention = std::chrono::minutes(5);
-    WorkloadHistory();
+    static constexpr unsigned fastFrameLimit = 3001;
+    explicit WorkloadHistory(unsigned capacity = frameLimit);
     // Publish owned frame storage. Returns the number of numeric sample records copied.
     unsigned publishTo(WorkloadHistory& destination) const;
     [[nodiscard]] std::uint64_t latestFrameId() const {
@@ -99,11 +103,14 @@ class WorkloadHistory {
     [[nodiscard]] std::size_t slots() const {
         return subjects_.size();
     }
+    [[nodiscard]] std::size_t frameCapacity() const {
+        return frames_.size();
+    }
     [[nodiscard]] std::size_t frameCount() const {
         return count_;
     }
     [[nodiscard]] const WorkFrame& frame(std::size_t chronological) const {
-        return frames_[(first_ + chronological) % frameLimit];
+        return frames_[(first_ + chronological) % frames_.size()];
     }
     [[nodiscard]] const WorkFrame* at(Milliseconds time) const;
     WorkCoverage& coverage() {
@@ -132,7 +139,7 @@ class WorkloadHistory {
     std::vector<SubjectInfo> subjects_;
     std::vector<std::uint32_t> references_;
     std::vector<SubjectSlot> free_;
-    std::array<WorkFrame, frameLimit> frames_;
+    std::vector<WorkFrame> frames_;
     std::size_t first_{}, count_{}, current_{};
     std::uint64_t nextSerial_{1}, revision_{};
 };

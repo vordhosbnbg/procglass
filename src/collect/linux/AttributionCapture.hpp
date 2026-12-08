@@ -18,12 +18,13 @@ struct AttributionInput {
     const TrackingSources* continuous{};
     std::span<const TrackedDisk> otherDisks{};
     unsigned primaryDisk{DeviceNames::maxIoDevices};
+    Milliseconds period{std::chrono::seconds(4)};
 };
 
 class AttributionCapture {
   public:
     static constexpr Milliseconds cadence = std::chrono::seconds(4);
-    explicit AttributionCapture(long cpuTicksPerSecond);
+    explicit AttributionCapture(long cpuTicksPerSecond, unsigned capacity = WorkloadHistory::frameLimit);
     void observe(Milliseconds boot, Milliseconds awake, const AttributionInput& input);
     [[nodiscard]] const WorkloadHistory& history() const {
         return history_;
@@ -33,7 +34,7 @@ class AttributionCapture {
     struct ProcessState {
         ProcessKey key;
         SubjectRef ref;
-        std::uint64_t ticks;
+        std::optional<std::uint64_t> cpu;
         std::optional<ProcessIo> io;
         std::optional<std::uint64_t> resident;
     };
@@ -84,6 +85,7 @@ class AttributionCapture {
     };
     std::array<DiskBaseline, DeviceNames::maxIoDevices> diskBaselines_;
     std::vector<double> unitRates_;
+    WorkloadCounterSource source_{WorkloadCounterSource::procfs};
     long ticks_;
     Milliseconds boot_{-1}, awake_{-1};
 };

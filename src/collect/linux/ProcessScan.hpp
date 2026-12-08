@@ -31,6 +31,7 @@ struct ProcessObservation {
     std::optional<ProcessIo> io;
     std::string command, executable, arguments, cgroup;
     bool executableClipped{}, argumentsClipped{};
+    std::optional<std::uint64_t> cpuNanoseconds;
 };
 struct ScanCoverage {
     unsigned discovered{}, missed{}, overflow{}, missingIo{}, missingGroup{};

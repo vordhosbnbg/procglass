@@ -55,8 +55,46 @@ bool extraDiskLifetimes() {
     }
     return true;
 }
+bool fastSourceTransitions() {
+    AttributionCapture capture(100, WorkloadHistory::fastFrameLimit);
+    std::array tasks{proc(30, 0, "test")};
+    AttributionInput input{.processes = tasks, .coverage = {.processScan = true}, .period = 100ms};
+    input.coverage.source = WorkloadCounterSource::bpf;
+    tasks[0].cpuNanoseconds = 20000000;
+    capture.observe(100ms, 100ms, input);
+    tasks[0].cpuNanoseconds = 70000000;
+    capture.observe(200ms, 200ms, input);
+    const auto& history = capture.history();
+    const auto* second = find(history, 1, 30);
+    if (!second || second->cpuCores != .5 || history.frame(1).begin != 100ms)
+        return false;
+    const auto identity = history.metadata(second->subject).ref;
+    tasks[0].cpuNanoseconds.reset();
+    capture.observe(300ms, 300ms, input);
+    if (std::isfinite(find(history, 2, 30)->cpuCores))
+        return false;
+    input.coverage.source = WorkloadCounterSource::procfs;
+    capture.observe(400ms, 400ms, input);
+    const auto* switched = find(history, 3, 30);
+    if (!switched || std::isfinite(switched->cpuCores) || history.metadata(switched->subject).ref != identity ||
+        history.frame(3).begin != 400ms)
+        return false;
+    tasks[0].cpuTicks += 5;
+    capture.observe(500ms, 500ms, input);
+    if (find(history, 4, 30)->cpuCores != .5)
+        return false;
+    for (int tick = 6; tick <= 3100; ++tick)
+        capture.observe(tick * 100ms, tick * 100ms, input);
+    WorkloadHistory reader;
+    history.publishTo(reader);
+    return reader.frameCapacity() == WorkloadHistory::fastFrameLimit && reader.frameCount() == 3000 &&
+           reader.frame(0).begin == 10s && reader.frame(reader.frameCount() - 1).end == 310s &&
+           reader.contains(identity);
+}
 } // namespace
 int main() {
+    if (!fastSourceTransitions())
+        return 1;
     if (!extraDiskLifetimes())
         return 1;
     AttributionCapture capture(100);

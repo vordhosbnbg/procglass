@@ -1,8 +1,12 @@
 #include "collect/linux/CollectorProtocol.hpp"
+#include "collect/linux/CollectorClient.hpp"
 
 #include <array>
 #include <cerrno>
+#include <cstdio>
+#include <cstdlib>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 namespace {
@@ -57,6 +61,36 @@ bool protocol(int client, int server) {
     return attempted && unavailable && unavailable->status == Status::unavailable;
 }
 
+bool clientRoundTrip() {
+    char directory[] = "/tmp/procglass-client-XXXXXX";
+    if (!mkdtemp(directory))
+        return false;
+    sockaddr_un address{.sun_family = AF_UNIX, .sun_path = {}};
+    std::snprintf(address.sun_path, sizeof(address.sun_path), "%s/socket", directory);
+    const int listenFd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+    const auto run = [&] {
+        Client client(address.sun_path);
+        if (!client.request() || client.pendingFd() < 0 || client.request().error_or(0) != EBUSY ||
+            client.receive({}).error_or(0) != EAGAIN)
+            return false;
+        const int server = accept4(listenFd, nullptr, nullptr, SOCK_CLOEXEC | SOCK_NONBLOCK);
+        if (server < 0)
+            return false;
+        const auto request = receiveRequest(server);
+        const auto sent = request && sendSnapshot(server, SnapshotHeader{.request = *request}, {});
+        close(server);
+        const auto reply = client.receive({});
+        return sent && reply && !reply->count && client.pendingFd() < 0;
+    };
+    const bool ok = listenFd >= 0 &&
+                    bind(listenFd, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0 &&
+                    listen(listenFd, 1) == 0 && run();
+    close(listenFd);
+    unlink(address.sun_path);
+    rmdir(directory);
+    return ok;
+}
+
 } // namespace
 
 int main() {
@@ -67,5 +101,5 @@ int main() {
     close(sockets[1]);
     const bool closed = receiveSnapshot(sockets[0], 32, {}).error_or(0) == ECONNRESET;
     close(sockets[0]);
-    return ok && closed ? 0 : 1;
+    return ok && closed && clientRoundTrip() ? 0 : 1;
 }

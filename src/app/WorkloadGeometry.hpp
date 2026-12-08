@@ -4,7 +4,7 @@
 #include <bit>
 
 namespace procglass {
-// A four-second scan supplies all four series. Keep reported zero distinct from missing
+// A workload scan can supply all four series. Keep reported zero distinct from missing
 // data, and preserve partial coverage independently for each metric.
 struct WorkloadInstance {
     std::uint32_t begin, end;
@@ -14,7 +14,7 @@ struct WorkloadInstance {
 
 class WorkloadGeometry {
   public:
-    static constexpr unsigned capacity = std::bit_ceil(WorkloadHistory::frameLimit);
+    static constexpr unsigned capacity = std::bit_ceil(WorkloadHistory::fastFrameLimit);
     static_assert(sizeof(WorkloadInstance) == 28);
 
     // All intervals after a successful publication are immutable except the oldest
@@ -28,10 +28,10 @@ class WorkloadGeometry {
         auto serial = source_ == history.identity() ? std::max(first, next_) : first;
         if (serial == past)
             return;
-        std::array<WorkloadInstance, capacity> batch;
+        std::array<WorkloadInstance, 128> batch;
         while (serial < past) {
             const unsigned slot = serial & (capacity - 1);
-            const auto count = std::min<std::size_t>(past - serial, capacity - slot);
+            const auto count = std::min<std::size_t>({past - serial, capacity - slot, batch.size()});
             for (std::size_t i = 0; i < count; ++i) {
                 const auto& span = all[serial + i - first];
                 auto& item = batch[i];

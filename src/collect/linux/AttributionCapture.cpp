@@ -14,7 +14,8 @@ void ioRates(WorkSample& dst, const std::optional<ProcessIo>& old, const std::op
     }
 }
 } // namespace
-AttributionCapture::AttributionCapture(long cpuTicksPerSecond) : ticks_(cpuTicksPerSecond) {
+AttributionCapture::AttributionCapture(long cpuTicksPerSecond, unsigned capacity)
+    : history_(capacity), ticks_(cpuTicksPerSecond) {
     for (auto* v : {&previousProcesses_, &currentProcesses_})
         v->reserve(ProcessScan::limit);
     for (auto* v : {&previousGroups_, &currentGroups_})
@@ -109,6 +110,8 @@ void AttributionCapture::processSamples(const AttributionInput& input, double se
         for (const auto& p : input.processes.first(std::min<std::size_t>(input.processes.size(), ProcessScan::limit)))
             processNodes_.push_back({&p});
     std::ranges::sort(processNodes_, {}, [](const ProcessNode& n) { return n.observation->key; });
+    const bool bpf = input.coverage.source == WorkloadCounterSource::bpf;
+    const auto ticks = bpf ? 1000000000L : ticks_;
     for (std::size_t i = 0; i < processNodes_.size(); ++i) {
         const auto slot = processIdentity(i, 0);
         if (slot == noSubject)
@@ -116,16 +119,17 @@ void AttributionCapture::processSamples(const AttributionInput& input, double se
         const auto& p = *processNodes_[i].observation;
         const auto ref = history_.metadata(slot).ref;
         WorkSample sample{slot};
+        const auto cpu = bpf ? p.cpuNanoseconds : std::optional{p.cpuTicks};
         const auto prev = std::ranges::lower_bound(previousProcesses_, p.key, {}, &ProcessState::key);
         if (prev != previousProcesses_.end() && prev->key == p.key && prev->ref == ref && seconds > 0) {
-            if (ticks_ > 0)
-                sample.cpuCores = rate(prev->ticks, p.cpuTicks, seconds) / ticks_;
+            if (ticks > 0)
+                sample.cpuCores = rate(prev->cpu, cpu, seconds) / ticks;
             ioRates(sample, prev->io, p.io, seconds);
             if (prev->resident && p.residentBytes)
                 sample.residentBytes = static_cast<double>(*prev->resident);
         }
         history_.record(sample);
-        currentProcesses_.push_back({p.key, ref, p.cpuTicks, p.io, p.residentBytes});
+        currentProcesses_.push_back({p.key, ref, cpu, p.io, p.residentBytes});
     }
     previousProcesses_.swap(currentProcesses_);
 }
@@ -290,8 +294,8 @@ void AttributionCapture::observe(Milliseconds boot, Milliseconds awake, const At
     if (boot <= boot_ || awake < awake_)
         return;
     const auto elapsed = boot - boot_;
-    const bool contiguous =
-        boot_ >= 0ms && elapsed <= 2 * cadence && std::abs((elapsed - (awake - awake_)).count()) <= 2;
+    const bool contiguous = boot_ >= 0ms && source_ == input.coverage.source && elapsed <= 2 * input.period &&
+                            std::abs((elapsed - (awake - awake_)).count()) <= 2;
     history_.beginFrame(contiguous ? boot_ : boot, boot);
     history_.coverage() = input.coverage;
     if (input.processes.size() > ProcessScan::limit)
@@ -309,5 +313,6 @@ void AttributionCapture::observe(Milliseconds boot, Milliseconds awake, const At
         gpuSamples(input);
     boot_ = boot;
     awake_ = awake;
+    source_ = input.coverage.source;
 }
 } // namespace procglass

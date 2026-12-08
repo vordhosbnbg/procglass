@@ -93,7 +93,7 @@ unsigned WorkloadTracks::prepare(const WorkloadHistory& work, SubjectRef lane, S
         spans_.discardBefore(work.frame(0).begin);
     else {
         spans_.clear();
-        spans_.ensureCapacity(WorkloadHistory::frameLimit);
+        spans_.ensureCapacity(work.frameCapacity());
     }
     valid_ = true;
     unsigned visited = 0;

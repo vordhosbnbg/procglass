@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(ProcGlass VERSION 0.10.3 LANGUAGES C CXX)
+project(ProcGlass VERSION 0.10.4 LANGUAGES C CXX)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 option(PROCGLASS_BUILD_APP "Build the Linux executable and its desktop dependencies" ON)
@@ -23,7 +23,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_library(procglass_linux STATIC src/collect/linux/SystemCpu.cpp src/collect/linux/CpuRecorder.cpp
         src/collect/linux/HardwareCounters.cpp src/collect/linux/DeviceDiscovery.cpp src/collect/linux/IoSampler.cpp src/collect/linux/GpuSampler.cpp src/collect/linux/HardwareSampler.cpp src/collect/linux/HardwareReplay.cpp
         src/collect/linux/ProcessScan.cpp src/collect/linux/CgroupScan.cpp src/collect/linux/AttributionCapture.cpp src/collect/linux/WorkloadReplay.cpp
-        src/collect/linux/CollectorProtocol.cpp)
+        src/collect/linux/CollectorProtocol.cpp src/collect/linux/CollectorClient.cpp)
     target_link_libraries(procglass_linux PUBLIC procglass_core Threads::Threads PRIVATE ${CMAKE_DL_LIBS})
     target_include_directories(procglass_linux PUBLIC src)
     configureProcGlassTarget(procglass_linux)

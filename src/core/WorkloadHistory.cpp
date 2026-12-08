@@ -33,7 +33,7 @@ std::string_view SubjectInfo::unit() const {
     }
     return {};
 }
-WorkloadHistory::WorkloadHistory() {
+WorkloadHistory::WorkloadHistory(unsigned capacity) : frames_(std::clamp(capacity, 1u, fastFrameLimit)) {
     // Grow the catalog on discovery. Spare slots retain their bounded strings for future identities.
     free_.reserve(catalogLimit);
 }
@@ -43,6 +43,7 @@ unsigned WorkloadHistory::publishTo(WorkloadHistory& destination) const {
     destination.subjects_ = subjects_;
     destination.references_ = references_;
     destination.free_ = free_;
+    destination.frames_.resize(frames_.size());
     unsigned copied = 0;
     for (std::size_t i = 0; i < frames_.size(); ++i) {
         const auto& src = frames_[i];
@@ -104,7 +105,7 @@ void WorkloadHistory::removeOldest() {
         release(item.subject);
     old.samples.clear();
     old.devices.clear();
-    first_ = (first_ + 1) % frameLimit;
+    first_ = (first_ + 1) % frames_.size();
     --count_;
 }
 void WorkloadHistory::identifyFrame() {
@@ -114,9 +115,9 @@ void WorkloadHistory::identifyFrame() {
 }
 void WorkloadHistory::beginFrame(Milliseconds begin, Milliseconds end) {
     const auto cutoff = end - retention;
-    while (count_ && (frame(0).end <= cutoff || count_ == frameLimit))
+    while (count_ && (frame(0).end <= cutoff || count_ == frames_.size()))
         removeOldest();
-    current_ = (first_ + count_) % frameLimit;
+    current_ = (first_ + count_) % frames_.size();
     ++count_;
     auto& latest = frames_[current_];
     identifyFrame();

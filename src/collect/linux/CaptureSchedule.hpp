@@ -10,7 +10,8 @@ struct SamplesDue {
 // Deadlines use elapsed capture time. A late wake takes one reading per due source.
 class CaptureSchedule {
   public:
-    explicit CaptureSchedule(bool workloads) : workloadsEnabled_(workloads) {}
+    explicit CaptureSchedule(bool workloads, Milliseconds period = AttributionCapture::cadence)
+        : workloadsEnabled_(workloads), workloadPeriod_(period) {}
     void setInterval(SamplingInterval interval, Milliseconds now) {
         if (interval != interval_) {
             interval_ = interval;
@@ -34,13 +35,14 @@ class CaptureSchedule {
         if (due.hardware)
             lastHardware_ = *due.hardware;
         if (workloadsEnabled_)
-            due.workloads = take(nextWorkload_, AttributionCapture::cadence);
+            due.workloads = take(nextWorkload_, workloadPeriod_);
         return due;
     }
 
   private:
     SamplingInterval interval_;
     bool workloadsEnabled_;
+    Milliseconds workloadPeriod_;
     std::optional<Milliseconds> lastHardware_;
     Milliseconds nextHardware_{}, nextWorkload_{};
 };
