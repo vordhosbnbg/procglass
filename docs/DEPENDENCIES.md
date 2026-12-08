@@ -10,9 +10,11 @@ ProcGlass uses the Git SHA-1 object format. Each ProcGlass commit records the ex
 | [Inter 4.1](https://github.com/rsms/inter/tree/e3a3d4c57d5ecc01453a575621882a384c1995a3) | Bundled interface face from `docs/font-files/InterVariable.ttf`. | SIL Open Font License 1.1, `LICENSE.txt`. |
 | [Hack 3.003](https://github.com/source-foundry/Hack/tree/b47d21f808fbf4784565feccde2213ef2af924b3) | Bundled technical face from `build/ttf/Hack-Regular.ttf`. | MIT and Bitstream Vera notices, `LICENSE.md`. |
 
+| [libbpf 1.8.0](https://github.com/libbpf/libbpf/tree/85c0d575a447651bbeb8e2376eacd64c30dce9a6) | Optional Linux helper. Builds offline with the host libelf and zlib. | BSD-2-Clause or LGPL-2.1-only. |
+
 Dear ImGui’s offline font tool compresses both original files into the executable. Opening the desktop initializes the font atlas. Closing to the tray releases it. Distribute the generated `licenses/inter.txt` and `licenses/hack.txt` alongside the executable.
 
-The desktop build compiles the chart shaders with the host `glslc` executable and embeds their Vulkan 1.0 SPIR-V in ProcGlass. The core-only build skips shader compilation.
+The desktop build compiles the chart shaders with the host `glslc` executable and embeds their Vulkan 1.0 SPIR-V in ProcGlass. The core-only build skips shader compilation. The optional helper uses Clang’s BPF backend and [the Linux BPF collector build instructions](BPF-COLLECTOR.md).
 
 The Linux desktop links against the host GLib/GIO session-bus API and Wayland/X11 client libraries for native input readiness. CMake discovers these through pkg-config. The optional native Plasma smoke check uses Python GObject bindings (Arch package `python-gobject`).
 

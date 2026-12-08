@@ -18,3 +18,7 @@
 	path = external/hack
 	url = https://github.com/source-foundry/Hack.git
 	shallow = true
+[submodule "external/libbpf"]
+	path = external/libbpf
+	url = https://github.com/libbpf/libbpf.git
+	shallow = true

@@ -1,0 +1,55 @@
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    message(FATAL_ERROR "The BPF workload collector requires Linux")
+endif()
+
+include(GNUInstallDirs)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(CollectorSystem REQUIRED IMPORTED_TARGET libelf zlib)
+find_program(collectorMake NAMES gmake make REQUIRED)
+find_program(collectorClang NAMES clang REQUIRED)
+
+set(libbpfSource "${PROJECT_SOURCE_DIR}/external/libbpf")
+if(NOT EXISTS "${libbpfSource}/src/Makefile")
+    message(FATAL_ERROR "Initialize the pinned libbpf submodule with git submodule update --init external/libbpf")
+endif()
+
+set(collectorBuild "${CMAKE_CURRENT_BINARY_DIR}/collector")
+set(libbpfBuild "${collectorBuild}/libbpf")
+set(libbpfHeaders "${libbpfBuild}/include")
+file(MAKE_DIRECTORY "${libbpfHeaders}")
+file(GLOB libbpfInputs CONFIGURE_DEPENDS "${libbpfSource}/src/*" "${libbpfSource}/include/*/*.h"
+    "${libbpfSource}/include/uapi/linux/*.h")
+set(libbpfArchive "${libbpfBuild}/obj/libbpf.a")
+add_custom_command(OUTPUT "${libbpfArchive}" "${libbpfHeaders}/bpf/bpf_helpers.h"
+    COMMAND "${CMAKE_COMMAND}" -E env "PKG_CONFIG=${PKG_CONFIG_EXECUTABLE}"
+        "${collectorMake}" -C "${libbpfSource}/src" "CC=${CMAKE_C_COMPILER}" "AR=${CMAKE_AR}"
+        BUILD_STATIC_ONLY=1 "OBJDIR=${libbpfBuild}/obj" "INCLUDEDIR=${libbpfHeaders}"
+        all install_headers
+    DEPENDS ${libbpfInputs}
+    VERBATIM)
+
+set(bpfSource "${PROJECT_SOURCE_DIR}/src/collect/linux/bpf")
+set(bpfObject "${collectorBuild}/Tasks.bpf.o")
+set(bpfHeader "${collectorBuild}/TasksBpf.inc")
+if(CMAKE_C_BYTE_ORDER STREQUAL "BIG_ENDIAN")
+    set(bpfTarget bpfeb)
+else()
+    set(bpfTarget bpfel)
+endif()
+add_custom_command(OUTPUT "${bpfObject}"
+    COMMAND "${collectorClang}" -target "${bpfTarget}" -O2 -g -Wall -Wextra -Werror
+        "-I${libbpfHeaders}" -c "${bpfSource}/Tasks.bpf.c" -o "${bpfObject}"
+    DEPENDS "${bpfSource}/Tasks.bpf.c" "${bpfSource}/TaskRow.h" "${libbpfHeaders}/bpf/bpf_helpers.h"
+    VERBATIM)
+add_custom_command(OUTPUT "${bpfHeader}"
+    COMMAND "${CMAKE_COMMAND}" "-Dinput=${bpfObject}" "-Doutput=${bpfHeader}" -P "${PROJECT_SOURCE_DIR}/cmake/PackBytes.cmake"
+    DEPENDS "${bpfObject}" "${PROJECT_SOURCE_DIR}/cmake/PackBytes.cmake"
+    VERBATIM)
+
+add_executable(procglass-collector src/collect/linux/CollectorMain.cpp src/collect/linux/TaskIterator.cpp
+    "${libbpfArchive}" "${bpfHeader}")
+target_include_directories(procglass-collector PRIVATE "${collectorBuild}")
+target_include_directories(procglass-collector SYSTEM PRIVATE "${libbpfHeaders}")
+target_link_libraries(procglass-collector PRIVATE procglass_linux "${libbpfArchive}" PkgConfig::CollectorSystem)
+target_compile_definitions(procglass-collector PRIVATE PROCGLASS_VERSION="${PROJECT_VERSION}")
+configureProcGlassTarget(procglass-collector)
