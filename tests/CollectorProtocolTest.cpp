@@ -35,21 +35,28 @@ bool protocol(int client, int server) {
                          .unavailable = 1};
     if (!sendSnapshot(server, reply, records))
         return false;
-    const auto snapshot = receiveSnapshot(client, request.sequence, storage);
+    const auto snapshot = receiveSnapshot(client, request, storage);
     if (!snapshot || snapshot->count != recordLimit || snapshot->omitted != 17 || snapshot->unavailable != 1 ||
         snapshot->bootBeginNs != 102 || snapshot->awakeEndNs != 92 || storage.front().available ||
         storage.back().pid != recordLimit || storage.back().cpuNs != 100 + recordLimit - 1)
         return false;
     if (!sendSnapshot(server, reply, records) ||
-        receiveSnapshot(client, request.sequence, std::span(storage).first(1)).error_or(0) != EMSGSIZE)
+        receiveSnapshot(client, request, std::span(storage).first(1)).error_or(0) != EMSGSIZE)
         return false;
     if (!sendSnapshot(server, reply, records) ||
-        receiveSnapshot(client, request.sequence + 1, storage).error_or(0) != EPROTO)
+        receiveSnapshot(client, Request{.sequence = request.sequence + 1}, storage).error_or(0) != EPROTO)
+        return false;
+    if (!sendSnapshot(server, reply, records) ||
+        receiveSnapshot(client, Request{.fields = cpu | cgroup, .sequence = request.sequence}, storage).error_or(0) !=
+            EPROTO)
         return false;
 
     auto foreign = request;
     ++foreign.protocolVersion;
     if (!sendRequest(client, foreign) || receiveRequest(server).error_or(0) != EPROTO)
+        return false;
+    if (!sendRequest(client, Request{.fields = cgroup}) || receiveRequest(server).error_or(0) != EPROTO ||
+        !sendRequest(client, Request{.fields = cpu | Field::storage}) || receiveRequest(server).error_or(0) != EPROTO)
         return false;
     if (send(client, &request, sizeof(request) - 1, 0) != sizeof(request) - 1 ||
         receiveRequest(server).error_or(0) != EPROTO)
@@ -57,7 +64,7 @@ bool protocol(int client, int server) {
     reply.count = 0;
     reply.status = Status::unavailable;
     const auto attempted = sendSnapshot(server, reply, {});
-    const auto unavailable = receiveSnapshot(client, request.sequence, storage);
+    const auto unavailable = receiveSnapshot(client, request, storage);
     return attempted && unavailable && unavailable->status == Status::unavailable;
 }
 
@@ -70,17 +77,21 @@ bool clientRoundTrip() {
     const int listenFd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
     const auto run = [&] {
         Client client(address.sun_path);
-        if (!client.request() || client.pendingFd() < 0 || client.request().error_or(0) != EBUSY ||
+        if (!client.request(cpu | cgroup) || client.pendingFd() < 0 || client.request().error_or(0) != EBUSY ||
             client.receive({}).error_or(0) != EAGAIN)
             return false;
         const int server = accept4(listenFd, nullptr, nullptr, SOCK_CLOEXEC | SOCK_NONBLOCK);
         if (server < 0)
             return false;
         const auto request = receiveRequest(server);
-        const auto sent = request && sendSnapshot(server, SnapshotHeader{.request = *request}, {});
+        const ProcessCounters row{.cgroupId = 40, .pid = 25, .available = cgroup};
+        const auto sent = request && request->fields == (cpu | cgroup) &&
+                          sendSnapshot(server, SnapshotHeader{.request = *request, .count = 1}, {&row, 1});
         close(server);
-        const auto reply = client.receive({});
-        return sent && reply && !reply->count && client.pendingFd() < 0;
+        ProcessCounters received{};
+        const auto reply = client.receive({&received, 1});
+        return sent && reply && reply->count == 1 && received.cgroupId == 40 && received.available == cgroup &&
+               client.pendingFd() < 0;
     };
     const bool ok = listenFd >= 0 &&
                     bind(listenFd, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0 &&
@@ -99,7 +110,7 @@ int main() {
         return 1;
     const bool ok = protocol(sockets[0], sockets[1]);
     close(sockets[1]);
-    const bool closed = receiveSnapshot(sockets[0], 32, {}).error_or(0) == ECONNRESET;
+    const bool closed = receiveSnapshot(sockets[0], Request{.sequence = 32}, {}).error_or(0) == ECONNRESET;
     close(sockets[0]);
     return ok && closed && clientRoundTrip() ? 0 : 1;
 }

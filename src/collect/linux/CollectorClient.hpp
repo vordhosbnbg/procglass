@@ -14,7 +14,7 @@ class Client {
     Client(const Client&) = delete;
     Client& operator=(const Client&) = delete;
 
-    [[nodiscard]] std::expected<void, int> request();
+    [[nodiscard]] std::expected<void, int> request(std::uint16_t fields = cpu);
     [[nodiscard]] std::expected<SnapshotHeader, int> receive(std::span<ProcessCounters> records);
     void disconnect();
     [[nodiscard]] int pendingFd() const {
@@ -24,7 +24,7 @@ class Client {
   private:
     std::expected<void, int> connect();
     std::string path_;
-    std::uint64_t sequence_{};
+    Request request_;
     int socket_{-1};
     bool pending_{};
 };

@@ -4,6 +4,7 @@
 struct TaskRow {
     unsigned long long startedNs;
     unsigned long long cpuNs;
+    unsigned long long cgroupId;
     unsigned int pid;
     unsigned int cpuAvailable;
 };

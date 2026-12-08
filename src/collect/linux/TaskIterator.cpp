@@ -17,7 +17,7 @@ constexpr unsigned char programBytes[]{
 #include "TasksBpf.inc"
 };
 constexpr std::uint64_t nsPerSecond = 1000000000;
-static_assert(sizeof(TaskRow) == 24);
+static_assert(sizeof(TaskRow) == 32);
 
 std::uint64_t now(clockid_t clock) {
     timespec stamp{};
@@ -51,15 +51,26 @@ std::expected<void, int> TaskIterator::attach() {
         return std::unexpected(EPROTO);
     if (const int result = bpf_object__load(object_.get()); result)
         return std::unexpected(-result);
+    configuration_ = bpf_object__find_map_fd_by_name(object_.get(), ".bss");
+    if (configuration_ < 0)
+        return std::unexpected(-configuration_);
     link_.reset(bpf_program__attach_iter(program, nullptr));
     if (!link_)
         return std::unexpected(errno);
     return {};
 }
 
-std::expected<SnapshotHeader, int> TaskIterator::sample(Request request, std::span<ProcessCounters> records) const {
+std::expected<SnapshotHeader, int> TaskIterator::sample(Request request, std::span<ProcessCounters> records) {
     if (!link_)
         return std::unexpected(ENOTCONN);
+    const std::uint32_t includeCgroup = (request.fields & cgroup) != 0;
+    if (includeCgroup != includeCgroup_) {
+        // The helper serves one snapshot at a time. Consecutive requests for the same fields need no map update.
+        const std::uint32_t key = 0;
+        if (const int result = bpf_map_update_elem(configuration_, &key, &includeCgroup, BPF_ANY); result)
+            return std::unexpected(-result);
+        includeCgroup_ = includeCgroup;
+    }
     SnapshotHeader header{.request = request, .bootBeginNs = now(CLOCK_BOOTTIME), .awakeBeginNs = now(CLOCK_MONOTONIC)};
     Iteration stream{bpf_iter_create(bpf_link__fd(link_.get()))};
     if (stream.fd < 0)
@@ -96,8 +107,11 @@ std::expected<SnapshotHeader, int> TaskIterator::sample(Request request, std::sp
             auto& record = records[header.count++];
             const auto start =
                 row.startedNs / nsPerSecond * ticks_ + row.startedNs % nsPerSecond * ticks_ / nsPerSecond;
-            record = {
-                .startTicks = start, .cpuNs = row.cpuNs, .pid = row.pid, .available = row.cpuAvailable ? cpu : 0u};
+            record = {.startTicks = start,
+                      .cpuNs = row.cpuNs,
+                      .cgroupId = row.cgroupId,
+                      .pid = row.pid,
+                      .available = (row.cpuAvailable ? cpu : 0u) | (row.cgroupId ? cgroup : 0u)};
             header.unavailable += !row.cpuAvailable;
         }
         if (!full) {

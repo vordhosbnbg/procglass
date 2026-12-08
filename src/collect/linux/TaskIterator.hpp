@@ -14,12 +14,14 @@ class TaskIterator {
     TaskIterator();
     ~TaskIterator();
     [[nodiscard]] std::expected<void, int> attach();
-    [[nodiscard]] std::expected<SnapshotHeader, int> sample(Request request, std::span<ProcessCounters> records) const;
+    [[nodiscard]] std::expected<SnapshotHeader, int> sample(Request request, std::span<ProcessCounters> records);
 
   private:
     std::unique_ptr<bpf_object, void (*)(bpf_object*)> object_;
     std::unique_ptr<bpf_link, int (*)(bpf_link*)> link_;
     long ticks_;
+    int configuration_{-1};
+    std::uint32_t includeCgroup_{};
 };
 
 } // namespace procglass::collector

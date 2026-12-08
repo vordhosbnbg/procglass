@@ -35,13 +35,15 @@ std::expected<void, int> Client::connect() {
     return {};
 }
 
-std::expected<void, int> Client::request() {
+std::expected<void, int> Client::request(std::uint16_t fields) {
     if (pending_)
         return std::unexpected(EBUSY);
     if (socket_ < 0)
         if (const auto connected = connect(); !connected)
             return connected;
-    const auto sent = sendRequest(socket_, Request{.sequence = ++sequence_});
+    request_.fields = fields;
+    ++request_.sequence;
+    const auto sent = sendRequest(socket_, request_);
     if (sent)
         pending_ = true;
     else
@@ -52,7 +54,7 @@ std::expected<void, int> Client::request() {
 std::expected<SnapshotHeader, int> Client::receive(std::span<ProcessCounters> records) {
     if (!pending_)
         return std::unexpected(ENOTCONN);
-    auto result = receiveSnapshot(socket_, sequence_, records);
+    auto result = receiveSnapshot(socket_, request_, records);
     if (result)
         pending_ = false;
     else if (result.error() != EAGAIN && result.error() != EWOULDBLOCK)

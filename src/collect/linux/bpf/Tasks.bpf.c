@@ -42,11 +42,21 @@ struct signal_struct {
 struct sched_entity {
     unsigned long long sum_exec_runtime;
 };
+struct kernfs_node {
+    unsigned long long id;
+};
+struct cgroup {
+    struct kernfs_node* kn;
+};
+struct css_set {
+    struct cgroup* dfl_cgrp;
+};
 struct task_struct {
     int pid, tgid;
     unsigned long long start_boottime;
     struct sched_entity se;
     struct signal_struct* signal;
+    struct css_set* cgroups;
 };
 #pragma clang attribute pop
 
@@ -61,6 +71,7 @@ extern void bpf_rcu_read_lock(void) __ksym;
 extern void bpf_rcu_read_unlock(void) __ksym;
 
 enum { BPF_TASK_ITER_PROC_THREADS = 2, threadLimit = 2048 };
+volatile unsigned int includeCgroup;
 
 static __always_inline void readGroupCpu(struct task_struct* leader, struct TaskRow* row) {
     bpf_rcu_read_lock();
@@ -108,6 +119,12 @@ int sampleTasks(struct bpf_iter__task* context) {
     if (bpf_core_read(&row.startedNs, sizeof(row.startedNs), &task->start_boottime))
         return 0;
     readGroupCpu(task, &row);
+    if (includeCgroup && bpf_core_field_exists(task->cgroups) && bpf_core_field_exists(struct css_set, dfl_cgrp) &&
+        bpf_core_field_exists(struct cgroup, kn) && bpf_core_field_exists(struct kernfs_node, id)) {
+        bpf_rcu_read_lock();
+        row.cgroupId = BPF_CORE_READ(task, cgroups, dfl_cgrp, kn, id);
+        bpf_rcu_read_unlock();
+    }
     bpf_seq_write(context->meta->seq, &row, sizeof(row));
     return 0;
 }

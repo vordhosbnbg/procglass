@@ -133,3 +133,7 @@ Four order-balanced rounds compared the CPU-only sources in the same guest, with
 | 4 | 6.251 | 0.492 | 0.373 | 6.323 / 7.551 | 0.580 / 0.785 |
 
 Procfs returned 14,500 rows per round. BPF returned 14,500 or 14,501. Both sources reported zero omissions, unavailable CPU records and missed deadlines over all measured samples. The helper used 5,028 KiB of RSS and made 50 voluntary context switches per 50 requests. Its measured runtime and switch count stayed flat during all four procfs arms. These runs measured process identity and CPU collection. The desktop runs on the host still need to measure the shared cgroup and metadata work, archive, tray, live frame pacing and build impact before the adoption decision.
+
+### Unified cgroup identity parity
+
+The 0.10.8 foreground helper in the Arch guest sampled a requested task's unified cgroup ID under RCU. For each BPF process row, the unprivileged probe read `/proc/PID/cgroup` and compared the reported ID with the inode of the corresponding directory in the same cgroup v2 mount. All 155 rows matched in each of three snapshots. A sleeping process moved from `/procglass-first` to `/procglass-second` and then to the root, with observed IDs 2547, 2592 and 1 and unchanged PID and start ticks. CPU-only snapshots on the same socket before and after each membership request carried no cgroup field. This qualifies the numeric ID with a shared cgroup namespace and 64-bit directory inodes.

@@ -8,8 +8,8 @@ namespace procglass::collector {
 namespace {
 
 bool valid(const Request& request) {
-    return request.identifier == magic && request.protocolVersion == version &&
-           request.operation == Operation::snapshot;
+    return request.identifier == magic && request.protocolVersion == version && (request.fields & cpu) &&
+           !(request.fields & ~(cpu | cgroup));
 }
 
 bool valid(const SnapshotHeader& header) {
@@ -77,7 +77,7 @@ std::expected<void, int> sendSnapshot(int socket, const SnapshotHeader& header,
     return sendPacket(socket, parts, sizeof(header) + records.size_bytes());
 }
 
-std::expected<SnapshotHeader, int> receiveSnapshot(int socket, std::uint64_t sequence,
+std::expected<SnapshotHeader, int> receiveSnapshot(int socket, const Request& request,
                                                    std::span<ProcessCounters> storage) {
     storage = storage.first(std::min<std::size_t>(storage.size(), recordLimit));
     SnapshotHeader header;
@@ -85,11 +85,12 @@ std::expected<SnapshotHeader, int> receiveSnapshot(int socket, std::uint64_t seq
     const auto size = receivePacket(socket, parts);
     if (!size)
         return std::unexpected(size.error());
-    if (*size < sizeof(header) || !valid(header) || header.request.sequence != sequence ||
-        header.count > storage.size() || *size != sizeof(header) + header.count * sizeof(ProcessCounters))
+    if (*size < sizeof(header) || !valid(header) || header.request.sequence != request.sequence ||
+        header.request.fields != request.fields || header.count > storage.size() ||
+        *size != sizeof(header) + header.count * sizeof(ProcessCounters))
         return std::unexpected(EPROTO);
     for (const auto& record : storage.first(header.count))
-        if (!record.pid || (record.available & ~knownFields))
+        if (!record.pid || (record.available & ~request.fields))
             return std::unexpected(EPROTO);
     return header;
 }

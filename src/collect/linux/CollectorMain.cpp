@@ -152,7 +152,7 @@ std::expected<File, int> activatedSocket() {
     return socket;
 }
 
-int serve(int listener, std::optional<uid_t> uid, const TaskIterator& iterator, int signals) {
+int serve(int listener, std::optional<uid_t> uid, TaskIterator& iterator, int signals) {
     std::array<ProcessCounters, recordLimit> records{};
     std::array<File, 8> clients;
     for (;;) {

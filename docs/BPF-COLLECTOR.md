@@ -45,7 +45,7 @@ procglass --workloads-bpf /run/procglass-dev/collector.sock
 
 The desktop requests a snapshot every 100 ms. A failed request resets the process counter baseline and normal four-second procfs workload capture can resume. `--workloads-bpf-strict [SOCKET]` keeps the fast workload path selected for measurement and records gaps on missed replies. The existing `--workloads` mode selects the ordinary four-second collector. `--workloads-procfs-100ms` selects the 100 ms procfs comparison.
 
-The BPF backend currently reports process identity and scheduler CPU time. ProcGlass refreshes invocation metadata through procfs once a second and joins it by PID and start ticks. Per-process RSS and storage counters require their own parity checks before the BPF backend can publish them. Existing cgroup counters and GPU driver telemetry still supply their own observations.
+The desktop requests process identity and scheduler CPU time. The helper also supports a request for unified cgroup IDs. ProcGlass refreshes invocation metadata through procfs once a second and joins it by PID and start ticks. Per-process RSS and storage counters require their own parity checks before the BPF backend can publish them. Existing cgroup counters and GPU driver telemetry still supply their own observations.
 
 ## 100 ms parity and performance checks
 
