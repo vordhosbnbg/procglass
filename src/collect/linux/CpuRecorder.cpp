@@ -72,7 +72,7 @@ struct CpuRecorder::WorkloadSampler {
     ProcessScan tasks;
     CgroupScan groups;
     AttributionCapture capture;
-    const Milliseconds period;
+    const Milliseconds period, servicePeriod;
     const bool fallback;
     const std::uint16_t collectorFields;
     std::unique_ptr<collector::Client> client;
@@ -87,7 +87,9 @@ struct CpuRecorder::WorkloadSampler {
 
     explicit WorkloadSampler(WorkloadOptions options)
         : capture(sysconf(_SC_CLK_TCK), options.fast ? WorkloadHistory::fastFrameLimit : WorkloadHistory::frameLimit),
-          period(options.fast ? 100ms : AttributionCapture::cadence), fallback(options.fallback),
+          period(options.fast ? 100ms : AttributionCapture::cadence),
+          servicePeriod(options.fast ? AttributionCapture::fastServiceCadence : AttributionCapture::cadence),
+          fallback(options.fallback),
           collectorFields(collector::cpu | (options.kernelMembership ? collector::cgroup : 0u)) {
         if (!options.collectorSocket.empty()) {
             client = std::make_unique<collector::Client>(options.collectorSocket);
@@ -187,11 +189,14 @@ struct CpuRecorder::WorkloadSampler {
         return merged;
     }
 
-    void resolveMembership(std::span<const CgroupObservation> observedGroups) {
+    void indexGroupPaths() {
         groupPaths.clear();
-        for (const auto& group : observedGroups)
+        for (const auto& group : groups.groups())
             groupPaths.emplace_back(group.id, group.path);
         std::ranges::sort(groupPaths, {}, &GroupPath::first);
+    }
+
+    void resolveMembership() {
         for (std::size_t i = 0; i < merged.size(); ++i) {
             const auto& row = (*records)[i];
             if (!(row.available & collector::cgroup))
@@ -201,16 +206,19 @@ struct CpuRecorder::WorkloadSampler {
             merged[i].cgroup =
                 group != groupPaths.end() && group->first == row.cgroupId ? group->second : std::string_view{};
         }
-        groupPaths.clear();
     }
 
     GpuClientScan clients;
     std::array<TrackedDisk, DeviceNames::maxIoDevices> disks;
-    AttributionInput read(const std::optional<DeviceCounters>& disk, HardwareSampler& sampler,
-                          const TrackingSources& sources, const HardwareReading* hardware,
-                          const std::optional<collector::SnapshotHeader>& snapshot, Milliseconds elapsed,
-                          ServiceAttributionInput& services, Milliseconds& serviceBoot, Milliseconds& serviceAwake) {
-        AttributionInput input{};
+    struct ServiceSample {
+        ServiceAttributionInput input;
+        Milliseconds boot{}, awake{};
+    };
+
+    ServiceSample readServices(HardwareSampler& sampler, const TrackingSources& sources,
+                               const HardwareReading* hardware) {
+        ServiceSample sample;
+        auto& services = sample.input;
         unsigned diskCount = 0;
         const auto& devices = sampler.devices();
         for (unsigned i = 0; i < devices.disks.size(); ++i) {
@@ -221,8 +229,30 @@ struct CpuRecorder::WorkloadSampler {
         }
         services.otherDisks = std::span(disks).first(diskCount);
         services.primaryDisk = sampler.defaultDisk();
+        const auto disk = services.primaryDisk < DeviceNames::maxIoDevices && sources.disks[services.primaryDisk]
+                              ? (hardware ? hardware->disk : sampler.readDisk())
+                              : std::nullopt;
         if (disk)
             services.disk = DiskStamp{disk->identity, disk->generation};
+        const auto groupStartBoot = clockTime(CLOCK_BOOTTIME);
+        const auto groupStartAwake = clockTime(CLOCK_MONOTONIC);
+        services.coverage.groupScan =
+            groups.sample(disk ? std::optional(disk->identity) : std::nullopt, services.otherDisks);
+        sample.awake = (groupStartAwake + clockTime(CLOCK_MONOTONIC)) / 2;
+        sample.boot = (groupStartBoot + clockTime(CLOCK_BOOTTIME)) / 2;
+        services.period = servicePeriod;
+        services.groups = groups.groups();
+        if (collectorFields & collector::cgroup)
+            indexGroupPaths();
+        services.coverage.missedGroups = groups.coverage().missed;
+        services.coverage.missingGroupIo = groups.coverage().missingIo;
+        services.coverage.omitted = groups.coverage().overflow;
+        return sample;
+    }
+
+    AttributionInput read(HardwareSampler& sampler, const TrackingSources& sources,
+                          const std::optional<collector::SnapshotHeader>& snapshot, Milliseconds elapsed) {
+        AttributionInput input{};
         sampler.readGpuClients(sources, clients);
         input.gpuClients = &clients;
         input.period = client && !snapshot ? AttributionCapture::cadence : period;
@@ -232,6 +262,8 @@ struct CpuRecorder::WorkloadSampler {
             input.coverage.omitted = snapshot->omitted;
             input.coverage.missingTaskCpu = snapshot->unavailable;
             input.processes = merge(*snapshot, elapsed);
+            if (snapshot->request.fields & collector::cgroup)
+                resolveMembership();
             input.coverage.missingTaskIo = static_cast<unsigned>(
                 std::ranges::count_if(input.processes, [](const ProcessObservation& task) { return !task.io; }));
         } else if (cpuTasks) {
@@ -258,19 +290,6 @@ struct CpuRecorder::WorkloadSampler {
             input.coverage.omitted = tasks.coverage().overflow;
             metadataAt = {};
         }
-        const auto groupStartBoot = clockTime(CLOCK_BOOTTIME);
-        const auto groupStartAwake = clockTime(CLOCK_MONOTONIC);
-        services.coverage.groupScan =
-            groups.sample(disk ? std::optional(disk->identity) : std::nullopt, services.otherDisks);
-        serviceAwake = (groupStartAwake + clockTime(CLOCK_MONOTONIC)) / 2;
-        serviceBoot = (groupStartBoot + clockTime(CLOCK_BOOTTIME)) / 2;
-        services.period = input.period;
-        services.groups = groups.groups();
-        if (snapshot && (snapshot->request.fields & collector::cgroup))
-            resolveMembership(services.groups);
-        services.coverage.missedGroups = groups.coverage().missed;
-        services.coverage.missingGroupIo = groups.coverage().missingIo;
-        services.coverage.omitted = groups.coverage().overflow;
         return input;
     }
 };
@@ -420,8 +439,11 @@ void CpuRecorder::setGraphLayout(const GraphLayout& layout) {
         return;
     capture_.retainSources(next);
     continuousWorkSources_.intersect(next);
+    continuousServiceSources_.intersect(next);
     if (workInFlight_)
         workInFlight_->intersect(next);
+    if (serviceInFlight_)
+        serviceInFlight_->intersect(next);
     if (inFlight_)
         inFlight_->intersect(next);
     requestedTracking_ = next;
@@ -431,7 +453,8 @@ void CpuRecorder::collect() {
     using Microseconds = std::chrono::microseconds;
     const auto bootOrigin = clockTime(CLOCK_BOOTTIME);
     const auto awakeOrigin = clockTime(CLOCK_MONOTONIC);
-    CaptureSchedule schedule{bool(workloads_), workloads_ ? workloads_->period : AttributionCapture::cadence};
+    CaptureSchedule schedule{bool(workloads_), workloads_ ? workloads_->period : AttributionCapture::cadence,
+                             workloads_ ? workloads_->servicePeriod : AttributionCapture::cadence};
     const bool bpf = workloads_ && workloads_->client;
     const char* trace = std::getenv("PROCGLASS_TRACE_FRAMES");
     const bool traceWork = trace && std::string_view(trace) == "1";
@@ -451,7 +474,7 @@ void CpuRecorder::collect() {
         const bool gap = bpf && std::exchange(workloads_->gap, false);
         const bool scan = bpf ? due.workloads.has_value() && !snapshot && !gap && workloads_->useFallback(elapsed)
                               : due.workloads.has_value();
-        if (!due.hardware && !snapshot && !scan && !gap)
+        if (!due.hardware && !due.services && !snapshot && !scan && !gap)
             continue;
         HardwareReading hardware;
         std::optional<CpuCounters> cpu;
@@ -463,6 +486,8 @@ void CpuRecorder::collect() {
                 inFlight_ = sources;
             if (scan || snapshot || gap)
                 workInFlight_ = sources;
+            if (due.services)
+                serviceInFlight_ = sources;
         }
         if (due.hardware) {
             sampler_.setTracking(sources);
@@ -474,10 +499,11 @@ void CpuRecorder::collect() {
         }
         const auto boot = clockTime(CLOCK_BOOTTIME) - bootOrigin;
         const auto awake = clockTime(CLOCK_MONOTONIC) - awakeOrigin;
+        std::optional<WorkloadSampler::ServiceSample> services;
+        if (due.services)
+            services = workloads_->readServices(sampler_, sources, due.hardware ? &hardware : nullptr);
         std::optional<AttributionInput> work;
-        std::optional<ServiceAttributionInput> services;
         Milliseconds workBoot{}, workAwake{};
-        Milliseconds serviceBoot{}, serviceAwake{};
         Microseconds desktopRead{};
         if (gap) {
             work.emplace();
@@ -486,13 +512,10 @@ void CpuRecorder::collect() {
             workBoot = boot;
             workAwake = awake;
         } else if (scan || snapshot) {
-            const auto primary = sampler_.defaultDisk();
-            const auto disk = primary < DeviceNames::maxIoDevices && sources.disks[primary]
-                                  ? (due.hardware ? hardware.disk : sampler_.readDisk())
-                                  : std::nullopt;
+            const auto processStartBoot = services && !snapshot ? clockTime(CLOCK_BOOTTIME) - bootOrigin : boot;
+            const auto processStartAwake = services && !snapshot ? clockTime(CLOCK_MONOTONIC) - awakeOrigin : awake;
             const auto readStart = traceWork ? clockTime<Microseconds>(CLOCK_MONOTONIC) : Microseconds{};
-            work = workloads_->read(disk, sampler_, sources, due.hardware ? &hardware : nullptr, snapshot, elapsed,
-                                    services.emplace(), serviceBoot, serviceAwake);
+            work = workloads_->read(sampler_, sources, snapshot, elapsed);
             if (traceWork)
                 desktopRead = clockTime<Microseconds>(CLOCK_MONOTONIC) - readStart;
             if (snapshot) {
@@ -502,8 +525,8 @@ void CpuRecorder::collect() {
                 workBoot = midpoint(snapshot->bootBeginNs, snapshot->bootEndNs) - bootOrigin;
                 workAwake = midpoint(snapshot->awakeBeginNs, snapshot->awakeEndNs) - awakeOrigin;
             } else {
-                workBoot = (boot + clockTime(CLOCK_BOOTTIME) - bootOrigin) / 2;
-                workAwake = (awake + clockTime(CLOCK_MONOTONIC) - awakeOrigin) / 2;
+                workBoot = (processStartBoot + clockTime(CLOCK_BOOTTIME) - bootOrigin) / 2;
+                workAwake = (processStartAwake + clockTime(CLOCK_MONOTONIC) - awakeOrigin) / 2;
             }
         }
         {
@@ -512,13 +535,16 @@ void CpuRecorder::collect() {
                 continuousWorkSources_.intersect(*workInFlight_);
                 work->continuous = &continuousWorkSources_;
                 workloads_->capture.observe(workBoot, workAwake, *work);
-                if (services) {
-                    services->continuous = &continuousWorkSources_;
-                    workloads_->capture.observeServices(serviceBoot - bootOrigin, serviceAwake - awakeOrigin,
-                                                        *services);
-                }
                 continuousWorkSources_ = *workInFlight_;
                 workInFlight_.reset();
+            }
+            if (services) {
+                continuousServiceSources_.intersect(*serviceInFlight_);
+                services->input.continuous = &continuousServiceSources_;
+                workloads_->capture.observeServices(services->boot - bootOrigin, services->awake - awakeOrigin,
+                                                    services->input);
+                continuousServiceSources_ = *serviceInFlight_;
+                serviceInFlight_.reset();
             }
             if (due.hardware) {
                 if (*inFlight_ != sources) {
@@ -536,13 +562,19 @@ void CpuRecorder::collect() {
             std::fprintf(stderr,
                          "procglass workload-sample ms=%ld origin_ms=%ld observed_ms=%ld slot_ms=%ld completed_ms=%ld "
                          "desktop_us=%ld helper_us=%llu source=%d records=%zu omitted=%u missed=%u proc_missed=%u "
-                         "scan_ok=%d groups=%zu groups_missed=%u\n",
+                         "scan_ok=%d\n",
                          clockTime(CLOCK_MONOTONIC).count(), awakeOrigin.count(), workBoot.count(), workSlot.count(),
                          completion.count(), desktopRead.count(), static_cast<unsigned long long>(helperRead),
                          static_cast<int>(work->coverage.source), work->processes.size(), work->coverage.omitted,
-                         work->coverage.missingTaskCpu, work->coverage.missedProcesses, work->coverage.processScan,
-                         services ? services->groups.size() : 0, services ? services->coverage.missedGroups : 0);
+                         work->coverage.missingTaskCpu, work->coverage.missedProcesses, work->coverage.processScan);
         }
+        if (traceWork && services)
+            std::fprintf(stderr,
+                         "procglass service-sample origin_ms=%ld observed_ms=%ld slot_ms=%ld scan_ok=%d groups=%zu "
+                         "groups_missed=%u omitted=%u\n",
+                         awakeOrigin.count(), (services->boot - bootOrigin).count(), due.services->count(),
+                         services->input.coverage.groupScan, services->input.groups.size(),
+                         services->input.coverage.missedGroups, services->input.coverage.omitted);
         notify(ready_);
     } while (
         waitForDeadline(timer_, control_, bootOrigin + schedule.nextDeadline(), bpf ? workloads_->pendingFd() : -1));

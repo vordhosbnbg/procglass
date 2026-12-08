@@ -33,7 +33,8 @@ std::string_view SubjectInfo::unit() const {
     }
     return {};
 }
-WorkloadHistory::WorkloadHistory(unsigned capacity) {
+WorkloadHistory::WorkloadHistory(unsigned capacity, unsigned serviceCapacity)
+    : serviceCapacity_(std::clamp(serviceCapacity, 1u, fastFrameLimit)) {
     processes_.frames.resize(std::clamp(capacity, 1u, fastFrameLimit));
     // Grow the catalog on discovery. Spare slots retain their bounded strings for future identities.
     free_.reserve(catalogLimit);
@@ -77,6 +78,7 @@ unsigned WorkloadHistory::publishTo(WorkloadHistory& destination) const {
     destination.publicationId_ = publicationId_;
     destination.nextSerial_ = nextSerial_;
     destination.writing_ = writing_;
+    destination.serviceCapacity_ = serviceCapacity_;
     destination.writer_.owned = false;
     return copied;
 }
@@ -160,7 +162,7 @@ void WorkloadHistory::beginFrame(Milliseconds begin, Milliseconds end, SubjectKi
     writing_ = kind;
     auto& source = kind == SubjectKind::process ? processes_ : services_;
     if (source.frames.empty())
-        source.frames.resize(processes_.frames.size());
+        source.frames.resize(serviceCapacity_);
     if (source.count == source.frames.size())
         removeOldest(source);
     source.current = (source.first + source.count) % source.frames.size();

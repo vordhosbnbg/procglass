@@ -29,6 +29,7 @@ struct ServiceAttributionInput {
 class AttributionCapture {
   public:
     static constexpr Milliseconds cadence = std::chrono::seconds(4);
+    static constexpr Milliseconds fastServiceCadence = std::chrono::milliseconds(500);
     explicit AttributionCapture(long cpuTicksPerSecond, unsigned capacity = WorkloadHistory::frameLimit);
     void observe(Milliseconds boot, Milliseconds awake, const AttributionInput& input);
     void observeServices(Milliseconds boot, Milliseconds awake, const ServiceAttributionInput& input);

@@ -18,7 +18,10 @@ bool continuous(Milliseconds elapsed, Milliseconds awakeElapsed, Milliseconds pe
 }
 } // namespace
 AttributionCapture::AttributionCapture(long cpuTicksPerSecond, unsigned capacity)
-    : history_(capacity), ticks_(cpuTicksPerSecond) {
+    : history_(capacity, capacity == WorkloadHistory::fastFrameLimit
+                             ? 1 + WorkloadHistory::retention / fastServiceCadence
+                             : capacity),
+      ticks_(cpuTicksPerSecond) {
     for (auto* v : {&previousProcesses_, &currentProcesses_})
         v->reserve(ProcessScan::limit);
     for (auto* v : {&previousGroups_, &currentGroups_})

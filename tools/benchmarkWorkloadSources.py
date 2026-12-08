@@ -101,7 +101,7 @@ def summarizeTrace(log, result, mode):
     expectedSource = 1 if mode == "bpf" else 0
     origin = None
     with log.open() as stream:
-        samples, presentations, discards = [], [], 0
+        samples, services, presentations, discards = [], [], [], 0
         for line in stream:
             fields = {k: int(v) for k, v in re.findall(r"(\w+)=(-?\d+)", line)}
             if line.startswith("procglass workload-sample "):
@@ -109,6 +109,11 @@ def summarizeTrace(log, result, mode):
                 stamp = origin + fields["slot_ms"] * 1000
                 if result["startUs"] <= stamp < result["endUs"]:
                     samples.append(fields)
+                continue
+            if line.startswith("procglass service-sample "):
+                stamp = (fields["origin_ms"] + fields["slot_ms"]) * 1000
+                if result["startUs"] <= stamp < result["endUs"]:
+                    services.append(fields)
                 continue
             stamp = fields.get("us", fields.get("paint_us", -1))
             if not result["startUs"] <= stamp < result["endUs"]:
@@ -128,6 +133,7 @@ def summarizeTrace(log, result, mode):
     observed = [complete[slot] for slot in expected if slot in complete]
     missing = len(expected) - len(observed)
     late = sum(sample["completed_ms"] - sample["slot_ms"] >= period for sample in observed)
+    groups = services or [sample for sample in observed if "groups" in sample]
     return {
         "workloadSources": {str(src): sum(sample["source"] == src for sample in samples) for src in (0, 1, 2)},
         "sampleSpacingMs": [b["observed_ms"] - a["observed_ms"] for a, b in zip(observed, observed[1:])],
@@ -139,11 +145,13 @@ def summarizeTrace(log, result, mode):
         "lateCompletions": late,
         "missedDeadlines": missing + late,
         "records": [sample["records"] for sample in observed],
-        "groups": [sample["groups"] for sample in observed],
+        "groups": [sample["groups"] for sample in groups],
+        "serviceSamples": sum(sample["scan_ok"] for sample in services),
+        "serviceSampleSpacingMs": [b["observed_ms"] - a["observed_ms"] for a, b in zip(services, services[1:])],
         "omitted": sum(sample["omitted"] for sample in samples),
         "missingCpu": sum(sample["missed"] for sample in samples),
         "missedProcesses": sum(sample["proc_missed"] for sample in samples),
-        "missedGroups": sum(sample["groups_missed"] for sample in samples),
+        "missedGroups": sum(sample["groups_missed"] for sample in groups),
         "presentationSpacingMs": [(b - a) / 1e6 for a, b in zip(presentations, presentations[1:])],
         "presented": len(presentations),
         "discarded": discards,

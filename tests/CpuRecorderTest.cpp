@@ -20,13 +20,13 @@ bool independentDeadlines() {
     CaptureSchedule schedule{true};
     schedule.setInterval(SamplingInterval{19}, 0ms);
     const auto baseline = schedule.takeDue(0ms);
-    if (baseline.hardware != 0ms || baseline.workloads != 0ms)
+    if (baseline.hardware != 0ms || baseline.workloads != 0ms || baseline.services != 0ms)
         return false;
     for (auto time : {4s, 8s}) {
         if (schedule.nextDeadline() != time)
             return false;
         const auto due = schedule.takeDue(time);
-        if (due.hardware || due.workloads != time)
+        if (due.hardware || due.workloads != time || due.services != time)
             return false;
     }
     const auto slow = schedule.takeDue(10s);
@@ -41,10 +41,23 @@ bool independentDeadlines() {
         return false;
     CaptureSchedule hardwareOnly{false};
     const auto first = hardwareOnly.takeDue(0ms);
-    if (first.hardware != 0ms || first.workloads || hardwareOnly.nextDeadline() != 100ms)
+    if (first.hardware != 0ms || first.workloads || first.services || hardwareOnly.nextDeadline() != 100ms)
         return false;
     hardwareOnly.setInterval(SamplingInterval{19}, 0ms);
-    return hardwareOnly.nextDeadline() == 10s;
+    if (hardwareOnly.nextDeadline() != 10s)
+        return false;
+    CaptureSchedule mixed{true, 100ms, AttributionCapture::fastServiceCadence};
+    mixed.setInterval(SamplingInterval{19}, 0ms);
+    for (unsigned tick = 0; tick <= 20; ++tick) {
+        const auto now = tick * 100ms;
+        const auto due = mixed.takeDue(now);
+        if (due.workloads != now || due.services.has_value() != (tick % 5 == 0) ||
+            (due.services && due.services != now) || due.hardware.has_value() != (tick == 0) ||
+            mixed.nextDeadline() != now + 100ms)
+            return false;
+    }
+    const auto late = mixed.takeDue(7350ms);
+    return !late.hardware && late.workloads == 7300ms && late.services == 7s && mixed.nextDeadline() == 7400ms;
 }
 
 bool variableIntervals() {

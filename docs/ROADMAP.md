@@ -6,12 +6,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
-### R-051 · Cache cgroup discovery and sample service counters separately
-
-**Depends on** R-047 and R-050. Reuse 100 ms BPF cgroup IDs to associate processes with cached paths and service identities. Resolve unfamiliar IDs promptly through a current member when available, verifying the directory identity before caching the path. Reconcile the cgroup tree on a slower schedule to discover groups without observed members and remove obsolete entries. Bound paths, cached descriptors and lookup work. Reuse validated directories for counter reads where that reduces measured cost. Start with a 500 ms service counter interval and retain exact cumulative `cpu.stat` and `io.stat` semantics at the observation boundaries.
-
-**Accept when** a known membership change is visible on the next BPF sample and discovering an unfamiliar ID leaves process CPU deadlines intact. Exercise migration, empty groups with charged work, removal and recreation at the same path, unreadable directories and cache limits. Show an unresolved path until the ID can be verified. Preserve cgroup counter rates and coverage across the longer intervals. Treat a process CPU delta that spans an observed migration as an uncertain split when rolling it up by service. Measure discovery, CPU and I/O read costs individually.
-
 ### R-052 · Resolve invocation metadata on first sight and refresh selectively
 
 **Depends on** R-008 and R-047. Publish newly observed process CPU by PID and start ticks immediately. Queue targeted reads for invocation metadata independently of the 100 ms deadline, with a bound on pending work and retained bytes. Validate the process lifetime when joining the result. Keep its CPU history and counter baseline linked while metadata arrives or changes, and record when the metadata was observed. Reuse metadata for known lifetimes, revalidate them more slowly, and use an exec notification where practical to invalidate an entry promptly. Use the existing periodic path to recover from unavailable or missed notifications. Skip per-process I/O reads on the BPF metadata path when their results would be discarded.
@@ -47,6 +41,14 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 **Accept when** a mixed-cadence fixture retains a 100 ms CPU burst alongside a 500 ms service total and delayed, timestamped GPU samples. The plots and inspector identify the contributing intervals, distinguish zero from missing data and handle counter resets, reconnects and expired buffers. Keep five minutes of history with bounded storage, preserve delayed-reader ownership and verify continuous live scrolling when supplemental observations arrive.
 
 **Service intervals, 2026-12-08 · 0.11.2.** Process and cgroup observations have separate bounded histories and counter baselines. Service rates use the elapsed time between cgroup reads. Service lanes, disk contributor queries and the inspector use those intervals. The mixed-cadence fixture checked a late 500 ms service observation alongside 100 ms CPU, resets, measured zero, a missing scan, retention and an owned delayed reader. Clang Debug and Release passed 27/27. The cgroup read schedule changes in R-051. Independent GPU and VRAM observations and native live-scroll qualification remain open.
+
+### R-051 · Cache cgroup discovery and sample service counters separately
+
+**Depends on** R-047 and R-050. Reuse 100 ms BPF cgroup IDs to associate processes with cached paths and service identities. Resolve unfamiliar IDs promptly through a current member when available, verifying the directory identity before caching the path. Reconcile the cgroup tree on a slower schedule to discover groups without observed members and remove obsolete entries. Bound paths, cached descriptors and lookup work. Reuse validated directories for counter reads where that reduces measured cost. Start with a 500 ms service counter interval and retain exact cumulative `cpu.stat` and `io.stat` semantics at the observation boundaries.
+
+**Accept when** a known membership change is visible on the next BPF sample and discovering an unfamiliar ID leaves process CPU deadlines intact. Exercise migration, empty groups with charged work, removal and recreation at the same path, unreadable directories and cache limits. Show an unresolved path until the ID can be verified. Preserve cgroup counter rates and coverage across the longer intervals. Treat a process CPU delta that spans an observed migration as an uncertain split when rolling it up by service. Measure discovery, CPU and I/O read costs individually.
+
+**Service cadence, 2026-12-08 · 0.11.3.** Fast modes schedule cgroup reads every 500 ms and keep the latest path index between reads. Clang Debug and Release passed 27/27. Ten-second native Release traces on a 119.85 Hz KWin output captured 100/100 process deadlines and 20/20 service scans in each arm. BPF and procfs had zero discarded presentations and maximum presentation gaps of 8.34 and 16.69 ms. Raw traces are under `build/profiles/workload-service-0.11.3/`. This short run verified cadence and pacing. Targeted discovery, topology reconciliation, descriptor reuse, migration coverage and cost attribution remain open.
 
 ## Exploration
 

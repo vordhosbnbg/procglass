@@ -78,7 +78,7 @@ class WorkloadHistory {
     static constexpr unsigned catalogLimit = 6144, frameLimit = 76, samplesPerFrame = 3072;
     static constexpr Milliseconds retention = std::chrono::minutes(5);
     static constexpr unsigned fastFrameLimit = 3001;
-    explicit WorkloadHistory(unsigned capacity = frameLimit);
+    explicit WorkloadHistory(unsigned capacity = frameLimit, unsigned serviceCapacity = frameLimit);
     // Publish owned frame storage. Returns the number of numeric sample records copied.
     unsigned publishTo(WorkloadHistory& destination) const;
     [[nodiscard]] std::uint64_t publicationId() const {
@@ -141,6 +141,7 @@ class WorkloadHistory {
     std::vector<SubjectSlot> free_;
     FrameSeries processes_, services_;
     SubjectKind writing_{SubjectKind::process};
+    unsigned serviceCapacity_{};
     Milliseconds latest_{};
     std::uint64_t nextSerial_{1}, publicationId_{};
 };
