@@ -109,7 +109,7 @@ For membership alone, the matching figures were 0.95, 0.40, 0.28 and 0.003 ms. R
 
 The first BPF snapshot carries process identities and CPU counters. ProcGlass 0.10.6 has a matched procfs control that reads those fields every 100 ms, refreshes invocation metadata once a second, and uses the same cgroup and GPU collectors and five-minute history as the BPF mode. The normal four-second procfs collector provides a reference with its usual field coverage. [Benchmark commands](../BPF-COLLECTOR.md#100-ms-parity-and-performance-checks)
 
-The harness smoke test on 2026-12-08 used Clang Release and a 119.85 Hz private KWin output with the 1200 × 820 live overview. Two runs per source used six-second tray and visible intervals and the same eight-job build. In the 100 ms CPU-only control, whole-process CPU was 17.84–24.43% of one core in the tray, 14.93–14.97% during the build and 27.93–30.60% in the live window. The corresponding four-second ranges were 2.35–2.40%, 1.18–1.21% and 7.77–8.65%. A separate 100 ms trace observed 60 samples per six-second tray and live interval and 716 confirmed live presentations with zero discards. An isolated procfs probe observed 339 process records per scan and recorded zero missed deadlines across two 20-scan runs. These are control and harness checks. The privileged helper is needed for the paired BPF results and the adoption decision.
+The harness smoke test on 2026-12-08 used Clang Release and a 119.85 Hz private KWin output with the 1200 × 820 live overview. Two runs per source used six-second tray and visible intervals and the same eight-job build. In the 100 ms CPU-only control, whole-process CPU was 17.84–24.43% of one core in the tray, 14.93–14.97% during the build and 27.93–30.60% in the live window. The corresponding four-second ranges were 2.35–2.40%, 1.18–1.21% and 7.77–8.65%. A separate 100 ms trace observed 60 samples per six-second tray and live interval and 716 confirmed live presentations with zero discards. An isolated procfs probe observed 339 process records per scan and recorded zero missed deadlines across two 20-scan runs. [Paired host comparison](#paired-100-ms-desktop-benchmark)
 
 A separate CPU-only procfs trace warmed the archive for 302 seconds. The following 12-second intervals observed 120 tray samples and 119 live samples. Median sample spacing was 100 ms in each interval. KWin confirmed 1,437 live presentations with zero discards and 8.34 ms median spacing. Resident memory was 106.3 MiB in the unopened tray and 361.5 MiB with the overview open. These diagnostic observations establish the mature procfs control.
 
@@ -119,7 +119,51 @@ The 0.10.10 trace records the scheduled slot, completed acquisition and archive 
 
 A Clang Release smoke run at 119.85 Hz on the host accounted for all 60, 113 and 60 scheduled 100 ms procfs samples in the unopened tray, 11.30-second eight-job build, and visible overview respectively. None were late. Median desktop acquisition took 18.56, 13.94 and 21.63 ms respectively. The visible window recorded 717 presentations and zero discards in six seconds. The four-second reference also completed each scheduled sample across all three cases.
 
-In the Arch KVM guest, a separate unprivileged 0.10.10 recorder used the socket-activated BPF helper and completed all 30 scheduled samples in three seconds. Observed spacing was 100–101 ms. The median iterator and recorder acquisition times were 164 µs and 2.15 ms, with a median 2 ms from deadline to completed observation. This exercised the BPF instrumentation and resolved each sample to its original scheduled slot. Paired desktop timing remains pending on the host.
+In the Arch KVM guest, a separate unprivileged 0.10.10 recorder used the socket-activated BPF helper and completed all 30 scheduled samples in three seconds. Observed spacing was 100–101 ms. The median iterator and recorder acquisition times were 164 µs and 2.15 ms, with a median 2 ms from deadline to completed observation.
+
+### Paired 100 ms desktop benchmark
+
+The 2026-12-08 comparison used 0.10.10 at `b2868fe`, built with Clang 23.1.5 in Release on Arch Linux 7.3.7-zen1-1-zen. The host had a Core i7-5820K and GeForce RTX 3080 Ti with driver 620.85.02. Both fast modes ran the same 1200 × 820 six-row overview on a private 119.85 Hz KWin output with 100 ms hardware sampling, one-second invocation metadata refresh, the existing cgroup and GPU readers, and five minutes of workload retention. The BPF mode used the foreground helper. The matched process fields were PID lifetime and cumulative CPU. The normal four-second procfs mode also supplied its RSS and storage I/O fields.
+
+On the host, the unprivileged probe verified PID and start ticks and bracketed cumulative CPU against procfs for all 12 observations of a process with two workers, including the four observations after the workers exited. Two 120-sample runs per source at 100 ms observed about 389–390 process rows per sample with zero deadline misses and zero reported omissions or unavailable CPU values. Procfs used 8.74–9.20 ms of CPU per sample. BPF used 1.30–1.34 ms including the helper, which accounted for 1.23–1.26 ms. Median acquisition latency was 9.05–9.06 ms with procfs and 1.33–1.37 ms with BPF. The paired isolated CPU savings were 85–86%.
+
+The uninstrumented desktop runs warmed for 32 seconds. Each measured 12 seconds in the unopened tray, a clean eight-job build of `procglass_core` and `procglass_linux` in the tray, and 12 seconds in the visible overview. The source order was procfs, BPF, then the four-second reference in round one, and reversed in round two. Values are percentages of one logical CPU, shown in round order. The total includes user and kernel CPU for the app and any active helper. The kernel split comes from the procfs accounting ticks.
+
+| Phase | Mode | Total CPU | Desktop CPU | Helper CPU | Kernel CPU |
+|---|---|---:|---:|---:|---:|
+| Tray | Procfs 100 ms | 23.02 / 18.54 | 23.02 / 18.54 | — | 18.17 / 15.25 |
+| Tray | BPF 100 ms | 18.14 / 16.83 | 16.72 / 15.39 | 1.41 / 1.44 | 14.75 / 14.08 |
+| Tray | Procfs 4 s | 1.98 / 2.06 | 1.98 / 2.06 | — | 1.50 / 1.42 |
+| Build | Procfs 100 ms | 16.10 / 17.00 | 16.10 / 17.00 | — | 13.47 / 14.27 |
+| Build | BPF 100 ms | 12.53 / 12.83 | 11.51 / 11.86 | 1.02 / 0.97 | 10.73 / 11.12 |
+| Build | Procfs 4 s | 1.22 / 1.28 | 1.22 / 1.28 | — | 0.46 / 0.53 |
+| Live overview | Procfs 100 ms | 29.46 / 31.86 | 29.46 / 31.86 | — | 22.42 / 24.33 |
+| Live overview | BPF 100 ms | 22.06 / 24.30 | 20.67 / 22.92 | 1.39 / 1.38 | 17.67 / 19.42 |
+| Live overview | Procfs 4 s | 8.40 / 8.09 | 8.40 / 8.09 | — | 4.92 / 4.58 |
+
+BPF cut total CPU in each paired round by 9–21% in the tray, 22–25% during the build and 24–25% in the overview. The eight-job builds took 10.76 / 10.30 seconds with 100 ms procfs, 10.62 / 11.06 seconds with BPF, and 10.85 / 11.30 seconds with the four-second reference. The timings varied across the two rounds.
+
+Combined voluntary context switches per second, used as a wakeup proxy, rose from about 60 in the tray and 60–61 during the build with 100 ms procfs to 90–91 and 91–94 with BPF. The overview measured 928–929 with procfs and 944–947 with BPF. In the shorter timing runs the fast procfs and BPF modes used about 55 and 60 MiB of combined RSS in the tray.
+
+The separate diagnostic pass warmed each fast source for 302 seconds. Each had published 3,021 workload observations before its tray measurement. The acquisition times below report median and p95 wall time. Desktop acquisition includes the shared readers and attribution input preparation. The helper column covers the kernel iterator read.
+
+| Phase | Procfs slots completed / due | BPF slots completed / due | Procfs desktop ms | BPF desktop ms | BPF helper ms |
+|---|---:|---:|---:|---:|---:|
+| Tray | 120 / 120 | 120 / 120 | 21.82 / 41.85 | 11.40 / 25.11 | 1.31 / 1.58 |
+| Build | 105 / 105 | 112 / 112 | 14.75 / 25.82 | 8.77 / 19.88 | 0.89 / 1.19 |
+| Live overview | 120 / 120 | 120 / 120 | 19.89 / 40.54 | 12.80 / 28.68 | 1.33 / 1.59 |
+
+Neither fast source completed a slot late. Median sample spacing was 100 ms in each case. The p95 was 106–110 ms with procfs and 100 ms with BPF. The deadline-to-observation p95 was 42, 26 and 41 ms with procfs and 27, 21 and 30 ms with BPF across the tray, build and overview. Both fast traces observed 105 cgroups and 381–392 process rows per sample across the phases. They reported zero omissions, missing CPU values or group read failures. Procfs recorded five missed process reads during the build.
+
+At mature retention, combined procfs and BPF RSS was 106.33 and 111.49 MiB in the tray, 106.37 and 111.51 MiB during the build, and 325.78 and 331.28 MiB in the overview. Median and p95 presentation spacing were 8.34 ms for both fast modes, with zero discards. Procfs presented 1,435 frames in its 12-second overview window and BPF presented 1,414. Both recorded four multi-refresh intervals. Procfs peaked at 16.69 ms. BPF recorded three 66.75 ms intervals and one 41.72 ms interval in its trace.
+
+The four-second trace warmed for 32 seconds and completed all eight scheduled slots across the three phases. It used 45.84 MiB in the tray and 206.88 MiB in the overview. The overview presented 1,434 frames with zero discards and 8.34 ms median and p95 spacing.
+
+#### Adoption decision
+
+Keep BPF as the preferred opt-in backend for 100 ms workload capture on qualified Linux kernels. Keep the standard workload mode at four seconds. The helper reduces CPU at 100 ms, and the fast BPF tray still uses 17–18% of one logical CPU and around 90 voluntary context switches per second compared with 2% and 60 switches per second at four seconds. The frame gaps in the mature BPF trace also warrant keeping the fast mode opt-in. The production BPF mode supplies CPU and unified cgroup membership. Use procfs modes for per-process RSS and storage I/O.
+
+The host run's raw timing JSON, parity log and traces are under `build/profiles/bpf-workloads/host-0.10.10/`.
 
 ### Kernel and socket qualification
 
@@ -140,7 +184,7 @@ Four order-balanced rounds compared the CPU-only sources in the same guest, with
 | 3 | 6.643 | 0.456 | 0.344 | 6.399 / 8.796 | 0.556 / 0.676 |
 | 4 | 6.251 | 0.492 | 0.373 | 6.323 / 7.551 | 0.580 / 0.785 |
 
-Procfs returned 14,500 rows per round. BPF returned 14,500 or 14,501. Both sources reported zero omissions, unavailable CPU records and missed deadlines over all measured samples. The helper used 5,028 KiB of RSS and made 50 voluntary context switches per 50 requests. Its measured runtime and switch count stayed flat during all four procfs arms. These runs measured process identity and CPU collection. The desktop runs on the host still need to measure the shared cgroup and metadata work, archive, tray, live frame pacing and build impact before the adoption decision.
+Procfs returned 14,500 rows per round. BPF returned 14,500 or 14,501. Both sources reported zero omissions, unavailable CPU records and missed deadlines over all measured samples. The helper used 5,028 KiB of RSS and made 50 voluntary context switches per 50 requests. Its measured runtime and switch count stayed flat during all four procfs arms. These runs measured process identity and CPU collection. [Paired host comparison](#paired-100-ms-desktop-benchmark)
 
 ### Unified cgroup identity parity
 

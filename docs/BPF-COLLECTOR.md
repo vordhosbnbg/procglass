@@ -47,6 +47,8 @@ The desktop requests a snapshot every 100 ms. A failed request resets the proces
 
 The helper returns process identity and cumulative scheduler CPU time. `--workloads-bpf` also requests unified cgroup IDs and matches them with paths from the current cgroup v2 scan. This tracks migrations at the sampling cadence. An ID whose directory is outside the scan's coverage has an unknown path. If a kernel omits IDs, ProcGlass can use the procfs membership observed with invocation metadata once a second. Run the helper and client in the host PID, time and cgroup namespaces. Existing cgroup counters and GPU driver telemetry still supply their own observations. Per-process RSS and storage I/O are available in procfs modes. [RSS work bounds and storage access results](performance/attribution.md#rss-and-storage-io-experiments)
 
+Use the BPF mode when you explicitly need 100 ms workload capture and have a qualified helper. The regular `--workloads` mode uses four-second sampling for lower background overhead. [Paired benchmark and adoption decision](performance/attribution.md#paired-100-ms-desktop-benchmark)
+
 ## 100 ms parity and performance checks
 
 For the initial CPU comparison, both desktop arms collect per-process identity and CPU every 100 ms and refresh process metadata every second. Both use the same cgroup and GPU collectors, hardware interval and five-minute workload history. The faster all-field procfs mode is a separate reference. It has additional per-process RSS and storage coverage.

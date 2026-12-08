@@ -8,18 +8,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## In progress
 
-### R-049 · Benchmark BPF and procfs workload capture at 100 ms
-
-**Depends on** R-005, R-047 and R-048. Run repeated, order-balanced Clang Release comparisons at exactly 100 ms on the same host. Compare the same process fields and coverage first in isolation, then through the desktop with identical hardware cadence, metadata and GPU settings, process and cgroup workload, and history retention. Include the unopened tray, the 120 Hz live overview and a parallel build from R-005. Include the existing four-second procfs mode as a reference.
-
-**Accept when** the report shows combined helper and desktop CPU including kernel time, per-process CPU, sample duration and spacing, missed deadlines, coverage and counter agreement, resident memory and a wakeup measure. Separate instrumented diagnostics from timing runs. Verify sustained capture after the archive warms and record build duration and live frame pacing. Report measured cost and available fields before recommending an adoption decision. [Earlier workload cadence experiment](performance/attribution.md#experiment-with-workload-scans-every-100-ms)
-
-**Control runs, 0.10.6.** The matched CPU-only procfs mode and the BPF mode share the one-second metadata refresh and the existing cgroup and GPU readers. The isolated parity and timing probe and the order-balanced Plasma harness are documented. Clang Debug and Release passed 27/27. The 119.85 Hz smoke comparison completed the CPU-only and four-second procfs arms, including the parallel build. The host BTF exposes the task iterator and the required RCU functions. Native BPF loading and the paired measurements still need a privileged helper. [Control measurements](performance/attribution.md#bpf-comparison-controls)
-
-**Isolated comparison, 0.10.7.** Four alternating 50-sample runs at 100 ms in the same Arch KVM guest observed about 290 process records per sample. Combined BPF helper and probe CPU was 0.45–0.49 ms per sample. CPU-only procfs used 4.69–6.64 ms. Neither source missed a deadline. The desktop comparison on the host still needs both backends in the tray, visible 120 Hz overview and parallel build. [Guest timings and scope](performance/attribution.md#isolated-100-ms-guest-comparison)
-
-**Deadline diagnostics, 0.10.10.** The harness counts scheduled, missing and late samples and records acquisition times and the per-process user/kernel CPU split. Its independent trace pass includes the parallel build. The host's procfs arms and the guest's native BPF recorder validated the trace path. The paired desktop benchmark still requires a privileged helper on the host. [Diagnostic runs](performance/attribution.md#desktop-deadline-diagnostics)
-
 ## Exploration
 
 ### R-011 · Arm a bounded high-resolution Linux capture
@@ -63,6 +51,20 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-049 · Benchmark BPF and procfs workload capture at 100 ms
+
+**Depends on** R-005, R-047 and R-048. Run repeated, order-balanced Clang Release comparisons at exactly 100 ms on the same host. Compare the same process fields and coverage first in isolation, then through the desktop with identical hardware cadence, metadata and GPU settings, process and cgroup workload, and history retention. Include the unopened tray, the 120 Hz live overview and a parallel build from R-005. Include the existing four-second procfs mode as a reference.
+
+**Accept when** the report shows combined helper and desktop CPU including kernel time, per-process CPU, sample duration and spacing, missed deadlines, coverage and counter agreement, resident memory and a wakeup measure. Separate instrumented diagnostics from timing runs. Verify sustained capture after the archive warms and record build duration and live frame pacing. Report measured cost and available fields before recommending an adoption decision. [Earlier workload cadence experiment](performance/attribution.md#experiment-with-workload-scans-every-100-ms)
+
+**Control runs, 0.10.6.** The matched CPU-only procfs mode and the BPF mode share the one-second metadata refresh and the existing cgroup and GPU readers. The isolated parity and timing probe and the order-balanced Plasma harness are documented. Clang Debug and Release passed 27/27. The 119.85 Hz smoke comparison completed the CPU-only and four-second procfs arms, including the parallel build. The host BTF exposes the task iterator and the required RCU functions. Native BPF loading and the paired measurements still need a privileged helper. [Control measurements](performance/attribution.md#bpf-comparison-controls)
+
+**Isolated comparison, 0.10.7.** Four alternating 50-sample runs at 100 ms in the same Arch KVM guest observed about 290 process records per sample. Combined BPF helper and probe CPU was 0.45–0.49 ms per sample. CPU-only procfs used 4.69–6.64 ms. Neither source missed a deadline. The desktop comparison on the host still needs both backends in the tray, visible 120 Hz overview and parallel build. [Guest timings and scope](performance/attribution.md#isolated-100-ms-guest-comparison)
+
+**Deadline diagnostics, 0.10.10.** The harness counts scheduled, missing and late samples and records acquisition times and the per-process user/kernel CPU split. Its independent trace pass includes the parallel build. The host's procfs arms and the guest's native BPF recorder validated the trace path. [Diagnostic runs](performance/attribution.md#desktop-deadline-diagnostics)
+
+**Completed 2026-12-08 · Native paired benchmark, 0.11.0.** The 0.10.10 Clang Release comparison on the Arch host found 9–21% lower combined CPU in the tray, 22–25% during the parallel build and 24–25% in the 119.85 Hz overview with BPF. Both fast modes met every workload deadline after the five-minute archive filled. The BPF trace had three 66.75 ms presentation gaps. Keep BPF as the preferred opt-in fast backend and the standard workload mode at four seconds. Clang Debug and Release passed 27/27 and the staged service units passed systemd verification. This closes the Linux BPF workload group R-047 through R-049. [Full measurements and adoption decision](performance/attribution.md#paired-100-ms-desktop-benchmark)
 
 ### R-047 · Collect Linux process counters through a BPF iterator helper
 
