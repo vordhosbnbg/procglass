@@ -1,10 +1,17 @@
 #include "collect/linux/CpuRecorder.hpp"
 #include "collect/linux/CaptureSchedule.hpp"
+#include "collect/linux/CollectorProtocol.hpp"
+#include "core/WorkloadHistory.hpp"
 
 #include <chrono>
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <poll.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <thread>
+#include <unistd.h>
 
 using namespace std::chrono_literals;
 using namespace procglass;
@@ -107,8 +114,100 @@ bool logicalCapture() {
            tray.stacks.values(*recovered)[2] == CpuStackHistory::full && !tray.stacks.at(500ms) &&
            !reader.stacks.at(200ms);
 }
+bool asynchronousWorkloads() {
+    using namespace procglass::collector;
+    char directory[] = "/tmp/procglass-recorder-XXXXXX";
+    if (!mkdtemp(directory))
+        return false;
+    sockaddr_un address{.sun_family = AF_UNIX, .sun_path = {}};
+    std::snprintf(address.sun_path, sizeof(address.sun_path), "%s/socket", directory);
+    struct Endpoint {
+        const sockaddr_un& address;
+        const char* directory;
+        int listenFd{-1}, peer{-1};
+        ~Endpoint() {
+            if (peer >= 0)
+                close(peer);
+            if (listenFd >= 0)
+                close(listenFd);
+            unlink(address.sun_path);
+            rmdir(directory);
+        }
+    } endpoint{address, directory};
+    endpoint.listenFd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+    if (endpoint.listenFd < 0 ||
+        bind(endpoint.listenFd, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) < 0 ||
+        listen(endpoint.listenFd, 1) < 0)
+        return false;
+    auto recorder = CpuRecorder::start(true, {}, {.fast = true, .collectorSocket = address.sun_path});
+    if (!recorder)
+        return false;
+
+    const auto readable = [](int fd, int timeout) {
+        pollfd event{fd, POLLIN, 0};
+        return poll(&event, 1, timeout) == 1 && (event.revents & POLLIN);
+    };
+    if (!readable(endpoint.listenFd, 3000))
+        return false;
+    endpoint.peer = accept4(endpoint.listenFd, nullptr, nullptr, SOCK_CLOEXEC | SOCK_NONBLOCK);
+    if (endpoint.peer < 0)
+        return false;
+
+    const auto stamp = [](clockid_t clock) {
+        timespec ts{};
+        clock_gettime(clock, &ts);
+        return std::uint64_t{1000000000} * ts.tv_sec + ts.tv_nsec;
+    };
+    for (unsigned sample = 1; sample <= 3; ++sample) {
+        if (!readable(endpoint.peer, 1000))
+            return false;
+        const auto request = receiveRequest(endpoint.peer);
+        if (!request)
+            return false;
+        const auto boot = stamp(CLOCK_BOOTTIME);
+        const auto awake = stamp(CLOCK_MONOTONIC);
+        const ProcessCounters row{.startTicks = 1, .cpuNs = sample * 50000000u, .pid = 1, .available = cpu};
+        if (!sendSnapshot(endpoint.peer,
+                          {.request = *request,
+                           .bootBeginNs = boot,
+                           .bootEndNs = boot,
+                           .awakeBeginNs = awake,
+                           .awakeEndNs = awake,
+                           .count = 1},
+                          {&row, 1}))
+            return false;
+    }
+    // Leave the next request unanswered while hardware capture keeps running.
+    if (!readable(endpoint.peer, 1000) || !receiveRequest(endpoint.peer))
+        return false;
+    CpuSnapshot hardware;
+    WorkloadHistory history{WorkloadHistory::fastFrameLimit};
+    Milliseconds latestBpf{};
+    bool hadCpu = false, gap = false, fallback = false;
+    const auto end = std::chrono::steady_clock::now() + 2500ms;
+    while (std::chrono::steady_clock::now() < end) {
+        if (!readable((*recorder)->notificationFd(), 250) || !(*recorder)->readLatest(hardware, true, &history))
+            continue;
+        for (std::size_t n = 0; n < history.frameCount(); ++n) {
+            const auto& frame = history.frame(n);
+            if (frame.coverage.source == WorkloadCounterSource::bpf) {
+                latestBpf = frame.end;
+                hadCpu |= !frame.samples.empty() && std::isfinite(frame.samples.front().cpuCores);
+            } else if (frame.coverage.source == WorkloadCounterSource::missing) {
+                gap = true;
+            } else if (gap && frame.coverage.source == WorkloadCounterSource::procfs && frame.coverage.processScan &&
+                       frame.begin == frame.end) {
+                fallback = true;
+            }
+        }
+        if (hadCpu && gap && fallback && hardware.end - latestBpf >= 100ms)
+            return true;
+    }
+    return false;
+}
+
 int main() {
-    if (!variableIntervals() || !independentDeadlines() || !logicalCapture())
+    if (!variableIntervals() || !independentDeadlines() || !logicalCapture() || !asynchronousWorkloads())
         return 1;
     CpuCapture capture;
     auto observe = [&](Milliseconds boot, Milliseconds awake, std::optional<CpuCounters> counters) {

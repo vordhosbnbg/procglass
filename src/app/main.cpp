@@ -1,4 +1,5 @@
 #include "app/Desktop.hpp"
+#include "collect/linux/CollectorProtocol.hpp"
 #include "collect/linux/SystemCpu.hpp"
 #include "core/CpuHistory.hpp"
 
@@ -16,9 +17,12 @@ namespace {
 using namespace std::chrono_literals;
 
 void printUsage(std::ostream& out) {
-    out << "Usage: procglass [--workloads | --tray-replay | --replay | --sample | --version | --help]\n"
+    out << "Usage: procglass [OPTION [SOCKET]]\n"
            "  With no arguments, record live CPU history in the system tray.\n"
            "  --workloads    Also retain process and service observations every four seconds\n"
+           "  --workloads-procfs-100ms   Use procfs workload scans every 100 ms\n"
+           "  --workloads-bpf [SOCKET]   Request BPF snapshots every 100 ms with procfs fallback\n"
+           "  --workloads-bpf-strict [SOCKET]   Request BPF snapshots without procfs fallback\n"
            "  --tray-replay  Show the Plasma tray and window with deterministic hardware activity\n"
            "  --replay   Summarize four seconds of synthetic CPU history\n"
            "  --sample   Measure system CPU usage over one second on Linux\n";
@@ -72,10 +76,21 @@ int main(int argc, char** argv) {
         printUsage(std::cout);
         return 0;
     }
+    const std::string_view command(argv[1]);
+    if ((argc == 2 || argc == 3) && (command == "--workloads-bpf" || command == "--workloads-bpf-strict")) {
+        const std::string_view path = argc == 3 ? argv[2] : procglass::collector::systemSocket;
+        if (path.empty()) {
+            printUsage(std::cerr);
+            return 2;
+        }
+        return procglass::runDesktop(procglass::DesktopSource::workloads,
+                                     {.fast = true, .collectorSocket = path, .fallback = command == "--workloads-bpf"});
+    }
     if (argc == 2) {
-        const std::string_view command(argv[1]);
         if (command == "--workloads")
             return procglass::runDesktop(procglass::DesktopSource::workloads);
+        if (command == "--workloads-procfs-100ms")
+            return procglass::runDesktop(procglass::DesktopSource::workloads, {.fast = true, .collectorSocket = {}});
         if (command == "--tray-replay") {
             return procglass::runDesktop(procglass::DesktopSource::replay);
         }

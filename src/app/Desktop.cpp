@@ -73,8 +73,9 @@ GSource* deadlineSource(GSourceFunc function, void* data) {
 }
 class Desktop {
   public:
-    explicit Desktop(DesktopSource source)
-        : source_(source), loop_(g_main_loop_new(nullptr, false)), tray_(graph_, onTrayAction, this) {}
+    explicit Desktop(DesktopSource source, WorkloadOptions options)
+        : source_(source), workloadOptions_(options), loop_(g_main_loop_new(nullptr, false)),
+          tray_(graph_, onTrayAction, this) {}
     ~Desktop() {
         frameClock_.cancel();
         if (animationSource_) {
@@ -106,8 +107,9 @@ class Desktop {
         SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
         if (source_ != DesktopSource::replay) {
             if (source_ == DesktopSource::workloads)
-                workloads_ = std::make_unique<WorkloadHistory>();
-            auto result = CpuRecorder::start(bool(workloads_), savedPreferences_.graphs);
+                workloads_ = std::make_unique<WorkloadHistory>(workloadOptions_.fast ? WorkloadHistory::fastFrameLimit
+                                                                                     : WorkloadHistory::frameLimit);
+            auto result = CpuRecorder::start(bool(workloads_), savedPreferences_.graphs, workloadOptions_);
             if (!result) {
                 std::fprintf(stderr, "ProcGlass recorder: %s\n", result.error().c_str());
                 return 1;
@@ -620,6 +622,7 @@ class Desktop {
     const std::filesystem::path settingsPath_{preferencesPath()};
     DesktopPreferences savedPreferences_;
     DesktopSource source_;
+    WorkloadOptions workloadOptions_;
     GMainLoop* loop_;
     CpuSnapshot snapshot_;
     std::unique_ptr<WorkloadHistory> workloads_;
@@ -653,8 +656,8 @@ class Desktop {
 };
 } // namespace
 
-int runDesktop(DesktopSource source) {
-    return Desktop{source}.run();
+int runDesktop(DesktopSource source, WorkloadOptions options) {
+    return Desktop{source, options}.run();
 }
 
 } // namespace procglass

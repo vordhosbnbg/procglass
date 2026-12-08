@@ -1,0 +1,11 @@
+#pragma once
+
+#include <string_view>
+
+namespace procglass {
+struct WorkloadOptions {
+    bool fast{};
+    std::string_view collectorSocket;
+    bool fallback{true};
+};
+} // namespace procglass

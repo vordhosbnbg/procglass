@@ -26,6 +26,8 @@ Run the development helper manually in the foreground with `sudo` from the devel
 
 **Foreground helper, 0.10.2.** The socket fixture verifies a full 2,048-record packet and rejects truncation, version and sequence mismatches. Clang Release passed 27/27. The optional helper and bundled CO-RE object build against the pinned libbpf. The local execution shell received `EPERM` when libbpf probed kernel program loading. Native loading and process parity remain to be verified. [Development launch](BPF-COLLECTOR.md#manual-development-launch)
 
+**Desktop transport, 0.10.5.** The recorder polls the helper socket alongside the hardware deadline. A socket fixture delivered three BPF-format snapshots, delayed the next reply and verified a gap followed by procfs fallback while hardware advanced. History fixtures verify CPU units, resetting the baseline on a source change and independence across five minutes of 100 ms frames. Clang Release passed 27/27. [Desktop capture options](BPF-COLLECTOR.md#desktop-capture)
+
 ### R-048 · Deploy the workload helper through systemd socket activation
 
 **Depends on** R-047. Package matching system-level `procglass-collector.socket` and `procglass-collector.service` units. Systemd owns the pathname socket and hands its listening FD to a single helper instance. Restrict socket access to an administrator-managed group and verify peer identity. Give the service a dedicated identity and the capabilities verified for the bundled iterator on supported kernels. Use the same request and reply protocol as the foreground development helper.

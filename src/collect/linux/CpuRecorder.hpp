@@ -2,6 +2,7 @@
 
 #include "collect/linux/HardwareSampler.hpp"
 #include "collect/linux/SystemCpu.hpp"
+#include "collect/linux/WorkloadOptions.hpp"
 #include "core/CpuHistory.hpp"
 #include "core/CpuStackHistory.hpp"
 #include "core/SamplingInterval.hpp"
@@ -52,8 +53,8 @@ class CpuCapture {
 class WorkloadHistory;
 class CpuRecorder {
   public:
-    static std::expected<std::unique_ptr<CpuRecorder>, std::string> start(bool workloads = false,
-                                                                          const GraphLayout& layout = {});
+    static std::expected<std::unique_ptr<CpuRecorder>, std::string>
+    start(bool workloads = false, const GraphLayout& layout = {}, WorkloadOptions options = {});
     void setGraphLayout(const GraphLayout& layout);
     ~CpuRecorder();
     void setSamplingInterval(SamplingInterval interval);
@@ -67,7 +68,7 @@ class CpuRecorder {
 
   private:
     struct WorkloadSampler;
-    CpuRecorder(bool workloads, const GraphLayout& layout);
+    CpuRecorder(bool workloads, const GraphLayout& layout, WorkloadOptions options);
     void collect();
     int timer_{-1};
     int control_{-1};

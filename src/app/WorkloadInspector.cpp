@@ -199,6 +199,10 @@ void WorkloadInspector::draw(const WorkloadHistory& history, TimeRange selection
                        "and %u cgroups. Omitted %u. Counter discrepancies %u.",
                        rows_.size(), groups_ ? "cgroups" : "processes", c.missedProcesses, c.missedGroups,
                        c.missingTaskIo, c.missingGroupIo, c.omitted, c.skew);
+    if (c.source == WorkloadCounterSource::bpf)
+        ImGui::TextDisabled("BPF snapshot · %u unavailable process CPU values", c.missingTaskCpu);
+    if (c.source == WorkloadCounterSource::missing)
+        ImGui::TextDisabled("Workload collector disconnected or late.");
     if (!c.processScan || !c.groupScan)
         ImGui::TextUnformatted("One or more sources were unavailable during this scan.");
     ImGui::TextWrapped("Workers that start and exit between scans may appear only in a cgroup total.");

@@ -1,9 +1,12 @@
 #include "collect/linux/CpuRecorder.hpp"
 #include "collect/linux/CaptureSchedule.hpp"
+#include "collect/linux/CollectorClient.hpp"
 
 #include <cerrno>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <poll.h>
 #include <sys/eventfd.h>
 #include <sys/timerfd.h>
@@ -25,18 +28,18 @@ void notify(int fd) {
     while (eventfd_write(fd, 1) < 0 && errno == EINTR) {
     }
 }
-bool waitForDeadline(int timer, int control, Milliseconds deadline) {
+bool waitForDeadline(int timer, int control, Milliseconds deadline, int collectorFd) {
     const itimerspec schedule{{}, {deadline.count() / 1000, (deadline.count() % 1000) * 1000000}};
     if (timerfd_settime(timer, TFD_TIMER_ABSTIME, &schedule, nullptr) < 0)
         return false;
-    pollfd input[]{{control, POLLIN, 0}, {timer, POLLIN, 0}};
+    pollfd input[]{{control, POLLIN, 0}, {timer, POLLIN, 0}, {collectorFd, POLLIN, 0}};
     int count;
     do {
-        count = poll(input, 2, -1);
+        count = poll(input, std::size(input), -1);
     } while (count < 0 && errno == EINTR);
     if (count < 0)
         return false;
-    for (const auto& source : input) {
+    for (const auto& source : std::span(input).first<2>()) {
         if (source.revents & (POLLERR | POLLHUP | POLLNVAL))
             return false;
         if (source.revents & POLLIN) {
@@ -68,12 +71,107 @@ CpuCapture::CpuCapture(DeviceNames devices, long ticksPerSecond) : ticksPerSecon
 struct CpuRecorder::WorkloadSampler {
     ProcessScan tasks;
     CgroupScan groups;
-    AttributionCapture capture{sysconf(_SC_CLK_TCK)};
+    AttributionCapture capture;
+    const Milliseconds period;
+    const bool fallback;
+    std::unique_ptr<collector::Client> client;
+    std::unique_ptr<std::array<collector::ProcessCounters, collector::recordLimit>> records;
+    std::vector<const ProcessObservation*> identities;
+    std::vector<ProcessObservation> merged;
+    Milliseconds helperDeadline{}, retryAt{}, fallbackAt{}, metadataAt{};
+    bool hadHelper{}, gap{}, failureReported{};
+
+    explicit WorkloadSampler(WorkloadOptions options)
+        : capture(sysconf(_SC_CLK_TCK), options.fast ? WorkloadHistory::fastFrameLimit : WorkloadHistory::frameLimit),
+          period(options.fast ? 100ms : AttributionCapture::cadence), fallback(options.fallback) {
+        if (!options.collectorSocket.empty()) {
+            client = std::make_unique<collector::Client>(options.collectorSocket);
+            records = std::make_unique<std::array<collector::ProcessCounters, collector::recordLimit>>();
+            identities.reserve(ProcessScan::limit);
+            merged.reserve(ProcessScan::limit);
+        }
+    }
+
+    int pendingFd() const {
+        return client ? client->pendingFd() : -1;
+    }
+
+    void loseHelper(Milliseconds elapsed, int error) {
+        if (hadHelper || (!fallback && !failureReported))
+            gap = true;
+        if (!failureReported)
+            std::fprintf(stderr, "ProcGlass workload helper: %s\n", std::strerror(error));
+        failureReported = true;
+        hadHelper = false;
+        client->disconnect();
+        retryAt = elapsed + 1s;
+    }
+
+    std::optional<collector::SnapshotHeader> receive(Milliseconds elapsed) {
+        if (pendingFd() < 0)
+            return {};
+        const auto snapshot = client->receive(*records);
+        if (snapshot && snapshot->status == collector::Status::ok && elapsed < helperDeadline) {
+            hadHelper = true;
+            failureReported = false;
+            return *snapshot;
+        }
+        if (snapshot || snapshot.error() != EAGAIN || elapsed >= helperDeadline)
+            loseHelper(elapsed, elapsed >= helperDeadline ? ETIMEDOUT : snapshot ? EIO : snapshot.error());
+        return {};
+    }
+
+    void request(Milliseconds elapsed) {
+        if (pendingFd() >= 0 || elapsed < retryAt)
+            return;
+        if (const auto sent = client->request(); sent)
+            helperDeadline = elapsed + period;
+        else
+            loseHelper(elapsed, sent.error());
+    }
+
+    bool useFallback(Milliseconds elapsed) {
+        if (!fallback || hadHelper || pendingFd() >= 0 || elapsed < fallbackAt)
+            return false;
+        fallbackAt = elapsed + AttributionCapture::cadence;
+        return true;
+    }
+
+    std::span<const ProcessObservation> merge(const collector::SnapshotHeader& snapshot, Milliseconds elapsed) {
+        if (elapsed >= metadataAt) {
+            identities.clear();
+            if (tasks.sample())
+                for (const auto& observation : tasks.processes())
+                    identities.push_back(&observation);
+            std::ranges::sort(identities, {}, [](const ProcessObservation* task) { return task->key; });
+            metadataAt = elapsed + 1s;
+        }
+        merged.resize(snapshot.count);
+        for (unsigned i = 0; i < snapshot.count; ++i) {
+            const auto& row = (*records)[i];
+            auto& out = merged[i];
+            const ProcessKey key{row.pid, row.startTicks};
+            const auto at =
+                std::ranges::lower_bound(identities, key, {}, [](const ProcessObservation* task) { return task->key; });
+            if (at != identities.end() && (*at)->key == key) {
+                out = **at;
+            } else {
+                out = {};
+                out.key = key;
+            }
+            out.cpuNanoseconds = row.available & collector::cpu ? std::optional{row.cpuNs} : std::nullopt;
+            out.residentBytes = row.available & collector::resident ? std::optional{row.residentBytes} : std::nullopt;
+            out.io = row.available & collector::storage ? std::optional{ProcessIo{row.readBytes, row.writtenBytes}}
+                                                        : std::nullopt;
+        }
+        return merged;
+    }
 
     GpuClientScan clients;
     std::array<TrackedDisk, DeviceNames::maxIoDevices> disks;
     AttributionInput read(const std::optional<DeviceCounters>& disk, HardwareSampler& sampler,
-                          const TrackingSources& sources, const HardwareReading* hardware) {
+                          const TrackingSources& sources, const HardwareReading* hardware,
+                          const std::optional<collector::SnapshotHeader>& snapshot, Milliseconds elapsed) {
         AttributionInput input{};
         unsigned diskCount = 0;
         const auto& devices = sampler.devices();
@@ -89,23 +187,36 @@ struct CpuRecorder::WorkloadSampler {
             input.disk = DiskStamp{disk->identity, disk->generation};
         sampler.readGpuClients(sources, clients);
         input.gpuClients = &clients;
-        input.coverage.processScan = tasks.sample();
+        input.period = client && !snapshot ? AttributionCapture::cadence : period;
+        if (snapshot) {
+            input.coverage.source = WorkloadCounterSource::bpf;
+            input.coverage.processScan = true;
+            input.coverage.omitted = snapshot->omitted;
+            input.coverage.missingTaskCpu = snapshot->unavailable;
+            input.processes = merge(*snapshot, elapsed);
+            input.coverage.missingTaskIo = static_cast<unsigned>(
+                std::ranges::count_if(input.processes, [](const ProcessObservation& task) { return !task.io; }));
+        } else {
+            input.coverage.processScan = tasks.sample();
+            input.processes = tasks.processes();
+            input.coverage.missedProcesses = tasks.coverage().missed;
+            input.coverage.missingTaskIo = tasks.coverage().missingIo;
+            input.coverage.omitted = tasks.coverage().overflow;
+            metadataAt = {};
+        }
         input.coverage.groupScan = groups.sample(disk ? std::optional(disk->identity) : std::nullopt, input.otherDisks);
-        input.processes = tasks.processes();
         input.groups = groups.groups();
-        input.coverage.missedProcesses = tasks.coverage().missed;
         input.coverage.missedGroups = groups.coverage().missed;
-        input.coverage.missingTaskIo = tasks.coverage().missingIo;
         input.coverage.missingGroupIo = groups.coverage().missingIo;
-        input.coverage.omitted = tasks.coverage().overflow + groups.coverage().overflow;
+        input.coverage.omitted += groups.coverage().overflow;
         return input;
     }
 };
-CpuRecorder::CpuRecorder(bool workloads, const GraphLayout& layout)
+CpuRecorder::CpuRecorder(bool workloads, const GraphLayout& layout, WorkloadOptions options)
     : requestedTracking_(resolveGraphs(layout, sampler_.devices()).tracking),
       capture_(sampler_.devices(), sysconf(_SC_CLK_TCK)) {
     if (workloads)
-        workloads_ = std::make_unique<WorkloadSampler>();
+        workloads_ = std::make_unique<WorkloadSampler>(options);
 }
 
 void CpuSnapshot::publishTo(CpuSnapshot& destination, bool includeHardware) const {
@@ -208,8 +319,9 @@ void CpuCapture::observe(Milliseconds bootTime, Milliseconds awakeTime, std::opt
     previous_ = counters;
 }
 
-std::expected<std::unique_ptr<CpuRecorder>, std::string> CpuRecorder::start(bool workloads, const GraphLayout& layout) {
-    auto recorder = std::unique_ptr<CpuRecorder>(new CpuRecorder(workloads, layout));
+std::expected<std::unique_ptr<CpuRecorder>, std::string> CpuRecorder::start(bool workloads, const GraphLayout& layout,
+                                                                            WorkloadOptions options) {
+    auto recorder = std::unique_ptr<CpuRecorder>(new CpuRecorder(workloads, layout, options));
     recorder->timer_ = timerfd_create(CLOCK_BOOTTIME, TFD_CLOEXEC);
     recorder->ready_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     recorder->control_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
@@ -256,7 +368,8 @@ void CpuRecorder::setGraphLayout(const GraphLayout& layout) {
 void CpuRecorder::collect() {
     const auto bootOrigin = clockTime(CLOCK_BOOTTIME);
     const auto awakeOrigin = clockTime(CLOCK_MONOTONIC);
-    CaptureSchedule schedule{bool(workloads_)};
+    CaptureSchedule schedule{bool(workloads_), workloads_ ? workloads_->period : AttributionCapture::cadence};
+    const bool bpf = workloads_ && workloads_->client;
     LogicalCpuCounters logical;
     do {
         const int step = requestedStep_.load();
@@ -266,7 +379,13 @@ void CpuRecorder::collect() {
         const auto elapsed = clockTime(CLOCK_BOOTTIME) - bootOrigin;
         schedule.setInterval(interval, elapsed);
         const auto due = schedule.takeDue(elapsed);
-        if (!due.hardware && !due.workloads)
+        const auto snapshot = bpf ? workloads_->receive(elapsed) : std::nullopt;
+        if (bpf && due.workloads)
+            workloads_->request(elapsed);
+        const bool gap = bpf && std::exchange(workloads_->gap, false);
+        const bool scan = bpf ? due.workloads.has_value() && !snapshot && !gap && workloads_->useFallback(elapsed)
+                              : due.workloads.has_value();
+        if (!due.hardware && !snapshot && !scan && !gap)
             continue;
         HardwareReading hardware;
         std::optional<CpuCounters> cpu;
@@ -276,7 +395,7 @@ void CpuRecorder::collect() {
             sources = requestedTracking_;
             if (due.hardware)
                 inFlight_ = sources;
-            if (due.workloads)
+            if (scan || snapshot || gap)
                 workInFlight_ = sources;
         }
         if (due.hardware) {
@@ -291,14 +410,28 @@ void CpuRecorder::collect() {
         const auto awake = clockTime(CLOCK_MONOTONIC) - awakeOrigin;
         std::optional<AttributionInput> work;
         Milliseconds workBoot{}, workAwake{};
-        if (due.workloads) {
+        if (gap) {
+            work.emplace();
+            work->period = workloads_->period;
+            work->coverage.source = WorkloadCounterSource::missing;
+            workBoot = boot;
+            workAwake = awake;
+        } else if (scan || snapshot) {
             const auto primary = sampler_.defaultDisk();
             const auto disk = primary < DeviceNames::maxIoDevices && sources.disks[primary]
                                   ? (due.hardware ? hardware.disk : sampler_.readDisk())
                                   : std::nullopt;
-            work = workloads_->read(disk, sampler_, sources, due.hardware ? &hardware : nullptr);
-            workBoot = (boot + clockTime(CLOCK_BOOTTIME) - bootOrigin) / 2;
-            workAwake = (awake + clockTime(CLOCK_MONOTONIC) - awakeOrigin) / 2;
+            work = workloads_->read(disk, sampler_, sources, due.hardware ? &hardware : nullptr, snapshot, elapsed);
+            if (snapshot) {
+                const auto midpoint = [](std::uint64_t begin, std::uint64_t end) {
+                    return Milliseconds{(begin + (end - begin) / 2) / 1000000};
+                };
+                workBoot = midpoint(snapshot->bootBeginNs, snapshot->bootEndNs) - bootOrigin;
+                workAwake = midpoint(snapshot->awakeBeginNs, snapshot->awakeEndNs) - awakeOrigin;
+            } else {
+                workBoot = (boot + clockTime(CLOCK_BOOTTIME) - bootOrigin) / 2;
+                workAwake = (awake + clockTime(CLOCK_MONOTONIC) - awakeOrigin) / 2;
+            }
         }
         {
             std::lock_guard lock(mutex_);
@@ -320,7 +453,8 @@ void CpuRecorder::collect() {
             }
         }
         notify(ready_);
-    } while (waitForDeadline(timer_, control_, bootOrigin + schedule.nextDeadline()));
+    } while (
+        waitForDeadline(timer_, control_, bootOrigin + schedule.nextDeadline(), bpf ? workloads_->pendingFd() : -1));
     {
         std::lock_guard lock(mutex_);
         failed_ = true;

@@ -33,3 +33,16 @@ The iterator walks the CPU scheduler records of live threads and includes runtim
 Build with `PROCGLASS_BUILD_COLLECTOR=ON` and install the helper, its system units, and the sysusers group definition using the distribution's installation prefix. Apply the group definition with `systemd-sysusers` if the package manager does not do so automatically. Add the intended desktop user to the `procglass-monitor` group and refresh the login session so the new group takes effect.
 
 Enable `procglass-collector.socket` in the system manager. The socket at `/run/procglass/collector.sock` accepts clients authorized by its group. The first client starts a single service instance. It runs under a dedicated dynamic user with `CAP_BPF` and `CAP_PERFMON` for the iterator. It collects on request and exits after 15 seconds with no clients. The socket remains ready for another client. See service diagnostics with `journalctl -u procglass-collector.service`.
+
+## Desktop capture
+
+Use the deployment socket by default or pass the development socket explicitly.
+
+```sh
+procglass --workloads-bpf
+procglass --workloads-bpf /run/procglass-dev/collector.sock
+```
+
+The desktop requests a snapshot every 100 ms. A failed request resets the process counter baseline and normal four-second procfs workload capture can resume. `--workloads-bpf-strict [SOCKET]` keeps the fast workload path selected for measurement and records gaps on missed replies. The existing `--workloads` mode selects the ordinary four-second collector. `--workloads-procfs-100ms` selects the 100 ms procfs comparison.
+
+The BPF backend currently reports process identity and scheduler CPU time. ProcGlass refreshes invocation metadata through procfs once a second and joins it by PID and start ticks. Per-process RSS and storage counters require their own parity checks before the BPF backend can publish them. Existing cgroup counters and GPU driver telemetry still supply their own observations.
