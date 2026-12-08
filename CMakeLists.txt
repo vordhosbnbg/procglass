@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(ProcGlass VERSION 0.10.0 LANGUAGES C CXX)
+project(ProcGlass VERSION 0.10.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 option(PROCGLASS_BUILD_APP "Build the Linux executable and its desktop dependencies" ON)
@@ -21,7 +21,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(Threads REQUIRED)
     add_library(procglass_linux STATIC src/collect/linux/SystemCpu.cpp src/collect/linux/CpuRecorder.cpp
         src/collect/linux/HardwareCounters.cpp src/collect/linux/DeviceDiscovery.cpp src/collect/linux/IoSampler.cpp src/collect/linux/GpuSampler.cpp src/collect/linux/HardwareSampler.cpp src/collect/linux/HardwareReplay.cpp
-        src/collect/linux/ProcessScan.cpp src/collect/linux/CgroupScan.cpp src/collect/linux/AttributionCapture.cpp src/collect/linux/WorkloadReplay.cpp)
+        src/collect/linux/ProcessScan.cpp src/collect/linux/CgroupScan.cpp src/collect/linux/AttributionCapture.cpp src/collect/linux/WorkloadReplay.cpp
+        src/collect/linux/CollectorProtocol.cpp)
     target_link_libraries(procglass_linux PUBLIC procglass_core Threads::Threads PRIVATE ${CMAKE_DL_LIBS})
     target_include_directories(procglass_linux PUBLIC src)
     configureProcGlassTarget(procglass_linux)
@@ -119,6 +120,10 @@ if(BUILD_TESTING)
     add_test(NAME core.hardware-summary COMMAND procglass_hardware_summary_test)
 
     if(TARGET procglass_linux)
+        add_executable(procglass_collector_protocol_test tests/CollectorProtocolTest.cpp)
+        target_link_libraries(procglass_collector_protocol_test PRIVATE procglass_linux)
+        configureProcGlassTarget(procglass_collector_protocol_test)
+        add_test(NAME linux.collector-protocol COMMAND procglass_collector_protocol_test)
         add_executable(procglass_attribution_probe EXCLUDE_FROM_ALL tools/attributionProbe.cpp)
         target_link_libraries(procglass_attribution_probe PRIVATE procglass_linux)
         configureProcGlassTarget(procglass_attribution_probe)

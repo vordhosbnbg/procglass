@@ -6,16 +6,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
-### R-047 · Collect Linux process counters through a BPF iterator helper
-
-**Depends on** R-008 and R-009. **Area** Linux workload collection. In a headless 100 ms run with about 302 processes and 99 cgroups, the procfs and cgroupfs readers used 19.37 ms of CPU per scan. About 70% was kernel CPU. They made 6,133 filesystem calls per scan, while parsing the captured counter and membership records in memory used 0.14 ms. Use a BPF task iterator to gather records in the kernel and transfer them as a batch. [Workload scan measurements](performance/attribution.md#filesystem-calls-and-parser-cost)
-
-Build an optional Linux helper that loads and attaches the bundled iterator once and opens a fresh iterator FD for each snapshot request. Start with PID, process start time and cumulative CPU, with thread-group accounting verified against the procfs values used by ProcGlass. Add RSS, storage I/O and cgroup identity after checking each field’s semantics and coverage. Keep slower invocation metadata and driver-specific GPU telemetry in their existing collectors. Preserve the same process lifetime key when joining metadata and counters. Keep platform-specific code in the Linux collector and document build, BTF, kernel and capability requirements.
-
-Run the development helper manually in the foreground with `sudo` from the developer’s terminal. It binds a Unix socket in a root-owned runtime directory and authorizes the development client UID using peer credentials. Use the same versioned protocol for both launch modes. A fixed snapshot request returns capture timestamps, bounded numeric records and counts for missing or omitted observations. Bound client work, transport buffers and the number of records. ProcGlass runs as the desktop user, owns cadence and history, and keeps hardware sampling independent of delayed helper replies.
-
-**Accept when** native checks compare the first supported fields against procfs using a multithreaded workload, and fixtures cover process exit, PID reuse, missing fields, truncation and protocol errors. A late reply or a disconnected helper leaves a gap. ProcGlass resumes the ordinary procfs workload path when configured to do so and starts new counter baselines when the source changes. Document how to start, restart and inspect the helper manually, including the need to launch from a terminal that permits elevation.
-
 ### R-048 · Deploy the workload helper through systemd socket activation
 
 **Depends on** R-047. Package matching system-level `procglass-collector.socket` and `procglass-collector.service` units. Systemd owns the pathname socket and hands its listening FD to a single helper instance. Restrict socket access to an administrator-managed group and verify peer identity. Give the service a dedicated identity and the capabilities verified for the bundled iterator on supported kernels. Use the same request and reply protocol as the foreground development helper.
@@ -29,6 +19,16 @@ Run the development helper manually in the foreground with `sudo` from the devel
 **Accept when** the report shows combined helper and desktop CPU including kernel time, per-process CPU, sample duration and spacing, missed deadlines, coverage and counter agreement, resident memory and a wakeup measure. Separate instrumented diagnostics from timing runs. Verify sustained capture after the archive warms and record build duration and live frame pacing. Report measured cost and available fields before recommending an adoption decision. [Earlier workload cadence experiment](performance/attribution.md#experiment-with-workload-scans-every-100-ms)
 
 ## In progress
+
+### R-047 · Collect Linux process counters through a BPF iterator helper
+
+**Depends on** R-008 and R-009. **Area** Linux workload collection. In a headless 100 ms run with about 302 processes and 99 cgroups, the procfs and cgroupfs readers used 19.37 ms of CPU per scan. About 70% was kernel CPU. They made 6,133 filesystem calls per scan, while parsing the captured counter and membership records in memory used 0.14 ms. Use a BPF task iterator to gather records in the kernel and transfer them as a batch. [Workload scan measurements](performance/attribution.md#filesystem-calls-and-parser-cost)
+
+Build an optional Linux helper that loads and attaches the bundled iterator once and opens a fresh iterator FD for each snapshot request. Start with PID, process start time and cumulative CPU, with thread-group accounting verified against the procfs values used by ProcGlass. Add RSS, storage I/O and cgroup identity after checking each field’s semantics and coverage. Keep slower invocation metadata and driver-specific GPU telemetry in their existing collectors. Preserve the same process lifetime key when joining metadata and counters. Keep platform-specific code in the Linux collector and document build, BTF, kernel and capability requirements.
+
+Run the development helper manually in the foreground with `sudo` from the developer’s terminal. It binds a Unix socket in a root-owned runtime directory and authorizes the development client UID using peer credentials. Use the same versioned protocol for both launch modes. A fixed snapshot request returns capture timestamps, bounded numeric records and counts for missing or omitted observations. Bound client work, transport buffers and the number of records. ProcGlass runs as the desktop user, owns cadence and history, and keeps hardware sampling independent of delayed helper replies.
+
+**Accept when** native checks compare the first supported fields against procfs using a multithreaded workload, and fixtures cover process exit, PID reuse, missing fields, truncation and protocol errors. A late reply or a disconnected helper leaves a gap. ProcGlass resumes the ordinary procfs workload path when configured to do so and starts new counter baselines when the source changes. Document how to start, restart and inspect the helper manually, including the need to launch from a terminal that permits elevation.
 
 ## Exploration
 
