@@ -6,12 +6,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
-### R-054 · Prototype CPU accounting from scheduler events
-
-**Depends on** R-047, R-048 and R-049. Add an opt-in experimental backend in the Linux helper that accumulates scheduler-accounted CPU time and publishes bounded batches at 100 ms. Keep the task iterator as the matched baseline. Preserve lifetime identity through fork, exec and exit. Account for threads still running at a publication boundary, thread and CPU migration, and processes that start and exit between snapshots. Bound kernel state and published data, expose loss or unavailable coverage and reset accounting cleanly on restart. Reuse the authorized helper boundary and the versioned snapshot transport where the semantics match. Coordinate lifecycle observations with the bounded tracing exploration in R-011.
-
-**Accept when** the prototype is exercised natively and compared with iterator and procfs CPU totals for surviving multithreaded processes, long runs across multiple publication boundaries, migration and short-lived build workers. Check exit accounting, identity reuse, loss and recovery. Measure system-wide overhead attributable to the scheduler hooks as well as helper and desktop CPU. Compare idle and parallel-build workloads before deciding whether to retain or adopt the prototype. Record any coverage differences from the snapshot backend.
-
 ### R-055 · Qualify the cost and fidelity of lower-overhead 100 ms capture
 
 **Depends on** R-005 and R-050 through R-054. Run paired, order-balanced Clang Release comparisons on the same host with the helper and desktop CPU included. Preserve 100 ms process CPU and hardware cadence, the five-minute archive and comparable workloads. Use the unopened tray as the primary cost target. Exercise the warmed 120 Hz overview and a parallel build for coverage, label availability and pacing. Compare each change where practical, and include the ordinary four-second procfs mode and the existing BPF iterator as controls. Separate diagnostic tracing from CPU timing.
@@ -49,6 +43,14 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 **Accept when** a burst between polls is visible at its recorded time when the driver returns the sample, multiple observations for one process survive a single poll, and late samples for a reused PID stay associated with the correct lifetime or are marked unresolved. Verify behavior during device loss and on drivers without the field. Demonstrate that slower per-process VRAM snapshots show their measured resolution and that the aggregate charts keep their cadence. Record CPU savings and coverage by driver and device.
 
 **Timestamped batches, 2026-12-08 · 0.11.7.** The fast modes harvest NVML utilization and snapshot client VRAM on separate 500 ms deadlines. The probe preserved six utilization observations and 16 VRAM snapshots for a Vulkan workload on an RTX 3080 Ti with driver 620.85.02. All 22 matched the observed process lifetime. Two harvests published multiple utilization timestamps. Both Clang suites passed 27/27. The AMD sysfs fixture covers aggregate readings with unavailable client fields. A native device loss test and attributable CPU savings remain open. Raw logs are under `build/profiles/device-observations-0.11.7/`.
+
+### R-054 · Prototype CPU accounting from scheduler events
+
+**Depends on** R-047, R-048 and R-049. Add an opt-in experimental backend in the Linux helper that accumulates scheduler-accounted CPU time and publishes bounded batches at 100 ms. Keep the task iterator as the matched baseline. Preserve lifetime identity through fork, exec and exit. Account for threads still running at a publication boundary, thread and CPU migration, and processes that start and exit between snapshots. Bound kernel state and published data, expose loss or unavailable coverage and reset accounting cleanly on restart. Reuse the authorized helper boundary and the versioned snapshot transport where the semantics match. Coordinate lifecycle observations with the bounded tracing exploration in R-011.
+
+**Accept when** the prototype is exercised natively and compared with iterator and procfs CPU totals for surviving multithreaded processes, long runs across multiple publication boundaries, migration and short-lived build workers. Check exit accounting, identity reuse, loss and recovery. Measure system-wide overhead attributable to the scheduler hooks as well as helper and desktop CPU. Compare idle and parallel-build workloads before deciding whether to retain or adopt the prototype. Record any coverage differences from the snapshot backend.
+
+**Runtime prototype, 2026-12-08 · 0.11.8.** The opt-in helper consumes scheduler-accounted deltas and exit events. It retains exited lifetimes briefly and detaches the hooks after the last client disconnects. The Clang Release helper passed the verifier on Linux 7.3.7 in the KVM guest. Over 24 paired snapshots, it preserved eight workers that exited between snapshots. A two-thread workload migrated one worker and recorded a positive delta across each publication. The iterator and event totals differed by 0.039 ms over about 4.575 core-seconds in the reattachment run. Both Clang suites passed 27/27, including a fixture for loss and recovery. Native saturation, independent procfs parity and attributable hook costs remain open. Raw logs are under `build/profiles/scheduler-events-0.11.8/`. [Experimental launch](BPF-COLLECTOR.md#experimental-scheduler-events)
 
 ## Exploration
 

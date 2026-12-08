@@ -8,13 +8,14 @@ namespace procglass::collector {
 
 inline constexpr char systemSocket[] = "/run/procglass/collector.sock";
 inline constexpr char developmentSocket[] = "/run/procglass-dev/collector.sock";
+inline constexpr char schedulerSocket[] = "/run/procglass-dev/scheduler.sock";
 inline constexpr std::uint32_t magic = 0x50474331;
 inline constexpr std::uint16_t version = 1;
 inline constexpr unsigned recordLimit = 2048;
 
 enum class Status : std::uint32_t { ok, unavailable };
 
-enum Field : std::uint32_t { cpu = 1, resident = 2, storage = 4, cgroup = 8 };
+enum Field : std::uint32_t { cpu = 1, resident = 2, storage = 4, cgroup = 8, scheduler = 16 };
 
 // Host-local Unix socket ABI. These fixed-width layouts have no implicit padding.
 struct Request {

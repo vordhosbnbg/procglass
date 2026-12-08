@@ -9,7 +9,7 @@ namespace {
 
 bool valid(const Request& request) {
     return request.identifier == magic && request.protocolVersion == version && (request.fields & cpu) &&
-           !(request.fields & ~(cpu | cgroup));
+           !(request.fields & ~(cpu | cgroup | scheduler));
 }
 
 bool valid(const SnapshotHeader& header) {

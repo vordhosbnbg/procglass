@@ -29,25 +29,30 @@ add_custom_command(OUTPUT "${libbpfArchive}" "${libbpfHeaders}/bpf/bpf_helpers.h
     VERBATIM)
 
 set(bpfSource "${PROJECT_SOURCE_DIR}/src/collect/linux/bpf")
-set(bpfObject "${collectorBuild}/Tasks.bpf.o")
-set(bpfHeader "${collectorBuild}/TasksBpf.inc")
 if(CMAKE_C_BYTE_ORDER STREQUAL "BIG_ENDIAN")
     set(bpfTarget bpfeb)
 else()
     set(bpfTarget bpfel)
 endif()
-add_custom_command(OUTPUT "${bpfObject}"
-    COMMAND "${collectorClang}" -target "${bpfTarget}" -O2 -g -Wall -Wextra -Werror
-        "-I${libbpfHeaders}" -c "${bpfSource}/Tasks.bpf.c" -o "${bpfObject}"
-    DEPENDS "${bpfSource}/Tasks.bpf.c" "${bpfSource}/TaskRow.h" "${libbpfHeaders}/bpf/bpf_helpers.h"
-    VERBATIM)
-add_custom_command(OUTPUT "${bpfHeader}"
-    COMMAND "${CMAKE_COMMAND}" "-Dinput=${bpfObject}" "-Doutput=${bpfHeader}" -P "${PROJECT_SOURCE_DIR}/cmake/PackBytes.cmake"
-    DEPENDS "${bpfObject}" "${PROJECT_SOURCE_DIR}/cmake/PackBytes.cmake"
-    VERBATIM)
+function(bundleCollectorProgram name rows)
+    set(object "${collectorBuild}/${name}.bpf.o")
+    set(header "${collectorBuild}/${name}Bpf.inc")
+    add_custom_command(OUTPUT "${object}"
+        COMMAND "${collectorClang}" -target "${bpfTarget}" -O2 -g -Wall -Wextra -Werror
+            "-I${libbpfHeaders}" -c "${bpfSource}/${name}.bpf.c" -o "${object}"
+        DEPENDS "${bpfSource}/${name}.bpf.c" "${bpfSource}/${rows}" "${libbpfHeaders}/bpf/bpf_helpers.h"
+        VERBATIM)
+    add_custom_command(OUTPUT "${header}"
+        COMMAND "${CMAKE_COMMAND}" "-Dinput=${object}" "-Doutput=${header}" -P "${PROJECT_SOURCE_DIR}/cmake/PackBytes.cmake"
+        DEPENDS "${object}" "${PROJECT_SOURCE_DIR}/cmake/PackBytes.cmake"
+        VERBATIM)
+    set("${name}Header" "${header}" PARENT_SCOPE)
+endfunction()
+bundleCollectorProgram(Tasks TaskRow.h)
+bundleCollectorProgram(Runtime RuntimeRows.h)
 
 add_executable(procglass-collector src/collect/linux/CollectorMain.cpp src/collect/linux/TaskIterator.cpp
-    "${libbpfArchive}" "${bpfHeader}")
+    src/collect/linux/SchedulerEvents.cpp "${libbpfArchive}" "${TasksHeader}" "${RuntimeHeader}")
 target_include_directories(procglass-collector PRIVATE "${collectorBuild}")
 target_include_directories(procglass-collector SYSTEM PRIVATE "${libbpfHeaders}")
 target_link_libraries(procglass-collector PRIVATE procglass_linux "${libbpfArchive}" PkgConfig::CollectorSystem)

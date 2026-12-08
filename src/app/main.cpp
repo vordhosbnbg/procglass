@@ -24,6 +24,7 @@ void printUsage(std::ostream& out) {
            "  --workloads-procfs-cpu-100ms   Use 100 ms procfs CPU scans and 1 s metadata\n"
            "  --workloads-bpf [SOCKET]   Request BPF CPU and membership every 100 ms with procfs fallback\n"
            "  --workloads-bpf-strict [SOCKET]   Request CPU-only BPF snapshots without procfs fallback\n"
+           "  --workloads-bpf-events [SOCKET]   Request experimental scheduler event accounting\n"
            "  --tray-replay  Show the Plasma tray and window with deterministic hardware activity\n"
            "  --replay   Summarize four seconds of synthetic CPU history\n"
            "  --sample   Measure system CPU usage over one second on Linux\n";
@@ -78,16 +79,20 @@ int main(int argc, char** argv) {
         return 0;
     }
     const std::string_view command(argv[1]);
-    if ((argc == 2 || argc == 3) && (command == "--workloads-bpf" || command == "--workloads-bpf-strict")) {
-        const std::string_view path = argc == 3 ? argv[2] : procglass::collector::systemSocket;
+    const bool events = command == "--workloads-bpf-events";
+    if ((argc == 2 || argc == 3) && (events || command == "--workloads-bpf" || command == "--workloads-bpf-strict")) {
+        const std::string_view path =
+            argc == 3 ? argv[2] : (events ? procglass::collector::schedulerSocket : procglass::collector::systemSocket);
         if (path.empty()) {
             printUsage(std::cerr);
             return 2;
         }
         const bool interactive = command == "--workloads-bpf";
-        return procglass::runDesktop(
-            procglass::DesktopSource::workloads,
-            {.fast = true, .collectorSocket = path, .fallback = interactive, .kernelMembership = interactive});
+        return procglass::runDesktop(procglass::DesktopSource::workloads, {.fast = true,
+                                                                           .collectorSocket = path,
+                                                                           .fallback = interactive,
+                                                                           .kernelMembership = interactive || events,
+                                                                           .schedulerEvents = events});
     }
     if (argc == 2) {
         if (command == "--workloads")

@@ -45,6 +45,17 @@ procglass --workloads-bpf /run/procglass-dev/collector.sock
 
 The desktop requests a snapshot every 100 ms. A failed request resets the process counter baseline and normal four-second procfs workload capture can resume. `--workloads-bpf-strict [SOCKET]` measures the CPU-only path and records gaps on missed replies. The existing `--workloads` mode selects the ordinary four-second collector. `--workloads-procfs-100ms` selects the 100 ms procfs comparison.
 
+## Experimental scheduler events
+
+The experimental helper uses the development socket directory and starts with its scheduler hooks detached. From the project root, run the helper and then start the desktop in another terminal.
+
+```sh
+sudo -n -- build/linux-collector-release/procglass-collector --manual-events "$(id -u)"
+build/linux-clang-release/procglass --workloads-bpf-events
+```
+
+The desktop connects to `/run/procglass-dev/scheduler.sock`. The iterator can run on its own socket at the same time. Scheduler event capture starts when a client requests a snapshot and resets after the final client disconnects. Runtime is cumulative from the start of that capture. The recorder publishes a new baseline after loss or restart. The prototype observes cgroup membership while a process runs and can retain CPU from a process that exits between polls. The iterator remains the deployed backend. [Runtime accounting](https://raw.githubusercontent.com/torvalds/linux/master/kernel/sched/fair.c) · [Task exit tracepoint](https://raw.githubusercontent.com/torvalds/linux/master/include/trace/events/sched.h)
+
 The helper returns process identity and cumulative scheduler CPU time. `--workloads-bpf` also requests unified cgroup IDs and matches them with paths from the current cgroup v2 scan. This tracks migrations at the sampling cadence. An ID whose directory is outside the scan's coverage has an unknown path. If a kernel omits IDs, ProcGlass can use the procfs membership observed with invocation metadata once a second. Run the helper and client in the host PID, time and cgroup namespaces. Existing cgroup counters and GPU driver telemetry still supply their own observations. Per-process RSS and storage I/O are available in procfs modes. [RSS work bounds and storage access results](performance/attribution.md#rss-and-storage-io-experiments)
 
 Use the BPF mode when you explicitly need 100 ms workload capture and have a qualified helper. The regular `--workloads` mode uses four-second sampling for lower background overhead. [Paired benchmark and adoption decision](performance/attribution.md#paired-100-ms-desktop-benchmark)

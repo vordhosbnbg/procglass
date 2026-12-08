@@ -70,7 +70,7 @@ struct DeviceWorkFrame {
     unsigned count{}, omitted{};
     bool available{}, complete{};
 };
-enum class WorkloadCounterSource { procfs, bpf, missing };
+enum class WorkloadCounterSource { procfs, bpf, missing, scheduler };
 struct WorkCoverage {
     unsigned missedProcesses{}, missedGroups{}, missingTaskIo{}, missingGroupIo{}, omitted{}, skew{};
     bool processScan{}, groupScan{};

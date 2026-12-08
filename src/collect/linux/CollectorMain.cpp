@@ -1,4 +1,5 @@
 #include "collect/linux/CollectorProtocol.hpp"
+#include "collect/linux/SchedulerEvents.hpp"
 #include "collect/linux/TaskIterator.hpp"
 
 #include <algorithm>
@@ -59,13 +60,14 @@ int report(const char* operation, int error) {
 
 struct DevSocket {
     File directory, lock, listener;
+    const char* name{};
     bool bound{};
     ~DevSocket() {
         if (bound)
-            unlinkat(directory.get(), "collector.sock", 0);
+            unlinkat(directory.get(), name, 0);
     }
 
-    std::expected<void, int> open(uid_t uid) {
+    std::expected<void, int> open(uid_t uid, bool events) {
         if (geteuid() != 0)
             return std::unexpected(EPERM);
         if (mkdir("/run/procglass-dev", 0755) < 0 && errno != EEXIST)
@@ -76,13 +78,15 @@ struct DevSocket {
             return std::unexpected(errno);
         if (st.st_uid != 0 || (st.st_mode & (S_IWGRP | S_IWOTH)))
             return std::unexpected(EPERM);
-        lock = File{openat(directory.get(), "collector.lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600)};
+        name = events ? "scheduler.sock" : "collector.sock";
+        const auto* lockName = events ? "scheduler.lock" : "collector.lock";
+        lock = File{openat(directory.get(), lockName, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600)};
         if (!lock || flock(lock.get(), LOCK_EX | LOCK_NB) < 0)
             return std::unexpected(errno);
-        if (fstatat(directory.get(), "collector.sock", &st, AT_SYMLINK_NOFOLLOW) == 0) {
+        if (fstatat(directory.get(), name, &st, AT_SYMLINK_NOFOLLOW) == 0) {
             if (!S_ISSOCK(st.st_mode))
                 return std::unexpected(EEXIST);
-            if (unlinkat(directory.get(), "collector.sock", 0) < 0)
+            if (unlinkat(directory.get(), name, 0) < 0)
                 return std::unexpected(errno);
         } else if (errno != ENOENT) {
             return std::unexpected(errno);
@@ -93,7 +97,9 @@ struct DevSocket {
             return std::unexpected(errno);
         sockaddr_un address{.sun_family = AF_UNIX, .sun_path = {}};
         static_assert(sizeof(developmentSocket) <= sizeof(address.sun_path));
-        std::memcpy(address.sun_path, developmentSocket, sizeof(developmentSocket));
+        static_assert(sizeof(schedulerSocket) <= sizeof(address.sun_path));
+        const auto* path = events ? schedulerSocket : developmentSocket;
+        std::strcpy(address.sun_path, path);
         const auto mask = umask(0077);
         const int result = bind(listener.get(), reinterpret_cast<const sockaddr*>(&address), sizeof(address));
         const int bindError = errno;
@@ -101,8 +107,8 @@ struct DevSocket {
         if (result < 0)
             return std::unexpected(bindError);
         bound = true;
-        if (fchownat(directory.get(), "collector.sock", uid, -1, AT_SYMLINK_NOFOLLOW) < 0 ||
-            fchmodat(directory.get(), "collector.sock", 0600, 0) < 0 || listen(listener.get(), 8) < 0)
+        if (fchownat(directory.get(), name, uid, -1, AT_SYMLINK_NOFOLLOW) < 0 ||
+            fchmodat(directory.get(), name, 0600, 0) < 0 || listen(listener.get(), 8) < 0)
             return std::unexpected(errno);
         return {};
     }
@@ -152,7 +158,7 @@ std::expected<File, int> activatedSocket() {
     return socket;
 }
 
-int serve(int listener, std::optional<uid_t> uid, TaskIterator& iterator, int signals) {
+int serve(int listener, std::optional<uid_t> uid, auto& backend, int signals) {
     std::array<ProcessCounters, recordLimit> records{};
     std::array<File, 8> clients;
     for (;;) {
@@ -162,6 +168,10 @@ int serve(int listener, std::optional<uid_t> uid, TaskIterator& iterator, int si
         for (std::size_t i = 0; i < clients.size(); ++i)
             pollItems[i + 2] = {clients[i].get(), POLLIN, 0};
         const bool idle = std::ranges::none_of(clients, [](const File& client) { return bool(client); });
+        if constexpr (requires { backend.quiesce(); })
+            if (idle)
+                if (auto stopped = backend.quiesce(); !stopped)
+                    return report("stop scheduler event accounting", stopped.error());
         const int ready = poll(pollItems.data(), pollItems.size(), !uid && idle ? 15000 : -1);
         if (ready < 0) {
             if (errno == EINTR)
@@ -184,9 +194,9 @@ int serve(int listener, std::optional<uid_t> uid, TaskIterator& iterator, int si
                         client.reset();
                     continue;
                 }
-                const auto result = iterator.sample(*request, records);
+                const auto result = backend.sample(*request, records);
                 if (!result)
-                    report("sample the task iterator", result.error());
+                    report("sample process CPU", result.error());
                 const auto reply = result.value_or(SnapshotHeader{.request = *request, .status = Status::unavailable});
                 if (!sendSnapshot(client.get(), reply, std::span(records).first(reply.count)))
                     client.reset();
@@ -226,9 +236,13 @@ int main(int argc, char** argv) {
         return 0;
     }
     const bool systemd = argc == 2 && std::string_view(argv[1]) == "--systemd";
-    const auto uid = argc == 3 && std::string_view(argv[1]) == "--manual" ? parseNumber<uid_t>(argv[2]) : std::nullopt;
+    const bool events = argc == 3 && std::string_view(argv[1]) == "--manual-events";
+    const auto uid =
+        argc == 3 && (events || std::string_view(argv[1]) == "--manual") ? parseNumber<uid_t>(argv[2]) : std::nullopt;
     if (!systemd && (!uid || !*uid || *uid == static_cast<uid_t>(-1))) {
-        std::fputs("Usage: procglass-collector --manual CLIENT_UID | --systemd | --check | --version\n", stderr);
+        std::fputs("Usage: procglass-collector --manual CLIENT_UID | --manual-events CLIENT_UID | --systemd | --check "
+                   "| --version\n",
+                   stderr);
         return argc == 2 && std::string_view(argv[1]) == "--help" ? 0 : 2;
     }
 
@@ -249,8 +263,15 @@ int main(int argc, char** argv) {
         if (!result)
             return report("receive the systemd collector socket", result.error());
         inherited = std::move(*result);
-    } else if (auto result = endpoint.open(*uid); !result) {
+    } else if (auto result = endpoint.open(*uid, events); !result) {
         return report("open the manual collector socket", result.error());
+    }
+    if (events) {
+        SchedulerEvents backend;
+        if (auto result = backend.prepare(); !result)
+            return report("load scheduler event accounting", result.error());
+        std::fprintf(stderr, "procglass-collector: listening on %s\n", schedulerSocket);
+        return serve(endpoint.listener.get(), uid, backend, signals.get());
     }
     TaskIterator iterator;
     if (auto result = iterator.attach(); !result)

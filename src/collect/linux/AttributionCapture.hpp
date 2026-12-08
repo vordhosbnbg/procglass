@@ -95,6 +95,7 @@ class AttributionCapture {
     std::array<DiskBaseline, DeviceNames::maxIoDevices> diskBaselines_;
     std::vector<double> unitRates_;
     WorkloadCounterSource source_{WorkloadCounterSource::procfs};
+    bool previousLoss_{};
     long ticks_;
     Milliseconds boot_{-1}, awake_{-1};
     Milliseconds serviceBoot_{-1}, serviceAwake_{-1};

@@ -63,6 +63,8 @@ std::expected<void, int> TaskIterator::attach() {
 std::expected<SnapshotHeader, int> TaskIterator::sample(Request request, std::span<ProcessCounters> records) {
     if (!link_)
         return std::unexpected(ENOTCONN);
+    if (request.fields & scheduler)
+        return std::unexpected(EOPNOTSUPP);
     const std::uint32_t includeCgroup = (request.fields & cgroup) != 0;
     if (includeCgroup != includeCgroup_) {
         // The helper serves one snapshot at a time. Consecutive requests for the same fields need no map update.

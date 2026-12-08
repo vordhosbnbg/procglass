@@ -187,7 +187,8 @@ struct CpuRecorder::WorkloadSampler {
           period(options.fast ? 100ms : AttributionCapture::cadence),
           servicePeriod(options.fast ? AttributionCapture::fastServiceCadence : AttributionCapture::cadence),
           fallback(options.fallback),
-          collectorFields(collector::cpu | (options.kernelMembership ? collector::cgroup : 0u)) {
+          collectorFields(collector::cpu | (options.kernelMembership ? collector::cgroup : 0u) |
+                          (options.schedulerEvents ? collector::scheduler : 0u)) {
         if (!options.collectorSocket.empty()) {
             client = std::make_unique<collector::Client>(options.collectorSocket);
             records = std::make_unique<std::array<collector::ProcessCounters, collector::recordLimit>>();
@@ -488,7 +489,8 @@ struct CpuRecorder::WorkloadSampler {
         AttributionInput input{};
         input.period = client && !snapshot ? AttributionCapture::cadence : period;
         if (snapshot) {
-            input.coverage.source = WorkloadCounterSource::bpf;
+            input.coverage.source =
+                collectorFields & collector::scheduler ? WorkloadCounterSource::scheduler : WorkloadCounterSource::bpf;
             input.coverage.processScan = true;
             input.coverage.omitted = snapshot->omitted;
             input.coverage.missingTaskCpu = snapshot->unavailable;

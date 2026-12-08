@@ -209,6 +209,43 @@ bool delayedDeviceObservations() {
            reader.metadata(ranked.ranked[0].subject.slot).process.started + 1 == tasks[0].key.started &&
            unresolved.unresolved == 1 && !unresolved.count && empty.measured && !empty.count;
 }
+bool schedulerContinuity() {
+    AttributionCapture capture(100, WorkloadHistory::fastFrameLimit);
+    std::array tasks{proc(30, 0, "running"), proc(31, 30, "short-worker")};
+    AttributionInput input{
+        std::span(tasks).first(1), {.processScan = true, .source = WorkloadCounterSource::scheduler}, {}, {}, 100ms};
+    tasks[0].cpuNanoseconds = 100000000;
+    capture.observe(100ms, 100ms, input);
+    input.processes = tasks;
+    tasks[0].cpuNanoseconds = 175000000;
+    tasks[1].cpuNanoseconds = 2000000;
+    capture.observe(200ms, 200ms, input);
+    const auto& history = capture.history();
+    const auto* running = find(history, 1, 30);
+    const auto* worker = find(history, 1, 31);
+    if (!running || !worker || running->cpuCores != .75 || worker->cpuCores != .02)
+        return false;
+    input.coverage.omitted = 1;
+    tasks[0].cpuNanoseconds = 220000000;
+    capture.observe(300ms, 300ms, input);
+    input.coverage.omitted = 0;
+    capture.observe(400ms, 400ms, input);
+    tasks[0].cpuNanoseconds = 270000000;
+    capture.observe(500ms, 500ms, input);
+    if (std::isfinite(find(history, 2, 30)->cpuCores) || std::isfinite(find(history, 3, 30)->cpuCores) ||
+        find(history, 4, 30)->cpuCores != .5)
+        return false;
+    input.coverage.source = WorkloadCounterSource::missing;
+    input.coverage.processScan = false;
+    capture.observe(600ms, 600ms, input);
+    input.coverage.source = WorkloadCounterSource::scheduler;
+    input.coverage.processScan = true;
+    tasks[0].cpuNanoseconds = 5000000;
+    capture.observe(700ms, 700ms, input);
+    tasks[0].cpuNanoseconds = 105000000;
+    capture.observe(800ms, 800ms, input);
+    return !std::isfinite(find(history, 6, 30)->cpuCores) && find(history, 7, 30)->cpuCores == 1.;
+}
 } // namespace
 int main() {
     if (!fastSourceTransitions())
@@ -220,6 +257,8 @@ int main() {
     if (!lateInvocation())
         return 1;
     if (!delayedDeviceObservations())
+        return 1;
+    if (!schedulerContinuity())
         return 1;
     AttributionCapture capture(100);
     std::vector processes{proc(30, 21, "cc-we-have-never-seen"),

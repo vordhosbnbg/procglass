@@ -126,7 +126,8 @@ void AttributionCapture::processSamples(const AttributionInput& input, double se
         for (const auto& p : input.processes.first(std::min<std::size_t>(input.processes.size(), ProcessScan::limit)))
             processNodes_.push_back({&p});
     std::ranges::sort(processNodes_, {}, [](const ProcessNode& n) { return n.observation->key; });
-    const bool bpf = input.coverage.source == WorkloadCounterSource::bpf;
+    const bool scheduler = input.coverage.source == WorkloadCounterSource::scheduler;
+    const bool bpf = input.coverage.source == WorkloadCounterSource::bpf || scheduler;
     const auto ticks = bpf ? 1000000000L : ticks_;
     for (std::size_t i = 0; i < processNodes_.size(); ++i) {
         const auto slot = processIdentity(i, 0);
@@ -146,6 +147,10 @@ void AttributionCapture::processSamples(const AttributionInput& input, double se
             ioRates(sample, prev->io, p.io, seconds);
             if (prev->resident && p.residentBytes)
                 sample.residentBytes = static_cast<double>(*prev->resident);
+        } else if (scheduler && seconds > 0 && cpu) {
+            // A complete event snapshot carries every accumulated lifetime until after its exit.
+            // An absent key in the previous complete snapshot had no accumulated runtime yet.
+            sample.cpuCores = static_cast<double>(*cpu) / ticks / seconds;
         }
         history_.record(sample);
         currentProcesses_.push_back({p.key, ref, p.cgroupId, cpu, p.io, p.residentBytes});
@@ -339,8 +344,9 @@ void AttributionCapture::observe(Milliseconds boot, Milliseconds awake, const At
     if (boot <= boot_ || awake < awake_)
         return;
     const auto elapsed = boot - boot_;
-    const bool contiguous =
-        boot_ >= 0ms && source_ == input.coverage.source && continuous(elapsed, awake - awake_, input.period);
+    const bool lost = input.coverage.source == WorkloadCounterSource::scheduler && input.coverage.omitted != 0;
+    const bool contiguous = boot_ >= 0ms && source_ == input.coverage.source && !lost && !previousLoss_ &&
+                            continuous(elapsed, awake - awake_, input.period);
     history_.beginFrame(contiguous ? boot_ : boot, boot);
     history_.coverage() = input.coverage;
     if (input.processes.size() > ProcessScan::limit)
@@ -353,6 +359,7 @@ void AttributionCapture::observe(Milliseconds boot, Milliseconds awake, const At
     boot_ = boot;
     awake_ = awake;
     source_ = input.coverage.source;
+    previousLoss_ = lost;
 }
 void AttributionCapture::observeServices(Milliseconds boot, Milliseconds awake, const ServiceAttributionInput& input) {
     using namespace std::chrono_literals;

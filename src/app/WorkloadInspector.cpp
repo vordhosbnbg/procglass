@@ -209,6 +209,8 @@ void WorkloadInspector::draw(const WorkloadHistory& history, TimeRange selection
         ImGui::TextDisabled("%u counter discrepancies", c.skew);
     if (c.source == WorkloadCounterSource::bpf)
         ImGui::TextDisabled("BPF snapshot · %u unavailable process CPU values", c.missingTaskCpu);
+    if (c.source == WorkloadCounterSource::scheduler)
+        ImGui::TextDisabled("Scheduler events · membership observed while running");
     if (c.unresolvedMembership)
         ImGui::TextDisabled("%u unresolved cgroup memberships", c.unresolvedMembership);
     if (c.migratingTasks)

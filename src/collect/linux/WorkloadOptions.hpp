@@ -9,5 +9,6 @@ struct WorkloadOptions {
     bool fallback{true};
     bool cpuOnly{};
     bool kernelMembership{};
+    bool schedulerEvents{};
 };
 } // namespace procglass
