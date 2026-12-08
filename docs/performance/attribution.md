@@ -252,3 +252,37 @@ CPU values are percentages of one logical CPU. Combined CPU includes the desktop
 A paired NVML query diagnostic tried a smaller caller buffer and the newer utilization API. The driver rejected 64 utilization entries with an insufficient-size result and requested 72. Using 32 entries for each VRAM query changed median CPU from 3.253 to 3.136 ms. The newer utilization API and the existing API each returned 88 samples over 48 trials. Their median CPU costs were 1.606 and 1.576 ms respectively. The collector continues to use the existing utilization query. Raw data are under `build/profiles/workload-client-cadence-0.11.8/query-capacity/`. [NVML query semantics](https://docs.nvidia.com/deploy/nvml-api/620/api/group__nvmlDeviceQueries.html)
 
 In the separate diagnostic run, both releases completed every scheduled 100 ms process sample. The 0.11.8 trace completed 200 tray, 118 build and 200 overview samples. It read service counters 40, 23 and 40 times across the corresponding windows. The p95 deadline-to-completion times fell from 37, 25 and 39 ms to 7, 8 and 8 ms. Both overview traces had zero discarded presentations. The 0.11.1 trace presented 2,398 frames and 0.11.8 presented 2,397. Median, p95 and maximum presentation spacing were each 8.344 ms in both runs. These diagnostic arms warmed for 12 seconds before the same workload sequence.
+
+### GPU client cadence trial
+
+A matched Clang Release experiment changed only the two fast-mode GPU client deadlines in 0.11.8. It warmed each arm for 60 seconds with the same helper and nested output, then ran the same tray, parallel build and live overview windows. Process CPU, BPF membership and hardware remained at 100 ms. Service counters remained at 500 ms.
+
+| Client utilization / VRAM cadence | Tray CPU | Parallel build CPU | Live overview CPU | Build seconds |
+|---|---:|---:|---:|---:|
+| 500 ms / 500 ms | 6.06% | 4.35% | 12.26% | 12.523 |
+| 1 s / 2 s | 4.92% | 3.41% | 11.28% | 11.827 |
+
+Combined tray CPU includes 1.55 percentage points from the helper and 3.37 from the desktop in the slower arm. Tray RSS at this warmup was 69.80 and 69.82 MiB respectively. Voluntary switches were 88.0 and 89.1 per second. The separate trace of the slower arm completed 200 tray slots, 116 build slots and 200 overview slots. Its p95 deadline-to-completion times were 7, 6 and 7 ms, and there were no omissions. Both arms presented 2,397 frames in the 20-second overview interval. All presentation gaps were 8.344 ms, with zero discards.
+
+A native Vulkan client probe at the slower cadences returned five GPU utilization observations and four VRAM snapshots, all matched to the observed lifetime. Utilization kept the individual driver timestamps. The one-second harvest affects when the readings reach the UI, and the two-second VRAM cadence sets when a new state can be observed. GPU and VRAM totals continue to follow the configurable hardware interval. Raw timing and the device trace are under `build/profiles/workload-client-cadence-0.11.8/`.
+
+### ProcGlass 0.12.0 retention qualification
+
+The production cadence is one second for buffered client GPU utilization and two seconds for client VRAM snapshots. The 100 ms iterator remains the qualified fast backend. The scheduler backend remains a manual experiment. Its hook costs were measured in the Linux KVM guest. The physical Arch/KDE desktop timings below used the rich iterator for fast workload capture and no scheduler hooks.
+
+The ordinary `--workloads` control ran with 100 ms hardware capture, four-second procfs process and service sampling, and its original GPU client cadence. Its 302-second warmup and timed workloads used the same setup as the fast modes. CPU is expressed as a percentage of one logical CPU. RSS and voluntary switches include the desktop and any running helper for the selected mode.
+
+| Mode | Workload | Combined CPU | User CPU | Kernel CPU | Helper CPU | RSS MiB | Voluntary switches / s | Build seconds |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Four-second procfs | Tray | 2.10% | 0.65% | 1.45% | | 49.01 | 60.2 | |
+| Four-second procfs | Parallel build | 1.42% | 0.51% | 0.94% | | 49.01 | 60.5 | 11.662 |
+| Four-second procfs | Live overview | 8.44% | 3.85% | 4.60% | | 212.38 | 924.5 | |
+| 0.12.0 iterator | Tray | 4.82% | 1.15% | 3.65% | 1.55% | 116.36 | 89.6 | |
+| 0.12.0 iterator | Parallel build | 3.47% | 0.67% | 2.75% | 1.05% | 116.38 | 92.3 | 11.991 |
+| 0.12.0 iterator | Live overview | 11.58% | 4.75% | 6.90% | 1.57% | 364.40 | 954.9 | |
+
+The four-second control completed all 5 tray, 2 build and 5 overview process and service slots in the separate trace. The overview presented 2,396 frames with zero discards. Its median and p95 spacing were 8.344 ms, with a longest gap of 16.687 ms. Raw control timing and diagnostics are under `build/profiles/workload-client-cadence-0.11.8/ordinary/`.
+
+The final 0.12.0 binary ran for 302 seconds before timing. Its tray used **4.82% of one logical CPU**, including **1.55 percentage points** from the helper and **3.27** from the desktop. It met the 4–5% target in this run after the five-minute retention window filled. The 60-second paired cadence trial measured 4.92%. Kernel time still accounted for 3.65 points in the final tray window. Compared with the warmed 0.11.1 pair mean, the final release used about 74% less tray CPU. Final tray RSS was about 5 MiB above the reference mean, and live overview RSS was about 13 MiB above it. Raw release timing and diagnostics are under `build/profiles/workload-mature-0.12.0/`.
+
+In the separate 0.12.0 trace, all 200 tray, 115 build and 200 overview process deadlines completed. There were 40, 23 and 40 service observations, with 106 cgroups in each. Process spacing ranged from 99 to 101 ms and service spacing from 497 to 502 ms. Their medians were 100 ms and 500 ms in all three windows. The p95 deadline-to-completion times were 8, 7 and 6 ms. No membership IDs were unresolved and no samples reported omissions or unavailable CPU. The overview presented 2,397 frames, with every presentation 8.344 ms apart and zero discards.

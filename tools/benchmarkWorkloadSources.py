@@ -17,6 +17,7 @@ from checkPlasmaTray import ITEM, MENU, PROPERTIES, WATCHER, waitFor
 from measureBaseline import readProcess
 
 TICK_MS = 1000 / os.sysconf("SC_CLK_TCK")
+SOURCES = {"bpf": 1, "reference": 1, "iterator": 1, "scheduler": 3}
 
 
 def call(bus, service, path, interface, method, signature="", values=()):
@@ -73,11 +74,19 @@ def processReading(pid):
     return readProcess(pid), int(stat[11]), int(stat[12])
 
 
+def machineReading():
+    with Path("/proc/stat").open() as stream:
+        user, nice, system, _, _, irq, softirq, *_ = map(int, stream.readline().split()[1:])
+    return user + nice, system + irq + softirq
+
+
 def measure(pids, work):
     before = {name: processReading(pid) for name, pid in pids.items()}
+    machineBefore = machineReading()
     start = time.monotonic_ns()
     work()
     end = time.monotonic_ns()
+    machineAfter = machineReading()
     after = {name: processReading(pid) for name, pid in pids.items()}
     byProcess = {}
     for name in pids:
@@ -93,12 +102,14 @@ def measure(pids, work):
         }
     duration = (end - start) / 1e9
     return {"startUs": start // 1000, "endUs": end // 1000, "seconds": duration, "processes": byProcess,
+            "machineUserCpuMs": (machineAfter[0] - machineBefore[0]) * TICK_MS,
+            "machineKernelCpuMs": (machineAfter[1] - machineBefore[1]) * TICK_MS,
             "combinedCpuMsPerSecond": sum(proc["cpuMs"] for proc in byProcess.values()) / duration}
 
 
 def summarizeTrace(log, result, mode):
     period = 4000 if mode == "four-second" else 100
-    expectedSource = 1 if mode == "bpf" else 0
+    expectedSource = SOURCES.get(mode, 0)
     origin = None
     with log.open() as stream:
         samples, services, presentations, discards = [], [], [], 0
@@ -135,10 +146,10 @@ def summarizeTrace(log, result, mode):
     late = sum(sample["completed_ms"] - sample["slot_ms"] >= period for sample in observed)
     groups = services or [sample for sample in observed if "groups" in sample]
     return {
-        "workloadSources": {str(src): sum(sample["source"] == src for sample in samples) for src in (0, 1, 2)},
+        "workloadSources": {str(src): sum(sample["source"] == src for sample in samples) for src in range(4)},
         "sampleSpacingMs": [b["observed_ms"] - a["observed_ms"] for a, b in zip(observed, observed[1:])],
         "desktopSampleUs": [sample["desktop_us"] for sample in observed],
-        "helperSampleUs": [sample["helper_us"] for sample in observed] if mode == "bpf" else [],
+        "helperSampleUs": [sample["helper_us"] for sample in observed] if mode in SOURCES else [],
         "deadlineToCompletionMs": [sample["completed_ms"] - sample["slot_ms"] for sample in observed],
         "scheduledSlots": len(expected),
         "unobservedSlots": missing,
@@ -152,6 +163,9 @@ def summarizeTrace(log, result, mode):
         "missingCpu": sum(sample["missed"] for sample in samples),
         "missedProcesses": sum(sample["proc_missed"] for sample in samples),
         "missedGroups": sum(sample["groups_missed"] for sample in groups),
+        "unlabeled": [sample["unlabeled"] for sample in observed if "unlabeled" in sample],
+        "unresolvedMembership": [sample["unresolved_membership"] for sample in observed
+                                 if "unresolved_membership" in sample],
         "presentationSpacingMs": [(b - a) / 1e6 for a, b in zip(presentations, presentations[1:])],
         "presented": len(presentations),
         "discarded": discards,
@@ -162,23 +176,29 @@ def runArm(bus, args, index, mode, trace, build):
     arguments = {
         "procfs": ["--workloads-procfs-cpu-100ms"],
         "bpf": ["--workloads-bpf-strict", args.socket],
+        "reference": ["--workloads-bpf", args.socket],
+        "iterator": ["--workloads-bpf", args.socket],
+        "scheduler": ["--workloads-bpf-events", args.scheduler_socket],
         "four-second": ["--workloads"],
     }[mode]
     key = f"{index:02d}-{mode}" + ("-trace" if trace else "")
     log = args.output / f"{key}.log"
+    desktop = args.reference_desktop if mode == "reference" else args.desktop
     result = {}
     with tempfile.TemporaryDirectory(prefix="procglass-benchmark-") as directory, log.open("w") as stderr:
         env = dict(os.environ, XDG_CONFIG_HOME=directory, SDL_VIDEODRIVER="wayland")
         env.pop("PROCGLASS_TRACE_FRAMES", None)
         if trace:
             env["PROCGLASS_TRACE_FRAMES"] = "1"
-        app = subprocess.Popen([str(args.desktop), *arguments], stderr=stderr, env=env)
+        app = subprocess.Popen([str(desktop), *arguments], stderr=stderr, env=env)
         try:
             service, path = waitFor(lambda: status(bus, app.pid))
             pids = {"desktop": app.pid}
-            if mode == "bpf":
-                pids["helper"] = args.helper_pid
-            time.sleep(args.warmup)
+            if mode in SOURCES:
+                pids["helper"] = args.scheduler_pid if mode == "scheduler" else args.helper_pid
+            warmup = args.trace_warmup if trace and args.trace_warmup else args.warmup
+            print(f"{key} warming for {warmup:g}s", flush=True)
+            time.sleep(warmup)
             result["tray"] = measure(pids, lambda: time.sleep(args.seconds))
             if build:
                 subprocess.run(["ninja", "-C", str(build), "-t", "clean"], check=True, stdout=subprocess.DEVNULL)
@@ -202,15 +222,15 @@ def runArm(bus, args, index, mode, trace, build):
     if trace:
         for record in result.values():
             record["trace"] = summarizeTrace(log, record, mode)
-        if mode == "bpf" and not all(row["trace"]["workloadSources"]["1"] for row in result.values()):
-            raise RuntimeError("The traced BPF arm did not observe BPF snapshots")
+        if mode in SOURCES and not all(row["trace"]["workloadSources"][str(SOURCES[mode])] for row in result.values()):
+            raise RuntimeError(f"The traced {mode} arm did not observe its requested workload source")
     (args.output / f"{key}.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     print(key, {name: round(window["combinedCpuMsPerSecond"], 2) for name, window in result.items()}, flush=True)
 
 
 def headless(args, modes):
     rows = []
-    if not args.baseline_only:
+    if "bpf" in modes:
         check = subprocess.run([str(args.probe), "parity", args.socket], capture_output=True, text=True)
         (args.output / "cpu-parity.log").write_text(check.stdout + check.stderr, encoding="utf-8")
         check.check_returncode()
@@ -243,23 +263,49 @@ def main():
     parser.add_argument("output", type=lambda path: Path(path).resolve())
     parser.add_argument("--socket", default="/run/procglass-dev/collector.sock")
     parser.add_argument("--helper-pid", type=int)
+    parser.add_argument("--reference-desktop", type=lambda path: Path(path).resolve())
+    parser.add_argument("--scheduler-socket", default="/run/procglass-dev/scheduler.sock")
+    parser.add_argument("--scheduler-pid", type=int)
+    parser.add_argument("--mode", action="append", choices=["reference", "iterator", "scheduler", "bpf", "procfs",
+                                                          "four-second"])
     parser.add_argument("--probe", type=lambda path: Path(path).resolve())
     parser.add_argument("--baseline-only", action="store_true")
     parser.add_argument("--rounds", default=2, type=int)
     parser.add_argument("--warmup", default=32, type=float)
     parser.add_argument("--seconds", default=12, type=float)
     parser.add_argument("--trace-only", action="store_true")
+    parser.add_argument("--trace-warmup", type=float)
+    parser.add_argument("--skip-traces", action="store_true")
     args = parser.parse_args()
-    if not args.baseline_only and (not args.helper_pid or args.helper_pid <= 1 or not Path(args.socket).is_socket()):
-        parser.error("Provide the live helper's PID and socket or select --baseline-only")
+    if args.mode:
+        modes = args.mode
+    elif args.reference_desktop:
+        modes = ["reference", "iterator", "four-second"]
+        if args.scheduler_pid:
+            modes.append("scheduler")
+    else:
+        modes = ["procfs", "four-second"] if args.baseline_only else ["procfs", "bpf", "four-second"]
+    if set(modes) & {"bpf", "iterator", "reference"} and (
+            not args.helper_pid or args.helper_pid <= 1 or not Path(args.socket).is_socket()):
+        parser.error("Provide the live iterator helper's PID and socket")
+    if "scheduler" in modes and (
+            not args.scheduler_pid or args.scheduler_pid <= 1 or not Path(args.scheduler_socket).is_socket()):
+        parser.error("Provide the live scheduler helper's PID and socket")
+    if "reference" in modes and not args.reference_desktop:
+        parser.error("Provide the reference desktop executable")
+    if args.probe and set(modes) & {"reference", "iterator", "scheduler"}:
+        parser.error("The headless parity probe compares the original CPU-only modes")
     if min(args.rounds, args.warmup, args.seconds) <= 0:
         parser.error("Use positive repetitions and durations")
+    if args.trace_warmup is not None and args.trace_warmup <= 0:
+        parser.error("Use a positive diagnostic warmup")
+    if args.trace_only and args.skip_traces:
+        parser.error("Select diagnostics, timing, or both")
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output / "display.txt").write_text(subprocess.check_output(["kscreen-doctor", "-o"], text=True), encoding="utf-8")
     bus = Gio.bus_get_sync(Gio.BusType.SESSION)
-    modes = ["procfs", "four-second"] if args.baseline_only else ["procfs", "bpf", "four-second"]
     with ExitStack() as context:
-        if not args.baseline_only:
+        if set(modes) & {"bpf", "iterator", "reference"}:
             # Keep socket activation from retiring the helper PID between otherwise idle arms.
             keeper = context.enter_context(socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET))
             keeper.connect(args.socket)
@@ -278,8 +324,9 @@ def main():
                 for mode in (modes if arm % 2 == 0 else reversed(modes)):
                     runArm(bus, args, index, mode, False, build)
                     index += 1
-        for index, mode in enumerate(modes):
-            runArm(bus, args, index, mode, True, build)
+        if not args.skip_traces:
+            for index, mode in enumerate(modes):
+                runArm(bus, args, index, mode, True, build)
 
 
 if __name__ == "__main__":

@@ -8,16 +8,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## In progress
 
-### R-055 · Qualify the cost and fidelity of lower-overhead 100 ms capture
-
-**Depends on** R-005 and R-050 through R-054. Run paired, order-balanced Clang Release comparisons on the same host with the helper and desktop CPU included. Preserve 100 ms process CPU and hardware cadence, the five-minute archive and comparable workloads. Use the unopened tray as the primary cost target. Exercise the warmed 120 Hz overview and a parallel build for coverage, label availability and pacing. Compare each change where practical, and include the ordinary four-second procfs mode and the existing BPF iterator as controls. Separate diagnostic tracing from CPU timing.
-
-**Target** 4–5% of one logical CPU in the tray. The 0.11.1 prototype measured 14.60–17.18% for the existing BPF mode and 7.54–8.50% with cgroup scans and GPU client queries at 500 ms and metadata at one second. In the 7.76% phase trace, cgroups, GPU client queries and metadata used 4.16 percentage points. The prototype met all 200 CPU deadlines and left skipped supplemental observations empty. Qualify the production implementation with real coverage at the chosen cadence. Raw prototype results are under `build/profiles/bpf-tray-0.11.1/`. [Previous paired benchmark](performance/attribution.md#paired-100-ms-desktop-benchmark)
-
-**Accept when** the report records combined user and kernel CPU, scheduler-hook overhead where applicable, memory, wakeups, sample spacing and missed deadlines, per-source coverage, metadata latency, build duration and live frame pacing. Report the measured result against the tray target, attribute material residual costs, and record which backend and cadences to adopt based on the measurements. Follow the project verification and versioning rules for the completed group.
-
-**Paired host timing, 2026-12-09 · 0.11.8.** Two order-balanced Clang Release pairs with CPU and cgroup membership at 100 ms averaged 18.80% to 5.90% of one logical CPU in the warmed tray, 25.59% to 12.91% in the live overview, and 13.04% to 4.28% during the parallel build. The 500 ms GPU client cadences remained above the tray target. A slower client cadence comparison and the ordinary four-second control are in progress. [Warm timing and setup](performance/attribution.md#warmed-desktop-comparison)
-
 ## Exploration
 
 ### R-011 · Arm a bounded high-resolution Linux capture
@@ -62,6 +52,20 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 
 ## Done
 
+### R-055 · Qualify the cost and fidelity of lower-overhead 100 ms capture
+
+**Depends on** R-005 and R-050 through R-054. Run paired, order-balanced Clang Release comparisons on the same host with the helper and desktop CPU included. Preserve 100 ms process CPU and hardware cadence, the five-minute archive and comparable workloads. Use the unopened tray as the primary cost target. Exercise the warmed 120 Hz overview and a parallel build for coverage, label availability and pacing. Compare each change where practical, and include the ordinary four-second procfs mode and the existing BPF iterator as controls. Separate diagnostic tracing from CPU timing.
+
+**Target** 4–5% of one logical CPU in the tray. The 0.11.1 prototype measured 14.60–17.18% for the existing BPF mode and 7.54–8.50% with cgroup scans and GPU client queries at 500 ms and metadata at one second. In the 7.76% phase trace, cgroups, GPU client queries and metadata used 4.16 percentage points. The prototype met all 200 CPU deadlines and left skipped supplemental observations empty. Qualify the production implementation with real coverage at the chosen cadence. Raw prototype results are under `build/profiles/bpf-tray-0.11.1/`. [Previous paired benchmark](performance/attribution.md#paired-100-ms-desktop-benchmark)
+
+**Accept when** the report records combined user and kernel CPU, scheduler-hook overhead where applicable, memory, wakeups, sample spacing and missed deadlines, per-source coverage, metadata latency, build duration and live frame pacing. Report the measured result against the tray target, attribute material residual costs, and record which backend and cadences to adopt based on the measurements. Follow the project verification and versioning rules for the completed group.
+
+**Paired host timing, 2026-12-09 · 0.11.8.** Two order-balanced Clang Release pairs with CPU and cgroup membership at 100 ms averaged 18.80% to 5.90% of one logical CPU in the warmed tray, 25.59% to 12.91% in the live overview, and 13.04% to 4.28% during the parallel build. The 500 ms GPU client cadences remained above the tray target. [Warm timing and setup](performance/attribution.md#warmed-desktop-comparison)
+
+**Completed 2026-12-09 · 0.12.0.** The 1 s GPU utilization harvest and 2 s client VRAM snapshots qualified on the RTX 3080 Ti. The release retained five minutes and kept process CPU and cgroup membership at 100 ms, service counters at 500 ms, and the configurable hardware cadence. After a 302-second warmup, combined desktop and helper CPU was 4.82% of one logical CPU in the tray, 11.58% in the live overview and 3.47% during the parallel build. The four-second procfs control measured 2.10%, 8.44% and 1.42% respectively. The release trace recorded all 515 process deadlines and 2,397 presentations at 119.85 Hz with zero discards. The iterator remains the deployed fast backend. The scheduler backend remains opt-in after native guest parity and overhead checks showed incomplete dormant-process membership coverage. Clang Debug and Release each passed 27/27 and the 0.12.0 helper built with Clang Release. [Results and adoption decision](performance/attribution.md#procglass-0120-retention-qualification)
+
+**Release group.** Version 0.12.0 completes R-050 through R-055.
+
 ### R-052 · Resolve invocation metadata on first sight and refresh selectively
 
 **Depends on** R-008 and R-047. Publish newly observed process CPU by PID and start ticks immediately. Queue targeted reads for invocation metadata independently of the 100 ms deadline, with a bound on pending work and retained bytes. Validate the process lifetime when joining the result. Keep its CPU history and counter baseline linked while metadata arrives or changes, and record when the metadata was observed. Reuse metadata for known lifetimes, revalidate them more slowly, and use an exec notification where practical to invalidate an entry promptly. Use the existing periodic path to recover from unavailable or missed notifications. Skip per-process I/O reads on the BPF metadata path when their results would be discarded.
@@ -70,7 +74,7 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 
 **Targeted reads, 2026-12-08 · 0.11.6.** BPF capture replaced its one-second metadata sweep with batches of up to 64 lifetime-validated reads off the sampler thread. First sightings have priority. Successful entries revalidate after five seconds, failed entries retry after one second, and the worker skips task I/O reads. The first label can update an unresolved identity while retaining earlier CPU samples and their capture times. A native probe observed the new process at 900 ms, labeled it at 1,000 ms and picked up its subsequent exec at the 6,100 ms revalidation. It retained every subsequent CPU delta and captured all 75 BPF deadlines. Both Clang suites passed 27/27. Raw logs are under `build/profiles/invocation-cache-0.11.6/`.
 
-**Completed 2026-12-09 · 0.11.9.** The iterator uses five-second exec revalidation without an additional event hook. A successful delayed reply labels the retained lifetime even after its exit. Fixtures covered delayed replies, inaccessible metadata, PID reuse, and a full 64-request mailbox. The parallel build comparison labeled 50 of 52 observed workers with median 100 ms and maximum 102 ms latency. The previous sweep labeled 49 of 54 with median 500 ms and maximum 800 ms latency. A native burst labeled 183 of 184 observed lifetimes with 200 ms median and 300 ms maximum latency and completed all 25 BPF deadlines. Both Clang presets passed 27/27. [Results](performance/attribution.md#capture-fidelity-at-independent-cadences)
+**Completed 2026-12-09 · 0.11.9.** The iterator uses five-second exec revalidation without an additional event hook. A successful delayed reply labels the retained lifetime even after its exit. Fixtures covered delayed replies, inaccessible metadata, PID reuse, and a full 64-request mailbox. The parallel build comparison labeled 50 of 52 observed workers with median 100 ms and maximum 102 ms latency. The previous sweep labeled 49 of 54 with median 500 ms and maximum 800 ms latency. A native burst labeled 183 of 184 observed lifetimes with 200 ms median and 300 ms maximum latency and completed all 25 BPF deadlines. Both Clang presets passed 27/27. [Results](performance/attribution.md#split-collection-costs-and-coverage)
 
 ### R-051 · Cache cgroup discovery and sample service counters separately
 
@@ -95,6 +99,8 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 **Timestamped batches, 2026-12-08 · 0.11.7.** The fast modes harvest NVML utilization and snapshot client VRAM on separate 500 ms deadlines. The probe preserved six utilization observations and 16 VRAM snapshots for a Vulkan workload on an RTX 3080 Ti with driver 620.85.02. All 22 matched the observed process lifetime. Two harvests published multiple utilization timestamps. Both Clang suites passed 27/27. The AMD sysfs fixture covers aggregate readings with unavailable client fields. A native device loss test and attributable CPU savings remain open. Raw logs are under `build/profiles/device-observations-0.11.7/`.
 
 **Completed 2026-12-08 · 0.11.8.** The simulated NVML provider checked out-of-order and duplicate samples, empty measured VRAM, overflow, device loss and recovery. The native run and source fixtures qualify the tested NVIDIA and AMD paths. [Driver coverage and phase costs](performance/attribution.md#split-collection-costs-and-coverage)
+
+**Production cadence, 0.12.0.** Set the fast-mode utilization harvest to 1 s and client VRAM snapshots to 2 s after a paired CPU comparison and native Vulkan probe. The slower harvest retains driver timestamps. The separate VRAM snapshots reflect their two-second resolution. [Cadence trial](performance/attribution.md#gpu-client-cadence-trial)
 
 ### R-054 · Prototype CPU accounting from scheduler events
 

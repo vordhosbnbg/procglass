@@ -48,7 +48,7 @@ bool independentDeadlines() {
         return false;
     CaptureSchedule mixed{true, 100ms, AttributionCapture::fastServiceCadence};
     mixed.setInterval(SamplingInterval{19}, 0ms);
-    for (unsigned tick = 0; tick <= 20; ++tick) {
+    for (unsigned tick = 0; tick <= 41; ++tick) {
         const auto now = tick * 100ms;
         const auto due = mixed.takeDue(now);
         if (due.workloads != now || due.services.has_value() != (tick % 5 == 0) ||
@@ -63,9 +63,15 @@ bool independentDeadlines() {
     for (unsigned tick = 0; tick <= 20; ++tick) {
         const auto now = tick * 100ms;
         const auto due = clients.takeDue(now);
-        if (due.hardware != now || due.workloads != now || due.gpuUsage.has_value() != (tick % 5 == 0) ||
-            due.gpuMemory.has_value() != (tick % 5 == 1) || (due.gpuUsage && due.gpuUsage != now) ||
-            (due.gpuMemory && due.gpuMemory != now))
+        if (due.hardware != now || due.workloads != now || due.services.has_value() != (tick % 5 == 0) ||
+            due.gpuUsage.has_value() != (tick % 10 == 0) || due.gpuMemory.has_value() != (tick % 20 == 1) ||
+            (due.gpuUsage && due.gpuUsage != now) || (due.gpuMemory && due.gpuMemory != now))
+            return false;
+    }
+    CaptureSchedule ordinary{true, 4s, 4s, true};
+    for (const auto now : {0ms, 1000ms, 2000ms, 4000ms}) {
+        const auto due = ordinary.takeDue(now);
+        if (due.gpuUsage.has_value() != (now % 4s == 0ms) || due.gpuMemory != due.gpuUsage)
             return false;
     }
     return true;

@@ -14,7 +14,8 @@ class CaptureSchedule {
                              Milliseconds servicePeriod = AttributionCapture::cadence, bool gpuClients = false)
         : workloadsEnabled_(workloads), gpuClients_(workloads && gpuClients), workloadPeriod_(period),
           servicePeriod_(servicePeriod),
-          clientPeriod_(period < AttributionCapture::cadence ? Milliseconds{500} : period),
+          gpuUsagePeriod_(period < AttributionCapture::cadence ? Milliseconds{1000} : period),
+          gpuMemoryPeriod_(period < AttributionCapture::cadence ? Milliseconds{2000} : period),
           nextGpuMemory_(period < AttributionCapture::cadence ? Milliseconds{100} : Milliseconds{}) {}
     void setInterval(SamplingInterval interval, Milliseconds now) {
         if (interval != interval_) {
@@ -44,8 +45,8 @@ class CaptureSchedule {
             due.services = take(nextService_, servicePeriod_);
         }
         if (gpuClients_) {
-            due.gpuUsage = take(nextGpuUsage_, clientPeriod_);
-            due.gpuMemory = take(nextGpuMemory_, clientPeriod_);
+            due.gpuUsage = take(nextGpuUsage_, gpuUsagePeriod_);
+            due.gpuMemory = take(nextGpuMemory_, gpuMemoryPeriod_);
         }
         return due;
     }
@@ -53,7 +54,7 @@ class CaptureSchedule {
   private:
     SamplingInterval interval_;
     bool workloadsEnabled_, gpuClients_;
-    Milliseconds workloadPeriod_, servicePeriod_, clientPeriod_;
+    Milliseconds workloadPeriod_, servicePeriod_, gpuUsagePeriod_, gpuMemoryPeriod_;
     std::optional<Milliseconds> lastHardware_;
     Milliseconds nextHardware_{}, nextWorkload_{}, nextService_{};
     Milliseconds nextGpuUsage_{}, nextGpuMemory_{};

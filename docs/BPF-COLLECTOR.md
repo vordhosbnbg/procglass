@@ -56,7 +56,7 @@ build/linux-clang-release/procglass --workloads-bpf-events
 
 The desktop connects to `/run/procglass-dev/scheduler.sock`. The iterator can run on its own socket at the same time. Scheduler event capture starts when a client requests a snapshot and resets after the final client disconnects. Runtime is cumulative from the start of that capture. The recorder publishes a new baseline after loss or restart. The prototype observes cgroup membership while a process runs and can retain CPU from a process that exits between polls. The iterator remains the deployed backend. [Runtime accounting](https://raw.githubusercontent.com/torvalds/linux/master/kernel/sched/fair.c) · [Task exit tracepoint](https://raw.githubusercontent.com/torvalds/linux/master/include/trace/events/sched.h)
 
-The helper returns process identity and cumulative scheduler CPU time. `--workloads-bpf` also requests unified cgroup IDs and matches them with paths from the current cgroup v2 scan. This tracks migrations at the sampling cadence. An ID whose directory is outside the scan's coverage has an unknown path. If a kernel omits IDs, ProcGlass can use the procfs membership observed with invocation metadata once a second. Run the helper and client in the host PID, time and cgroup namespaces. Existing cgroup counters and GPU driver telemetry still supply their own observations. Per-process RSS and storage I/O are available in procfs modes. [RSS work bounds and storage access results](performance/attribution.md#rss-and-storage-io-experiments)
+The helper returns process identity and cumulative scheduler CPU time. `--workloads-bpf` also requests unified cgroup IDs and looks up verified paths in a cgroup v2 cache. This tracks migration IDs at the sampling cadence. For new IDs, a background lookup uses a current member to verify the directory identity. The cache reconciles the tree every four seconds, and service counters are read every 500 ms. Paths stay unknown until a match is verified. CPU-only BPF capture can use procfs membership from the invocation metadata lookup. That lookup runs on first sight and revalidates successful entries every five seconds. Run the helper and client in the host PID, time and cgroup namespaces. Existing cgroup counters and GPU driver telemetry still supply their own observations. Per-process RSS and storage I/O are available in procfs modes. [RSS work bounds and storage access results](performance/attribution.md#rss-and-storage-io-experiments)
 
 Use the BPF mode when you explicitly need 100 ms workload capture and have a qualified helper. The regular `--workloads` mode uses four-second sampling for lower background overhead. [Paired benchmark and adoption decision](performance/attribution.md#paired-100-ms-desktop-benchmark)
 
@@ -75,7 +75,7 @@ The parity probe brackets each BPF observation with procfs observations of a pro
 
 On a Plasma test session set to 120 Hz, run the desktop comparison using the running collector's actual PID. The Python probe requires PyGObject, KWin, a StatusNotifier host, CMake and Ninja. It rotates the source order, warms each process, measures the unopened tray, an eight-job build and the visible six-row window, and repeats all three cases with diagnostic tracing. The default 32 seconds warms the displayed viewport. Use `--warmup 302` to qualify mature retention. Keep the system awake during a run.
 
-The JSON records high-resolution per-process and combined CPU time, the user/kernel split at procfs tick resolution, RSS and voluntary context switches. The diagnostic pass records the desktop acquisition time, helper iterator time, coverage and capture spacing. It counts every scheduled slot in each measurement window and flags slots whose result was missing or completed at least one sample period late. Live presentation feedback is collected in the same pass.
+The JSON records high-resolution per-process and combined CPU time, the user/kernel split at procfs tick resolution, whole-machine kernel CPU, RSS and voluntary context switches. The diagnostic pass records the desktop acquisition time, helper iterator time, coverage and capture spacing. It counts every scheduled slot in each measurement window and flags slots whose result was missing or completed at least one sample period late. Live presentation feedback is collected in the same pass.
 
 ```sh
 python3 tools/benchmarkWorkloadSources.py build/linux-clang-release/procglass \
@@ -84,3 +84,12 @@ python3 tools/benchmarkWorkloadSources.py build/linux-clang-release/procglass \
 ```
 
 Use `--baseline-only` for the procfs arms when the real iterator is unavailable. Successful tests with a synthetic socket peer establish transport and fallback behavior. Kernel CPU parity and the BPF half of the performance comparison require a live privileged helper.
+
+To compare two desktop versions using the same rich iterator capture, supply the old binary as the reference. This command runs two pairs with reversed order, five-minute retention warmups and separate diagnostic traces. Select `--mode four-second` for the ordinary workload control. [Warmed comparison](performance/attribution.md#warmed-desktop-comparison)
+
+```sh
+python3 tools/benchmarkWorkloadSources.py build/linux-clang-release/procglass \
+  build/profiles/workload-versions --helper-pid "$collectorPid" \
+  --reference-desktop "$referenceProcGlass" --mode reference --mode iterator \
+  --rounds 2 --warmup 302 --trace-warmup 12 --seconds 20
+```
