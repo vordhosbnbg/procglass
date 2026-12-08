@@ -1,4 +1,5 @@
 #include "collect/linux/CpuRecorder.hpp"
+#include "collect/linux/BackgroundReads.hpp"
 #include "collect/linux/CaptureSchedule.hpp"
 #include "collect/linux/CollectorClient.hpp"
 
@@ -13,6 +14,7 @@
 #include <system_error>
 #include <time.h>
 #include <unistd.h>
+#include <unordered_map>
 #include <utility>
 
 namespace procglass {
@@ -54,6 +56,90 @@ bool waitForDeadline(int timer, int control, Milliseconds deadline, int collecto
     }
     return true;
 }
+
+using CgroupDiscovery = BackgroundReads<CgroupMember, ResolvedCgroupPath, 32>;
+
+class InvocationCache {
+  public:
+    explicit InvocationCache(bool readMembership)
+        : readMembership_(readMembership), worker_([](Request request, ProcessObservation& result) {
+              if (readProcessInvocation(request.key, request.readMembership, result))
+                  result.invocationObserved = clockTime(CLOCK_BOOTTIME);
+          }) {
+        cache_.reserve(limit);
+    }
+
+    void receive(Milliseconds elapsed, Milliseconds origin) {
+        const auto count = worker_.receive(results_);
+        for (auto& result : std::span(results_).first(count)) {
+            const auto entry = cache_.find(result.key);
+            if (entry == cache_.end())
+                continue;
+            auto& cached = entry->second;
+            if (result.invocationObserved) {
+                *result.invocationObserved -= origin;
+                std::swap(cached.observation, result);
+                cached.nextRead = elapsed + 5s;
+            } else {
+                cached.nextRead = elapsed + 1s;
+            }
+        }
+        if (elapsed >= pruneAt_) {
+            std::erase_if(cache_, [&](const auto& entry) { return elapsed - entry.second.lastSeen > 2s; });
+            pruneAt_ = elapsed + 1s;
+        }
+    }
+
+    const ProcessObservation* observe(ProcessKey key, Milliseconds elapsed) {
+        auto entry = cache_.find(key);
+        if (entry == cache_.end()) {
+            if (cache_.size() == limit)
+                return nullptr;
+            entry = cache_.try_emplace(key).first;
+        }
+        auto& cached = entry->second;
+        cached.lastSeen = elapsed;
+        return cached.observation.invocationObserved ? &cached.observation : nullptr;
+    }
+
+    void submit(std::span<const collector::ProcessCounters> processes, Milliseconds elapsed) {
+        std::array<Request, Worker::batchLimit> requests;
+        unsigned count = 0;
+        // Give first sightings priority over revalidation of known invocations.
+        for (const bool revalidate : {false, true}) {
+            for (const auto& process : processes) {
+                if (count == requests.size())
+                    break;
+                const ProcessKey key{process.pid, process.startTicks};
+                const auto entry = cache_.find(key);
+                if (entry != cache_.end() && elapsed >= entry->second.nextRead &&
+                    entry->second.observation.invocationObserved.has_value() == revalidate)
+                    requests[count++] = {key, readMembership_};
+            }
+        }
+        const auto batch = std::span(requests).first(count);
+        if (worker_.submit(batch))
+            for (const auto request : batch)
+                cache_.find(request.key)->second.nextRead = elapsed + 1s;
+    }
+
+  private:
+    struct Request {
+        ProcessKey key;
+        bool readMembership{};
+    };
+    using Worker = BackgroundReads<Request, ProcessObservation, 64>;
+    struct Entry {
+        ProcessObservation observation;
+        Milliseconds lastSeen{}, nextRead{};
+    };
+    static constexpr unsigned limit = 2 * ProcessScan::limit;
+    bool readMembership_;
+    std::unordered_map<ProcessKey, Entry, ProcessKeyHash> cache_;
+    std::array<ProcessObservation, Worker::batchLimit> results_;
+    Milliseconds pruneAt_{};
+    Worker worker_;
+};
 } // namespace
 
 CpuCapture::CpuCapture(DeviceNames devices, long ticksPerSecond) : ticksPerSecond_(ticksPerSecond) {
@@ -78,6 +164,7 @@ struct CpuRecorder::WorkloadSampler {
     std::unique_ptr<collector::Client> client;
     std::unique_ptr<std::array<collector::ProcessCounters, collector::recordLimit>> records;
     std::unique_ptr<ProcessScan> cpuTasks;
+    std::unique_ptr<InvocationCache> invocations;
     std::vector<const ProcessObservation*> identities;
     using GroupPath = std::pair<std::uint64_t, std::string_view>;
     std::vector<GroupPath> groupPaths;
@@ -104,10 +191,14 @@ struct CpuRecorder::WorkloadSampler {
         if (!options.collectorSocket.empty()) {
             client = std::make_unique<collector::Client>(options.collectorSocket);
             records = std::make_unique<std::array<collector::ProcessCounters, collector::recordLimit>>();
+            invocations = std::make_unique<InvocationCache>(!(collectorFields & collector::cgroup));
             if (collectorFields & collector::cgroup) {
                 groupPaths.reserve(CgroupScan::limit);
                 groupLookups.reserve(groupLookupLimit);
-                discovery = std::make_unique<CgroupDiscovery>();
+                discovery = std::make_unique<CgroupDiscovery>([](CgroupMember member, ResolvedCgroupPath& result) {
+                    result.id = member.id;
+                    (void)readCgroupPath(member, result.path);
+                });
             }
         }
         if (options.cpuOnly)
@@ -187,19 +278,34 @@ struct CpuRecorder::WorkloadSampler {
         }
     }
 
-    std::span<const ProcessObservation> merge(const collector::SnapshotHeader& snapshot, Milliseconds elapsed) {
-        refreshMetadata(elapsed);
+    std::span<const ProcessObservation> merge(const collector::SnapshotHeader& snapshot, Milliseconds elapsed,
+                                              Milliseconds bootOrigin) {
+        invocations->receive(elapsed, bootOrigin);
         merged.resize(snapshot.count);
         for (unsigned i = 0; i < snapshot.count; ++i) {
             const auto& row = (*records)[i];
             auto& out = merged[i];
-            joinMetadata(out, {row.pid, row.startTicks});
+            const ProcessKey key{row.pid, row.startTicks};
+            if (const auto* invocation = invocations->observe(key, elapsed)) {
+                out = *invocation;
+            } else {
+                out.key = key;
+                out.parent = out.group = out.session = 0;
+                out.terminal = 0;
+                out.command.clear();
+                out.executable.clear();
+                out.arguments.clear();
+                out.cgroup.clear();
+                out.executableClipped = out.argumentsClipped = false;
+                out.invocationObserved.reset();
+            }
             out.cpuNanoseconds = row.available & collector::cpu ? std::optional{row.cpuNs} : std::nullopt;
             out.cgroupId = row.available & collector::cgroup ? row.cgroupId : 0;
             out.residentBytes = row.available & collector::resident ? std::optional{row.residentBytes} : std::nullopt;
             out.io = row.available & collector::storage ? std::optional{ProcessIo{row.readBytes, row.writtenBytes}}
                                                         : std::nullopt;
         }
+        invocations->submit(std::span(*records).first(snapshot.count), elapsed);
         return merged;
     }
 
@@ -313,7 +419,8 @@ struct CpuRecorder::WorkloadSampler {
     }
 
     AttributionInput read(HardwareSampler& sampler, const TrackingSources& sources,
-                          const std::optional<collector::SnapshotHeader>& snapshot, Milliseconds elapsed) {
+                          const std::optional<collector::SnapshotHeader>& snapshot, Milliseconds elapsed,
+                          Milliseconds bootOrigin) {
         AttributionInput input{};
         sampler.readGpuClients(sources, clients);
         input.gpuClients = &clients;
@@ -323,7 +430,9 @@ struct CpuRecorder::WorkloadSampler {
             input.coverage.processScan = true;
             input.coverage.omitted = snapshot->omitted;
             input.coverage.missingTaskCpu = snapshot->unavailable;
-            input.processes = merge(*snapshot, elapsed);
+            input.processes = merge(*snapshot, elapsed, bootOrigin);
+            input.coverage.unlabeledTasks = static_cast<unsigned>(std::ranges::count_if(
+                input.processes, [](const ProcessObservation& task) { return !task.invocationObserved; }));
             if (discovery && (snapshot->request.fields & collector::cgroup))
                 input.coverage.unresolvedMembership = resolveMembership(elapsed);
             input.coverage.missingTaskIo = static_cast<unsigned>(
@@ -577,7 +686,7 @@ void CpuRecorder::collect() {
             const auto processStartBoot = services && !snapshot ? clockTime(CLOCK_BOOTTIME) - bootOrigin : boot;
             const auto processStartAwake = services && !snapshot ? clockTime(CLOCK_MONOTONIC) - awakeOrigin : awake;
             const auto readStart = traceWork ? clockTime<Microseconds>(CLOCK_MONOTONIC) : Microseconds{};
-            work = workloads_->read(sampler_, sources, snapshot, elapsed);
+            work = workloads_->read(sampler_, sources, snapshot, elapsed, bootOrigin);
             if (traceWork)
                 desktopRead = clockTime<Microseconds>(CLOCK_MONOTONIC) - readStart;
             if (snapshot) {
@@ -624,12 +733,12 @@ void CpuRecorder::collect() {
             std::fprintf(stderr,
                          "procglass workload-sample ms=%ld origin_ms=%ld observed_ms=%ld slot_ms=%ld completed_ms=%ld "
                          "desktop_us=%ld helper_us=%llu source=%d records=%zu omitted=%u missed=%u proc_missed=%u "
-                         "scan_ok=%d unresolved_membership=%u\n",
+                         "scan_ok=%d unresolved_membership=%u unlabeled=%u\n",
                          clockTime(CLOCK_MONOTONIC).count(), awakeOrigin.count(), workBoot.count(), workSlot.count(),
                          completion.count(), desktopRead.count(), static_cast<unsigned long long>(helperRead),
                          static_cast<int>(work->coverage.source), work->processes.size(), work->coverage.omitted,
                          work->coverage.missingTaskCpu, work->coverage.missedProcesses, work->coverage.processScan,
-                         work->coverage.unresolvedMembership);
+                         work->coverage.unresolvedMembership, work->coverage.unlabeledTasks);
         }
         if (traceWork && services)
             std::fprintf(stderr,

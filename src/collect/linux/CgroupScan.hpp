@@ -2,9 +2,6 @@
 #include "collect/linux/ProcessScan.hpp"
 #include "core/HardwareHistory.hpp"
 #include <array>
-#include <condition_variable>
-#include <mutex>
-#include <thread>
 
 namespace procglass {
 struct TrackedDisk {
@@ -36,26 +33,6 @@ struct ResolvedCgroupPath {
 };
 [[nodiscard]] bool readCgroupPath(CgroupMember member, std::string& path, const char* procRoot = "/proc",
                                   const char* cgroupRoot = "/sys/fs/cgroup");
-
-// One bounded asynchronous batch. A busy reader leaves discovery for a subsequent process snapshot.
-class CgroupDiscovery {
-  public:
-    static constexpr unsigned batchLimit = 32;
-    CgroupDiscovery();
-    ~CgroupDiscovery();
-    [[nodiscard]] bool submit(std::span<const CgroupMember> members);
-    unsigned receive(std::array<ResolvedCgroupPath, batchLimit>& results);
-
-  private:
-    void run();
-    std::mutex mutex_;
-    std::condition_variable wake_;
-    std::array<CgroupMember, batchLimit> members_;
-    std::array<ResolvedCgroupPath, batchLimit> results_;
-    unsigned requested_{}, completed_{};
-    bool stopping_{};
-    std::thread worker_;
-};
 
 class CgroupScan {
   public:

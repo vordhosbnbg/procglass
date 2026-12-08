@@ -141,6 +141,34 @@ bool independentServiceIntervals() {
     capture.observe(302s, 302s, process);
     return !h.contains(identity) && reader.contains(identity) && !h.at(350ms, SubjectKind::cgroup);
 }
+bool lateInvocation() {
+    AttributionCapture capture(100, WorkloadHistory::fastFrameLimit);
+    std::array<ProcessObservation, 1> tasks;
+    auto& task = tasks.front();
+    task.key = {30, 123};
+    task.cpuNanoseconds = 100000000;
+    task.cgroupId = 42;
+    AttributionInput input{tasks, {.processScan = true, .source = WorkloadCounterSource::bpf}, {}, {}, 100ms};
+    capture.observe(100ms, 100ms, input);
+    task.cpuNanoseconds = 150000000;
+    capture.observe(200ms, 200ms, input);
+    const auto& history = capture.history();
+    WorkloadHistory reader;
+    history.publishTo(reader);
+    const auto initial = reader.at(150ms)->samples.front().subject;
+    const auto identity = reader.metadata(initial).ref;
+    task.command = "test";
+    task.executable = "/opt/bin/test";
+    task.invocationObserved = 220ms;
+    task.cpuNanoseconds = 175000000;
+    capture.observe(300ms, 300ms, input);
+    if (reader.metadata(initial).invocationObserved || history.publishTo(reader) != 1)
+        return false;
+    const auto sample = reader.at(250ms)->samples.front();
+    return reader.metadata(initial).ref == identity && reader.metadata(initial).invocationObserved == 220ms &&
+           reader.metadata(initial).name() == "test" && reader.at(150ms)->samples.front().cpuCores == .5 &&
+           sample.subject == initial && sample.cpuCores == .25;
+}
 } // namespace
 int main() {
     if (!fastSourceTransitions())
@@ -148,6 +176,8 @@ int main() {
     if (!extraDiskLifetimes())
         return 1;
     if (!independentServiceIntervals())
+        return 1;
+    if (!lateInvocation())
         return 1;
     AttributionCapture capture(100);
     std::vector processes{proc(30, 21, "cc-we-have-never-seen"),

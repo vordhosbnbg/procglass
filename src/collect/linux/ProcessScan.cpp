@@ -3,6 +3,7 @@
 #include <array>
 #include <dirent.h>
 #include <limits>
+#include <sys/stat.h>
 
 namespace procglass {
 std::optional<ProcessStat> parseProcessStat(std::string_view row) {
@@ -68,6 +69,64 @@ std::string_view unifiedCgroup(std::string_view rows) {
     return {};
 }
 
+namespace {
+std::optional<ProcessStat> readTaskStat(int task, std::span<char> scratch) {
+    const auto text = proc::readFile(task, "stat", scratch);
+    return text && !text->clipped ? parseProcessStat(text->text) : std::nullopt;
+}
+void readInvocation(int task, const ProcessStat& stat, std::span<char> scratch, ProcessObservation& out,
+                    bool readMembership) {
+    out.parent = stat.parent;
+    out.group = stat.group;
+    out.session = stat.session;
+    out.terminal = stat.terminal;
+    out.command.assign(stat.command.substr(0, 63));
+    out.cgroup.clear();
+    if (readMembership) {
+        const auto group = proc::readFile(task, "cgroup", scratch.first(1025));
+        if (group && !group->clipped)
+            out.cgroup = unifiedCgroup(group->text);
+    }
+    constexpr size_t exeLimit = 512;
+    const auto len = readlinkat(task, "exe", scratch.data(), exeLimit + 1);
+    out.executableClipped = len > static_cast<ssize_t>(exeLimit);
+    out.executable.assign(scratch.data(), len < 0 ? 0 : std::min(static_cast<size_t>(len), exeLimit));
+    const auto cmd = proc::readFile(task, "cmdline", scratch.first(385));
+    out.arguments = cmd ? cmd->text : std::string_view{};
+    out.argumentsClipped = cmd && cmd->clipped;
+}
+} // namespace
+
+bool readProcessInvocation(ProcessKey key, bool readMembership, ProcessObservation& target, const char* procRoot) {
+    target.key = key;
+    target.invocationObserved.reset();
+    target.io.reset();
+    std::array<char, 11> pid{};
+    std::to_chars(pid.data(), pid.data() + pid.size() - 1, key.pid);
+    const int root = open(procRoot, O_PATH | O_DIRECTORY | O_CLOEXEC);
+    if (root < 0)
+        return false;
+    const int task = openat(root, pid.data(), O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    close(root);
+    if (task < 0)
+        return false;
+    std::array<char, 4097> scratch;
+    const auto first = readTaskStat(task, scratch);
+    if (!first || first->key != key) {
+        close(task);
+        return false;
+    }
+    struct stat before{}, after{};
+    const bool executableBefore = fstatat(task, "exe", &before, 0) == 0;
+    readInvocation(task, *first, scratch, target, readMembership);
+    const bool executableAfter = fstatat(task, "exe", &after, 0) == 0;
+    const auto last = readTaskStat(task, scratch);
+    close(task);
+    return last && last->key == key && last->command.substr(0, 63) == target.command &&
+           executableBefore == executableAfter &&
+           (!executableAfter || (before.st_dev == after.st_dev && before.st_ino == after.st_ino));
+}
+
 ProcessScan::ProcessScan(const char* root) : root_(root), pageSize_(sysconf(_SC_PAGESIZE)) {
     slots_.reserve(limit);
 }
@@ -100,8 +159,7 @@ bool ProcessScan::sample(ProcessRead read) {
             ++coverage_.missed;
             continue;
         }
-        const auto statText = proc::readFile(task, "stat", scratch);
-        const auto stat = statText && !statText->clipped ? parseProcessStat(statText->text) : std::nullopt;
+        const auto stat = readTaskStat(task, scratch);
         if (!stat || stat->key.pid != *pid) {
             ++coverage_.missed;
             close(task);
@@ -118,11 +176,9 @@ bool ProcessScan::sample(ProcessRead read) {
             close(task);
             continue;
         }
-        dst.parent = stat->parent;
-        dst.group = stat->group;
-        dst.session = stat->session;
-        dst.terminal = stat->terminal;
-        dst.command.assign(stat->command.substr(0, 63));
+        readInvocation(task, *stat, scratch, dst, true);
+        if (dst.cgroup.empty())
+            ++coverage_.missingGroup;
         dst.residentBytes.reset();
         if (stat->residentPages >= 0 && pageSize_ > 0 &&
             static_cast<std::uint64_t>(stat->residentPages) <= std::numeric_limits<std::uint64_t>::max() / pageSize_)
@@ -131,17 +187,6 @@ bool ProcessScan::sample(ProcessRead read) {
         dst.io = io && !io->clipped ? parseProcessIo(io->text) : std::nullopt;
         if (!dst.io)
             ++coverage_.missingIo;
-        const auto group = proc::readFile(task, "cgroup", std::span(scratch).first(1025));
-        dst.cgroup = group && !group->clipped ? unifiedCgroup(group->text) : std::string_view{};
-        if (dst.cgroup.empty())
-            ++coverage_.missingGroup;
-        constexpr size_t exeLimit = 512;
-        const auto len = readlinkat(task, "exe", scratch.data(), exeLimit + 1);
-        dst.executableClipped = len > static_cast<ssize_t>(exeLimit);
-        dst.executable.assign(scratch.data(), len < 0 ? 0 : std::min(static_cast<size_t>(len), exeLimit));
-        const auto cmd = proc::readFile(task, "cmdline", std::span(scratch).first(385));
-        dst.arguments = cmd ? cmd->text : std::string_view{};
-        dst.argumentsClipped = cmd && cmd->clipped;
         close(task);
     }
     closedir(dir);

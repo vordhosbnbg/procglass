@@ -47,6 +47,8 @@ void WorkloadInspector::drawIdentity(const WorkloadHistory& history, SubjectSlot
             ImGui::TextWrapped("PID %u  /  start %llu ticks  /  observed %.1f to %.1f s", identity.process.pid,
                                static_cast<unsigned long long>(identity.process.started),
                                identity.first.count() / 1000., identity.last.count() / 1000.);
+            if (identity.invocationObserved)
+                ImGui::TextDisabled("Invocation observed at %.3f s", identity.invocationObserved->count() / 1000.);
         }
         std::array<SubjectSlot, 64> ancestry;
         std::size_t count = 0;
@@ -211,6 +213,8 @@ void WorkloadInspector::draw(const WorkloadHistory& history, TimeRange selection
         ImGui::TextDisabled("%u unresolved cgroup memberships", c.unresolvedMembership);
     if (c.migratingTasks)
         ImGui::TextDisabled("Service split unknown for %u migrated processes", c.migratingTasks);
+    if (c.unlabeledTasks)
+        ImGui::TextDisabled("%u processes awaiting invocation metadata", c.unlabeledTasks);
     if (c.source == WorkloadCounterSource::missing)
         ImGui::TextDisabled("Workload collector disconnected or late.");
     if (!c.processScan || !c.groupScan)

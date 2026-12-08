@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/ProcessKey.hpp"
+#include <chrono>
 #include <optional>
 #include <span>
 #include <string>
@@ -33,7 +34,10 @@ struct ProcessObservation {
     bool executableClipped{}, argumentsClipped{};
     std::optional<std::uint64_t> cpuNanoseconds;
     std::uint64_t cgroupId{};
+    std::optional<std::chrono::milliseconds> invocationObserved;
 };
+[[nodiscard]] bool readProcessInvocation(ProcessKey key, bool readMembership, ProcessObservation& target,
+                                         const char* procRoot = "/proc");
 struct ScanCoverage {
     unsigned discovered{}, missed{}, overflow{}, missingIo{}, missingGroup{};
 };

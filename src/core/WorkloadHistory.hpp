@@ -27,6 +27,7 @@ struct SubjectInfo {
     SubjectSlot parent{noSubject}, lane{noSubject};
     LaneBoundary boundary{LaneBoundary::root};
     Milliseconds first{}, last{};
+    std::optional<Milliseconds> invocationObserved;
     std::string command, executable, arguments, cgroup;
     bool executableClipped{}, argumentsClipped{}, reparented{};
     [[nodiscard]] std::string_view name() const;
@@ -63,7 +64,7 @@ struct WorkCoverage {
     unsigned missedProcesses{}, missedGroups{}, missingTaskIo{}, missingGroupIo{}, omitted{}, skew{};
     bool processScan{}, groupScan{};
     WorkloadCounterSource source{WorkloadCounterSource::procfs};
-    unsigned missingTaskCpu{}, unresolvedMembership{}, migratingTasks{};
+    unsigned missingTaskCpu{}, unresolvedMembership{}, migratingTasks{}, unlabeledTasks{};
 };
 struct WorkFrame {
     std::uint64_t id{};
@@ -87,6 +88,7 @@ class WorkloadHistory {
     void beginFrame(Milliseconds begin, Milliseconds end, SubjectKind kind = SubjectKind::process);
     // A created subject must receive an observation in the current frame.
     [[nodiscard]] SubjectSlot create(SubjectKind kind, SubjectSlot parent, LaneBoundary boundary);
+    void updateAncestry(SubjectSlot slot, SubjectSlot parent, LaneBoundary boundary);
     void record(WorkSample sample);
     void record(DeviceContributors contributors);
     void markReparented(SubjectSlot slot) {

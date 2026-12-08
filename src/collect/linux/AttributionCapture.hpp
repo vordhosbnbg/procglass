@@ -63,11 +63,6 @@ class AttributionCapture {
         WorkSample inclusive, exclusive;
         bool visited{};
     };
-    struct KeyHash {
-        std::size_t operator()(ProcessKey k) const {
-            return std::hash<std::uint64_t>{}(k.started ^ (std::uint64_t{k.pid} << 32));
-        }
-    };
     SubjectSlot processIdentity(std::size_t index, unsigned depth);
     SubjectSlot groupIdentity(std::size_t index, unsigned depth);
     void processSamples(const AttributionInput& input, double seconds);
@@ -80,7 +75,7 @@ class AttributionCapture {
     std::vector<GroupNode> groupNodes_;
     std::vector<ProcessState> previousProcesses_, currentProcesses_;
     std::vector<GroupState> previousGroups_, currentGroups_;
-    std::unordered_map<ProcessKey, SubjectRef, KeyHash> knownProcesses_;
+    std::unordered_map<ProcessKey, SubjectRef, ProcessKeyHash> knownProcesses_;
     std::unordered_map<std::uint64_t, SubjectRef> knownGroups_;
     std::optional<DiskStamp> disk_;
     struct PriorGroupIo {

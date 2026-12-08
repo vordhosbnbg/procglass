@@ -18,7 +18,7 @@ std::string_view SubjectInfo::name() const {
         return cgroup == "/" ? std::string_view{"System"} : basename(cgroup);
     if (!executable.empty() && !executableClipped)
         return basename(executable);
-    return command;
+    return command.empty() ? std::string_view{"Process"} : command;
 }
 std::string_view SubjectInfo::unit() const {
     std::string_view path = cgroup;
@@ -201,6 +201,7 @@ SubjectSlot WorkloadHistory::create(SubjectKind kind, SubjectSlot parent, LaneBo
     info.boundary = boundary;
     info.lane = parent != noSubject && boundary == LaneBoundary::inherited ? subjects_[parent].lane : slot;
     info.first = info.last = currentFrame().end;
+    info.invocationObserved.reset();
     info.process = {};
     info.parentPid = 0;
     info.groupId = 0;
@@ -212,6 +213,18 @@ SubjectSlot WorkloadHistory::create(SubjectKind kind, SubjectSlot parent, LaneBo
     if (parent != noSubject)
         ++references_[parent];
     return slot;
+}
+void WorkloadHistory::updateAncestry(SubjectSlot slot, SubjectSlot parent, LaneBoundary boundary) {
+    auto& subject = subjects_[slot];
+    if (subject.parent != parent) {
+        if (parent != noSubject)
+            ++references_[parent];
+        if (subject.parent != noSubject)
+            release(subject.parent);
+        subject.parent = parent;
+    }
+    subject.boundary = boundary;
+    subject.lane = parent != noSubject && boundary == LaneBoundary::inherited ? subjects_[parent].lane : slot;
 }
 void WorkloadHistory::record(DeviceContributors contributors) {
     auto& frame = currentFrame();

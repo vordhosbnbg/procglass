@@ -89,56 +89,6 @@ bool readCgroupPath(CgroupMember member, std::string& path, const char* procRoot
     return true;
 }
 
-CgroupDiscovery::CgroupDiscovery() : worker_(&CgroupDiscovery::run, this) {}
-CgroupDiscovery::~CgroupDiscovery() {
-    {
-        std::lock_guard lock(mutex_);
-        stopping_ = true;
-    }
-    wake_.notify_one();
-    worker_.join();
-}
-bool CgroupDiscovery::submit(std::span<const CgroupMember> members) {
-    if (members.empty() || members.size() > batchLimit)
-        return false;
-    {
-        std::unique_lock lock(mutex_, std::try_to_lock);
-        if (!lock || requested_ || completed_)
-            return false;
-        std::ranges::copy(members, members_.begin());
-        requested_ = members.size();
-    }
-    wake_.notify_one();
-    return true;
-}
-unsigned CgroupDiscovery::receive(std::array<ResolvedCgroupPath, batchLimit>& results) {
-    std::unique_lock lock(mutex_, std::try_to_lock);
-    if (!lock || !completed_)
-        return 0;
-    const auto count = completed_;
-    for (unsigned i = 0; i < count; ++i)
-        std::swap(results_[i], results[i]);
-    completed_ = 0;
-    return count;
-}
-void CgroupDiscovery::run() {
-    std::unique_lock lock(mutex_);
-    for (;;) {
-        wake_.wait(lock, [&] { return stopping_ || requested_; });
-        if (stopping_)
-            return;
-        const auto count = requested_;
-        lock.unlock();
-        for (unsigned i = 0; i < count; ++i) {
-            results_[i].id = members_[i].id;
-            (void)readCgroupPath(members_[i], results_[i].path);
-        }
-        lock.lock();
-        completed_ = count;
-        requested_ = 0;
-    }
-}
-
 CgroupScan::CgroupScan(const char* root) : root_(root) {
     slots_.reserve(limit);
     path_.reserve(1024);

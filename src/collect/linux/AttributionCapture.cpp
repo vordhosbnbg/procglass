@@ -48,19 +48,25 @@ SubjectSlot AttributionCapture::processIdentity(std::size_t index, unsigned dept
     SubjectSlot parent = noSubject;
     const auto known = knownProcesses_.find(p.key);
     const bool retained = known != knownProcesses_.end() && history_.contains(known->second);
+    bool resolving = false;
     bool reparented = false;
     LaneBoundary boundary = LaneBoundary::missingParent;
     if (retained) {
         const auto& old = history_.metadata(known->second.slot);
-        reparented = old.reparented || old.parentPid != p.parent ||
+        const bool pending = old.command.empty() && !old.invocationObserved;
+        resolving = pending && p.invocationObserved && old.groupId == p.cgroupId;
+        reparented = old.reparented || (!pending && old.parentPid != p.parent) ||
                      (old.parent != noSubject && parentObserved &&
                       history_.metadata(old.parent).process != parentNode->observation->key);
-        if (old.groupId == p.cgroupId && old.command == command && old.executable == executable &&
+        if (!resolving && old.groupId == p.cgroupId && old.command == command && old.executable == executable &&
             old.arguments == arguments && old.cgroup == cgroup && old.executableClipped == executableClipped &&
             old.argumentsClipped == argumentsClipped &&
             (old.boundary != LaneBoundary::missingParent || !parentObserved || reparented ||
              parentNode->observation->key.started > p.key.started)) {
             node.slot = old.ref.slot;
+            if (old.parent != noSubject && old.boundary == LaneBoundary::inherited &&
+                old.lane != history_.metadata(old.parent).lane)
+                history_.updateAncestry(old.ref.slot, old.parent, old.boundary);
             if (reparented)
                 history_.markReparented(node.slot);
             return node.slot;
@@ -91,10 +97,12 @@ SubjectSlot AttributionCapture::processIdentity(std::size_t index, unsigned dept
         } else if (!p.parent)
             boundary = LaneBoundary::root;
     }
-    const auto slot = history_.create(SubjectKind::process, parent, boundary);
+    const auto slot = resolving ? known->second.slot : history_.create(SubjectKind::process, parent, boundary);
     if (slot == noSubject)
         return slot;
     auto& info = history_.metadata(slot);
+    if (resolving)
+        history_.updateAncestry(slot, parent, boundary);
     info.process = p.key;
     info.groupId = p.cgroupId;
     info.parentPid = p.parent;
@@ -105,6 +113,7 @@ SubjectSlot AttributionCapture::processIdentity(std::size_t index, unsigned dept
     info.reparented = reparented;
     info.executableClipped = executableClipped;
     info.argumentsClipped = argumentsClipped;
+    info.invocationObserved = p.invocationObserved;
     knownProcesses_.insert_or_assign(p.key, info.ref);
     node.slot = slot;
     return slot;

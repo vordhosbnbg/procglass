@@ -86,13 +86,27 @@ int main() {
         original.executable != "/usr/bin/unfamiliar" || original.arguments.size() != 15 ||
         original.arguments[7] != '\0' || original.cgroup != "/atlas.service/workers" || original.argumentsClipped)
         return 1;
+    ProcessObservation invocation;
+    if (!readProcessInvocation(original.key, false, invocation, proc.c_str()) || invocation.key != original.key ||
+        invocation.io || !invocation.cgroup.empty() || invocation.executable != original.executable ||
+        invocation.arguments != original.arguments)
+        return 1;
+    fs::remove(pid / "exe");
+    fs::create_symlink("/usr/bin/new-invocation", pid / "exe");
+    if (!readProcessInvocation(original.key, true, invocation, proc.c_str()) ||
+        invocation.executable != "/usr/bin/new-invocation" || invocation.cgroup != original.cgroup)
+        return 1;
     write(pid / "stat", taskStat(2000));
+    if (readProcessInvocation(original.key, false, invocation, proc.c_str()))
+        return 1;
     fs::remove(pid / "io");
     write(pid / "cmdline", std::string(500, 'x'));
     if (!scan.sample() || scan.processes().front().key == original.key || scan.processes().front().io ||
         !scan.processes().front().argumentsClipped || scan.coverage().missingIo != 1)
         return 1;
     fs::remove_all(pid);
+    if (readProcessInvocation({123, 2000}, false, invocation, proc.c_str()))
+        return 1;
     if (!scan.sample() || !scan.processes().empty() || original.key != ProcessKey{123, 1000})
         return 1;
     for (const auto& dir : {tree, tree / "atlas.service", tree / "atlas.service/workers"}) {
