@@ -22,6 +22,42 @@ std::string taskStat(unsigned start) {
     // Includes spaces, an internal ')' and a newline in the kernel command name.
     return "123 (odd ) name\n) R 21 22 20 33 -1 0 0 0 0 0 12 4 99 88 20 0 1 0 " + std::to_string(start) + " 65536 3\n";
 }
+bool cachedCgroups(const fs::path& tree) {
+    const auto member = tree / "atlas.service/workers";
+    CgroupScan scan(tree.c_str());
+    const auto group = [&]() {
+        return std::ranges::find(scan.groups(), "/atlas.service/workers", &CgroupObservation::path);
+    };
+    if (!scan.sampleCached({}, {}, true) || group() == scan.groups().end() || group()->cpuMicros != 321)
+        return false;
+    const auto originalId = group()->id;
+    const auto topology = scan.topologyRevision();
+    write(member / "cpu.stat", "usage_usec 444\n");
+    const auto empty = tree / "empty.service";
+    fs::create_directory(empty);
+    write(empty / "cpu.stat", "usage_usec 25\n");
+    if (!scan.sampleCached({}, {}, false) || scan.groups().size() != 3 || scan.topologyRevision() != topology ||
+        group()->id != originalId || group()->cpuMicros != 444)
+        return false;
+    fs::remove_all(member);
+    fs::create_directory(member);
+    write(member / "cpu.stat", "usage_usec 55\n");
+    if (!scan.sampleCached({}, {}, false) || group()->id != originalId || group()->cpuMicros || !scan.coverage().missed)
+        return false;
+    // Sample past the retained descriptor limit, including groups with accumulated work and no members.
+    for (unsigned i = 0; i < CgroupScan::descriptorLimit; ++i) {
+        const auto dir = tree / ("cached-" + std::to_string(i));
+        fs::create_directory(dir);
+        write(dir / "cpu.stat", "usage_usec 1\n");
+    }
+    if (!scan.sampleCached({}, {}, true) || scan.topologyRevision() == topology ||
+        scan.groups().size() != 4 + CgroupScan::descriptorLimit || group() == scan.groups().end() ||
+        group()->id == originalId || group()->cpuMicros != 55 || scan.coverage().missed)
+        return false;
+    const auto idle = std::ranges::find(scan.groups(), "/empty.service", &CgroupObservation::path);
+    return idle != scan.groups().end() && idle->cpuMicros == 25 &&
+           std::ranges::all_of(scan.groups(), [](const auto& entry) { return entry.cpuMicros.has_value(); });
+}
 } // namespace
 int main() {
     const auto row = taskStat(1000);
@@ -80,5 +116,7 @@ int main() {
         return 1;
     const auto quiet = cgroupDeviceIo("8:1 rbytes=5 wbytes=9\n", "8:0");
     if (!quiet || quiet->readBytes != 0 || cgroupDeviceIo("8:1 rbytes=5\n", "8:1"))
+        return 1;
+    if (!cachedCgroups(tree))
         return 1;
 }

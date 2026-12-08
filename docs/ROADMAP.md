@@ -50,6 +50,8 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 **Service cadence, 2026-12-08 · 0.11.3.** Fast modes schedule cgroup reads every 500 ms and keep the latest path index between reads. Clang Debug and Release passed 27/27. Ten-second native Release traces on a 119.85 Hz KWin output captured 100/100 process deadlines and 20/20 service scans in each arm. BPF and procfs had zero discarded presentations and maximum presentation gaps of 8.34 and 16.69 ms. Raw traces are under `build/profiles/workload-service-0.11.3/`. This short run verified cadence and pacing. Targeted discovery, topology reconciliation, descriptor reuse, migration coverage and cost attribution remain open.
 
+**Cached topology, 2026-12-08 · 0.11.4.** Fast capture reconciles the tree every four seconds and retains up to 256 group descriptors plus the root. Counter reads validate the stored directory identity. The fixture checks removal and recreation at one path, groups with no observed members, and reads beyond the descriptor limit. Clang Debug and Release passed 27/27. A native Release probe alternated 160 scans per arm across 105 cgroups. Mean collector thread CPU fell from 1.512 ms per full walk and read to 0.748 ms per scan with every eighth scan reconciling. All groups reported CPU in both arms. The host lacked usable I/O counters for 104 groups in both arms. Raw probe data are under `build/profiles/cgroup-cache-0.11.4/`. Targeted discovery, migration coverage and paired desktop measurements remain open.
+
 ## Exploration
 
 ### R-011 · Arm a bounded high-resolution Linux capture

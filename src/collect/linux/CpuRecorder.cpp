@@ -83,6 +83,7 @@ struct CpuRecorder::WorkloadSampler {
     std::vector<GroupPath> groupPaths;
     std::vector<ProcessObservation> merged;
     Milliseconds requestedSlot{}, helperDeadline{}, retryAt{}, fallbackAt{}, metadataAt{};
+    Milliseconds topologyAt{};
     bool hadHelper{}, gap{}, failureReported{};
 
     explicit WorkloadSampler(WorkloadOptions options)
@@ -216,7 +217,7 @@ struct CpuRecorder::WorkloadSampler {
     };
 
     ServiceSample readServices(HardwareSampler& sampler, const TrackingSources& sources,
-                               const HardwareReading* hardware) {
+                               const HardwareReading* hardware, Milliseconds slot) {
         ServiceSample sample;
         auto& services = sample.input;
         unsigned diskCount = 0;
@@ -236,13 +237,21 @@ struct CpuRecorder::WorkloadSampler {
             services.disk = DiskStamp{disk->identity, disk->generation};
         const auto groupStartBoot = clockTime(CLOCK_BOOTTIME);
         const auto groupStartAwake = clockTime(CLOCK_MONOTONIC);
-        services.coverage.groupScan =
-            groups.sample(disk ? std::optional(disk->identity) : std::nullopt, services.otherDisks);
+        const auto diskId = disk ? std::optional(disk->identity) : std::nullopt;
+        const auto oldTopology = groups.topologyRevision();
+        if (servicePeriod == AttributionCapture::fastServiceCadence) {
+            const bool reconcile = slot >= topologyAt;
+            if (reconcile)
+                topologyAt = slot + 4s;
+            services.coverage.groupScan = groups.sampleCached(diskId, services.otherDisks, reconcile);
+        } else {
+            services.coverage.groupScan = groups.sample(diskId, services.otherDisks);
+        }
         sample.awake = (groupStartAwake + clockTime(CLOCK_MONOTONIC)) / 2;
         sample.boot = (groupStartBoot + clockTime(CLOCK_BOOTTIME)) / 2;
         services.period = servicePeriod;
         services.groups = groups.groups();
-        if (collectorFields & collector::cgroup)
+        if ((collectorFields & collector::cgroup) && oldTopology != groups.topologyRevision())
             indexGroupPaths();
         services.coverage.missedGroups = groups.coverage().missed;
         services.coverage.missingGroupIo = groups.coverage().missingIo;
@@ -501,7 +510,7 @@ void CpuRecorder::collect() {
         const auto awake = clockTime(CLOCK_MONOTONIC) - awakeOrigin;
         std::optional<WorkloadSampler::ServiceSample> services;
         if (due.services)
-            services = workloads_->readServices(sampler_, sources, due.hardware ? &hardware : nullptr);
+            services = workloads_->readServices(sampler_, sources, due.hardware ? &hardware : nullptr, *due.services);
         std::optional<AttributionInput> work;
         Milliseconds workBoot{}, workAwake{};
         Microseconds desktopRead{};
