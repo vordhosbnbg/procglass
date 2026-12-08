@@ -18,11 +18,10 @@
 namespace procglass {
 using namespace std::chrono_literals;
 namespace {
-Milliseconds clockTime(clockid_t id) {
+template <typename Duration = Milliseconds> Duration clockTime(clockid_t id) {
     timespec ts{};
     clock_gettime(id, &ts);
-    return std::chrono::duration_cast<Milliseconds>(std::chrono::seconds(ts.tv_sec) +
-                                                    std::chrono::nanoseconds(ts.tv_nsec));
+    return std::chrono::duration_cast<Duration>(std::chrono::seconds(ts.tv_sec) + std::chrono::nanoseconds(ts.tv_nsec));
 }
 
 void notify(int fd) {
@@ -83,7 +82,7 @@ struct CpuRecorder::WorkloadSampler {
     using GroupPath = std::pair<std::uint64_t, std::string_view>;
     std::vector<GroupPath> groupPaths;
     std::vector<ProcessObservation> merged;
-    Milliseconds helperDeadline{}, retryAt{}, fallbackAt{}, metadataAt{};
+    Milliseconds requestedSlot{}, helperDeadline{}, retryAt{}, fallbackAt{}, metadataAt{};
     bool hadHelper{}, gap{}, failureReported{};
 
     explicit WorkloadSampler(WorkloadOptions options)
@@ -133,13 +132,15 @@ struct CpuRecorder::WorkloadSampler {
         return {};
     }
 
-    void request(Milliseconds elapsed) {
+    void request(Milliseconds elapsed, Milliseconds slot) {
         if (pendingFd() >= 0 || elapsed < retryAt)
             return;
-        if (const auto sent = client->request(collectorFields); sent)
+        if (const auto sent = client->request(collectorFields); sent) {
+            requestedSlot = slot;
             helperDeadline = elapsed + period;
-        else
+        } else {
             loseHelper(elapsed, sent.error());
+        }
     }
 
     bool useFallback(Milliseconds elapsed) {
@@ -420,6 +421,7 @@ void CpuRecorder::setGraphLayout(const GraphLayout& layout) {
 }
 
 void CpuRecorder::collect() {
+    using Microseconds = std::chrono::microseconds;
     const auto bootOrigin = clockTime(CLOCK_BOOTTIME);
     const auto awakeOrigin = clockTime(CLOCK_MONOTONIC);
     CaptureSchedule schedule{bool(workloads_), workloads_ ? workloads_->period : AttributionCapture::cadence};
@@ -436,8 +438,9 @@ void CpuRecorder::collect() {
         schedule.setInterval(interval, elapsed);
         const auto due = schedule.takeDue(elapsed);
         const auto snapshot = bpf ? workloads_->receive(elapsed) : std::nullopt;
+        const auto workSlot = snapshot ? workloads_->requestedSlot : due.workloads.value_or(elapsed);
         if (bpf && due.workloads)
-            workloads_->request(elapsed);
+            workloads_->request(elapsed, *due.workloads);
         const bool gap = bpf && std::exchange(workloads_->gap, false);
         const bool scan = bpf ? due.workloads.has_value() && !snapshot && !gap && workloads_->useFallback(elapsed)
                               : due.workloads.has_value();
@@ -466,6 +469,7 @@ void CpuRecorder::collect() {
         const auto awake = clockTime(CLOCK_MONOTONIC) - awakeOrigin;
         std::optional<AttributionInput> work;
         Milliseconds workBoot{}, workAwake{};
+        Microseconds desktopRead{};
         if (gap) {
             work.emplace();
             work->period = workloads_->period;
@@ -477,7 +481,10 @@ void CpuRecorder::collect() {
             const auto disk = primary < DeviceNames::maxIoDevices && sources.disks[primary]
                                   ? (due.hardware ? hardware.disk : sampler_.readDisk())
                                   : std::nullopt;
+            const auto readStart = traceWork ? clockTime<Microseconds>(CLOCK_MONOTONIC) : Microseconds{};
             work = workloads_->read(disk, sampler_, sources, due.hardware ? &hardware : nullptr, snapshot, elapsed);
+            if (traceWork)
+                desktopRead = clockTime<Microseconds>(CLOCK_MONOTONIC) - readStart;
             if (snapshot) {
                 const auto midpoint = [](std::uint64_t begin, std::uint64_t end) {
                     return Milliseconds{(begin + (end - begin) / 2) / 1000000};
@@ -508,11 +515,19 @@ void CpuRecorder::collect() {
                 capture_.observe(boot, awake, cpu, hardware, interval, logical);
             }
         }
-        if (traceWork && work)
-            std::fprintf(
-                stderr, "procglass workload-sample ms=%ld observed_ms=%ld source=%d records=%zu omitted=%u missed=%u\n",
-                clockTime(CLOCK_MONOTONIC).count(), workBoot.count(), static_cast<int>(work->coverage.source),
-                work->processes.size(), work->coverage.omitted, work->coverage.missingTaskCpu);
+        if (traceWork && work) {
+            const auto helperRead = snapshot ? (snapshot->awakeEndNs - snapshot->awakeBeginNs) / 1000 : 0;
+            const auto completion = clockTime(CLOCK_BOOTTIME) - bootOrigin;
+            std::fprintf(stderr,
+                         "procglass workload-sample ms=%ld origin_ms=%ld observed_ms=%ld slot_ms=%ld completed_ms=%ld "
+                         "desktop_us=%ld helper_us=%llu source=%d records=%zu omitted=%u missed=%u proc_missed=%u "
+                         "scan_ok=%d groups=%zu groups_missed=%u\n",
+                         clockTime(CLOCK_MONOTONIC).count(), awakeOrigin.count(), workBoot.count(), workSlot.count(),
+                         completion.count(), desktopRead.count(), static_cast<unsigned long long>(helperRead),
+                         static_cast<int>(work->coverage.source), work->processes.size(), work->coverage.omitted,
+                         work->coverage.missingTaskCpu, work->coverage.missedProcesses, work->coverage.processScan,
+                         work->groups.size(), work->coverage.missedGroups);
+        }
         notify(ready_);
     } while (
         waitForDeadline(timer_, control_, bootOrigin + schedule.nextDeadline(), bpf ? workloads_->pendingFd() : -1));

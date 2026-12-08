@@ -113,6 +113,14 @@ The harness smoke test on 2026-12-08 used Clang Release and a 119.85 Hz private 
 
 A separate CPU-only procfs trace warmed the archive for 302 seconds. The following 12-second intervals observed 120 tray samples and 119 live samples. Median sample spacing was 100 ms in each interval. KWin confirmed 1,437 live presentations with zero discards and 8.34 ms median spacing. Resident memory was 106.3 MiB in the unopened tray and 361.5 MiB with the overview open. These diagnostic observations establish the mature procfs control.
 
+### Desktop deadline diagnostics
+
+The 0.10.10 trace records the scheduled slot, completed acquisition and archive time, cgroup and process coverage, desktop acquisition duration, and BPF iterator duration when available. It counts every scheduled slot in the measured interval, including slots without a result. A recorded result is late if it takes at least one full period to complete. The uninstrumented CPU measurements use the process CPU clock and report the user/kernel split at procfs tick resolution.
+
+A Clang Release smoke run at 119.85 Hz on the host accounted for all 60, 113 and 60 scheduled 100 ms procfs samples in the unopened tray, 11.30-second eight-job build, and visible overview respectively. None were late. Median desktop acquisition took 18.56, 13.94 and 21.63 ms respectively. The visible window recorded 717 presentations and zero discards in six seconds. The four-second reference also completed each scheduled sample across all three cases.
+
+In the Arch KVM guest, a separate unprivileged 0.10.10 recorder used the socket-activated BPF helper and completed all 30 scheduled samples in three seconds. Observed spacing was 100–101 ms. The median iterator and recorder acquisition times were 164 µs and 2.15 ms, with a median 2 ms from deadline to completed observation. This exercised the BPF instrumentation and resolved each sample to its original scheduled slot. Paired desktop timing remains pending on the host.
+
 ### Kernel and socket qualification
 
 On 2026-12-08, the 0.10.7 Clang Release helper and probe ran in a networkless Arch Linux QEMU/KVM guest with four virtual CPUs, two GiB of RAM, the host's Linux 7.3.7-zen1-1-zen kernel image and systemd 262.2. The foreground helper and the staged service each passed the kernel verifier and the parity test as an unprivileged client. In each mode, 12 snapshots returned 154 process rows and zero omitted or unavailable CPU records. The test process had identical PID and start ticks on both paths. CPU stayed monotonic and within the three-tick allowance of bracketed procfs reads while two workers ran and after they exited.

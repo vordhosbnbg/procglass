@@ -16,6 +16,8 @@ from gi.repository import Gio, GLib
 from checkPlasmaTray import ITEM, MENU, PROPERTIES, WATCHER, waitFor
 from measureBaseline import readProcess
 
+TICK_MS = 1000 / os.sysconf("SC_CLK_TCK")
+
 
 def call(bus, service, path, interface, method, signature="", values=()):
     request = GLib.Variant(signature, values) if signature else None
@@ -66,17 +68,25 @@ def openOverview(bus, pid, service, path, directory):
         call(bus, "org.kde.KWin", "/Scripting", interface, "unloadScript", "(s)", (name,))
 
 
+def processReading(pid):
+    stat = Path("/proc", str(pid), "stat").read_text().rpartition(") ")[2].split()
+    return readProcess(pid), int(stat[11]), int(stat[12])
+
+
 def measure(pids, work):
-    before = {name: readProcess(pid) for name, pid in pids.items()}
+    before = {name: processReading(pid) for name, pid in pids.items()}
     start = time.monotonic_ns()
     work()
     end = time.monotonic_ns()
-    after = {name: readProcess(pid) for name, pid in pids.items()}
+    after = {name: processReading(pid) for name, pid in pids.items()}
     byProcess = {}
     for name in pids:
-        old, new = before[name], after[name]
+        old, oldUser, oldSystem = before[name]
+        new, newUser, newSystem = after[name]
         byProcess[name] = {
             "cpuMs": (new.cpuNs - old.cpuNs) / 1e6,
+            "userCpuMs": (newUser - oldUser) * TICK_MS,
+            "systemCpuMs": (newSystem - oldSystem) * TICK_MS,
             "rssKiB": new.rssKiB,
             "voluntarySwitches": sum(value - old.voluntary.get(tid, 0)
                                      for tid, value in new.voluntary.items()),
@@ -86,26 +96,54 @@ def measure(pids, work):
             "combinedCpuMsPerSecond": sum(proc["cpuMs"] for proc in byProcess.values()) / duration}
 
 
-def summarizeTrace(log, result):
+def summarizeTrace(log, result, mode):
+    period = 4000 if mode == "four-second" else 100
+    expectedSource = 1 if mode == "bpf" else 0
+    origin = None
     with log.open() as stream:
         samples, presentations, discards = [], [], 0
         for line in stream:
             fields = {k: int(v) for k, v in re.findall(r"(\w+)=(-?\d+)", line)}
-            stamp = fields.get("us", fields.get("paint_us", fields.get("ms", -1) * 1000))
+            if line.startswith("procglass workload-sample "):
+                origin = fields["origin_ms"] * 1000
+                stamp = origin + fields["slot_ms"] * 1000
+                if result["startUs"] <= stamp < result["endUs"]:
+                    samples.append(fields)
+                continue
+            stamp = fields.get("us", fields.get("paint_us", -1))
             if not result["startUs"] <= stamp < result["endUs"]:
                 continue
-            if line.startswith("procglass workload-sample "):
-                samples.append(fields)
-            elif line.startswith("procglass presented "):
+            if line.startswith("procglass presented "):
                 presentations.append(fields["presented_ns"])
             elif line.startswith("procglass discarded "):
                 discards += 1
+    if origin is None:
+        raise RuntimeError(f"No workload trace in {log}")
+    # Round up to include a deadline at the start and exclude one at the end.
+    periodUs = period * 1000
+    expected = range(max(0, -((origin - result["startUs"]) // periodUs)),
+                     max(0, -((origin - result["endUs"]) // periodUs)))
+    complete = {sample["slot_ms"] // period: sample for sample in samples
+                if sample["source"] == expectedSource and sample["scan_ok"]}
+    observed = [complete[slot] for slot in expected if slot in complete]
+    missing = len(expected) - len(observed)
+    late = sum(sample["completed_ms"] - sample["slot_ms"] >= period for sample in observed)
     return {
         "workloadSources": {str(src): sum(sample["source"] == src for sample in samples) for src in (0, 1, 2)},
-        "sampleSpacingMs": [b["observed_ms"] - a["observed_ms"] for a, b in zip(samples, samples[1:])],
-        "records": [sample["records"] for sample in samples],
+        "sampleSpacingMs": [b["observed_ms"] - a["observed_ms"] for a, b in zip(observed, observed[1:])],
+        "desktopSampleUs": [sample["desktop_us"] for sample in observed],
+        "helperSampleUs": [sample["helper_us"] for sample in observed] if mode == "bpf" else [],
+        "deadlineToCompletionMs": [sample["completed_ms"] - sample["slot_ms"] for sample in observed],
+        "scheduledSlots": len(expected),
+        "unobservedSlots": missing,
+        "lateCompletions": late,
+        "missedDeadlines": missing + late,
+        "records": [sample["records"] for sample in observed],
+        "groups": [sample["groups"] for sample in observed],
         "omitted": sum(sample["omitted"] for sample in samples),
         "missingCpu": sum(sample["missed"] for sample in samples),
+        "missedProcesses": sum(sample["proc_missed"] for sample in samples),
+        "missedGroups": sum(sample["groups_missed"] for sample in samples),
         "presentationSpacingMs": [(b - a) / 1e6 for a, b in zip(presentations, presentations[1:])],
         "presented": len(presentations),
         "discarded": discards,
@@ -134,7 +172,7 @@ def runArm(bus, args, index, mode, trace, build):
                 pids["helper"] = args.helper_pid
             time.sleep(args.warmup)
             result["tray"] = measure(pids, lambda: time.sleep(args.seconds))
-            if build and not trace:
+            if build:
                 subprocess.run(["ninja", "-C", str(build), "-t", "clean"], check=True, stdout=subprocess.DEVNULL)
                 with (args.output / f"{key}-build.log").open("w") as buildLog:
                     result["build"] = measure(pids, lambda: subprocess.run(
@@ -143,6 +181,9 @@ def runArm(bus, args, index, mode, trace, build):
             openOverview(bus, app.pid, service, path, Path(directory))
             time.sleep(3)
             result["visible"] = measure(pids, lambda: time.sleep(args.seconds))
+            if trace:
+                # Preserve a request that was due inside the window and is still in flight.
+                time.sleep(0.2)
             call(bus, service, "/MenuBar", MENU, "Event", "(isvu)", (2, "clicked", GLib.Variant("i", 0), 0))
             if app.wait(10):
                 raise RuntimeError(f"ProcGlass failed, see {log}")
@@ -152,7 +193,7 @@ def runArm(bus, args, index, mode, trace, build):
                 app.wait(4)
     if trace:
         for record in result.values():
-            record["trace"] = summarizeTrace(log, record)
+            record["trace"] = summarizeTrace(log, record, mode)
         if mode == "bpf" and not all(row["trace"]["workloadSources"]["1"] for row in result.values()):
             raise RuntimeError("The traced BPF arm did not observe BPF snapshots")
     (args.output / f"{key}.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
@@ -218,19 +259,19 @@ def main():
             headless(args, modes)
         directory = context.enter_context(
             tempfile.TemporaryDirectory(prefix="procglass-benchmark-build-", dir=args.output))
-        build = None if args.trace_only else Path(directory)
-        if build:
-            subprocess.run(["cmake", "-S", str(Path(__file__).resolve().parents[1]), "-B", str(build),
-                            "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_C_COMPILER=clang",
-                            "-DCMAKE_CXX_COMPILER=clang++", "-DPROCGLASS_BUILD_APP=OFF",
-                            "-DBUILD_TESTING=OFF"], stdout=subprocess.DEVNULL, check=True)
+        build = Path(directory)
+        subprocess.run(["cmake", "-S", str(Path(__file__).resolve().parents[1]), "-B", str(build),
+                        "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_C_COMPILER=clang",
+                        "-DCMAKE_CXX_COMPILER=clang++", "-DPROCGLASS_BUILD_APP=OFF",
+                        "-DBUILD_TESTING=OFF"], stdout=subprocess.DEVNULL, check=True)
+        if not args.trace_only:
             index = 0
             for arm in range(args.rounds):
                 for mode in (modes if arm % 2 == 0 else reversed(modes)):
                     runArm(bus, args, index, mode, False, build)
                     index += 1
         for index, mode in enumerate(modes):
-            runArm(bus, args, index, mode, True, None)
+            runArm(bus, args, index, mode, True, build)
 
 
 if __name__ == "__main__":

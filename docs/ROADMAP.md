@@ -18,6 +18,8 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 **Isolated comparison, 0.10.7.** Four alternating 50-sample runs at 100 ms in the same Arch KVM guest observed about 290 process records per sample. Combined BPF helper and probe CPU was 0.45–0.49 ms per sample. CPU-only procfs used 4.69–6.64 ms. Neither source missed a deadline. The desktop comparison on the host still needs both backends in the tray, visible 120 Hz overview and parallel build. [Guest timings and scope](performance/attribution.md#isolated-100-ms-guest-comparison)
 
+**Deadline diagnostics, 0.10.10.** The harness counts scheduled, missing and late samples and records acquisition times and the per-process user/kernel CPU split. Its independent trace pass includes the parallel build. The host's procfs arms and the guest's native BPF recorder validated the trace path. The paired desktop benchmark still requires a privileged helper on the host. [Diagnostic runs](performance/attribution.md#desktop-deadline-diagnostics)
+
 ## Exploration
 
 ### R-011 · Arm a bounded high-resolution Linux capture
