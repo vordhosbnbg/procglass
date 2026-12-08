@@ -119,6 +119,8 @@ On 2026-12-08, the 0.10.7 Clang Release helper and probe ran in a networkless Ar
 
 The manual socket rejected a different UID. With systemd, the installed socket was owned by `root:procglass-monitor` with mode 0660. A nonmember could not connect and the service remained inactive. A group member activated the service, which ran with a dynamic UID, `CAP_BPF` and `CAP_PERFMON`, and `NoNewPrivs`. The first reply required longer than 100 ms during service startup. After the last client left, the helper exited and the socket remained active. Reconnecting launched a new helper PID and returned ten valid 100 ms samples. An override in the guest removed the capabilities for a negative check. The client saw a connection reset and the service journal reported that loading the bundled iterator failed with `EPERM`.
 
+The Release Linux recorder ran as the authorized unprivileged user in the same guest. It observed a valid BPF interval at 100 ms. Stopping the socket and service produced a workload gap at 300 ms and a fresh procfs baseline at 404 ms, with hardware capture still progressing. Restarting the socket activated the service and yielded a fresh BPF baseline at 2,400 ms. These times are elapsed from recorder start and include the deliberate downtime in the test.
+
 ### Isolated 100 ms guest comparison
 
 Four order-balanced rounds compared the CPU-only sources in the same guest, with 150 additional sleeping userspace processes. Each arm warmed for ten samples and timed 50 samples at 100 ms. The probe accounts for its own user and kernel CPU with `getrusage`. BPF also includes the change in helper runtime from `/proc/PID/schedstat`. Values are milliseconds per sample. Capture latency is wall time in the probe, including the Unix socket on the BPF path.

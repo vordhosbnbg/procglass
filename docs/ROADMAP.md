@@ -24,16 +24,6 @@ Run the development helper manually in the foreground with `sudo` from the devel
 
 **Kernel parity, 0.10.7.** The generated iterator passed the Linux 7.3.7-zen1-1-zen verifier in an Arch KVM guest. PID and lifetime start ticks matched procfs in both launch modes. All 12 observations in each run passed the CPU check, including four observations after the two worker threads exited. Each snapshot returned 154 rows and zero omissions or unavailable CPU values. RSS, storage I/O and cgroup identity still require field-specific qualification. [Native qualification](performance/attribution.md#kernel-and-socket-qualification)
 
-### R-048 · Deploy the workload helper through systemd socket activation
-
-**Depends on** R-047. Package matching system-level `procglass-collector.socket` and `procglass-collector.service` units. Systemd owns the pathname socket and hands its listening FD to a single helper instance. Restrict socket access to an administrator-managed group and verify peer identity. Give the service a dedicated identity and the capabilities verified for the bundled iterator on supported kernels. Use the same request and reply protocol as the foreground development helper.
-
-**Accept when** an authorized client activates the installed helper on its first connection, an unauthorized client is rejected, and the helper samples only on requests. Verify idle exit after the final disconnect, activation again on reconnect, disconnect recovery, and a useful diagnostic when the iterator fails to load. Document installation, access and logs. Verify activation using a staged package and a native systemd installation.
-
-**Staged deployment, 0.10.3.** A Release helper install staged the socket, service, sysusers definition and licenses. `systemd-analyze verify` accepted both units against the staging root. Native system activation and authorization remain to be verified. [Deployment](BPF-COLLECTOR.md#systemd-deployment)
-
-**Socket qualification, 0.10.7.** A native systemd 262.2 guest activated the staged service for a group member and denied a nonmember before activation. The running service had a dynamic UID and only `CAP_BPF` and `CAP_PERFMON`. It idled out and gave the reconnecting client a fresh service PID and ten valid 100 ms samples. Removing capabilities in the guest produced the expected journal diagnostic. The probe allows for kernel load on the first request before timing steady-state snapshots. Clang Release passed 27/27. [Native qualification](performance/attribution.md#kernel-and-socket-qualification)
-
 ### R-049 · Benchmark BPF and procfs workload capture at 100 ms
 
 **Depends on** R-005, R-047 and R-048. Run repeated, order-balanced Clang Release comparisons at exactly 100 ms on the same host. Compare the same process fields and coverage first in isolation, then through the desktop with identical hardware cadence, metadata and GPU settings, process and cgroup workload, and history retention. Include the unopened tray, the 120 Hz live overview and a parallel build from R-005. Include the existing four-second procfs mode as a reference.
@@ -87,6 +77,18 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-048 · Deploy the workload helper through systemd socket activation
+
+**Depends on** R-047. Package matching system-level `procglass-collector.socket` and `procglass-collector.service` units. Systemd owns the pathname socket and hands its listening FD to a single helper instance. Restrict socket access to an administrator-managed group and verify peer identity. Give the service a dedicated identity and the capabilities verified for the bundled iterator on supported kernels. Use the same request and reply protocol as the foreground development helper.
+
+**Accept when** an authorized client activates the installed helper on its first connection, an unauthorized client is rejected, and the helper samples only on requests. Verify idle exit after the final disconnect, activation again on reconnect, disconnect recovery, and a useful diagnostic when the iterator fails to load. Document installation, access and logs. Verify activation using a staged package and a native systemd installation.
+
+**Staged deployment, 0.10.3.** A Release helper install staged the socket, service, sysusers definition and licenses. `systemd-analyze verify` accepted both units against the staging root. Native system activation and authorization remain to be verified. [Deployment](BPF-COLLECTOR.md#systemd-deployment)
+
+**Socket qualification, 0.10.7.** A native systemd 262.2 guest activated the staged service for a group member and denied a nonmember before activation. The running service had a dynamic UID and only `CAP_BPF` and `CAP_PERFMON`. It idled out and gave the reconnecting client a fresh service PID and ten valid 100 ms samples. Removing capabilities in the guest produced the expected journal diagnostic. The probe allows for kernel load on the first request before timing steady-state snapshots. Clang Release passed 27/27. [Native qualification](performance/attribution.md#kernel-and-socket-qualification)
+
+**Completed 2026-12-08 · Native disconnect recovery, 0.10.7.** An unprivileged instance of the Release recorder received CPU snapshots from the staged service in the Arch guest. Stopping the socket and service produced a workload gap and a fresh procfs baseline while hardware samples continued. Starting the socket again activated the service and created a fresh BPF baseline. [Native qualification](performance/attribution.md#kernel-and-socket-qualification)
 
 ### R-046 · Reuse Vulkan drawing commands and qualify smooth 120 Hz scrolling
 
