@@ -14,6 +14,8 @@ struct ContributorScope {
 class HoverContributors {
   public:
     const ContributorList& prepare(const WorkloadHistory& work, const WorkFrame& frame, ContributorScope scope);
+    const ContributorList& prepareDevice(const WorkloadHistory& work, const DeviceWorkFrame& frame,
+                                         ContributorScope scope);
 
   private:
     const WorkloadHistory* history_{};

@@ -95,6 +95,27 @@ const ContributorList& HoverContributors::prepare(const WorkloadHistory& work, c
             list_.add({work.metadata(slot).ref, totals_[slot]});
     return list_;
 }
+const ContributorList& HoverContributors::prepareDevice(const WorkloadHistory& work, const DeviceWorkFrame& frame,
+                                                        ContributorScope scope) {
+    if (history_ == &work && revision_ == work.publicationId() && frameId_ == frame.id && scope_ == scope)
+        return list_;
+    history_ = &work;
+    revision_ = work.publicationId();
+    frameId_ = frame.id;
+    scope_ = scope;
+    list_ = {};
+    list_.measured = frame.available && frame.complete;
+    list_.partial = frame.available && !frame.complete;
+    list_.omitted = frame.omitted;
+    for (auto part : work.clients(scope.resource, scope.device, frame))
+        for (const auto& client : part) {
+            if (client.subject == noSubject)
+                ++list_.unresolved;
+            else
+                list_.add({work.metadata(client.subject).ref, client.amount});
+        }
+    return list_;
+}
 
 void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory& hardware, Milliseconds latest,
                               Milliseconds from, Milliseconds to, Resource resource) {

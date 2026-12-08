@@ -177,6 +177,31 @@ void AttributionCapture::gpuSamples(const AttributionInput& input) {
         }
     }
 }
+void AttributionCapture::observeClients(Resource resource, std::size_t device, Microseconds time,
+                                        std::span<const GpuClientAmount> clients, bool available, bool complete,
+                                        unsigned omitted) {
+    const auto* after = history_.at(std::chrono::floor<Milliseconds>(time));
+    const auto* before = after ? history_.at(after->begin - Milliseconds{1}) : nullptr;
+    if (before && before->end != after->begin)
+        before = nullptr;
+    const auto find = [&](const WorkFrame& frame, unsigned pid) -> SubjectSlot {
+        const auto key = [&](const WorkSample& sample) { return history_.metadata(sample.subject).process.pid; };
+        const auto client = std::ranges::lower_bound(frame.samples, pid, {}, key);
+        return client != frame.samples.end() && key(*client) == pid ? client->subject : noSubject;
+    };
+    clientValues_.clear();
+    for (const auto& client : clients) {
+        auto subject = noSubject;
+        if (before) {
+            const auto older = find(*before, client.pid), newer = find(*after, client.pid);
+            if (older != noSubject && newer != noSubject &&
+                history_.metadata(older).process == history_.metadata(newer).process)
+                subject = newer;
+        }
+        clientValues_.push_back({client.pid, subject, client.amount});
+    }
+    (void)history_.recordClients(resource, device, time, clientValues_, available, complete, omitted);
+}
 
 SubjectSlot AttributionCapture::groupIdentity(std::size_t i, unsigned depth) {
     auto& n = groupNodes_[i];

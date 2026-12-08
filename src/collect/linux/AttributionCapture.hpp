@@ -33,6 +33,11 @@ class AttributionCapture {
     explicit AttributionCapture(long cpuTicksPerSecond, unsigned capacity = WorkloadHistory::frameLimit);
     void observe(Milliseconds boot, Milliseconds awake, const AttributionInput& input);
     void observeServices(Milliseconds boot, Milliseconds awake, const ServiceAttributionInput& input);
+    void observeClients(Resource resource, std::size_t device, Microseconds time,
+                        std::span<const GpuClientAmount> clients, bool available, bool complete, unsigned omitted);
+    void advance(Milliseconds boot) {
+        history_.advance(boot);
+    }
     [[nodiscard]] const WorkloadHistory& history() const {
         return history_;
     }
@@ -75,6 +80,7 @@ class AttributionCapture {
     std::vector<GroupNode> groupNodes_;
     std::vector<ProcessState> previousProcesses_, currentProcesses_;
     std::vector<GroupState> previousGroups_, currentGroups_;
+    std::vector<DeviceClientValue> clientValues_;
     std::unordered_map<ProcessKey, SubjectRef, ProcessKeyHash> knownProcesses_;
     std::unordered_map<std::uint64_t, SubjectRef> knownGroups_;
     std::optional<DiskStamp> disk_;

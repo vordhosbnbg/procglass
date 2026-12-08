@@ -55,6 +55,34 @@ bool delayedPublication() {
     return writer.publishTo(reader) == 3 && reader.at(399s)->samples.back().cpuCores == 44;
 }
 
+bool delayedClientPublication() {
+    WorkloadHistory writer(1), reader;
+    writer.beginFrame(0s, 1s);
+    const auto task = writer.create(SubjectKind::process, noSubject, LaneBoundary::root);
+    writer.record({task, 1.});
+    const auto ref = writer.metadata(task).ref;
+    std::array<DeviceClientValue, 16> values;
+    values.fill({20, task, .5});
+    for (unsigned point = 1; point <= 1300; ++point) {
+        if (!writer.recordClients(Resource::gpu, 0, point * 100ms, values, true, true))
+            return false;
+        if (point == 4) {
+            writer.publishTo(reader);
+            writer.beginFrame(1s, 2s);
+        }
+    }
+    if (!writer.contains(ref) || !reader.deviceAt(Resource::gpu, 0, 0ms, 500ms) ||
+        writer.deviceAt(Resource::gpu, 0, 0ms, 500ms) ||
+        writer.recordClients(Resource::gpu, 0, 130s, values, true, true))
+        return false;
+    writer.publishTo(reader);
+    const auto* latest = reader.deviceAt(Resource::gpu, 0, 129950ms, 130050ms);
+    if (!latest || latest->count != values.size() || reader.clients(Resource::gpu, 0, *latest)[0][0].subject != task)
+        return false;
+    writer.advance(431s);
+    return !writer.contains(ref) && reader.contains(ref) && !writer.deviceAt(Resource::gpu, 0, 129s, 131s);
+}
+
 bool incrementalTracks() {
     WorkloadHistory producer, published;
     WorkloadTracks live;
@@ -121,7 +149,7 @@ bool incrementalTracks() {
 }
 
 int main() {
-    if (!incrementalTracks() || !delayedPublication())
+    if (!incrementalTracks() || !delayedPublication() || !delayedClientPublication())
         return 1;
     WorkloadReplay fixture;
     HardwareHistory hardware(60);

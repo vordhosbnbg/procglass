@@ -218,8 +218,9 @@ void HardwareTimeline::drawNumbers(ChartLayer& layer) {
     layer.end(layer.numbers);
 }
 
-bool HardwareTimeline::updateTooltip(ChartLayer& layer, const DeviceNames& devices, const WorkloadHistory* workloads,
-                                     const CpuStackHistory* stacks, Milliseconds time, bool fullFrame) {
+bool HardwareTimeline::updateTooltip(ChartLayer& layer, const HardwareHistory& history, const DeviceNames& devices,
+                                     const WorkloadHistory* workloads, const CpuStackHistory* stacks, Milliseconds time,
+                                     bool fullFrame) {
     auto& hover = *motion_.hover;
     const auto count = settings_.preferences.hoverContributors;
     const auto hide = [&] {
@@ -241,11 +242,16 @@ bool HardwareTimeline::updateTooltip(ChartLayer& layer, const DeviceNames& devic
     input.workloads = count ? workloads : nullptr;
     input.reading =
         count && (pane ? hasChartReading(pane->graph.resource, pane->readings) : tracks.hasReading(hover.row));
-    const auto* frame =
-        input.workloads && input.reading ? workloads->at(time, contributorKind(*workloads, input.scope)) : nullptr;
-    if (frame) {
-        input.scan = frame->id;
-        input.publication = workloads->publicationId();
+    const DeviceWorkFrame* device = nullptr;
+    if (input.workloads && input.reading) {
+        if (workloads->hasClientObservations(input.scope.resource, input.scope.device)) {
+            device = deviceContributorsAt(workloads, input.scope, history.at(time));
+            input.scan = device ? device->id : 0;
+            input.publication = workloads->publicationId();
+        } else if (const auto* frame = workloads->at(time, contributorKind(*workloads, input.scope))) {
+            input.scan = frame->id;
+            input.publication = workloads->publicationId();
+        }
     }
     const auto* span = cores ? stackPlot_.at(time) : nullptr;
     if (cores) {
@@ -266,7 +272,7 @@ bool HardwareTimeline::updateTooltip(ChartLayer& layer, const DeviceNames& devic
             writeCpuStack(out, span, *stacks, input.core, appearance_.palette(), 1.f, time);
         if (count)
             writeContributors(out, workloads, time, input.scope, hoverRanking_, count, input.reading,
-                              unavailableAttribution(input.scope.resource));
+                              unavailableAttribution(input.scope.resource), device);
     };
     const auto previousSize = hover.size;
     if (hover.tooltip != input) {
@@ -478,7 +484,7 @@ bool HardwareTimeline::drawMotion(const HardwareHistory& history, Milliseconds c
     } else if (auto* work = FrameWork::current) {
         work->rowReuses += motion_.count;
     }
-    if (hover && !updateTooltip(layer, layoutDevices_, workloads, stacks, *hover, false))
+    if (hover && !updateTooltip(layer, history, layoutDevices_, workloads, stacks, *hover, false))
         return false;
     if (numbersChanged)
         drawNumbers(layer);
@@ -937,7 +943,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
                 const auto resource = visible[i].resource;
                 drawContributorTooltip(workloads, time, contributorScope(visible[i], devices), hoverRanking_,
                                        settings_.preferences.hoverContributors, hasChartReading(resource, readings),
-                                       unavailableAttribution(resource));
+                                       unavailableAttribution(resource), history.at(time));
             }
         }
     };
@@ -1037,9 +1043,18 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
             ImGui::TextUnformatted("Selection precedes capture");
         else if ((point ? selected->end < oldest : selected->end <= oldest) && oldest > 0ms)
             ImGui::TextUnformatted("Selection outside retained history");
-        else if (!workloads || !supportsWorkloads())
+        else if (!workloads || !supportsWorkloads()) {
             inspector_.draw(history, *selected, captured, focus_, visible[focusIndex_].slot, ioSlotAt(focusIndex_));
-        else {
+            const auto scope = contributorScope(visible[focusIndex_], devices);
+            if (workloads && workloads->hasClientObservations(scope.resource, scope.device)) {
+                const auto* interval = point ? history.at(selected->begin) : nullptr;
+                const auto begin = interval ? interval->begin : selected->begin;
+                const auto end = interval ? interval->end : std::max(selected->begin + 1ms, selected->end);
+                const auto* clients = workloads->deviceAt(scope.resource, scope.device, begin, end);
+                TooltipText text;
+                writeContributors(text, workloads, selected->begin, scope, hoverRanking_, 3, true, nullptr, clients);
+            }
+        } else {
             const auto radioWidth = [&](const char* label) {
                 return ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize(label).x;
             };
@@ -1093,7 +1108,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
     if (retain) {
         drawNumbers(*layer);
         drawLayer(range, *painter, *layer, captureLabel.data(), hover, observation != nullptr, stacks);
-        if (hover && motion_.hover && !updateTooltip(*layer, devices, workloads, stacks, *hover, true))
+        if (hover && motion_.hover && !updateTooltip(*layer, history, devices, workloads, stacks, *hover, true))
             motion_.count = 0;
         if ((tracks.hovered() && !tracks.retained()) || waitingForHint || ImGui::IsAnyItemActive() || popupChanging())
             motion_.count = 0;
@@ -1113,8 +1128,9 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
                            std::ranges::any_of(context.Windows, pendingLayout)) ||
                           context.NavMoveSubmitted || context.NavHighlightActivatedTimer > 0))
         motion_.count = 0;
-    pinShowsWorkloads_ = (hover && settings_.preferences.hoverContributors) ||
-                         (selected && supportsWorkloads() && inspection_ != Inspection::interval);
+    pinShowsWorkloads_ =
+        (hover && settings_.preferences.hoverContributors) ||
+        (selected && (usesGpuAdapter(focus_) || (supportsWorkloads() && inspection_ != Inspection::interval)));
     if (painter && !view_.following() && !animating() && !layoutChanged_ && !dragging_ &&
         (context.OpenPopupStack.empty() || motion_.count) && !settings_.needsFocus() && !ImGui::IsAnyItemActive() &&
         !waitingForHint && !popupChanging() && !context.NavMoveSubmitted &&

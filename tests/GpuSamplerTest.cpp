@@ -49,6 +49,14 @@ int main() {
         before.vram[1].total != VramReading::missing || before.vram[2].total != 512000000 ||
         before.vram[2].used != VramReading::missing)
         return 1;
+    GpuUsageBatches usage;
+    GpuMemorySnapshots clients;
+    sampler.readClientUsage(all, usage);
+    sampler.readClientMemory(all, clients);
+    for (unsigned i = 0; i < names.size(); ++i)
+        if (!usage[i].gap || !usage[i].points.empty() || !clients[i].time || clients[i].available ||
+            clients[i].complete || !clients[i].clients.empty())
+            return 1;
     std::ofstream(first / "gpu_busy_percent") << "100\n";
     std::ofstream(second / "power/runtime_status") << "suspended\n";
     after.gpu = sampler.read(after.vram, all);

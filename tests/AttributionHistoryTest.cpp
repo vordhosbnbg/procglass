@@ -1,4 +1,5 @@
 #include "collect/linux/AttributionCapture.hpp"
+#include "core/WorkloadRanking.hpp"
 #include <cmath>
 #include <cstdio>
 
@@ -115,17 +116,21 @@ bool independentServiceIntervals() {
     groups[0].cpuMicros = 250000;
     groups[0].deviceIo = ProcessIo{600, 200};
     capture.observeServices(600ms, 600ms, service);
+    const std::array gpu{GpuClientAmount{30, .6}};
+    capture.observeClients(Resource::gpu, 0, 350451us, gpu, true, true, 0);
     if (h.publicationId() == before || reader.at(450ms, SubjectKind::cgroup) ||
         h.frame(h.frameCount() - 1).end != 800ms || h.publishTo(reader) != 1)
         return false;
     const auto* group = reader.at(350ms, SubjectKind::cgroup);
     const auto* task = reader.at(350ms);
+    const auto* device = reader.deviceAt(Resource::gpu, 0, 350ms, 351ms);
     if (!group || !task || group->begin != 100ms || group->end != 600ms || !group->coverage.groupScan ||
         task->begin != 300ms || task->end != 400ms || task->samples.front().cpuCores != .5 ||
         task->coverage.migratingTasks != 1 || reader.metadata(task->samples.front().subject).groupId != 42 ||
-        reader.metadata(task->samples.front().subject).cgroup != "/parent.service" ||
-        group->samples.front().cpuCores != .1 || group->samples.front().readRate != 1000 ||
-        group->samples.front().writeRate != 0 || reader.at(600ms, SubjectKind::cgroup))
+        reader.metadata(task->samples.front().subject).cgroup != "/parent.service" || !device ||
+        device->begin != 350451us || device->count != 1 || group->samples.front().cpuCores != .1 ||
+        group->samples.front().readRate != 1000 || group->samples.front().writeRate != 0 ||
+        reader.at(600ms, SubjectKind::cgroup))
         return false;
     const auto identity = reader.metadata(group->samples.front().subject).ref;
     groups[0].cpuMicros = 5000; // A counter reset supplies a baseline.
@@ -169,6 +174,41 @@ bool lateInvocation() {
            reader.metadata(initial).name() == "test" && reader.at(150ms)->samples.front().cpuCores == .5 &&
            sample.subject == initial && sample.cpuCores == .25;
 }
+bool delayedDeviceObservations() {
+    AttributionCapture capture(100, WorkloadHistory::fastFrameLimit);
+    std::array tasks{proc(30, 0, "test")};
+    AttributionInput input{tasks, {.processScan = true, .source = WorkloadCounterSource::bpf}, {}, {}, 100ms};
+    for (unsigned tick = 1; tick <= 8; ++tick) {
+        tasks[0].cpuNanoseconds = tick * 100000000;
+        if (tick == 6)
+            ++tasks[0].key.started; // Reused PID between the 500 and 600 ms observations.
+        capture.observe(tick * 100ms, tick * 100ms, input);
+    }
+    const auto& history = capture.history();
+    WorkloadHistory reader;
+    history.publishTo(reader);
+    const std::array first{GpuClientAmount{30, .65}};
+    const std::array second{GpuClientAmount{30, .82}};
+    capture.observeClients(Resource::gpu, 0, 437123us, first, true, true, 0);
+    capture.observeClients(Resource::gpu, 0, 541234us, second, true, true, 0);
+    capture.observeClients(Resource::vram, 0, 513ms, {}, true, true, 0);
+    if (reader.deviceAt(Resource::gpu, 0, 400ms, 500ms) || history.frame(history.frameCount() - 1).end != 800ms ||
+        history.publishTo(reader))
+        return false;
+    const auto* a = reader.deviceAt(Resource::gpu, 0, 400ms, 500ms);
+    const auto* b = reader.deviceAt(Resource::gpu, 0, 500ms, 600ms);
+    const auto* memory = reader.deviceAt(Resource::vram, 0, 500ms, 600ms);
+    if (!a || !b || !memory || a->begin != 437123us || b->begin != 541234us || memory->begin != 513ms ||
+        reader.deviceAt(Resource::gpu, 0, 600ms, 700ms))
+        return false;
+    HoverContributors hover;
+    const auto ranked = hover.prepareDevice(reader, *a, {Resource::gpu, {}, {}, 0});
+    const auto unresolved = hover.prepareDevice(reader, *b, {Resource::gpu, {}, {}, 0});
+    const auto empty = hover.prepareDevice(reader, *memory, {Resource::vram, {}, {}, 0});
+    return ranked.measured && ranked.count == 1 && ranked.ranked[0].amount == .65 &&
+           reader.metadata(ranked.ranked[0].subject.slot).process.started + 1 == tasks[0].key.started &&
+           unresolved.unresolved == 1 && !unresolved.count && empty.measured && !empty.count;
+}
 } // namespace
 int main() {
     if (!fastSourceTransitions())
@@ -178,6 +218,8 @@ int main() {
     if (!independentServiceIntervals())
         return 1;
     if (!lateInvocation())
+        return 1;
+    if (!delayedDeviceObservations())
         return 1;
     AttributionCapture capture(100);
     std::vector processes{proc(30, 21, "cc-we-have-never-seen"),

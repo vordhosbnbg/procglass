@@ -11,9 +11,12 @@
 
 namespace procglass {
 using Milliseconds = std::chrono::milliseconds;
+using Microseconds = std::chrono::microseconds;
 
 // Values are interval averages or sample-and-hold readings. Clipping adjusts their time bounds.
 template <class Interval> class IntervalRing {
+    using Time = decltype(Interval::begin);
+
   public:
     explicit IntervalRing(std::size_t capacity) : slots_(capacity), identity_(nextIdentity()) {}
     IntervalRing(const IntervalRing& source) {
@@ -66,11 +69,11 @@ template <class Interval> class IntervalRing {
         first_ = count_ = 0;
         appended_ = copiedFrom_ = 0;
         identity_ = nextIdentity();
-        shortestIncoming_ = Milliseconds::max();
+        shortestIncoming_ = Time::max();
     }
     // Lower bound on the duration of a reading with a predecessor in this capture.
     // Expiration can shorten the first reading, which no longer has a predecessor.
-    [[nodiscard]] Milliseconds shortestIncomingDuration() const {
+    [[nodiscard]] Time shortestIncomingDuration() const {
         return shortestIncoming_;
     }
     [[nodiscard]] std::size_t capacity() const {
@@ -97,12 +100,12 @@ template <class Interval> class IntervalRing {
         copiedFrom_ = 0;
     }
     [[nodiscard]] bool append(const Interval& value) {
-        if (slots_.empty() || value.begin < Milliseconds::zero() || value.end <= value.begin)
+        if (slots_.empty() || value.begin < Time::zero() || value.end <= value.begin)
             return false;
         const auto next = (first_ + count_) % slots_.size();
         if (count_ && value.begin < slots_[next ? next - 1 : slots_.size() - 1].end)
             return false;
-        shortestIncoming_ = count_ ? std::min(shortestIncoming_, value.end - value.begin) : Milliseconds::max();
+        shortestIncoming_ = count_ ? std::min(shortestIncoming_, value.end - value.begin) : Time::max();
         slots_[next] = value;
         ++appended_;
         copiedFrom_ = 0;
@@ -112,7 +115,7 @@ template <class Interval> class IntervalRing {
             ++count_;
         return true;
     }
-    void discardBefore(Milliseconds cutoff) {
+    void discardBefore(Time cutoff) {
         if (!count_ || slots_[first_].begin >= cutoff)
             return;
         copiedFrom_ = 0;
@@ -128,7 +131,7 @@ template <class Interval> class IntervalRing {
         const auto tail = std::min(count_, slots.size() - first_);
         return {slots.subspan(first_, tail), slots.first(count_ - tail)};
     }
-    [[nodiscard]] auto intervals(Milliseconds begin, Milliseconds end) const {
+    [[nodiscard]] auto intervals(Time begin, Time end) const {
         auto parts = intervals();
         for (auto& part : parts) {
             const auto first =
@@ -138,7 +141,7 @@ template <class Interval> class IntervalRing {
         }
         return parts;
     }
-    [[nodiscard]] const Interval* at(Milliseconds time) const {
+    [[nodiscard]] const Interval* at(Time time) const {
         for (auto part : intervals()) {
             auto it =
                 std::partition_point(part.begin(), part.end(), [time](const Interval& i) { return i.end <= time; });
@@ -157,6 +160,6 @@ template <class Interval> class IntervalRing {
     std::size_t first_{};
     std::size_t count_{};
     std::uint64_t identity_{}, copiedFrom_{}, appended_{};
-    Milliseconds shortestIncoming_ = Milliseconds::max();
+    Time shortestIncoming_ = Time::max();
 };
 } // namespace procglass

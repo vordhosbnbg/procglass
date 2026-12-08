@@ -368,7 +368,72 @@ struct CpuRecorder::WorkloadSampler {
         return missing;
     }
 
-    GpuClientScan clients;
+    GpuUsageBatches usage;
+    GpuMemorySnapshots memories;
+    std::array<std::size_t, GpuPercentages::capacity> consumedUsage{};
+    std::vector<GpuClientAmount> usageClients;
+    bool pendingUsage{}, pendingMemory{};
+
+    void readDeviceClients(HardwareSampler& sampler, const TrackingSources& sources, bool gpuUsage, bool gpuMemory) {
+        if (gpuUsage) {
+            sampler.readGpuClientUsage(sources, usage);
+            consumedUsage.fill(0);
+            pendingUsage = true;
+        }
+        if (gpuMemory) {
+            sampler.readGpuClientMemory(sources, memories);
+            pendingMemory = true;
+        }
+    }
+
+    void publishDeviceClients(Milliseconds origin, bool flushUsage = false, bool flushMemory = false) {
+        if (!pendingUsage && !pendingMemory)
+            return;
+        const auto& history = capture.history();
+        const auto count = history.frameCount();
+        const auto processEnd = count ? history.frame(count - 1).end : Milliseconds{};
+        if (pendingUsage) {
+            pendingUsage = false;
+            for (std::size_t i = 0; i < usage.size(); ++i) {
+                auto& batch = usage[i];
+                if (batch.gap) {
+                    capture.observeClients(Resource::gpu, i, *batch.gap - origin, {}, false, false, batch.omitted);
+                    batch.gap.reset();
+                }
+                auto& consumed = consumedUsage[i];
+                while (consumed < batch.points.size()) {
+                    const auto time = batch.points[consumed].time - origin;
+                    if (!flushUsage && time >= processEnd) {
+                        pendingUsage = true;
+                        break;
+                    }
+                    usageClients.clear();
+                    do {
+                        usageClients.push_back(batch.points[consumed++].client);
+                    } while (consumed < batch.points.size() && batch.points[consumed].time - origin == time);
+                    const auto omitted = consumed == batch.points.size() ? batch.omitted : 0;
+                    capture.observeClients(Resource::gpu, i, time, usageClients, true, !omitted, omitted);
+                }
+            }
+        }
+        if (pendingMemory) {
+            pendingMemory = false;
+            for (std::size_t i = 0; i < memories.size(); ++i) {
+                auto& snapshot = memories[i];
+                if (!snapshot.time)
+                    continue;
+                const auto time = *snapshot.time - origin;
+                if (!flushMemory && snapshot.available && time >= processEnd) {
+                    pendingMemory = true;
+                    continue;
+                }
+                capture.observeClients(Resource::vram, i, time, snapshot.clients, snapshot.available, snapshot.complete,
+                                       snapshot.omitted);
+                snapshot.time.reset();
+            }
+        }
+    }
+
     std::array<TrackedDisk, DeviceNames::maxIoDevices> disks;
     struct ServiceSample {
         ServiceAttributionInput input;
@@ -418,12 +483,9 @@ struct CpuRecorder::WorkloadSampler {
         return sample;
     }
 
-    AttributionInput read(HardwareSampler& sampler, const TrackingSources& sources,
-                          const std::optional<collector::SnapshotHeader>& snapshot, Milliseconds elapsed,
+    AttributionInput read(const std::optional<collector::SnapshotHeader>& snapshot, Milliseconds elapsed,
                           Milliseconds bootOrigin) {
         AttributionInput input{};
-        sampler.readGpuClients(sources, clients);
-        input.gpuClients = &clients;
         input.period = client && !snapshot ? AttributionCapture::cadence : period;
         if (snapshot) {
             input.coverage.source = WorkloadCounterSource::bpf;
@@ -625,7 +687,7 @@ void CpuRecorder::collect() {
     const auto bootOrigin = clockTime(CLOCK_BOOTTIME);
     const auto awakeOrigin = clockTime(CLOCK_MONOTONIC);
     CaptureSchedule schedule{bool(workloads_), workloads_ ? workloads_->period : AttributionCapture::cadence,
-                             workloads_ ? workloads_->servicePeriod : AttributionCapture::cadence};
+                             workloads_ ? workloads_->servicePeriod : AttributionCapture::cadence, true};
     const bool bpf = workloads_ && workloads_->client;
     const char* trace = std::getenv("PROCGLASS_TRACE_FRAMES");
     const bool traceWork = trace && std::string_view(trace) == "1";
@@ -645,7 +707,7 @@ void CpuRecorder::collect() {
         const bool gap = bpf && std::exchange(workloads_->gap, false);
         const bool scan = bpf ? due.workloads.has_value() && !snapshot && !gap && workloads_->useFallback(elapsed)
                               : due.workloads.has_value();
-        if (!due.hardware && !due.services && !snapshot && !scan && !gap)
+        if (!due.hardware && !due.services && !due.gpuUsage && !due.gpuMemory && !snapshot && !scan && !gap)
             continue;
         HardwareReading hardware;
         std::optional<CpuCounters> cpu;
@@ -659,6 +721,8 @@ void CpuRecorder::collect() {
                 workInFlight_ = sources;
             if (due.services)
                 serviceInFlight_ = sources;
+            if (due.gpuUsage || due.gpuMemory)
+                workloads_->publishDeviceClients(bootOrigin, due.gpuUsage.has_value(), due.gpuMemory.has_value());
         }
         if (due.hardware) {
             sampler_.setTracking(sources);
@@ -686,7 +750,7 @@ void CpuRecorder::collect() {
             const auto processStartBoot = services && !snapshot ? clockTime(CLOCK_BOOTTIME) - bootOrigin : boot;
             const auto processStartAwake = services && !snapshot ? clockTime(CLOCK_MONOTONIC) - awakeOrigin : awake;
             const auto readStart = traceWork ? clockTime<Microseconds>(CLOCK_MONOTONIC) : Microseconds{};
-            work = workloads_->read(sampler_, sources, snapshot, elapsed, bootOrigin);
+            work = workloads_->read(snapshot, elapsed, bootOrigin);
             if (traceWork)
                 desktopRead = clockTime<Microseconds>(CLOCK_MONOTONIC) - readStart;
             if (snapshot) {
@@ -700,6 +764,8 @@ void CpuRecorder::collect() {
                 workAwake = (processStartAwake + clockTime(CLOCK_MONOTONIC) - awakeOrigin) / 2;
             }
         }
+        if (due.gpuUsage || due.gpuMemory)
+            workloads_->readDeviceClients(sampler_, sources, due.gpuUsage.has_value(), due.gpuMemory.has_value());
         {
             std::lock_guard lock(mutex_);
             if (work) {
@@ -725,7 +791,11 @@ void CpuRecorder::collect() {
                 }
                 inFlight_.reset();
                 capture_.observe(boot, awake, cpu, hardware, interval, logical);
+                if (workloads_)
+                    workloads_->capture.advance(boot);
             }
+            if (workloads_)
+                workloads_->publishDeviceClients(bootOrigin);
         }
         if (traceWork && work) {
             const auto helperRead = snapshot ? (snapshot->awakeEndNs - snapshot->awakeBeginNs) / 1000 : 0;

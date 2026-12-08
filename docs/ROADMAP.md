@@ -6,12 +6,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
-### R-053 · Batch timestamped GPU utilization and poll client VRAM separately
-
-**Depends on** R-009 and R-050. For NVIDIA process utilization, query buffered observations using a timestamp cursor. Start with a 500 ms polling interval and retain all returned samples at their original observation times, including samples between desktop polls. Resolve PIDs against lifetimes at the observation time. Bound batch sizes and handle duplicates, clock discontinuities, cursor resets and coverage lost to buffer expiry or overflow. Give process VRAM snapshots their own cadence and observation times. Preserve aggregate GPU and VRAM sampling at 100 ms. Use the driver-specific coverage rules in R-012.
-
-**Accept when** a burst between polls is visible at its recorded time when the driver returns the sample, multiple observations for one process survive a single poll, and late samples for a reused PID stay associated with the correct lifetime or are marked unresolved. Verify behavior during device loss and on drivers without the field. Demonstrate that slower per-process VRAM snapshots show their measured resolution and that the aggregate charts keep their cadence. Record CPU savings and coverage by driver and device.
-
 ### R-054 · Prototype CPU accounting from scheduler events
 
 **Depends on** R-047, R-048 and R-049. Add an opt-in experimental backend in the Linux helper that accumulates scheduler-accounted CPU time and publishes bounded batches at 100 ms. Keep the task iterator as the matched baseline. Preserve lifetime identity through fork, exec and exit. Account for threads still running at a publication boundary, thread and CPU migration, and processes that start and exit between snapshots. Bound kernel state and published data, expose loss or unavailable coverage and reset accounting cleanly on restart. Reuse the authorized helper boundary and the versioned snapshot transport where the semantics match. Coordinate lifecycle observations with the bounded tracing exploration in R-011.
@@ -27,14 +21,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 **Accept when** the report records combined user and kernel CPU, scheduler-hook overhead where applicable, memory, wakeups, sample spacing and missed deadlines, per-source coverage, metadata latency, build duration and live frame pacing. Report the measured result against the tray target, attribute material residual costs, and record which backend and cadences to adopt based on the measurements. Follow the project verification and versioning rules for the completed group.
 
 ## In progress
-
-### R-050 · Retain workload observations at independent cadences
-
-**Depends on** R-008, R-009 and R-049. Keep process CPU and BPF membership IDs at 100 ms in the fast workload mode. Preserve the hardware sampling setting and its 100 ms default while allowing service counters, process GPU utilization and per-process VRAM to arrive on their own schedules. Retain each observation's capture time, availability and any interval it covers through publication, history queries and inspection. Compute rates from consecutive observations of the same source and lifetime using their actual elapsed time. For example, 50 ms of service CPU across a 500 ms interval represents 10% of one core over that interval. Preserve source-specific coverage when a delayed batch arrives after newer process samples.
-
-**Accept when** a mixed-cadence fixture retains a 100 ms CPU burst alongside a 500 ms service total and delayed, timestamped GPU samples. The plots and inspector identify the contributing intervals, distinguish zero from missing data and handle counter resets, reconnects and expired buffers. Keep five minutes of history with bounded storage, preserve delayed-reader ownership and verify continuous live scrolling when supplemental observations arrive.
-
-**Service intervals, 2026-12-08 · 0.11.2.** Process and cgroup observations have separate bounded histories and counter baselines. Service rates use the elapsed time between cgroup reads. Service lanes, disk contributor queries and the inspector use those intervals. The mixed-cadence fixture checked a late 500 ms service observation alongside 100 ms CPU, resets, measured zero, a missing scan, retention and an owned delayed reader. Clang Debug and Release passed 27/27. The cgroup read schedule changes in R-051. Independent GPU and VRAM observations and native live-scroll qualification remain open.
 
 ### R-051 · Cache cgroup discovery and sample service counters separately
 
@@ -55,6 +41,14 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 **Accept when** a short-lived build worker observed by BPF gets a prompt metadata attempt and keeps its CPU history if it exits before the read. Verify PID reuse, exec under the same PID and start time, delayed replies, inaccessible metadata and queue overflow. Report time to the first label, the fraction of observed workers that receive labels and CPU deadlines under churn. Compare selective refresh with the existing one-second sweep and document the chosen revalidation cadence.
 
 **Targeted reads, 2026-12-08 · 0.11.6.** BPF capture replaced its one-second metadata sweep with batches of up to 64 lifetime-validated reads off the sampler thread. First sightings have priority. Successful entries revalidate after five seconds, failed entries retry after one second, and the worker skips task I/O reads. The first label can update an unresolved identity while retaining earlier CPU samples and their capture times. A native probe observed the new process at 900 ms, labeled it at 1,000 ms and picked up its subsequent exec at the 6,100 ms revalidation. It retained every subsequent CPU delta and captured all 75 BPF deadlines. Both Clang suites passed 27/27. Raw logs are under `build/profiles/invocation-cache-0.11.6/`. Build churn, saturation, delayed labels for exited workers and event-driven exec invalidation remain open.
+
+### R-053 · Batch timestamped GPU utilization and poll client VRAM separately
+
+**Depends on** R-009 and R-050. For NVIDIA process utilization, query buffered observations using a timestamp cursor. Start with a 500 ms polling interval and retain all returned samples at their original observation times, including samples between desktop polls. Resolve PIDs against lifetimes at the observation time. Bound batch sizes and handle duplicates, clock discontinuities, cursor resets and coverage lost to buffer expiry or overflow. Give process VRAM snapshots their own cadence and observation times. Preserve aggregate GPU and VRAM sampling at 100 ms. Use the driver-specific coverage rules in R-012.
+
+**Accept when** a burst between polls is visible at its recorded time when the driver returns the sample, multiple observations for one process survive a single poll, and late samples for a reused PID stay associated with the correct lifetime or are marked unresolved. Verify behavior during device loss and on drivers without the field. Demonstrate that slower per-process VRAM snapshots show their measured resolution and that the aggregate charts keep their cadence. Record CPU savings and coverage by driver and device.
+
+**Timestamped batches, 2026-12-08 · 0.11.7.** The fast modes harvest NVML utilization and snapshot client VRAM on separate 500 ms deadlines. The probe preserved six utilization observations and 16 VRAM snapshots for a Vulkan workload on an RTX 3080 Ti with driver 620.85.02. All 22 matched the observed process lifetime. Two harvests published multiple utilization timestamps. Both Clang suites passed 27/27. The AMD sysfs fixture covers aggregate readings with unavailable client fields. A native device loss test and attributable CPU savings remain open. Raw logs are under `build/profiles/device-observations-0.11.7/`.
 
 ## Exploration
 
@@ -99,6 +93,16 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-050 · Retain workload observations at independent cadences
+
+**Depends on** R-008, R-009 and R-049. Keep process CPU and BPF membership IDs at 100 ms in the fast workload mode. Preserve the hardware sampling setting and its 100 ms default while allowing service counters, process GPU utilization and per-process VRAM to arrive on their own schedules. Retain each observation's capture time, availability and any interval it covers through publication, history queries and inspection. Compute rates from consecutive observations of the same source and lifetime using their actual elapsed time. For example, 50 ms of service CPU across a 500 ms interval represents 10% of one core over that interval. Preserve source-specific coverage when a delayed batch arrives after newer process samples.
+
+**Accept when** a mixed-cadence fixture retains a 100 ms CPU burst alongside a 500 ms service total and delayed, timestamped GPU samples. The plots and inspector identify the contributing intervals, distinguish zero from missing data and handle counter resets, reconnects and expired buffers. Keep five minutes of history with bounded storage, preserve delayed-reader ownership and verify continuous live scrolling when supplemental observations arrive.
+
+**Service intervals, 2026-12-08 · 0.11.2.** Process and cgroup observations have separate bounded histories and counter baselines. Service rates use the elapsed time between cgroup reads. Service lanes, disk contributor queries and the inspector use those intervals. The mixed-cadence fixture checked a late 500 ms service observation alongside 100 ms CPU, resets, measured zero, a missing scan, retention and an owned delayed reader. Clang Debug and Release passed 27/27. The cgroup read schedule changes in R-051.
+
+**Completed 2026-12-08 · 0.11.7.** The mixed-cadence fixture retains a 100 ms CPU burst, a 500 ms service total and a delayed GPU point at its original timestamp. Separate tests exercised PID reuse, missing readings, measured-zero VRAM, ring wrap and delayed-reader ownership. Both Clang presets passed 27/27. Paired ten-second native 119.85 Hz traces captured 100/100 process deadlines and 20/20 service scans per arm with zero discarded presentations. The longest BPF and procfs presentation gaps were 8.34 and 25.03 ms. Raw pacing traces are under `build/profiles/device-observations-0.11.7/pacing/`.
 
 ### R-049 · Benchmark BPF and procfs workload capture at 100 ms
 

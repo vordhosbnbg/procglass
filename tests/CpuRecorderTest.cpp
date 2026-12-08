@@ -57,7 +57,18 @@ bool independentDeadlines() {
             return false;
     }
     const auto late = mixed.takeDue(7350ms);
-    return !late.hardware && late.workloads == 7300ms && late.services == 7s && mixed.nextDeadline() == 7400ms;
+    if (late.hardware || late.workloads != 7300ms || late.services != 7s || mixed.nextDeadline() != 7400ms)
+        return false;
+    CaptureSchedule clients{true, 100ms, 500ms, true};
+    for (unsigned tick = 0; tick <= 20; ++tick) {
+        const auto now = tick * 100ms;
+        const auto due = clients.takeDue(now);
+        if (due.hardware != now || due.workloads != now || due.gpuUsage.has_value() != (tick % 5 == 0) ||
+            due.gpuMemory.has_value() != (tick % 5 == 1) || (due.gpuUsage && due.gpuUsage != now) ||
+            (due.gpuMemory && due.gpuMemory != now))
+            return false;
+    }
+    return true;
 }
 
 bool variableIntervals() {

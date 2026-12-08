@@ -130,8 +130,9 @@ class HardwareTimeline {
 
         bool operator==(const TooltipInput&) const = default;
     };
-    bool updateTooltip(ChartLayer& layer, const DeviceNames& devices, const WorkloadHistory* workloads,
-                       const CpuStackHistory* stacks, Milliseconds time, bool fullFrame);
+    bool updateTooltip(ChartLayer& layer, const HardwareHistory& history, const DeviceNames& devices,
+                       const WorkloadHistory* workloads, const CpuStackHistory* stacks, Milliseconds time,
+                       bool fullFrame);
     struct PlotLayout {
         std::array<PlotRow, GraphLayout::limit> rows{};
         unsigned count{};

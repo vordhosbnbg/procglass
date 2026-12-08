@@ -51,13 +51,24 @@ struct ContributorList {
         return std::span(ranked).first(std::min(count, limit));
     }
     std::array<Contribution, 3> ranked{};
-    unsigned count{};
-    bool measured{};
+    unsigned count{}, unresolved{}, omitted{};
+    bool measured{}, partial{};
 };
 struct DeviceContributors {
     Resource resource{};
     std::size_t device{};
     ContributorList list;
+};
+struct DeviceClientValue {
+    std::uint32_t pid{};
+    SubjectSlot subject{noSubject};
+    double amount{noReading};
+};
+struct DeviceWorkFrame {
+    Microseconds begin{}, end{}; // A point observation has one microsecond of indexing width.
+    std::uint64_t id{}, firstSample{};
+    unsigned count{}, omitted{};
+    bool available{}, complete{};
 };
 enum class WorkloadCounterSource { procfs, bpf, missing };
 struct WorkCoverage {
@@ -85,12 +96,21 @@ class WorkloadHistory {
     [[nodiscard]] std::uint64_t publicationId() const {
         return publicationId_;
     }
+    void advance(Milliseconds time);
     void beginFrame(Milliseconds begin, Milliseconds end, SubjectKind kind = SubjectKind::process);
     // A created subject must receive an observation in the current frame.
     [[nodiscard]] SubjectSlot create(SubjectKind kind, SubjectSlot parent, LaneBoundary boundary);
     void updateAncestry(SubjectSlot slot, SubjectSlot parent, LaneBoundary boundary);
     void record(WorkSample sample);
     void record(DeviceContributors contributors);
+    [[nodiscard]] bool recordClients(Resource resource, std::size_t device, Microseconds time,
+                                     std::span<const DeviceClientValue> values, bool available, bool complete,
+                                     unsigned omitted = 0);
+    [[nodiscard]] const DeviceWorkFrame* deviceAt(Resource resource, std::size_t device, Microseconds begin,
+                                                  Microseconds end) const;
+    [[nodiscard]] bool hasClientObservations(Resource resource, std::size_t device) const;
+    [[nodiscard]] std::array<std::span<const DeviceClientValue>, 2> clients(Resource resource, std::size_t device,
+                                                                            const DeviceWorkFrame& frame) const;
     void markReparented(SubjectSlot slot) {
         subjects_[slot].reparented = true;
     }
@@ -122,6 +142,12 @@ class WorkloadHistory {
         }
         unsigned publishTo(FrameSeries& destination) const;
     };
+    struct DeviceSeries {
+        IntervalRing<DeviceWorkFrame> frames{0};
+        std::vector<DeviceClientValue> values;
+        std::uint64_t nextValue{};
+        void publishTo(DeviceSeries& destination) const;
+    };
     // Copies can share the identity of a completed scan. Editing the copied scan forks it.
     struct ActiveWriter {
         bool owned{};
@@ -136,12 +162,14 @@ class WorkloadHistory {
     [[nodiscard]] WorkFrame& currentFrame();
     void identifyFrame(WorkFrame& frame);
     void expire(FrameSeries& series, Milliseconds cutoff);
+    void expire(DeviceSeries& series, Microseconds cutoff, std::uint64_t valueFloor = 0);
     void removeOldest(FrameSeries& series);
     void release(SubjectSlot slot);
     std::vector<SubjectInfo> subjects_;
     std::vector<std::uint32_t> references_;
     std::vector<SubjectSlot> free_;
     FrameSeries processes_, services_;
+    std::array<DeviceSeries, 2 * GpuPercentages::capacity> deviceClients_;
     SubjectKind writing_{SubjectKind::process};
     unsigned serviceCapacity_{};
     Milliseconds latest_{};

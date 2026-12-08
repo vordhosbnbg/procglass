@@ -12,6 +12,20 @@ template <class T> void copySuffix(const std::vector<T>& source, std::vector<T>&
     else
         destination.insert(destination.end(), source.begin() + destination.size(), source.end());
 }
+std::uint64_t nextPublication() {
+    static std::atomic_uint64_t next{1};
+    return next.fetch_add(1, std::memory_order_relaxed);
+}
+std::size_t deviceIndex(Resource resource, std::size_t slot) {
+    return slot + (resource == Resource::vram ? GpuPercentages::capacity : 0);
+}
+template <class T> std::array<std::span<T>, 2> ringValues(std::span<T> values, std::uint64_t first, std::size_t count) {
+    if (!count)
+        return {};
+    const auto offset = first % values.size();
+    const auto tail = std::min(count, values.size() - offset);
+    return {values.subspan(offset, tail), values.first(count - tail)};
+}
 } // namespace
 std::string_view SubjectInfo::name() const {
     if (kind == SubjectKind::cgroup)
@@ -67,6 +81,23 @@ unsigned WorkloadHistory::FrameSeries::publishTo(FrameSeries& destination) const
     destination.revision = revision;
     return copied;
 }
+void WorkloadHistory::DeviceSeries::publishTo(DeviceSeries& destination) const {
+    const auto retained = frames.intervals();
+    if (!retained[0].empty() && !values.empty()) {
+        const auto first = retained[0].front().firstSample;
+        const auto copyFrom = destination.frames.canUpdateFrom(frames) && values.size() == destination.values.size()
+                                  ? std::max(first, destination.nextValue)
+                                  : first;
+        destination.values.resize(values.size());
+        const auto count = nextValue - copyFrom;
+        const auto from = ringValues(std::span(values), copyFrom, count);
+        const auto to = ringValues(std::span(destination.values), copyFrom, count);
+        std::ranges::copy(from[0], to[0].begin());
+        std::ranges::copy(from[1], to[1].begin());
+    }
+    destination.nextValue = nextValue;
+    destination.frames = frames;
+}
 unsigned WorkloadHistory::publishTo(WorkloadHistory& destination) const {
     if (this == &destination)
         return 0;
@@ -74,6 +105,8 @@ unsigned WorkloadHistory::publishTo(WorkloadHistory& destination) const {
     destination.references_ = references_;
     destination.free_ = free_;
     const auto copied = processes_.publishTo(destination.processes_) + services_.publishTo(destination.services_);
+    for (std::size_t i = 0; i < deviceClients_.size(); ++i)
+        deviceClients_[i].publishTo(destination.deviceClients_[i]);
     destination.latest_ = latest_;
     destination.publicationId_ = publicationId_;
     destination.nextSerial_ = nextSerial_;
@@ -145,20 +178,53 @@ void WorkloadHistory::expire(FrameSeries& series, Milliseconds cutoff) {
         first.begin = std::max(first.begin, cutoff);
     }
 }
+void WorkloadHistory::expire(DeviceSeries& series, Microseconds cutoff, std::uint64_t valueFloor) {
+    for (;;) {
+        const auto frames = series.frames.intervals()[0];
+        if (frames.empty())
+            return;
+        const auto& first = frames.front();
+        if (first.end > cutoff && first.firstSample >= valueFloor)
+            return;
+        for (auto part : ringValues(std::span(series.values), first.firstSample, first.count))
+            for (const auto& client : part)
+                if (client.subject != noSubject)
+                    release(client.subject);
+        series.frames.discardBefore(first.end);
+    }
+}
 WorkFrame& WorkloadHistory::currentFrame() {
     auto& current = writing_ == SubjectKind::process ? processes_ : services_;
     return current.frames[current.current];
 }
 void WorkloadHistory::identifyFrame(WorkFrame& frame) {
-    static std::atomic_uint64_t next{1};
-    frame.id = publicationId_ = next.fetch_add(1, std::memory_order_relaxed);
+    frame.id = publicationId_ = nextPublication();
     writer_.owned = true;
 }
-void WorkloadHistory::beginFrame(Milliseconds begin, Milliseconds end, SubjectKind kind) {
-    latest_ = std::max(latest_, end);
+void WorkloadHistory::advance(Milliseconds time) {
+    if (time <= latest_)
+        return;
+    latest_ = time;
     const auto cutoff = latest_ - retention;
-    expire(processes_, cutoff);
-    expire(services_, cutoff);
+    bool changed = false;
+    for (auto* series : {&processes_, &services_})
+        if (series->count && series->frame(0).begin < cutoff) {
+            expire(*series, cutoff);
+            changed = true;
+        }
+    for (auto& series : deviceClients_) {
+        const auto frames = series.frames.intervals()[0];
+        if (!frames.empty() && frames.front().end <= cutoff) {
+            expire(series, cutoff);
+            changed = true;
+        }
+    }
+    if (changed)
+        publicationId_ = nextPublication();
+}
+void WorkloadHistory::beginFrame(Milliseconds begin, Milliseconds end, SubjectKind kind) {
+    advance(end);
+    const auto cutoff = latest_ - retention;
     writing_ = kind;
     auto& source = kind == SubjectKind::process ? processes_ : services_;
     if (source.frames.empty())
@@ -173,6 +239,64 @@ void WorkloadHistory::beginFrame(Milliseconds begin, Milliseconds end, SubjectKi
     latest.begin = std::min(end, std::max(begin, cutoff));
     latest.end = end;
     latest.coverage = {};
+}
+bool WorkloadHistory::recordClients(Resource resource, std::size_t device, Microseconds time,
+                                    std::span<const DeviceClientValue> values, bool available, bool complete,
+                                    unsigned omitted) {
+    if (!usesGpuAdapter(resource) || device >= GpuPercentages::capacity || time < Microseconds::zero() ||
+        time < latest_ - retention)
+        return false;
+    auto& series = deviceClients_[deviceIndex(resource, device)];
+    const auto parts = series.frames.intervals();
+    const auto tail = parts[1].empty() ? parts[0] : parts[1];
+    if (!tail.empty() && time < tail.back().end)
+        return false;
+    advance(std::chrono::floor<Milliseconds>(time));
+    if (!series.frames.capacity())
+        series.frames.ensureCapacity(fastFrameLimit);
+    if (series.values.empty() && !values.empty())
+        series.values.resize(resource == Resource::gpu ? 16384 : 8192);
+    const auto count = std::min(values.size(), series.values.size());
+    omitted += static_cast<unsigned>(values.size() - count);
+    const auto past = series.nextValue + count;
+    expire(series, latest_ - retention, past - std::min<std::uint64_t>(past, series.values.size()));
+    const auto retained = series.frames.intervals();
+    if (retained[0].size() + retained[1].size() == series.frames.capacity())
+        expire(series, retained[0].front().end);
+    const auto id = nextPublication();
+    const DeviceWorkFrame frame{
+        time,      time + Microseconds{1},  id, series.nextValue, static_cast<unsigned>(count), omitted,
+        available, complete && omitted == 0};
+    if (!series.frames.append(frame))
+        return false;
+    std::size_t index = 0;
+    for (const auto part : ringValues(std::span(series.values), series.nextValue, count))
+        for (auto& client : part) {
+            client = values[index++];
+            if (client.subject >= subjects_.size() || !subjects_[client.subject].ref.serial)
+                client.subject = noSubject;
+            if (client.subject != noSubject)
+                ++references_[client.subject];
+        }
+    series.nextValue = past;
+    publicationId_ = id;
+    return true;
+}
+const DeviceWorkFrame* WorkloadHistory::deviceAt(Resource resource, std::size_t device, Microseconds begin,
+                                                 Microseconds end) const {
+    if (!usesGpuAdapter(resource) || device >= GpuPercentages::capacity || end <= begin)
+        return nullptr;
+    const auto parts = deviceClients_[deviceIndex(resource, device)].frames.intervals(begin, end);
+    const auto tail = parts[1].empty() ? parts[0] : parts[1];
+    return tail.empty() ? nullptr : &tail.back();
+}
+bool WorkloadHistory::hasClientObservations(Resource resource, std::size_t device) const {
+    return usesGpuAdapter(resource) && device < GpuPercentages::capacity &&
+           deviceClients_[deviceIndex(resource, device)].frames.capacity() != 0;
+}
+std::array<std::span<const DeviceClientValue>, 2> WorkloadHistory::clients(Resource resource, std::size_t device,
+                                                                           const DeviceWorkFrame& frame) const {
+    return ringValues(std::span(deviceClients_[deviceIndex(resource, device)].values), frame.firstSample, frame.count);
 }
 WorkCoverage& WorkloadHistory::coverage() {
     auto& frame = currentFrame();

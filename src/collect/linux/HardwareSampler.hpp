@@ -29,8 +29,11 @@ class HardwareSampler {
         return io_.disk(slot);
     }
     [[nodiscard]] HardwareReading read();
-    void readGpuClients(const TrackingSources& sources, GpuClientScan& out) {
-        gpus_.readClients(sources, out);
+    void readGpuClientUsage(const TrackingSources& sources, GpuUsageBatches& out) {
+        gpus_.readClientUsage(sources, out);
+    }
+    void readGpuClientMemory(const TrackingSources& sources, GpuMemorySnapshots& out) {
+        gpus_.readClientMemory(sources, out);
     }
     void setTracking(const TrackingSources& sources) {
         tracking_ = sources;

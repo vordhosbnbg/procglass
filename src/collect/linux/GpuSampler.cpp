@@ -2,6 +2,8 @@
 #include "collect/linux/ProcFiles.hpp"
 #include <cmath>
 #include <dlfcn.h>
+#include <time.h>
+#include <tuple>
 #include <utility>
 
 namespace procglass {
@@ -88,7 +90,8 @@ struct GpuSampler::Device {
     enum class Source { unavailable, sysfs, nvml } source;
     Nvidia::DeviceHandle* handle{};
     bool sysfsUsed, sysfsTotal;
-    unsigned long long lastQuery{};
+    unsigned long long cursor{};
+    Microseconds lastWall{}, lastBoot{};
 };
 
 GpuSampler::GpuSampler(std::vector<GpuAdapter>& adapters, const fs::path& pciDevices) {
@@ -142,57 +145,154 @@ GpuSampler::GpuSampler(std::vector<GpuAdapter>& adapters, const fs::path& pciDev
 }
 GpuSampler::~GpuSampler() = default;
 
-void GpuSampler::readClients(const TrackingSources& sources, GpuClientScan& output) {
+namespace {
+constexpr int nvmlNotFound = 6, nvmlInsufficientSize = 7, nvmlGpuLost = 15;
+Microseconds bootTime() {
+    timespec stamp{};
+    clock_gettime(CLOCK_BOOTTIME, &stamp);
+    return std::chrono::seconds(stamp.tv_sec) +
+           std::chrono::duration_cast<Microseconds>(std::chrono::nanoseconds(stamp.tv_nsec));
+}
+} // namespace
+
+bool GpuSampler::clientDevice(Device& device) {
+    if (device.source != Device::Source::nvml || asleep(device.directory.fd))
+        return false;
+    if (!device.handle && nvidia_->byBus(device.bus.c_str(), &device.handle) != 0)
+        return false;
+    if (!nvidia_->scratch)
+        nvidia_->scratch = std::make_unique<Nvidia::Scratch>();
+    return true;
+}
+
+void GpuSampler::readClientUsage(const TrackingSources& sources, GpuUsageBatches& output) {
     using namespace std::chrono;
-    const auto now =
-        static_cast<unsigned long long>(duration_cast<microseconds>(system_clock::now().time_since_epoch()).count());
     for (std::size_t i = 0; i < devices_.size(); ++i) {
-        auto& d = devices_[i];
+        auto& device = devices_[i];
+        auto& out = output[i];
+        out.points.clear();
+        out.gap.reset();
+        out.omitted = 0;
+        if (!sources.gpuBusy[i]) {
+            device.cursor = 0;
+            continue;
+        }
+        const auto first = bootTime();
+        const auto wall = duration_cast<Microseconds>(system_clock::now().time_since_epoch());
+        const auto boot = first + (bootTime() - first) / 2;
+        const auto wallDelta = wall - device.lastWall, bootDelta = boot - device.lastBoot;
+        const bool timeChanged = abs(wallDelta - bootDelta) > 50ms || bootDelta > 8s;
+        device.lastWall = wall;
+        device.lastBoot = boot;
+        if (!clientDevice(device) || !nvidia_->utilization) {
+            device.cursor = 0;
+            out.gap = boot;
+            continue;
+        }
+        const auto now = static_cast<unsigned long long>(wall.count());
+        if (!device.cursor || timeChanged) {
+            device.cursor = now;
+            out.gap = boot;
+            continue;
+        }
+        auto& scratch = nvidia_->scratch->utilization;
+        unsigned size = scratch.size();
+        const auto status = nvidia_->utilization(device.handle, scratch.data(), &size, device.cursor);
+        if (status == nvmlNotFound)
+            continue;
+        if (status != 0 || size > scratch.size()) {
+            if (status == nvmlInsufficientSize || size > scratch.size())
+                out.omitted = std::max(1u, size - std::min<unsigned>(size, scratch.size()));
+            if (status == nvmlGpuLost)
+                device.handle = nullptr;
+            device.cursor = now;
+            out.gap = boot;
+            continue;
+        }
+        auto samples = std::span(scratch).first(size);
+        std::ranges::sort(samples, [](const auto& a, const auto& b) {
+            return std::tie(a.timestamp, a.pid, a.sm) < std::tie(b.timestamp, b.pid, b.sm);
+        });
+        const auto returned = static_cast<unsigned long long>(
+            duration_cast<Microseconds>(system_clock::now().time_since_epoch()).count());
+        auto cursor = device.cursor;
+        for (const auto& record : samples) {
+            if (record.timestamp <= device.cursor)
+                continue;
+            if (record.timestamp > returned) {
+                ++out.omitted;
+                continue;
+            }
+            cursor = std::max(cursor, record.timestamp);
+            if (record.sm > 100) {
+                ++out.omitted;
+                continue;
+            }
+            const auto time = boot - (wall - Microseconds(record.timestamp));
+            if (!out.points.empty() && out.points.back().time == time && out.points.back().client.pid == record.pid)
+                out.points.back().client.amount = record.sm / 100.;
+            else
+                out.points.push_back({time, {record.pid, record.sm / 100.}});
+        }
+        device.cursor = cursor;
+        if (out.points.empty() && out.omitted) {
+            out.gap = boot;
+            device.cursor = now;
+        }
+    }
+}
+
+void GpuSampler::readClientMemory(const TrackingSources& sources, GpuMemorySnapshots& output) {
+    for (std::size_t i = 0; i < devices_.size(); ++i) {
+        auto& device = devices_[i];
         auto& out = output[i];
         out.clients.clear();
-        out.busyAvailable = out.memoryAvailable = false;
-        const auto since = std::exchange(d.lastQuery, sources.gpuBusy[i] ? now : 0);
-        if ((!sources.gpuBusy[i] && !sources.vram[i]) || d.source != Device::Source::nvml || asleep(d.directory.fd))
+        out.time.reset();
+        out.omitted = 0;
+        out.available = out.complete = false;
+        if (!sources.vram[i])
             continue;
-        if (!d.handle && nvidia_->byBus(d.bus.c_str(), &d.handle) != 0)
+        const auto begin = bootTime();
+        if (!clientDevice(device)) {
+            out.time = begin;
             continue;
-        if (!nvidia_->scratch)
-            nvidia_->scratch = std::make_unique<Nvidia::Scratch>();
-        auto& scratch = *nvidia_->scratch;
-        // The two process lists overlap. Each reports the process's total device memory.
-        auto client = [&](unsigned pid) -> GpuClientReading* {
-            auto it = std::ranges::lower_bound(out.clients, pid, {}, &GpuClientReading::pid);
-            if (it != out.clients.end() && it->pid == pid)
-                return &*it;
-            if (out.clients.size() >= AdapterClients::limit)
-                return nullptr;
-            return &*out.clients.insert(it, GpuClientReading{pid});
-        };
-        if (sources.vram[i])
-            for (auto query : {nvidia_->graphics, nvidia_->compute}) {
-                unsigned size = scratch.memory.size();
-                if (!query || query(d.handle, &size, scratch.memory.data()) != 0 || size > scratch.memory.size())
+        }
+        unsigned successful = 0;
+        auto& scratch = nvidia_->scratch->memory;
+        for (auto query : {nvidia_->graphics, nvidia_->compute}) {
+            if (!query)
+                continue;
+            unsigned size = scratch.size();
+            const auto status = query(device.handle, &size, scratch.data());
+            if (status != 0 || size > scratch.size()) {
+                if (status == nvmlInsufficientSize || size > scratch.size())
+                    out.omitted += std::max(1u, size - std::min<unsigned>(size, scratch.size()));
+                if (status == nvmlGpuLost) {
+                    device.handle = nullptr;
+                    device.cursor = 0;
+                    break;
+                }
+                continue;
+            }
+            ++successful;
+            for (const auto& record : std::span(scratch).first(size)) {
+                if (record.bytes == VramReading::missing) {
+                    ++out.omitted;
                     continue;
-                out.memoryAvailable = true;
-                for (const auto& record : std::span(scratch.memory).first(size))
-                    if (record.bytes != VramReading::missing)
-                        if (auto* p = client(record.pid))
-                            p->bytes = std::fmax(p->bytes, static_cast<double>(record.bytes));
+                }
+                const auto bytes = static_cast<double>(record.bytes);
+                const auto at = std::ranges::lower_bound(out.clients, record.pid, {}, &GpuClientAmount::pid);
+                if (at != out.clients.end() && at->pid == record.pid)
+                    at->amount = std::max(at->amount, bytes);
+                else if (out.clients.size() != AdapterClients::limit)
+                    out.clients.insert(at, GpuClientAmount{record.pid, bytes});
+                else
+                    ++out.omitted;
             }
-        if (!sources.gpuBusy[i] || !since || now < since || now - since > 8000000 || !nvidia_->utilization)
-            continue;
-        unsigned size = scratch.utilization.size();
-        if (nvidia_->utilization(d.handle, scratch.utilization.data(), &size, since) != 0 ||
-            size > scratch.utilization.size())
-            continue;
-        auto samples = std::span(scratch.utilization).first(size);
-        std::ranges::sort(samples, {}, &Nvidia::ClientSample::timestamp);
-        for (const auto& record : samples)
-            if (record.timestamp > since && record.timestamp <= now && record.sm <= 100) {
-                out.busyAvailable = true;
-                if (auto* p = client(record.pid))
-                    p->busy = record.sm / 100.;
-            }
+        }
+        out.time = begin + (bootTime() - begin) / 2;
+        out.available = successful != 0;
+        out.complete = successful == 2 && !out.omitted;
     }
 }
 

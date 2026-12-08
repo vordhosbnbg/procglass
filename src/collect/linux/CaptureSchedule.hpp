@@ -4,15 +4,18 @@
 
 namespace procglass {
 struct SamplesDue {
-    std::optional<Milliseconds> hardware, workloads, services;
+    std::optional<Milliseconds> hardware, workloads, services, gpuUsage, gpuMemory;
 };
 
 // Deadlines use elapsed capture time. A late wake takes one reading per due source.
 class CaptureSchedule {
   public:
     explicit CaptureSchedule(bool workloads, Milliseconds period = AttributionCapture::cadence,
-                             Milliseconds servicePeriod = AttributionCapture::cadence)
-        : workloadsEnabled_(workloads), workloadPeriod_(period), servicePeriod_(servicePeriod) {}
+                             Milliseconds servicePeriod = AttributionCapture::cadence, bool gpuClients = false)
+        : workloadsEnabled_(workloads), gpuClients_(workloads && gpuClients), workloadPeriod_(period),
+          servicePeriod_(servicePeriod),
+          clientPeriod_(period < AttributionCapture::cadence ? Milliseconds{500} : period),
+          nextGpuMemory_(period < AttributionCapture::cadence ? Milliseconds{100} : Milliseconds{}) {}
     void setInterval(SamplingInterval interval, Milliseconds now) {
         if (interval != interval_) {
             interval_ = interval;
@@ -21,7 +24,8 @@ class CaptureSchedule {
         }
     }
     [[nodiscard]] Milliseconds nextDeadline() const {
-        return workloadsEnabled_ ? std::min({nextHardware_, nextWorkload_, nextService_}) : nextHardware_;
+        auto next = workloadsEnabled_ ? std::min({nextHardware_, nextWorkload_, nextService_}) : nextHardware_;
+        return gpuClients_ ? std::min({next, nextGpuUsage_, nextGpuMemory_}) : next;
     }
     [[nodiscard]] SamplesDue takeDue(Milliseconds now) {
         const auto take = [now](Milliseconds& next, Milliseconds period) -> std::optional<Milliseconds> {
@@ -39,14 +43,19 @@ class CaptureSchedule {
             due.workloads = take(nextWorkload_, workloadPeriod_);
             due.services = take(nextService_, servicePeriod_);
         }
+        if (gpuClients_) {
+            due.gpuUsage = take(nextGpuUsage_, clientPeriod_);
+            due.gpuMemory = take(nextGpuMemory_, clientPeriod_);
+        }
         return due;
     }
 
   private:
     SamplingInterval interval_;
-    bool workloadsEnabled_;
-    Milliseconds workloadPeriod_, servicePeriod_;
+    bool workloadsEnabled_, gpuClients_;
+    Milliseconds workloadPeriod_, servicePeriod_, clientPeriod_;
     std::optional<Milliseconds> lastHardware_;
     Milliseconds nextHardware_{}, nextWorkload_{}, nextService_{};
+    Milliseconds nextGpuUsage_{}, nextGpuMemory_{};
 };
 } // namespace procglass
