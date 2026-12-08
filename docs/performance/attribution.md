@@ -74,3 +74,33 @@ The full diagnostic scan spent 7.36 ms on discovery, 17.95 ms on counter reads a
 The prototype kept process and cgroup discovery, counter reads and process cgroup membership at 100 ms. It refreshed executable and command-line metadata every second with staggered expiry and refreshed immediately on first sight, a changed start time or a changed kernel command name. A fixture verified immediate counter and membership changes, expiry, command-name changes, PID reuse and cache removal when a task disappears. Changes to the executable or arguments within the same lifetime and command name become visible at the next metadata refresh, roughly a second later in the worst case at the observed cadence.
 
 Three uninstrumented 12-second tray measurements per mode gave 36.72%, 36.90% and 37.29% of one core with the full scan, and 23.19%, 32.78% and 34.65% with the cache. The medians fell from **36.90% to 32.78% of one core**. This experiment measured live workloads and the individual runs varied. The phase trace isolated a reduction of 4.32 ms per scan in invocation metadata while maintaining the same counter cadence. Slowing PID enumeration would delay the first observation of new processes and could miss processes that finish between enumerations. Slowing cgroup membership reads can assign work to a previous service after a move.
+
+### Filesystem calls and parser cost
+
+A follow-up on 2026-12-08 linked the actual `ProcessScan` and `CgroupScan` from ProcGlass 0.10.0 Clang Release into a headless probe. It used the same primary disk selection and read every 100 ms on the baseline host. Three warmed 40-scan runs saw about 302 processes and 99 cgroups. The two readers together used a median **19.37 ms of CPU per scan** (range 15.53–20.12 ms). The kernel accounted for a median **70.3%** of their CPU time. The measured intervals recorded zero input block operations. This scope ends at the Linux filesystem readers. The earlier desktop measurements include NVIDIA client telemetry and use a desktop with more tasks and cgroups.
+
+An independent 80-scan phase trace on the same host measured 4.34 ms of CPU for discovery, 8.23 ms for counter reads including fields bundled with `stat`, 3.56 ms for process cgroup membership and 3.74 ms for executable paths and command lines. Phase averages include about 0.96 ms of clock-reading overhead per whole scan. A separate 80-scan `perf stat` run measured a **1.12% user-space branch miss rate**. The host allowed user-space PMU counts. Kernel branch and cache miss counts were unavailable under the active perf permissions.
+
+Four separate strace scans measured call counts and returned bytes. They averaged **6,133 filesystem calls per scan** for **98.5 KiB** of counter and metadata text, including executable links. Directory enumeration returned another **180.1 KiB** of directory entries. Per-process membership alone returned 8.8 KiB and made 1,212 calls per scan. Each successful membership read opened the file, read its text, read EOF and closed it. Across all text files, 1,064 of the 1,939 read calls per scan returned EOF.
+
+| Filesystem operation | Calls per scan |
+| --- | ---: |
+| Open paths, including 332 failed opens | 1,813 |
+| Read file contents | 1,939 |
+| Close files and directories | 1,481 |
+| Read executable links | 303 |
+| Get directory entries | 200 |
+| File metadata and descriptor control | 397 |
+
+The Linux virtual files expose live kernel state. For example, the `stat` reader gathers task and thread-group data and formats a text record. The membership reader resolves a task’s cgroup and formats its namespace-relative path. This work repeats for each process, regardless of record size. [Linux procfs documentation](https://docs.kernel.org/filesystems/proc.html) · [Task stat implementation](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux.git/+/master/fs/proc/array.c) · [Membership implementation](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux/+/333a396d71ce4083da31ccbf30772bf2da1509b4/kernel/cgroup/cgroup.c)
+
+An isolated comparison reused the same enumerated set of 302 task and 99 cgroup directories. It covered process `stat`, `io`, and `cgroup`, plus cgroup `cpu.stat` and `io.stat`. Each pass attempted 1,104 files and decoded 771 records. Unreadable files kept their existing failure path. The probe rotated the order for four rounds and reported median CPU per pass. It retained directories for all live variants, so these numbers measure file access and parsing within the fixed set.
+
+| File access for the fixed set | CPU per pass |
+| --- | ---: |
+| Open, read through EOF, decode, close | 3.17 ms |
+| Keep file descriptors, positional read through EOF, decode | 1.75 ms |
+| Keep file descriptors, take one positional read, decode | 1.42 ms |
+| Replay 85.3 KiB of captured records through the same decoders in memory | 0.14 ms |
+
+For membership alone, the matching figures were 0.95, 0.40, 0.28 and 0.003 ms. Retaining descriptors reduced work even with identical EOF checks. The one-read arm decoded the same number of records on this corpus. Its result applies to these short records under the probe conditions. A live descriptor cache would also have to handle exits, PID reuse, cgroup removal and a fixed descriptor budget.
