@@ -22,7 +22,7 @@ struct SubjectInfo {
     SubjectRef ref;
     SubjectKind kind{};
     ProcessKey process;
-    std::uint64_t groupId{};
+    std::uint64_t groupId{}; // Cgroup inode or sampled process membership.
     std::uint32_t parentPid{};
     SubjectSlot parent{noSubject}, lane{noSubject};
     LaneBoundary boundary{LaneBoundary::root};
@@ -63,7 +63,7 @@ struct WorkCoverage {
     unsigned missedProcesses{}, missedGroups{}, missingTaskIo{}, missingGroupIo{}, omitted{}, skew{};
     bool processScan{}, groupScan{};
     WorkloadCounterSource source{WorkloadCounterSource::procfs};
-    unsigned missingTaskCpu{};
+    unsigned missingTaskCpu{}, unresolvedMembership{}, migratingTasks{};
 };
 struct WorkFrame {
     std::uint64_t id{};

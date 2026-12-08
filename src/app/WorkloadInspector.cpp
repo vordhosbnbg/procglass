@@ -90,6 +90,9 @@ void WorkloadInspector::drawIdentity(const WorkloadHistory& history, SubjectSlot
     if (!identity.cgroup.empty()) {
         ValueFont values;
         ImGui::TextWrapped("%s", identity.cgroup.c_str());
+    } else if (identity.kind == SubjectKind::process && identity.groupId) {
+        ValueFont values;
+        ImGui::TextDisabled("Cgroup %llu · path unresolved", static_cast<unsigned long long>(identity.groupId));
     }
 }
 void WorkloadInspector::draw(const WorkloadHistory& history, TimeRange selection) {
@@ -204,6 +207,10 @@ void WorkloadInspector::draw(const WorkloadHistory& history, TimeRange selection
         ImGui::TextDisabled("%u counter discrepancies", c.skew);
     if (c.source == WorkloadCounterSource::bpf)
         ImGui::TextDisabled("BPF snapshot · %u unavailable process CPU values", c.missingTaskCpu);
+    if (c.unresolvedMembership)
+        ImGui::TextDisabled("%u unresolved cgroup memberships", c.unresolvedMembership);
+    if (c.migratingTasks)
+        ImGui::TextDisabled("Service split unknown for %u migrated processes", c.migratingTasks);
     if (c.source == WorkloadCounterSource::missing)
         ImGui::TextDisabled("Workload collector disconnected or late.");
     if (!c.processScan || !c.groupScan)

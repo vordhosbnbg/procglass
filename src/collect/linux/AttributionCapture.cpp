@@ -55,8 +55,8 @@ SubjectSlot AttributionCapture::processIdentity(std::size_t index, unsigned dept
         reparented = old.reparented || old.parentPid != p.parent ||
                      (old.parent != noSubject && parentObserved &&
                       history_.metadata(old.parent).process != parentNode->observation->key);
-        if (old.command == command && old.executable == executable && old.arguments == arguments &&
-            old.cgroup == cgroup && old.executableClipped == executableClipped &&
+        if (old.groupId == p.cgroupId && old.command == command && old.executable == executable &&
+            old.arguments == arguments && old.cgroup == cgroup && old.executableClipped == executableClipped &&
             old.argumentsClipped == argumentsClipped &&
             (old.boundary != LaneBoundary::missingParent || !parentObserved || reparented ||
              parentNode->observation->key.started > p.key.started)) {
@@ -96,6 +96,7 @@ SubjectSlot AttributionCapture::processIdentity(std::size_t index, unsigned dept
         return slot;
     auto& info = history_.metadata(slot);
     info.process = p.key;
+    info.groupId = p.cgroupId;
     info.parentPid = p.parent;
     info.command = command;
     info.executable = executable;
@@ -127,15 +128,18 @@ void AttributionCapture::processSamples(const AttributionInput& input, double se
         WorkSample sample{slot};
         const auto cpu = bpf ? p.cpuNanoseconds : std::optional{p.cpuTicks};
         const auto prev = std::ranges::lower_bound(previousProcesses_, p.key, {}, &ProcessState::key);
-        if (prev != previousProcesses_.end() && prev->key == p.key && prev->ref == ref && seconds > 0) {
+        if (prev != previousProcesses_.end() && prev->key == p.key && seconds > 0) {
             if (ticks > 0)
                 sample.cpuCores = rate(prev->cpu, cpu, seconds) / ticks;
+            // A process delta still measures its own work. Its partition between the two services is unknown.
+            if (prev->groupId && p.cgroupId && prev->groupId != p.cgroupId && std::isfinite(sample.cpuCores))
+                ++history_.coverage().migratingTasks;
             ioRates(sample, prev->io, p.io, seconds);
             if (prev->resident && p.residentBytes)
                 sample.residentBytes = static_cast<double>(*prev->resident);
         }
         history_.record(sample);
-        currentProcesses_.push_back({p.key, ref, cpu, p.io, p.residentBytes});
+        currentProcesses_.push_back({p.key, ref, p.cgroupId, cpu, p.io, p.residentBytes});
     }
     previousProcesses_.swap(currentProcesses_);
 }

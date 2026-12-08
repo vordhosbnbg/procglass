@@ -38,6 +38,107 @@ std::optional<ProcessIo> cgroupDeviceIo(std::string_view text, std::string_view 
     return ProcessIo{};
 }
 
+bool readCgroupPath(CgroupMember member, std::string& path, const char* procRoot, const char* cgroupRoot) {
+    path.clear();
+    std::array<char, 11> pid{};
+    std::to_chars(pid.data(), pid.data() + pid.size() - 1, member.pid);
+    const int procDirectory = open(procRoot, O_PATH | O_DIRECTORY | O_CLOEXEC);
+    if (procDirectory < 0)
+        return false;
+    const int task = openat(procDirectory, pid.data(), O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    close(procDirectory);
+    if (task < 0)
+        return false;
+    std::array<char, 1029> scratch{};
+    const auto text = proc::readFile(task, "cgroup", scratch);
+    close(task);
+    if (!text || text->clipped)
+        return false;
+    const auto group = unifiedCgroup(text->text);
+    if (group.empty() || group.size() > 1024 || group.find('\0') != group.npos)
+        return false;
+    const bool rootGroup = group == "/";
+    const auto relative = rootGroup ? std::string_view{"."} : group.substr(1);
+    for (auto rest = group.substr(1); !rest.empty();) {
+        const auto slash = rest.find('/');
+        const auto component = rest.substr(0, slash);
+        if (component.empty() || component == "." || component == "..")
+            return false;
+        if (slash == rest.npos)
+            break;
+        rest.remove_prefix(slash + 1);
+    }
+    // The proc row and BPF snapshot can straddle a migration. The inode must match the sampled ID.
+    std::ranges::copy(relative, scratch.begin());
+    scratch[relative.size()] = '\0';
+    const int root = open(cgroupRoot, O_PATH | O_DIRECTORY | O_CLOEXEC);
+    if (root < 0)
+        return false;
+    const int directory = openat(root, scratch.data(), O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    struct stat expectedDevice{}, identity{};
+    const bool match = directory >= 0 && fstat(root, &expectedDevice) == 0 && fstat(directory, &identity) == 0 &&
+                       identity.st_dev == expectedDevice.st_dev && identity.st_ino == member.id && identity.st_nlink;
+    close(root);
+    if (directory >= 0)
+        close(directory);
+    if (!match)
+        return false;
+    path.assign("/");
+    if (!rootGroup)
+        path.append(scratch.data(), relative.size());
+    return true;
+}
+
+CgroupDiscovery::CgroupDiscovery() : worker_(&CgroupDiscovery::run, this) {}
+CgroupDiscovery::~CgroupDiscovery() {
+    {
+        std::lock_guard lock(mutex_);
+        stopping_ = true;
+    }
+    wake_.notify_one();
+    worker_.join();
+}
+bool CgroupDiscovery::submit(std::span<const CgroupMember> members) {
+    if (members.empty() || members.size() > batchLimit)
+        return false;
+    {
+        std::unique_lock lock(mutex_, std::try_to_lock);
+        if (!lock || requested_ || completed_)
+            return false;
+        std::ranges::copy(members, members_.begin());
+        requested_ = members.size();
+    }
+    wake_.notify_one();
+    return true;
+}
+unsigned CgroupDiscovery::receive(std::array<ResolvedCgroupPath, batchLimit>& results) {
+    std::unique_lock lock(mutex_, std::try_to_lock);
+    if (!lock || !completed_)
+        return 0;
+    const auto count = completed_;
+    for (unsigned i = 0; i < count; ++i)
+        std::swap(results_[i], results[i]);
+    completed_ = 0;
+    return count;
+}
+void CgroupDiscovery::run() {
+    std::unique_lock lock(mutex_);
+    for (;;) {
+        wake_.wait(lock, [&] { return stopping_ || requested_; });
+        if (stopping_)
+            return;
+        const auto count = requested_;
+        lock.unlock();
+        for (unsigned i = 0; i < count; ++i) {
+            results_[i].id = members_[i].id;
+            (void)readCgroupPath(members_[i], results_[i].path);
+        }
+        lock.lock();
+        completed_ = count;
+        requested_ = 0;
+    }
+}
+
 CgroupScan::CgroupScan(const char* root) : root_(root) {
     slots_.reserve(limit);
     path_.reserve(1024);

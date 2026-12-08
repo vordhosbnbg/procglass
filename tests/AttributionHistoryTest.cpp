@@ -103,6 +103,9 @@ bool independentServiceIntervals() {
     capture.observeServices(100ms, 100ms, service);
     for (unsigned tick = 1; tick <= 8; ++tick) {
         tasks[0].cpuNanoseconds = tick < 4 ? 100000000 : 150000000;
+        tasks[0].cgroupId = tick < 4 ? 41 : 42;
+        if (tick == 4)
+            tasks[0].cgroup = "/parent.service";
         capture.observe(tick * 100ms, tick * 100ms, process);
     }
     const auto& h = capture.history();
@@ -119,6 +122,8 @@ bool independentServiceIntervals() {
     const auto* task = reader.at(350ms);
     if (!group || !task || group->begin != 100ms || group->end != 600ms || !group->coverage.groupScan ||
         task->begin != 300ms || task->end != 400ms || task->samples.front().cpuCores != .5 ||
+        task->coverage.migratingTasks != 1 || reader.metadata(task->samples.front().subject).groupId != 42 ||
+        reader.metadata(task->samples.front().subject).cgroup != "/parent.service" ||
         group->samples.front().cpuCores != .1 || group->samples.front().readRate != 1000 ||
         group->samples.front().writeRate != 0 || reader.at(600ms, SubjectKind::cgroup))
         return false;

@@ -41,6 +41,7 @@ class AttributionCapture {
     struct ProcessState {
         ProcessKey key;
         SubjectRef ref;
+        std::uint64_t groupId{};
         std::optional<std::uint64_t> cpu;
         std::optional<ProcessIo> io;
         std::optional<std::uint64_t> resident;

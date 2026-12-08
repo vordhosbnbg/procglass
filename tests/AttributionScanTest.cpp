@@ -117,6 +117,18 @@ int main() {
     const auto quiet = cgroupDeviceIo("8:1 rbytes=5 wbytes=9\n", "8:0");
     if (!quiet || quiet->readBytes != 0 || cgroupDeviceIo("8:1 rbytes=5\n", "8:1"))
         return 1;
+    fs::create_directory(pid);
+    std::string path;
+    write(pid / "cgroup", "0::/atlas.service/workers\n");
+    if (!readCgroupPath({groups[2].id, 123}, path, proc.c_str(), tree.c_str()) || path != groups[2].path ||
+        readCgroupPath({groups[1].id, 123}, path, proc.c_str(), tree.c_str()) || !path.empty())
+        return 1;
+    write(pid / "cgroup", "0::/atlas.service\n");
+    if (!readCgroupPath({groups[1].id, 123}, path, proc.c_str(), tree.c_str()) || path != groups[1].path)
+        return 1;
+    write(pid / "cgroup", "0::/atlas.service/../atlas.service\n");
+    if (readCgroupPath({groups[1].id, 123}, path, proc.c_str(), tree.c_str()) || !path.empty())
+        return 1;
     if (!cachedCgroups(tree))
         return 1;
 }

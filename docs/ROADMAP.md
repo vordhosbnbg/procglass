@@ -52,6 +52,8 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 **Cached topology, 2026-12-08 · 0.11.4.** Fast capture reconciles the tree every four seconds and retains up to 256 group descriptors plus the root. Counter reads validate the stored directory identity. The fixture checks removal and recreation at one path, groups with no observed members, and reads beyond the descriptor limit. Clang Debug and Release passed 27/27. A native Release probe alternated 160 scans per arm across 105 cgroups. Mean collector thread CPU fell from 1.512 ms per full walk and read to 0.748 ms per scan with every eighth scan reconciling. All groups reported CPU in both arms. The host lacked usable I/O counters for 104 groups in both arms. Raw probe data are under `build/profiles/cgroup-cache-0.11.4/`. Targeted discovery, migration coverage and paired desktop measurements remain open.
 
+**Membership discovery, 2026-12-08 · 0.11.5.** The recorder retains sampled cgroup IDs and queues up to 32 unknown IDs for a background path lookup. The result must match the sampled inode. A native transient service first appeared at 700 ms and had a verified path at 801 ms, before the next tree walk. Migration between two already known services appeared on the next BPF sample, preserved the process CPU delta, and recorded one uncertain service split. Both native probes observed every 100 ms deadline and both Clang suites passed 27/27. Raw logs are under `build/profiles/cgroup-targeted-0.11.5/`. Counter discovery continues to use scheduled reconciliation. Phase-level costs and paired desktop measurements remain open.
+
 ## Exploration
 
 ### R-011 · Arm a bounded high-resolution Linux capture
