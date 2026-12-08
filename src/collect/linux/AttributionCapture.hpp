@@ -15,6 +15,7 @@ struct AttributionInput {
     const GpuClientScan* gpuClients{};
     const TrackingSources* continuous{};
     Milliseconds period{std::chrono::seconds(4)};
+    std::span<const ProcessObservation* const> resolvedInvocations{};
 };
 struct ServiceAttributionInput {
     std::span<const CgroupObservation> groups;
@@ -71,6 +72,7 @@ class AttributionCapture {
     SubjectSlot processIdentity(std::size_t index, unsigned depth);
     SubjectSlot groupIdentity(std::size_t index, unsigned depth);
     void processSamples(const AttributionInput& input, double seconds);
+    void resolveRetainedInvocations(std::span<const ProcessObservation* const> observations);
     void subtractGroupCounter(double WorkSample::* counter);
     void diskSamples(const ServiceAttributionInput& input, double seconds);
     void gpuSamples(const AttributionInput& input);

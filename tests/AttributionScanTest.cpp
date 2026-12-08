@@ -1,7 +1,9 @@
+#include "collect/linux/BackgroundReads.hpp"
 #include "collect/linux/CgroupScan.hpp"
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <semaphore>
 #include <string>
 
 namespace fs = std::filesystem;
@@ -58,8 +60,38 @@ bool cachedCgroups(const fs::path& tree) {
     return idle != scan.groups().end() && idle->cpuMicros == 25 &&
            std::ranges::all_of(scan.groups(), [](const auto& entry) { return entry.cpuMicros.has_value(); });
 }
+bool boundedBackgroundReads() {
+    struct Request {
+        std::binary_semaphore* started{};
+        std::binary_semaphore* resume{};
+        unsigned value{};
+    };
+    std::binary_semaphore started{0}, resume{0};
+    BackgroundReads<Request, unsigned, 2> reads([](Request item, unsigned& result) {
+        if (item.started)
+            item.started->release();
+        if (item.resume)
+            item.resume->acquire();
+        result = item.value;
+    });
+    const Request item{&started, &resume, 91};
+    if (reads.submit(std::array{item, item, item}))
+        return false;
+    while (!reads.submit(std::array{item}))
+        std::this_thread::yield();
+    started.acquire();
+    const bool refusedWhileBusy = !reads.submit(std::array{Request{nullptr, nullptr, 92}});
+    resume.release();
+    std::array<unsigned, 2> results;
+    unsigned delivered = 0;
+    while (!(delivered = reads.receive(results)))
+        std::this_thread::yield();
+    return refusedWhileBusy && delivered == 1 && results[0] == item.value;
+}
 } // namespace
 int main() {
+    if (!boundedBackgroundReads())
+        return 1;
     const auto row = taskStat(1000);
     const auto stat = parseProcessStat(row);
     if (!stat || stat->key != ProcessKey{123, 1000} || stat->parent != 21 || stat->group != 22 || stat->session != 20 ||

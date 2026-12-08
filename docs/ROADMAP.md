@@ -8,14 +8,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## In progress
 
-### R-052 · Resolve invocation metadata on first sight and refresh selectively
-
-**Depends on** R-008 and R-047. Publish newly observed process CPU by PID and start ticks immediately. Queue targeted reads for invocation metadata independently of the 100 ms deadline, with a bound on pending work and retained bytes. Validate the process lifetime when joining the result. Keep its CPU history and counter baseline linked while metadata arrives or changes, and record when the metadata was observed. Reuse metadata for known lifetimes, revalidate them more slowly, and use an exec notification where practical to invalidate an entry promptly. Use the existing periodic path to recover from unavailable or missed notifications. Skip per-process I/O reads on the BPF metadata path when their results would be discarded.
-
-**Accept when** a short-lived build worker observed by BPF gets a prompt metadata attempt and keeps its CPU history if it exits before the read. Verify PID reuse, exec under the same PID and start time, delayed replies, inaccessible metadata and queue overflow. Report time to the first label, the fraction of observed workers that receive labels and CPU deadlines under churn. Compare selective refresh with the existing one-second sweep and document the chosen revalidation cadence.
-
-**Targeted reads, 2026-12-08 · 0.11.6.** BPF capture replaced its one-second metadata sweep with batches of up to 64 lifetime-validated reads off the sampler thread. First sightings have priority. Successful entries revalidate after five seconds, failed entries retry after one second, and the worker skips task I/O reads. The first label can update an unresolved identity while retaining earlier CPU samples and their capture times. A native probe observed the new process at 900 ms, labeled it at 1,000 ms and picked up its subsequent exec at the 6,100 ms revalidation. It retained every subsequent CPU delta and captured all 75 BPF deadlines. Both Clang suites passed 27/27. Raw logs are under `build/profiles/invocation-cache-0.11.6/`. Build churn, saturation, delayed labels for exited workers and event-driven exec invalidation remain open.
-
 ### R-055 · Qualify the cost and fidelity of lower-overhead 100 ms capture
 
 **Depends on** R-005 and R-050 through R-054. Run paired, order-balanced Clang Release comparisons on the same host with the helper and desktop CPU included. Preserve 100 ms process CPU and hardware cadence, the five-minute archive and comparable workloads. Use the unopened tray as the primary cost target. Exercise the warmed 120 Hz overview and a parallel build for coverage, label availability and pacing. Compare each change where practical, and include the ordinary four-second procfs mode and the existing BPF iterator as controls. Separate diagnostic tracing from CPU timing.
@@ -69,6 +61,16 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-052 · Resolve invocation metadata on first sight and refresh selectively
+
+**Depends on** R-008 and R-047. Publish newly observed process CPU by PID and start ticks immediately. Queue targeted reads for invocation metadata independently of the 100 ms deadline, with a bound on pending work and retained bytes. Validate the process lifetime when joining the result. Keep its CPU history and counter baseline linked while metadata arrives or changes, and record when the metadata was observed. Reuse metadata for known lifetimes, revalidate them more slowly, and use an exec notification where practical to invalidate an entry promptly. Use the existing periodic path to recover from unavailable or missed notifications. Skip per-process I/O reads on the BPF metadata path when their results would be discarded.
+
+**Accept when** a short-lived build worker observed by BPF gets a prompt metadata attempt and keeps its CPU history if it exits before the read. Verify PID reuse, exec under the same PID and start time, delayed replies, inaccessible metadata and queue overflow. Report time to the first label, the fraction of observed workers that receive labels and CPU deadlines under churn. Compare selective refresh with the existing one-second sweep and document the chosen revalidation cadence.
+
+**Targeted reads, 2026-12-08 · 0.11.6.** BPF capture replaced its one-second metadata sweep with batches of up to 64 lifetime-validated reads off the sampler thread. First sightings have priority. Successful entries revalidate after five seconds, failed entries retry after one second, and the worker skips task I/O reads. The first label can update an unresolved identity while retaining earlier CPU samples and their capture times. A native probe observed the new process at 900 ms, labeled it at 1,000 ms and picked up its subsequent exec at the 6,100 ms revalidation. It retained every subsequent CPU delta and captured all 75 BPF deadlines. Both Clang suites passed 27/27. Raw logs are under `build/profiles/invocation-cache-0.11.6/`.
+
+**Completed 2026-12-09 · 0.11.9.** The iterator uses five-second exec revalidation without an additional event hook. A successful delayed reply labels the retained lifetime even after its exit. Fixtures covered delayed replies, inaccessible metadata, PID reuse, and a full 64-request mailbox. The parallel build comparison labeled 50 of 52 observed workers with median 100 ms and maximum 102 ms latency. The previous sweep labeled 49 of 54 with median 500 ms and maximum 800 ms latency. A native burst labeled 183 of 184 observed lifetimes with 200 ms median and 300 ms maximum latency and completed all 25 BPF deadlines. Both Clang presets passed 27/27. [Results](performance/attribution.md#capture-fidelity-at-independent-cadences)
 
 ### R-051 · Cache cgroup discovery and sample service counters separately
 

@@ -16,6 +16,25 @@ void ioRates(WorkSample& dst, const std::optional<ProcessIo>& old, const std::op
 bool continuous(Milliseconds elapsed, Milliseconds awakeElapsed, Milliseconds period) {
     return elapsed <= 2 * period && std::abs((elapsed - awakeElapsed).count()) <= 2;
 }
+struct InvocationText {
+    std::string_view command, executable, arguments;
+    bool executableClipped{}, argumentsClipped{};
+};
+InvocationText invocationText(const ProcessObservation& process) {
+    const auto executable = std::string_view(process.executable).substr(0, 512);
+    const auto arguments = std::string_view(process.arguments).substr(0, 384);
+    return {std::string_view(process.command).substr(0, 63), executable, arguments,
+            process.executableClipped || executable.size() != process.executable.size(),
+            process.argumentsClipped || arguments.size() != process.arguments.size()};
+}
+void setInvocation(SubjectInfo& subject, InvocationText text, std::optional<Milliseconds> observed) {
+    subject.command = text.command;
+    subject.executable = text.executable;
+    subject.arguments = text.arguments;
+    subject.executableClipped = text.executableClipped;
+    subject.argumentsClipped = text.argumentsClipped;
+    subject.invocationObserved = observed;
+}
 } // namespace
 AttributionCapture::AttributionCapture(long cpuTicksPerSecond, unsigned capacity)
     : history_(capacity, capacity == WorkloadHistory::fastFrameLimit
@@ -36,12 +55,8 @@ SubjectSlot AttributionCapture::processIdentity(std::size_t index, unsigned dept
         return node.slot;
     node.visited = true;
     const auto& p = *node.observation;
-    const auto command = std::string_view(p.command).substr(0, 63);
-    const auto executable = std::string_view(p.executable).substr(0, 512);
-    const auto arguments = std::string_view(p.arguments).substr(0, 384);
+    const auto invocation = invocationText(p);
     const auto cgroup = p.cgroup.size() <= 1024 ? std::string_view(p.cgroup) : std::string_view{};
-    const bool executableClipped = p.executableClipped || executable.size() != p.executable.size();
-    const bool argumentsClipped = p.argumentsClipped || arguments.size() != p.arguments.size();
     const auto parentNode = std::ranges::lower_bound(processNodes_, p.parent, {},
                                                      [](const ProcessNode& n) { return n.observation->key.pid; });
     const bool parentObserved = parentNode != processNodes_.end() && parentNode->observation->key.pid == p.parent;
@@ -58,9 +73,10 @@ SubjectSlot AttributionCapture::processIdentity(std::size_t index, unsigned dept
         reparented = old.reparented || (!pending && old.parentPid != p.parent) ||
                      (old.parent != noSubject && parentObserved &&
                       history_.metadata(old.parent).process != parentNode->observation->key);
-        if (!resolving && old.groupId == p.cgroupId && old.command == command && old.executable == executable &&
-            old.arguments == arguments && old.cgroup == cgroup && old.executableClipped == executableClipped &&
-            old.argumentsClipped == argumentsClipped &&
+        if (!resolving && old.groupId == p.cgroupId && old.command == invocation.command &&
+            old.executable == invocation.executable && old.arguments == invocation.arguments && old.cgroup == cgroup &&
+            old.executableClipped == invocation.executableClipped &&
+            old.argumentsClipped == invocation.argumentsClipped &&
             (old.boundary != LaneBoundary::missingParent || !parentObserved || reparented ||
              parentNode->observation->key.started > p.key.started)) {
             node.slot = old.ref.slot;
@@ -106,14 +122,9 @@ SubjectSlot AttributionCapture::processIdentity(std::size_t index, unsigned dept
     info.process = p.key;
     info.groupId = p.cgroupId;
     info.parentPid = p.parent;
-    info.command = command;
-    info.executable = executable;
-    info.arguments = arguments;
+    setInvocation(info, invocation, p.invocationObserved);
     info.cgroup = cgroup;
     info.reparented = reparented;
-    info.executableClipped = executableClipped;
-    info.argumentsClipped = argumentsClipped;
-    info.invocationObserved = p.invocationObserved;
     knownProcesses_.insert_or_assign(p.key, info.ref);
     node.slot = slot;
     return slot;
@@ -158,6 +169,19 @@ void AttributionCapture::processSamples(const AttributionInput& input, double se
     previousProcesses_.swap(currentProcesses_);
 }
 
+void AttributionCapture::resolveRetainedInvocations(std::span<const ProcessObservation* const> observations) {
+    for (const auto* observation : observations) {
+        const auto found = knownProcesses_.find(observation->key);
+        if (found == knownProcesses_.end() || !observation->invocationObserved || !history_.contains(found->second))
+            continue;
+        auto& subject = history_.metadata(found->second.slot);
+        // A successful read can reach the recorder after the task has exited.
+        // Its label still belongs to the retained PID and start ticks.
+        if (!subject.invocationObserved && subject.command.empty())
+            setInvocation(subject, invocationText(*observation), observation->invocationObserved);
+    }
+}
+
 void AttributionCapture::gpuSamples(const AttributionInput& input) {
     // processSamples has swapped the buffers: previousProcesses_ holds this scan and
     // currentProcesses_ the preceding one. A PID must describe the same lifetime on both sides.
@@ -192,7 +216,10 @@ void AttributionCapture::observeClients(Resource resource, std::size_t device, M
     const auto find = [&](const WorkFrame& frame, unsigned pid) -> SubjectSlot {
         const auto key = [&](const WorkSample& sample) { return history_.metadata(sample.subject).process.pid; };
         const auto client = std::ranges::lower_bound(frame.samples, pid, {}, key);
-        return client != frame.samples.end() && key(*client) == pid ? client->subject : noSubject;
+        if (client == frame.samples.end() || key(*client) != pid)
+            return noSubject;
+        const auto next = client + 1;
+        return next != frame.samples.end() && key(*next) == pid ? noSubject : client->subject;
     };
     clientValues_.clear();
     for (const auto& client : clients) {
@@ -354,6 +381,7 @@ void AttributionCapture::observe(Milliseconds boot, Milliseconds awake, const At
     std::erase_if(knownProcesses_, [&](const auto& p) { return !history_.contains(p.second); });
     const double seconds = contiguous ? elapsed.count() / 1000.0 : 0;
     processSamples(input, seconds);
+    resolveRetainedInvocations(input.resolvedInvocations);
     if (seconds > 0 && input.gpuClients && input.coverage.processScan)
         gpuSamples(input);
     boot_ = boot;

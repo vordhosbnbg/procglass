@@ -70,24 +70,31 @@ class InvocationCache {
     }
 
     void receive(Milliseconds elapsed, Milliseconds origin) {
-        const auto count = worker_.receive(results_);
-        for (auto& result : std::span(results_).first(count)) {
-            const auto entry = cache_.find(result.key);
-            if (entry == cache_.end())
-                continue;
-            auto& cached = entry->second;
-            if (result.invocationObserved) {
-                *result.invocationObserved -= origin;
-                std::swap(cached.observation, result);
-                cached.nextRead = elapsed + 5s;
-            } else {
-                cached.nextRead = elapsed + 1s;
-            }
-        }
+        readyCount_ = 0;
         if (elapsed >= pruneAt_) {
             std::erase_if(cache_, [&](const auto& entry) { return elapsed - entry.second.lastSeen > 2s; });
             pruneAt_ = elapsed + 1s;
         }
+        const auto count = worker_.receive(results_);
+        for (auto& result : std::span(results_).first(count)) {
+            const auto entry = cache_.find(result.key);
+            if (result.invocationObserved) {
+                *result.invocationObserved -= origin;
+                if (entry != cache_.end()) {
+                    std::swap(entry->second.observation, result);
+                    entry->second.nextRead = elapsed + 5s;
+                    ready_[readyCount_++] = &entry->second.observation;
+                } else {
+                    ready_[readyCount_++] = &result;
+                }
+            } else if (entry != cache_.end()) {
+                entry->second.nextRead = elapsed + 1s;
+            }
+        }
+    }
+
+    [[nodiscard]] std::span<const ProcessObservation* const> resolved() const {
+        return std::span(ready_).first(readyCount_);
     }
 
     const ProcessObservation* observe(ProcessKey key, Milliseconds elapsed) {
@@ -137,6 +144,8 @@ class InvocationCache {
     bool readMembership_;
     std::unordered_map<ProcessKey, Entry, ProcessKeyHash> cache_;
     std::array<ProcessObservation, Worker::batchLimit> results_;
+    std::array<const ProcessObservation*, Worker::batchLimit> ready_{};
+    unsigned readyCount_{};
     Milliseconds pruneAt_{};
     Worker worker_;
 };
@@ -495,6 +504,7 @@ struct CpuRecorder::WorkloadSampler {
             input.coverage.omitted = snapshot->omitted;
             input.coverage.missingTaskCpu = snapshot->unavailable;
             input.processes = merge(*snapshot, elapsed, bootOrigin);
+            input.resolvedInvocations = invocations->resolved();
             input.coverage.unlabeledTasks = static_cast<unsigned>(std::ranges::count_if(
                 input.processes, [](const ProcessObservation& task) { return !task.invocationObserved; }));
             if (discovery && (snapshot->request.fields & collector::cgroup))

@@ -174,6 +174,30 @@ bool lateInvocation() {
            reader.metadata(initial).name() == "test" && reader.at(150ms)->samples.front().cpuCores == .5 &&
            sample.subject == initial && sample.cpuCores == .25;
 }
+bool exitedInvocation() {
+    AttributionCapture capture(100, WorkloadHistory::fastFrameLimit);
+    std::array<ProcessObservation, 1> tasks;
+    auto& task = tasks.front();
+    task.key = {30, 123};
+    task.cpuNanoseconds = 100000000;
+    AttributionInput input{tasks, {.processScan = true, .source = WorkloadCounterSource::bpf}, {}, {}, 100ms};
+    capture.observe(100ms, 100ms, input);
+    task.cpuNanoseconds = 120000000;
+    capture.observe(200ms, 200ms, input);
+    const auto& history = capture.history();
+    const auto slot = history.at(150ms)->samples.front().subject;
+    task.command = "test";
+    task.executable = "/opt/bin/test";
+    task.invocationObserved = 220ms;
+    input.processes = {};
+    const std::array<const ProcessObservation*, 1> replies{&task};
+    input.resolvedInvocations = replies;
+    capture.observe(300ms, 300ms, input);
+    const auto* past = history.at(150ms);
+    return history.frame(2).samples.empty() && past && past->samples.front().subject == slot &&
+           std::abs(past->samples.front().cpuCores - .2) < 1e-8 && history.metadata(slot).name() == "test" &&
+           history.metadata(slot).invocationObserved == 220ms;
+}
 bool delayedDeviceObservations() {
     AttributionCapture capture(100, WorkloadHistory::fastFrameLimit);
     std::array tasks{proc(30, 0, "test")};
@@ -205,9 +229,21 @@ bool delayedDeviceObservations() {
     const auto ranked = hover.prepareDevice(reader, *a, {Resource::gpu, {}, {}, 0});
     const auto unresolved = hover.prepareDevice(reader, *b, {Resource::gpu, {}, {}, 0});
     const auto empty = hover.prepareDevice(reader, *memory, {Resource::vram, {}, {}, 0});
+    std::array overlapping{tasks[0], tasks[0]};
+    ++overlapping[1].key.started;
+    input.processes = overlapping;
+    input.coverage.source = WorkloadCounterSource::scheduler;
+    capture.observe(900ms, 900ms, input);
+    capture.observe(1000ms, 1000ms, input);
+    capture.observe(1100ms, 1100ms, input);
+    capture.observeClients(Resource::gpu, 0, 1050ms, second, true, true, 0);
+    const auto* ambiguous = history.deviceAt(Resource::gpu, 0, 1000ms, 1100ms);
+    const auto ambiguousRows =
+        ambiguous ? hover.prepareDevice(history, *ambiguous, {Resource::gpu, {}, {}, 0}) : ContributorList{};
     return ranked.measured && ranked.count == 1 && ranked.ranked[0].amount == .65 &&
            reader.metadata(ranked.ranked[0].subject.slot).process.started + 1 == tasks[0].key.started &&
-           unresolved.unresolved == 1 && !unresolved.count && empty.measured && !empty.count;
+           unresolved.unresolved == 1 && !unresolved.count && empty.measured && !empty.count &&
+           ambiguousRows.unresolved == 1 && !ambiguousRows.count;
 }
 bool schedulerContinuity() {
     AttributionCapture capture(100, WorkloadHistory::fastFrameLimit);
@@ -255,6 +291,8 @@ int main() {
     if (!independentServiceIntervals())
         return 1;
     if (!lateInvocation())
+        return 1;
+    if (!exitedInvocation())
         return 1;
     if (!delayedDeviceObservations())
         return 1;
