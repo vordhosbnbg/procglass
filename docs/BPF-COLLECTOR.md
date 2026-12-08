@@ -43,9 +43,9 @@ procglass --workloads-bpf
 procglass --workloads-bpf /run/procglass-dev/collector.sock
 ```
 
-The desktop requests a snapshot every 100 ms. A failed request resets the process counter baseline and normal four-second procfs workload capture can resume. `--workloads-bpf-strict [SOCKET]` keeps the fast workload path selected for measurement and records gaps on missed replies. The existing `--workloads` mode selects the ordinary four-second collector. `--workloads-procfs-100ms` selects the 100 ms procfs comparison.
+The desktop requests a snapshot every 100 ms. A failed request resets the process counter baseline and normal four-second procfs workload capture can resume. `--workloads-bpf-strict [SOCKET]` measures the CPU-only path and records gaps on missed replies. The existing `--workloads` mode selects the ordinary four-second collector. `--workloads-procfs-100ms` selects the 100 ms procfs comparison.
 
-The desktop requests process identity and scheduler CPU time. The helper also supports a request for unified cgroup IDs. ProcGlass refreshes invocation metadata through procfs once a second and joins it by PID and start ticks. Per-process RSS and storage counters require their own parity checks before the BPF backend can publish them. Existing cgroup counters and GPU driver telemetry still supply their own observations.
+The helper returns process identity and cumulative scheduler CPU time. `--workloads-bpf` also requests unified cgroup IDs and matches them with paths from the current cgroup v2 scan. This tracks migrations at the sampling cadence. An ID whose directory is outside the scan's coverage has an unknown path. If a kernel omits IDs, ProcGlass can use the procfs membership observed with invocation metadata once a second. Run the helper and client in the host PID, time and cgroup namespaces. Existing cgroup counters and GPU driver telemetry still supply their own observations. Per-process RSS and storage counters require their own parity checks before the BPF backend can publish them.
 
 ## 100 ms parity and performance checks
 

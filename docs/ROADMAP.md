@@ -26,6 +26,8 @@ Run the development helper manually in the foreground with `sudo` from the devel
 
 **Cgroup identity, 0.10.8.** An opt-in request adds the unified cgroup ID. The Arch guest matched all 465 BPF IDs across three snapshots against the cgroup directory inodes found through procfs. A live process moved between two sibling cgroups and the root while retaining its PID and start ticks. CPU-only requests worked on the same connection before and after each membership request. Clang Release passed 27/27. The desktop path join is the next integration step. [Membership parity](performance/attribution.md#unified-cgroup-identity-parity)
 
+**Membership attribution, 0.10.9.** The desktop's BPF mode resolves sampled cgroup IDs from the existing scan. In a native systemd guest the recorder saw a live process change groups in the next 100 ms sample, ahead of the one-second metadata refresh. CPU-only benchmark capture keeps the original metadata cadence for both backends. Clang Release passed 27/27. [Membership parity](performance/attribution.md#unified-cgroup-identity-parity)
+
 ### R-049 · Benchmark BPF and procfs workload capture at 100 ms
 
 **Depends on** R-005, R-047 and R-048. Run repeated, order-balanced Clang Release comparisons at exactly 100 ms on the same host. Compare the same process fields and coverage first in isolation, then through the desktop with identical hardware cadence, metadata and GPU settings, process and cgroup workload, and history retention. Include the unopened tray, the 120 Hz live overview and a parallel build from R-005. Include the existing four-second procfs mode as a reference.

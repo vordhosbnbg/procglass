@@ -8,5 +8,6 @@ struct WorkloadOptions {
     std::string_view collectorSocket;
     bool fallback{true};
     bool cpuOnly{};
+    bool kernelMembership{};
 };
 } // namespace procglass

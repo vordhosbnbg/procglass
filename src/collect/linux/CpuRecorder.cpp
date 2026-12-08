@@ -13,6 +13,7 @@
 #include <system_error>
 #include <time.h>
 #include <unistd.h>
+#include <utility>
 
 namespace procglass {
 using namespace std::chrono_literals;
@@ -74,20 +75,26 @@ struct CpuRecorder::WorkloadSampler {
     AttributionCapture capture;
     const Milliseconds period;
     const bool fallback;
+    const std::uint16_t collectorFields;
     std::unique_ptr<collector::Client> client;
     std::unique_ptr<std::array<collector::ProcessCounters, collector::recordLimit>> records;
     std::unique_ptr<ProcessScan> cpuTasks;
     std::vector<const ProcessObservation*> identities;
+    using GroupPath = std::pair<std::uint64_t, std::string_view>;
+    std::vector<GroupPath> groupPaths;
     std::vector<ProcessObservation> merged;
     Milliseconds helperDeadline{}, retryAt{}, fallbackAt{}, metadataAt{};
     bool hadHelper{}, gap{}, failureReported{};
 
     explicit WorkloadSampler(WorkloadOptions options)
         : capture(sysconf(_SC_CLK_TCK), options.fast ? WorkloadHistory::fastFrameLimit : WorkloadHistory::frameLimit),
-          period(options.fast ? 100ms : AttributionCapture::cadence), fallback(options.fallback) {
+          period(options.fast ? 100ms : AttributionCapture::cadence), fallback(options.fallback),
+          collectorFields(collector::cpu | (options.kernelMembership ? collector::cgroup : 0u)) {
         if (!options.collectorSocket.empty()) {
             client = std::make_unique<collector::Client>(options.collectorSocket);
             records = std::make_unique<std::array<collector::ProcessCounters, collector::recordLimit>>();
+            if (collectorFields & collector::cgroup)
+                groupPaths.reserve(CgroupScan::limit);
         }
         if (options.cpuOnly)
             cpuTasks = std::make_unique<ProcessScan>();
@@ -129,7 +136,7 @@ struct CpuRecorder::WorkloadSampler {
     void request(Milliseconds elapsed) {
         if (pendingFd() >= 0 || elapsed < retryAt)
             return;
-        if (const auto sent = client->request(); sent)
+        if (const auto sent = client->request(collectorFields); sent)
             helperDeadline = elapsed + period;
         else
             loseHelper(elapsed, sent.error());
@@ -177,6 +184,23 @@ struct CpuRecorder::WorkloadSampler {
                                                         : std::nullopt;
         }
         return merged;
+    }
+
+    void resolveMembership(std::span<const CgroupObservation> observedGroups) {
+        groupPaths.clear();
+        for (const auto& group : observedGroups)
+            groupPaths.emplace_back(group.id, group.path);
+        std::ranges::sort(groupPaths, {}, &GroupPath::first);
+        for (std::size_t i = 0; i < merged.size(); ++i) {
+            const auto& row = (*records)[i];
+            if (!(row.available & collector::cgroup))
+                continue;
+            const auto group = std::ranges::lower_bound(groupPaths, row.cgroupId, {}, &GroupPath::first);
+            // A confirmed ID with no observed path must not use a possibly stale process path.
+            merged[i].cgroup =
+                group != groupPaths.end() && group->first == row.cgroupId ? group->second : std::string_view{};
+        }
+        groupPaths.clear();
     }
 
     GpuClientScan clients;
@@ -234,6 +258,8 @@ struct CpuRecorder::WorkloadSampler {
         }
         input.coverage.groupScan = groups.sample(disk ? std::optional(disk->identity) : std::nullopt, input.otherDisks);
         input.groups = groups.groups();
+        if (snapshot && (snapshot->request.fields & collector::cgroup))
+            resolveMembership(input.groups);
         input.coverage.missedGroups = groups.coverage().missed;
         input.coverage.missingGroupIo = groups.coverage().missingIo;
         input.coverage.omitted += groups.coverage().overflow;
