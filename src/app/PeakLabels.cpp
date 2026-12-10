@@ -3,11 +3,11 @@
 #include <cstdio>
 
 namespace procglass {
-const ChartPeaks& PeakLabelCache::rank(std::span<const PeakSeries> series, unsigned count) {
+const RankedPeakLabels& PeakLabelCache::rank(std::span<const PeakSeries> series, PeakLabelCounts counts) {
     IM_ASSERT(series.size() <= inputs_.size());
-    bool changed = sourceCount_ != series.size() || rankedCount_ != count;
+    bool changed = sourceCount_ != series.size() || rankedCounts_ != counts;
     sourceCount_ = series.size();
-    rankedCount_ = count;
+    rankedCounts_ = counts;
     for (std::size_t i = 0; i < series.size(); ++i) {
         const auto& source = series[i];
         const double scale = std::isfinite(source.limit) && source.limit > 0 ? source.limit : 0.;
@@ -18,7 +18,7 @@ const ChartPeaks& PeakLabelCache::rank(std::span<const PeakSeries> series, unsig
         changed = true;
     }
     if (changed) {
-        ranked_ = rankPeakLabels(series, count);
+        ranked_ = rankPeakLabels(series, counts);
         if (auto* work = FrameWork::current)
             ++work->peakRankings;
     }
@@ -52,7 +52,7 @@ PeakLabelCache::Label& PeakLabelCache::prepareLabel(unsigned slot, const PeakSer
 }
 
 PeakLabelCache::Boxes PeakLabelCache::place(const Layout& layout, Milliseconds begin, std::optional<float> cursor,
-                                            const std::array<float, ChartPeaks::limit>& x) {
+                                            const std::array<float, RankedPeakLabels::limit>& x) {
     const float pad = std::max(2.f, layout.em * .15f), gap = std::max(3.f, layout.em * .28f);
     const float h = layout.em + 2 * pad;
     const float roundoff = 16 * FLT_EPSILON * std::max({1.f, std::abs(layout.left), std::abs(layout.right)});
@@ -138,15 +138,15 @@ PeakLabelCache::Boxes PeakLabelCache::place(const Layout& layout, Milliseconds b
 }
 
 void PeakLabelCache::draw(ImDrawList& draw, ImFont& font, float em, TimeRange range, ImVec2 min, ImVec2 max,
-                          std::span<const PeakSeries> series, unsigned count, std::optional<float> cursor,
+                          std::span<const PeakSeries> series, PeakLabelCounts counts, std::optional<float> cursor,
                           ChartOverlay* overlay) {
     const OverlayBrush brush(draw, overlay);
-    if (!count || max.x <= min.x || max.y <= min.y || range.end <= range.begin)
+    if ((!counts.chart && !counts.temperature) || max.x <= min.x || max.y <= min.y || range.end <= range.begin)
         return;
-    const auto peaks = rank(series, count).entries(count);
+    const auto peaks = rank(series, counts).entries();
     const float pad = std::max(2.f, em * .15f);
     Layout layout{min.x, min.y, max.x, max.y, em, range.end - range.begin, {}, static_cast<unsigned>(peaks.size())};
-    std::array<float, ChartPeaks::limit> x{};
+    std::array<float, RankedPeakLabels::limit> x{};
     for (unsigned i = 0; i < peaks.size(); ++i) {
         const auto& peak = peaks[i];
         const auto& s = series[peak.series];

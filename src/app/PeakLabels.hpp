@@ -14,37 +14,43 @@ struct PeakSeries {
     ImU32 color;
     float top, bottom;
 };
-inline ChartPeaks rankPeakLabels(std::span<const PeakSeries> series, unsigned count) {
-    ChartPeaks ranked;
-    std::optional<ChartPeak> hottest;
+struct PeakLabelCounts {
+    unsigned chart{}, temperature{};
+    bool operator==(const PeakLabelCounts&) const = default;
+};
+struct RankedPeakLabels {
+    static constexpr unsigned limit = 2 * ChartPeaks::limit;
+    std::array<ChartPeak, limit> peaks;
+    unsigned count{};
+    [[nodiscard]] std::span<const ChartPeak> entries() const {
+        return std::span(peaks).first(count);
+    }
+};
+inline RankedPeakLabels rankPeakLabels(std::span<const PeakSeries> series, PeakLabelCounts counts) {
+    ChartPeaks chart, temperature;
     for (unsigned i = 0; i < series.size(); ++i) {
         const auto& s = series[i];
-        if (!(s.limit > 0) || !std::isfinite(s.limit))
+        const bool thermal = s.unit == Unit::celsius;
+        if (!(thermal ? counts.temperature : counts.chart) || !(s.limit > 0) || !std::isfinite(s.limit))
             continue;
+        auto& candidates = thermal ? temperature : chart;
         for (auto p : s.peaks.entries()) {
             p.series = i;
             p.score = p.value / s.limit;
-            ranked.add(p);
-            if (s.unit == Unit::celsius && (!hottest || p.score > hottest->score))
-                hottest = p;
+            candidates.add(p);
         }
     }
-    if (count < 2 || !hottest ||
-        std::ranges::any_of(
-            ranked.entries(count), [&](const ChartPeak& peak) { return series[peak.series].unit == Unit::celsius; }))
-        return ranked;
-    // Keep room for a thermal peak when the user has asked for multiple labels.
-    ChartPeaks withTemperature;
-    for (const auto& peak : ranked.entries(count - 1))
-        withTemperature.add(peak);
-    withTemperature.add(*hottest);
-    return withTemperature;
+    // Both groups share collision avoidance after each has selected its own candidates.
+    RankedPeakLabels selected;
+    auto next = std::ranges::copy(chart.entries(counts.chart), selected.peaks.begin()).out;
+    next = std::ranges::copy(temperature.entries(counts.temperature), next).out;
+    selected.count = static_cast<unsigned>(next - selected.peaks.begin());
+    return selected;
 }
-// Series share the chart’s budget of up to three displayed labels.
 class PeakLabelCache {
   public:
     void draw(ImDrawList& draw, ImFont& font, float em, TimeRange range, ImVec2 min, ImVec2 max,
-              std::span<const PeakSeries> series, unsigned count, std::optional<float> cursor = {},
+              std::span<const PeakSeries> series, PeakLabelCounts counts, std::optional<float> cursor = {},
               ChartOverlay* overlay = nullptr);
 
   private:
@@ -69,7 +75,7 @@ class PeakLabelCache {
     struct Layout {
         float left{}, top{}, right{}, bottom{}, em{};
         Milliseconds span{};
-        std::array<Anchor, ChartPeaks::limit> anchors{};
+        std::array<Anchor, RankedPeakLabels::limit> anchors{};
         unsigned count{};
         bool operator==(const Layout&) const = default;
     };
@@ -79,25 +85,25 @@ class PeakLabelCache {
     };
     struct Placement {
         // A label can sit beside its marker, beside a previously placed box, or be hidden.
-        static constexpr unsigned marker = ChartPeaks::limit, hidden = marker + 1;
+        static constexpr unsigned marker = RankedPeakLabels::limit, hidden = marker + 1;
         unsigned beside{hidden};
         bool left{};
         float top{};
     };
-    using Boxes = std::array<Box, ChartPeaks::limit>;
+    using Boxes = std::array<Box, RankedPeakLabels::limit>;
     Boxes place(const Layout& layout, Milliseconds begin, std::optional<float> cursor,
-                const std::array<float, ChartPeaks::limit>& x);
+                const std::array<float, RankedPeakLabels::limit>& x);
     Layout layout_;
     Milliseconds layoutBegin_{};
     std::optional<float> layoutCursor_;
     float clearance_{};
-    std::array<Placement, ChartPeaks::limit> placements_{};
-    const ChartPeaks& rank(std::span<const PeakSeries> series, unsigned count);
+    std::array<Placement, RankedPeakLabels::limit> placements_{};
+    const RankedPeakLabels& rank(std::span<const PeakSeries> series, PeakLabelCounts counts);
     Label& prepareLabel(unsigned slot, const PeakSeries& series, double value, ImFont& font, float em);
     std::array<Input, 4> inputs_{};
     std::size_t sourceCount_{};
-    unsigned rankedCount_{};
-    ChartPeaks ranked_;
-    std::array<Label, ChartPeaks::limit> labels_{};
+    PeakLabelCounts rankedCounts_{};
+    RankedPeakLabels ranked_;
+    std::array<Label, RankedPeakLabels::limit> labels_{};
 };
 } // namespace procglass

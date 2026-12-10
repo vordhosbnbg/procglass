@@ -28,14 +28,21 @@ int main() {
         {Resource::network, "a;b=1"}, {Resource::memory, {}}, {Resource::disk, "disk-a"}});
     if (!savePreferences(path, custom) || loadPreferences(path) != custom)
         return 1;
-    for (int count = 0; count <= 3; ++count) {
-        custom.peakLabels = count;
-        custom.hoverContributors = 3 - count;
-        if (!savePreferences(path, custom) || loadPreferences(path) != custom)
-            return 1;
-    }
+    for (int count = 0; count <= 3; ++count)
+        for (int thermal = 0; thermal <= 3; ++thermal) {
+            custom.peakLabels = count;
+            custom.temperaturePeakLabels = thermal;
+            custom.hoverContributors = 3 - count;
+            if (!savePreferences(path, custom) || loadPreferences(path) != custom)
+                return 1;
+        }
+    std::ofstream(path) << "[Graphs]\nPeakLabels=0\n";
+    const auto legacy = loadPreferences(path);
+    if (legacy.peakLabels != 0 || legacy.temperaturePeakLabels != 1)
+        return 1;
     for (auto invalid : {"-1", "4", "bad"}) {
-        std::ofstream(path) << "[Graphs]\nPeakLabels=" << invalid << "\nHoverContributors=" << invalid << '\n';
+        std::ofstream(path) << "[Graphs]\nPeakLabels=" << invalid << "\nTemperaturePeakLabels=" << invalid
+                            << "\nHoverContributors=" << invalid << '\n';
         if (loadPreferences(path) != DesktopPreferences{})
             return 1;
     }

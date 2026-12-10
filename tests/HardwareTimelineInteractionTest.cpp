@@ -67,7 +67,8 @@ bool cachedPeakLabels() {
         draw.PushTexture(ImGui::GetIO().Fonts->TexRef);
         draw.PushClipRect({0, 0}, {640, 220});
         const int first = draw.VtxBuffer.Size;
-        labels.draw(draw, *ImGui::GetFont(), em, {begin, begin + 30s}, {20, 20}, {600, 180}, series, count, cursor);
+        labels.draw(draw, *ImGui::GetFont(), em, {begin, begin + 30s}, {20, 20}, {600, 180}, series, {count, 0},
+                    cursor);
         if (draw.VtxBuffer.Size == first)
             return std::vector<ImDrawVert>{};
         return std::vector<ImDrawVert>(draw.VtxBuffer.Data + first, draw.VtxBuffer.end());
@@ -1257,7 +1258,7 @@ bool retainedOverview(const procglass::HardwareHistory& history) {
     return retained;
 }
 
-bool temperaturePeakBudget() {
+bool independentPeakBudgets() {
     using namespace procglass;
     using namespace std::chrono_literals;
     ChartPeaks busy, thermal;
@@ -1265,17 +1266,26 @@ bool temperaturePeakBudget() {
     busy.add({2s, .8, .8});
     busy.add({3s, .7, .7});
     thermal.add({4s, 72, 72});
+    thermal.add({5s, 66, 66});
+    thermal.add({6s, 54, 54});
     const std::array series{PeakSeries{busy, "Busy", Unit::percent, 1, 0, 0, 100},
                             PeakSeries{thermal, "Temp", Unit::celsius, 120, 0, 0, 100}};
-    const auto single = rankPeakLabels(series, 1);
-    const auto pair = rankPeakLabels(series, 2);
-    const auto three = rankPeakLabels(series, 3);
-    return single.entries(1)[0].time == 1s && pair.entries(2)[1].time == 4s && three.entries()[1].time == 2s &&
-           three.entries()[2].time == 4s;
+    for (unsigned chart = 0; chart <= 3; ++chart)
+        for (unsigned temperature = 0; temperature <= 3; ++temperature) {
+            const auto ranked = rankPeakLabels(series, {chart, temperature});
+            const auto peaks = ranked.entries();
+            if (peaks.size() != chart + temperature ||
+                !std::ranges::all_of(peaks.first(chart), [](const auto& p) { return p.series == 0; }) ||
+                !std::ranges::all_of(peaks.last(temperature), [](const auto& p) { return p.series == 1; }))
+                return false;
+            if (temperature && (peaks[chart].time != 4s || peaks[chart].value != 72))
+                return false;
+        }
+    return true;
 }
 
 int main() {
-    if (!temperaturePeakBudget())
+    if (!independentPeakBudgets())
         return 1;
     using namespace std::chrono_literals;
     ImGui::CreateContext();

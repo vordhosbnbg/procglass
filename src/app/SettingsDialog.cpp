@@ -188,7 +188,9 @@ void SettingsDialog::draw(ImVec2 buttonPosition, Appearance& appearance, double 
         ImGui::SetItemTooltip("%s", hint);
         ImGui::PopID();
     };
-    countSlider("Peak labels", preferences.peakLabels, "Maximum number of recorded peaks to label on each chart.");
+    countSlider("Peak labels", preferences.peakLabels, "Maximum number of activity peaks to label on each chart.");
+    countSlider("Temperature peak labels", preferences.temperaturePeakLabels,
+                "Maximum number of temperature peaks to label on each chart.");
     countSlider("Hover contributors", preferences.hoverContributors,
                 "Show ranked contributors from the workload scan under the pointer.");
     ImGui::Separator();

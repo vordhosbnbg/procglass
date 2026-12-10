@@ -388,7 +388,7 @@ bool slidingScalarSpans() {
             const auto range = TimeRange{time - back - 480ms, time - back};
             const std::size_t gpu = (i / 27) % 2, io = i % 87 < 42 ? primaryIoDevice : 0;
             auto& plot = plots[k];
-            plot.prepare(history, range, widths[k], gpu, io, mask, false, ChartCapture::following);
+            plot.prepare(history, range, widths[k], gpu, io, mask, 0, ChartCapture::following);
             for (auto metric : metrics) {
                 auto reference = referenceSpans(history, range, widths[k], metric, gpu, io);
                 const auto m = static_cast<std::size_t>(std::ranges::find(metrics, metric) - metrics.begin());
@@ -457,7 +457,7 @@ bool bidirectionalScalarNavigation() {
             const auto mode = i == 0 ? ChartCapture::following : ChartCapture::pinned;
             FrameWork work;
             FrameWork::current = &work;
-            plot.prepare(history, range, pixels, 0, primaryIoDevice, mask, false, mode);
+            plot.prepare(history, range, pixels, 0, primaryIoDevice, mask, 0, mode);
             FrameWork::current = nullptr;
             if (i && (work.scalarReadings || work.plotScans))
                 return false;
@@ -475,7 +475,7 @@ bool bidirectionalScalarNavigation() {
         // Switching to the fallback painter must invalidate the previous captured range.
         const TimeRange latest{until - 100ms, time};
         for (auto mode : {ChartCapture::pinned, ChartCapture::visible}) {
-            plot.prepare(history, latest, pixels, 0, primaryIoDevice, mask, false, mode);
+            plot.prepare(history, latest, pixels, 0, primaryIoDevice, mask, 0, mode);
             for (auto metric : metrics)
                 if (!matchesReference(plot, metric, latest,
                                       referenceSpans(history, latest, pixels, metric, 0, primaryIoDevice)))
@@ -508,7 +508,7 @@ bool scalarRawResolution() {
         constexpr int pixels = 100;
         FrameWork work;
         FrameWork::current = &work;
-        plot.prepare(published, range, pixels, 0, primaryIoDevice, mask, false, ChartCapture::pinned);
+        plot.prepare(published, range, pixels, 0, primaryIoDevice, mask, 0, ChartCapture::pinned);
         FrameWork::current = nullptr;
         auto& spans = plot.capturedSpans(metric);
         for (auto change : spans.changes(123))
@@ -545,7 +545,7 @@ bool scalarAppendWork() {
             return false;
         FrameWork work;
         FrameWork::current = &work;
-        plot.prepare(history, {end - 3s, end}, 90, 0, primaryIoDevice, 1, true);
+        plot.prepare(history, {end - 3s, end}, 90, 0, primaryIoDevice, 1, 1);
         FrameWork::current = nullptr;
         if (work.scalarReadings != 1 || work.peakReadings != 1 || work.plotScans != (i == 0 ? 2u : 0u))
             return false;
@@ -558,7 +558,7 @@ bool scalarAppendWork() {
         spans.uploaded(1);
         FrameWork motion;
         FrameWork::current = &motion;
-        plot.prepare(history, {end - 3s + 1ms, end + 1ms}, 90, 0, primaryIoDevice, 1, true);
+        plot.prepare(history, {end - 3s + 1ms, end + 1ms}, 90, 0, primaryIoDevice, 1, 1);
         FrameWork::current = nullptr;
         for (auto r : spans.changes(1))
             if (r.begin != r.end)
@@ -583,7 +583,7 @@ bool preloadedMotion() {
             TimeRange range{end - 3100ms + Milliseconds{ms}, end - 100ms + Milliseconds{ms}};
             FrameWork work;
             FrameWork::current = &work;
-            plot.prepare(history, range, 900, 0, primaryIoDevice, 1, false, ChartCapture::following);
+            plot.prepare(history, range, 900, 0, primaryIoDevice, 1, 0, ChartCapture::following);
             FrameWork::current = nullptr;
             auto& captured = plot.capturedSpans(Metric::cpu);
             if (i > 1 && ms && work.plotScans)
@@ -604,7 +604,7 @@ bool preloadedMotion() {
         in.measured[Metric::cpu] = .95;
         if (!history.append(in))
             return false;
-        plot.prepare(history, pin, 900, 0, primaryIoDevice, 1, false, ChartCapture::pinned);
+        plot.prepare(history, pin, 900, 0, primaryIoDevice, 1, 0, ChartCapture::pinned);
         auto& captured = plot.capturedSpans(Metric::cpu);
         for (auto r : captured.changes(123))
             if (n && r.begin != r.end)
@@ -621,7 +621,7 @@ bool indexedPeaks() {
         (1u << static_cast<unsigned>(Metric::usedRam)) | (1u << static_cast<unsigned>(Metric::gpuBusy));
     Milliseconds time{};
     const auto compare = [&](TimeRange range, unsigned adapter) {
-        plot.prepare(history, range, 90, adapter, primaryIoDevice, mask, true);
+        plot.prepare(history, range, 90, adapter, primaryIoDevice, mask, mask);
         for (auto metric : {Metric::usedRam, Metric::gpuBusy}) {
             ChartPeaks reference;
             PeakFinder finder(range, reference, static_cast<unsigned>(metric));
@@ -685,12 +685,12 @@ bool settledPinnedPeaks() {
             if (!append(i))
                 return false;
         const TimeRange range{(74 + seed % 8) * 10ms, (100 - seed % 9) * 10ms};
-        pinned.prepare(history, range, 90, 0, primaryIoDevice, mask, true, ChartCapture::pinned);
+        pinned.prepare(history, range, 90, 0, primaryIoDevice, mask, mask, ChartCapture::pinned);
         for (unsigned i = 100; i < 134; ++i) {
             if (!append(i))
                 return false;
             history.discardBefore((i - 63) * 10ms + 3ms);
-            full.prepare(history, range, 90, 0, primaryIoDevice, mask, true);
+            full.prepare(history, range, 90, 0, primaryIoDevice, mask, mask);
             pinned.refreshPinnedPeaks(history, range, 0, primaryIoDevice);
             for (const auto metric : {Metric::usedRam, Metric::gpuBusy})
                 if (!std::ranges::equal(pinned.recordedPeaks(metric).entries(), full.recordedPeaks(metric).entries()))
@@ -708,7 +708,7 @@ bool pinnedPeakAtLiveEdge() {
         in.measured[Metric::cpu] = level;
         if (!history.append(in))
             return false;
-        plot.prepare(history, {100ms, 250ms}, 90, 0, primaryIoDevice, 1, true);
+        plot.prepare(history, {100ms, 250ms}, 90, 0, primaryIoDevice, 1, 1);
         const auto labels = plot.recordedPeaks(Metric::cpu).entries();
         if (i == 1 || i == 2) {
             if (labels.size() != 1 || labels[0].time != 100ms || labels[0].value != 7.)
@@ -732,7 +732,7 @@ bool recordedPeaks() {
     }
     HardwarePlot plot;
     for (int pixels : {1, 800}) {
-        plot.prepare(h, {0ms, 130ms}, pixels, 0, primaryIoDevice, mask, true);
+        plot.prepare(h, {0ms, 130ms}, pixels, 0, primaryIoDevice, mask, mask);
         const auto& peaks = plot.recordedPeaks(Metric::diskRead);
         for (unsigned n = 0; n <= 3; ++n)
             if (peaks.entries(n).size() != n)
@@ -740,15 +740,15 @@ bool recordedPeaks() {
         const auto p = peaks.entries();
         if (p[0].value != 9 || p[0].time != 40ms || p[1].time != 60ms || p[2].time != 10ms || p[2].value != 8)
             return false;
-        plot.prepare(h, {11ms, 39ms}, pixels, 0, primaryIoDevice, mask, true);
+        plot.prepare(h, {11ms, 39ms}, pixels, 0, primaryIoDevice, mask, mask);
         if (!plot.recordedPeaks(Metric::diskRead).entries().empty())
             return false;
-        plot.prepare(h, {80ms, 130ms}, pixels, 0, primaryIoDevice, mask, true);
+        plot.prepare(h, {80ms, 130ms}, pixels, 0, primaryIoDevice, mask, mask);
         const auto q = plot.recordedPeaks(Metric::diskRead).entries();
         if (q.size() != 2 || q.front().time != 90ms || q.back().time != 110ms)
             return false;
     }
-    plot.prepare(h, {80ms, 130ms}, 1, 0, primaryIoDevice, mask, false);
+    plot.prepare(h, {80ms, 130ms}, 1, 0, primaryIoDevice, mask, 0);
     return plot.recordedPeaks(Metric::diskRead).entries().empty();
 }
 bool thermalPeaks() {
@@ -761,12 +761,26 @@ bool thermalPeaks() {
     history.observeTemperatures(0s, 1s, at(40), at(82), true);
     history.observeTemperatures(1s, 2s, at(82), at(48), true);
     history.observeTemperatures(2s, 3s, at(48), at(47), true);
+    for (auto [start, value] : {std::pair{0s, .1}, std::pair{1s, .9}, std::pair{2s, .2}}) {
+        HardwareInterval interval{start, start + 1s, {}};
+        interval.measured[Metric::cpu] = value;
+        if (!history.append(interval))
+            return false;
+    }
     HardwarePlot plot;
     constexpr auto metric = Metric::cpuTemperature;
-    const auto mask = 1u << static_cast<unsigned>(metric);
-    plot.prepare(history, {0s, 3s}, 2, UINT16_MAX, primaryIoDevice, mask, true, ChartCapture::following);
+    constexpr auto thermal = 1u << static_cast<unsigned>(metric);
+    constexpr auto activity = 1u << static_cast<unsigned>(Metric::cpu);
+    const TimeRange range{0s, 3s};
+    plot.prepare(history, range, 2, UINT16_MAX, primaryIoDevice, thermal | activity, thermal, ChartCapture::following);
     const auto peaks = plot.recordedPeaks(metric).entries();
-    return peaks.size() == 1 && peaks[0].value == 82 && peaks[0].time == 1s;
+    if (peaks.size() != 1 || peaks[0].value != 82 || peaks[0].time != 1s ||
+        !plot.recordedPeaks(Metric::cpu).entries().empty())
+        return false;
+    plot.prepare(history, range, 2, UINT16_MAX, primaryIoDevice, thermal | activity, activity, ChartCapture::pinned);
+    plot.refreshPinnedPeaks(history, range, UINT16_MAX, primaryIoDevice);
+    return plot.recordedPeaks(metric).entries().empty() && !plot.spans(metric).empty() &&
+           plot.recordedPeaks(Metric::cpu).entries().size() == 1;
 }
 
 int main() {

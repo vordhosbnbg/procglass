@@ -450,7 +450,7 @@ bool HardwarePlot::SpanSeries::update(const IntervalRing<T>& input, PlotParts<T>
 }
 
 void HardwarePlot::prepare(const HardwareHistory& history, TimeRange range, int pixels, std::size_t gpuSlot,
-                           std::size_t ioSlot, std::uint32_t metrics, bool markPeaks, ChartCapture capture) {
+                           std::size_t ioSlot, std::uint32_t metrics, std::uint32_t peakMetrics, ChartCapture capture) {
     const auto aggregate = PlotParts{history.intervals(range.begin, range.end)};
     const auto requestedWidth = bucketWidth(range, pixels);
     for (unsigned m = 0; m < series_.size(); ++m) {
@@ -514,7 +514,7 @@ void HardwarePlot::prepare(const HardwareHistory& history, TimeRange range, int 
                             series.window->select(visible, first, series.spans.view(), width);
                     }
                 }
-                if (markPeaks && metric != Metric::ramTotal && metric != Metric::vramTotal)
+                if ((peakMetrics & bit) && metric != Metric::ramTotal && metric != Metric::vramTotal)
                     preparePeaks(series.peaks, ring, range, metric, adapter);
                 else
                     series.peaks.reset();
@@ -524,6 +524,7 @@ void HardwarePlot::prepare(const HardwareHistory& history, TimeRange range, int 
             series = {};
     }
     metrics_ = metrics;
+    peakMetrics_ = metrics & peakMetrics;
 }
 
 void HardwarePlot::refreshPinnedPeaks(const HardwareHistory& history, TimeRange range, std::size_t gpuSlot,
@@ -531,7 +532,7 @@ void HardwarePlot::refreshPinnedPeaks(const HardwareHistory& history, TimeRange 
     for (unsigned m = 0; m < series_.size(); ++m) {
         const auto metric = static_cast<Metric>(m);
         auto& series = series_[m];
-        if (!(metrics_ & (1u << m)) || !series.ring || metric == Metric::ramTotal || metric == Metric::vramTotal)
+        if (!(peakMetrics_ & (1u << m)) || !series.ring || metric == Metric::ramTotal || metric == Metric::vramTotal)
             continue;
         history.forMetric(
             metric, gpuSlot,

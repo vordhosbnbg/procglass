@@ -6,7 +6,6 @@
 
 namespace procglass {
 namespace {
-constexpr float thickness = 1.3f;
 constexpr std::array<unsigned, 18> strokeIndices{5, 1, 2, 2, 6, 5, 5, 1, 0, 0, 4, 5, 6, 2, 3, 3, 7, 6};
 
 // ImGui's open, thick AA stroke has four vertices at each end. Keeping the two endpoints
@@ -51,38 +50,8 @@ template <bool horizontal> void writeStroke(ImDrawList& draw, ImVec2 a, ImVec2 b
 }
 } // namespace
 
-void drawDashedStaircase(ImDrawList& draw, const ChartView& spans, TimeRange range, ImVec2 origin, ImVec2 size,
-                         double limit, ImU32 stroke) {
-    constexpr float period = 8, ink = 5;
-    if (range.end <= range.begin || !(limit > 0) || size.y <= 1)
-        return;
-    const auto dash = [&](float begin, float end, float axis, float base, bool horizontal) {
-        for (auto x = base + period * std::floor((begin - base + .5f) / period) - .5f; x < end; x += period) {
-            const auto left = std::max(begin, x), right = std::min(end, x + ink);
-            if (left < right)
-                draw.AddLine(horizontal ? ImVec2{left, axis} : ImVec2{axis, left},
-                             horizontal ? ImVec2{right, axis} : ImVec2{axis, right}, stroke, thickness);
-        }
-    };
-    const auto xAt = [&](Milliseconds t) {
-        return origin.x + size.x * (std::clamp(t, range.begin, range.end) - range.begin) / (range.end - range.begin);
-    };
-    Milliseconds previousEnd{};
-    float previousY = noReading;
-    for (auto part : spans.parts)
-        for (const auto& span : part) {
-            const auto x = xAt(span.begin);
-            const float y = origin.y + (size.y - 1) * (1 - std::clamp(span.peak / limit, 0., 1.));
-            if (previousEnd == span.begin && std::isfinite(previousY))
-                dash(std::min(y, previousY), std::max(y, previousY), x, origin.y, false);
-            dash(x, xAt(span.end), y, origin.x, true);
-            previousEnd = span.end;
-            previousY = y;
-        }
-}
-
 void drawStaircase(ImDrawList& draw, const ChartView& spans, TimeRange range, ImVec2 origin, ImVec2 size, double limit,
-                   ImU32 stroke, ImU32 fill) {
+                   ImU32 stroke, ImU32 fill, float thickness) {
     if (((stroke | fill) & IM_COL32_A_MASK) == 0 || !(limit > 0) || !std::isfinite(limit) || range.end <= range.begin)
         return;
     const double pixelsPerMs = double(size.x) / (range.end - range.begin).count();

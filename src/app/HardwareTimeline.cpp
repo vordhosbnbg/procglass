@@ -62,18 +62,15 @@ std::array<PeakSeries, 4> peakSeries(const HardwarePlot& plot, const Row& row, d
 
 void paintSeries(ImDrawList& draw, ChartPainter* painter, unsigned slot, HardwarePlot& plot, TimeRange range,
                  Metric metric, double limit, ImVec2 origin, float width, float height, ImU32 color, bool filled,
-                 float opacity = 1.f, bool dashed = false) {
+                 float opacity = 1.f, bool thin = false) {
     TraceChartVertices trace(draw.VtxBuffer.Size);
     const auto rgb = color & ~IM_COL32_A_MASK;
     const auto stroke = rgb | (static_cast<ImU32>(255 * opacity) << IM_COL32_A_SHIFT);
     const auto fill = filled ? rgb | (static_cast<ImU32>(64 * opacity) << IM_COL32_A_SHIFT) : 0;
     if (painter && painter->queue(slot, plot.capturedSpans(metric), plot.spans(metric), range,
-                                  {origin, {width, height}, limit, stroke, fill, dashed}, draw))
+                                  {origin, {width, height}, limit, stroke, fill, thin}, draw))
         return;
-    if (dashed)
-        drawDashedStaircase(draw, plot.spans(metric), range, origin, {width, height}, limit, stroke);
-    else
-        drawStaircase(draw, plot.spans(metric), range, origin, {width, height}, limit, stroke, fill);
+    drawStaircase(draw, plot.spans(metric), range, origin, {width, height}, limit, stroke, fill, thin ? 1.f : 1.3f);
 }
 std::size_t ioSlot(GraphRow graph) {
     return graph.resource == Resource::disk || graph.resource == Resource::network ? graph.slot : primaryIoDevice;
@@ -100,6 +97,14 @@ std::uint32_t metricMask(const Row& row) {
     if (row.first == Metric::usedRam)
         mask |= 1u << static_cast<unsigned>(Metric::ramTotal);
     return mask;
+}
+PeakLabelCounts peakCounts(const DesktopPreferences& preferences) {
+    return {static_cast<unsigned>(preferences.peakLabels), static_cast<unsigned>(preferences.temperaturePeakLabels)};
+}
+std::uint32_t peakMetricMask(const Row& row, PeakLabelCounts counts) {
+    const auto thermal = row.temperature == absent ? 0u : (1u << static_cast<unsigned>(row.temperature));
+    const auto chart = counts.chart ? metricMask(row) & ~thermal : 0u;
+    return chart | (counts.temperature ? thermal : 0u);
 }
 Milliseconds inspectedTime(TimeRange range, float fraction) {
     const auto duration = (range.end - range.begin).count();
@@ -192,7 +197,7 @@ void HardwareTimeline::paintPlot(ImDrawList& draw, unsigned i, const PlotRow& pa
                     plotEnd - band - plotTop, colors.secondary, false);
     if (row.temperature != absent)
         paintSeries(draw, painter, i * 4 + 3, plot, range, row.temperature, temperatureLimit, {plotX, plotTop},
-                    plotWidth, plotEnd - band - plotTop, colors.temperature, false, .78f, true);
+                    plotWidth, plotEnd - band - plotTop, colors.temperature, false, .58f, true);
     if (band) {
         brush.line({plotX, plotEnd - band}, {plotX + plotWidth, plotEnd - band}, colors.divider);
         paintSeries(draw, painter, i * 4 + 2, plot, range, row.stall, 1, {plotX, plotEnd - band + 1}, plotWidth,
@@ -204,11 +209,11 @@ void HardwareTimeline::paintPlot(ImDrawList& draw, unsigned i, const PlotRow& pa
         brush.line({xAt(paintedSelection->begin), plotTop}, {xAt(paintedSelection->begin), plotEnd},
                    colors.selectionEdge);
     }
-    if (settings_.preferences.peakLabels) {
+    const auto counts = peakCounts(settings_.preferences);
+    if (counts.chart || (counts.temperature && row.temperature != absent)) {
         const auto series = peakSeries(plot, row, limit, colors, plotTop, plotEnd, band);
         peakLabels_[i].draw(draw, *motion_.face, motion_.line, range, {plotX, plotTop}, {plotX + plotWidth, plotEnd},
-                            series, settings_.preferences.peakLabels,
-                            hover ? std::optional<float>(xAt(*hover)) : std::nullopt, overlay);
+                            series, counts, hover ? std::optional<float>(xAt(*hover)) : std::nullopt, overlay);
     }
     if (hover)
         brush.line({xAt(*hover), plotTop}, {xAt(*hover), plotEnd}, ImGui::GetColorU32(ImGuiCol_Text));
@@ -485,7 +490,7 @@ bool HardwareTimeline::drawMotion(const HardwareHistory& history, Milliseconds c
             const auto& row = rows[static_cast<unsigned>(pane.graph.resource)];
             auto& plot = plots_[i];
             plot.prepare(history, range, motion_.pixels, pane.graph.slot, ioSlot(pane.graph), metricMask(row),
-                         settings_.preferences.peakLabels > 0,
+                         peakMetricMask(row, peakCounts(settings_.preferences)),
                          view_.following() ? ChartCapture::following : ChartCapture::pinned);
             const auto axis = axisLimit(plot, row);
             const auto readings =
@@ -600,20 +605,20 @@ bool HardwareTimeline::pinUnchanged(const HardwareHistory& history, Milliseconds
         pinInputs(history, captured, stacks, workloads) != pinnedInputs_)
         return false;
     // A later reading outside the pin can settle a plateau whose summit is still on screen.
-    const auto count = settings_.preferences.peakLabels;
-    if (count) {
+    const auto counts = peakCounts(settings_.preferences);
+    if (counts.chart || counts.temperature) {
         for (unsigned i = 0; i < pinnedRows_; ++i) {
             const auto& pane = motion_.rows[i];
             const auto& row = rows[static_cast<unsigned>(pane.graph.resource)];
             auto& plot = plots_[i];
             const auto ranked = [&] {
                 return rankPeakLabels(
-                    peakSeries(plot, row, pane.axis, appearance_.palette(), pane.min.y, pane.max.y, pane.band), count);
+                    peakSeries(plot, row, pane.axis, appearance_.palette(), pane.min.y, pane.max.y, pane.band), counts);
             };
             const auto before = ranked();
             plot.refreshPinnedPeaks(history, range, pane.graph.slot, ioSlot(pane.graph));
             const auto after = ranked();
-            if (!std::ranges::equal(before.entries(count), after.entries(count))) {
+            if (!std::ranges::equal(before.entries(), after.entries())) {
                 pinnedRows_ = 0;
                 return false;
             }
@@ -733,7 +738,8 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
         ImGui::End();
         return;
     }
-    peakLabels_.resize(settings_.preferences.peakLabels ? graphs.count : 0);
+    const auto counts = peakCounts(settings_.preferences);
+    peakLabels_.resize(counts.chart || counts.temperature ? graphs.count : 0);
     if (!rowCount) {
         ImGui::TextDisabled("No graphs selected");
         ImGui::End();
@@ -1012,7 +1018,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
     for (int i = 0; i < rowCount; ++i) {
         const auto& row = rowAt(i);
         plots_[i].prepare(history, range, pixels, visible[i].slot, ioSlotAt(i), metricMask(row),
-                          settings_.preferences.peakLabels > 0,
+                          peakMetricMask(row, peakCounts(settings_.preferences)),
                           !painter            ? ChartCapture::visible
                           : view_.following() ? ChartCapture::following
                                               : ChartCapture::pinned);

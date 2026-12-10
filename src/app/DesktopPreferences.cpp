@@ -26,6 +26,7 @@ DesktopPreferences loadPreferences(const fs::path& path) {
             value = count;
     };
     readCount("PeakLabels", preferences.peakLabels);
+    readCount("TemperaturePeakLabels", preferences.temperaturePeakLabels);
     readCount("HoverContributors", preferences.hoverContributors);
     if (g_key_file_has_key(file, "Graphs", "Rows", nullptr)) {
         gsize count{};
@@ -62,6 +63,7 @@ bool savePreferences(const fs::path& path, const DesktopPreferences& preferences
     g_key_file_set_boolean(file, "Desktop", "MinimizeToTrayOnClose", preferences.minimizeToTrayOnClose);
     g_key_file_set_boolean(file, "Desktop", "StartMinimizedInTray", preferences.startMinimizedInTray);
     g_key_file_set_integer(file, "Graphs", "PeakLabels", preferences.peakLabels);
+    g_key_file_set_integer(file, "Graphs", "TemperaturePeakLabels", preferences.temperaturePeakLabels);
     g_key_file_set_integer(file, "Graphs", "HoverContributors", preferences.hoverContributors);
     if (preferences.graphs.rows) {
         std::array<std::string, GraphLayout::limit> encoded;

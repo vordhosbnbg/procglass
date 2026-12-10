@@ -3,8 +3,6 @@
 layout(location = 0) in uvec2 capture;
 layout(location = 1) in vec2 values;
 layout(location = 0) out vec4 ink;
-layout(location = 1) out float dashPosition;
-layout(location = 2) flat out uint dashed;
 
 struct Span { uvec2 capture; vec2 values; };
 
@@ -57,7 +55,6 @@ void main() {
     vec2 x = view.origin.x + vec2(delta) * (view.size.x / float(view.durationMs));
     float y = heightAt(span.values.x);
     int vertex = gl_VertexIndex;
-    dashed = (view.spanInfo >> 30u) & 1u;
     vec2 pos;
     if (vertex < 4) {
         pos = vec2(vertex == 0 || vertex == 3 ? x.x : x.y, vertex < 2 ? y : view.origin.y + view.size.y);
@@ -71,7 +68,8 @@ void main() {
         float normal = horizontal ? -sign(x.y - x.x) : sign(y - previous);
         pos = vec2(horizontal && local >= 4 ? x.y : x.x, !horizontal && local < 4 ? previous : y) + 0.5;
         int edge = local % 4;
-        float inner = (1.3 - view.fringe) * 0.5;
+        float width = (view.spanInfo & 0x40000000u) != 0u ? 1.0 : 1.3;
+        float inner = max(0.0, width - view.fringe) * 0.5;
         float distance = edge == 0 || edge == 3 ? inner + view.fringe : inner;
         distance *= edge < 2 ? normal : -normal;
         pos += horizontal ? vec2(0.0, distance) : vec2(distance, 0.0);
@@ -79,6 +77,5 @@ void main() {
         if (edge == 0 || edge == 3)
             ink.a = 0.0;
     }
-    dashPosition = vertex >= 12 ? pos.x - view.origin.x : pos.y - view.origin.y;
     gl_Position = vec4(pos * view.scale + view.translation, 0, 1);
 }

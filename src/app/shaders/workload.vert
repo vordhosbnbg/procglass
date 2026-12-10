@@ -3,8 +3,6 @@ layout(location = 0) in uvec2 capture;
 layout(location = 1) in vec4 values;
 layout(location = 2) in uint coverage;
 layout(location = 0) out vec4 ink;
-layout(location = 1) out float dashPosition;
-layout(location = 2) flat out uint dashed;
 
 layout(push_constant) uniform View {
     vec2 scale, translate, origin;
@@ -14,8 +12,6 @@ layout(push_constant) uniform View {
 } view;
 
 void main() {
-    dashPosition = 0.0;
-    dashed = 0u;
     int v = gl_VertexIndex;
     uint bit = 1u << view.metric;
     bool marker = v >= 12;

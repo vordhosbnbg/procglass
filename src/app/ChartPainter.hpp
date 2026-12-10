@@ -10,7 +10,7 @@ struct ChartStyle {
     ImVec2 origin, size;
     double limit;
     ImU32 stroke, fill;
-    bool dashed{};
+    bool thin{};
 };
 struct WorkSpan;
 enum class WorkMetric : unsigned;

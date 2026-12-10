@@ -247,7 +247,7 @@ void WorkloadTrackView::paintRow(ImDrawList& draw, ChartPainter* painter, unsign
                                 PeakSeries{plot_.peaks(WorkMetric::writes), "Write", units[index], row.limit,
                                            tint(colors.secondary), top, bottom}};
         peakLabels_[index].draw(draw, *face_, line_, viewport, {plotMin_.x, top}, {plotMax_.x, bottom},
-                                std::span(labels).first(io ? 2 : 1), peakLabels,
+                                std::span(labels).first(io ? 2 : 1), {static_cast<unsigned>(peakLabels), 0},
                                 hover ? std::optional<float>(xAt(*hover)) : std::nullopt, overlay);
     }
     if (hover)

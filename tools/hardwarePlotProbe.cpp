@@ -31,7 +31,7 @@ bool measure(int pixels, bool markPeaks) {
         if (!history.append(sample))
             return false;
         const double start = threadNanoseconds();
-        plot.prepare(history, {end - 30s, end}, pixels, 0, primaryIoDevice, mask, markPeaks);
+        plot.prepare(history, {end - 30s, end}, pixels, 0, primaryIoDevice, mask, markPeaks ? mask : 0);
         const double elapsed = threadNanoseconds() - start;
         if (i < warmup)
             continue;

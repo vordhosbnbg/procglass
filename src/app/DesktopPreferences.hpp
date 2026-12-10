@@ -8,6 +8,7 @@ struct DesktopPreferences {
     bool startMinimizedInTray{true};
     GraphLayout graphs{};
     int peakLabels{1};
+    int temperaturePeakLabels{1};
     int hoverContributors{3};
     bool operator==(const DesktopPreferences&) const = default;
 };

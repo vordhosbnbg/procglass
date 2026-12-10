@@ -221,7 +221,7 @@ void VulkanCharts::paint(const ImDrawCmd& cmd, DrawPlan* plan) {
                     s.stroke,
                     s.fill,
                     first,
-                    item.slice.count | (item.slice.hasEdges ? 0x80000000u : 0u) | (s.dashed ? 0x40000000u : 0u),
+                    item.slice.count | (item.slice.hasEdges ? 0x80000000u : 0u) | (s.thin ? 0x40000000u : 0u),
                     item.slice.edges};
     if (plan) {
         const unsigned skip = (s.fill & IM_COL32_A_MASK) ? 0 : 6;
