@@ -21,11 +21,13 @@
 #include <glib-unix.h>
 
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <cinttypes>
 #include <cstdio>
 #include <memory>
 #include <string_view>
+#include <vector>
 
 namespace procglass {
 namespace {
@@ -71,11 +73,30 @@ GSource* deadlineSource(GSourceFunc function, void* data) {
     g_source_attach(source, nullptr);
     return source;
 }
+
+std::vector<TrayGraph> createTrayGraphs() {
+    std::vector<TrayGraph> graphs;
+    if (const char* value = g_getenv("PROCGLASS_TRAY_PIXELS")) {
+        const std::string_view text{value};
+        int extent{};
+        const auto result = std::from_chars(text.data(), text.data() + text.size(), extent);
+        if (result.ec == std::errc{} && result.ptr == text.data() + text.size() && extent >= TrayGraph::minExtent &&
+            extent <= TrayGraph::maxExtent) {
+            graphs.emplace_back(extent);
+            return graphs;
+        }
+    }
+    graphs.reserve(TrayGraph::defaultExtents.size());
+    for (const int extent : TrayGraph::defaultExtents)
+        graphs.emplace_back(extent);
+    return graphs;
+}
+
 class Desktop {
   public:
     explicit Desktop(DesktopSource source, WorkloadOptions options)
         : source_(source), workloadOptions_(options), loop_(g_main_loop_new(nullptr, false)),
-          tray_(graph_, onTrayAction, this) {}
+          tray_(trayGraphs_, onTrayAction, this) {}
     ~Desktop() {
         frameClock_.cancel();
         if (animationSource_) {
@@ -130,7 +151,6 @@ class Desktop {
                     return G_SOURCE_CONTINUE;
                 },
                 this);
-            graph_.draw(snapshot_.history, snapshot_.end);
         } else {
             replay_ = std::make_unique<CpuCapture>(replayDevices(), ReplayCpuReading::ticksPerSecond);
             replayTracking_ = resolveGraphs(savedPreferences_.graphs, replay_->snapshot().devices).tracking;
@@ -199,8 +219,11 @@ class Desktop {
     }
 
     void updateTray() {
-        graph_.draw(snapshot_.history, snapshot_.end);
-        tray_.publish();
+        bool advanced = false;
+        for (auto& graph : trayGraphs_)
+            advanced |= graph.advance(snapshot_.history, snapshot_.end);
+        if (advanced)
+            tray_.publish();
     }
 
     void updateViews(bool hardwareChanged) {
@@ -639,7 +662,7 @@ class Desktop {
     TrackingSources replayTracking_;
     GSource* replaySource_{};
     gint64 replayOriginUs_{};
-    TrayGraph graph_;
+    std::vector<TrayGraph> trayGraphs_ = createTrayGraphs();
     PlasmaTray tray_;
     SDL_Window* window_{};
     std::unique_ptr<TimelineRenderer> renderer_;

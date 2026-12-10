@@ -20,8 +20,8 @@ constexpr char itemXml[] = R"xml(<node><interface name="org.kde.StatusNotifierIt
 </interface></node>)xml";
 } // namespace
 
-PlasmaTray::PlasmaTray(const TrayGraph& graph, TrayHandler handler, void* context)
-    : graph_(graph), handler_(handler), context_(context), menu_(handler, context) {}
+PlasmaTray::PlasmaTray(std::span<const TrayGraph> graphs, TrayHandler handler, void* context)
+    : graphs_(graphs), handler_(handler), context_(context), menu_(handler, context) {}
 
 PlasmaTray::~PlasmaTray() {
     g_clear_object(&watcher_);
@@ -37,8 +37,11 @@ GVariant* PlasmaTray::property(const char* name) const {
     if (std::strcmp(name, "IconPixmap") == 0) {
         GVariantBuilder entries;
         g_variant_builder_init(&entries, G_VARIANT_TYPE("a(iiay)"));
-        auto* bytes = g_variant_new_fixed_array(G_VARIANT_TYPE_BYTE, graph_.pixels.data(), sizeof(graph_.pixels), 1);
-        g_variant_builder_add(&entries, "(ii@ay)", TrayGraph::extent, TrayGraph::extent, bytes);
+        for (const auto& graph : graphs_) {
+            const auto pixels = graph.pixels();
+            auto* bytes = g_variant_new_fixed_array(G_VARIANT_TYPE_BYTE, pixels.data(), pixels.size_bytes(), 1);
+            g_variant_builder_add(&entries, "(ii@ay)", graph.extent(), graph.extent(), bytes);
+        }
         return g_variant_builder_end(&entries);
     }
     if (std::strcmp(name, "ItemIsMenu") == 0)

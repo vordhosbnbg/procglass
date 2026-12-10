@@ -57,8 +57,11 @@ def exerciseTray(executable, live, trace):
                     (WATCHER, "RegisteredStatusNotifierItems"))[0]
 
     previous = set(registered())
-    app = subprocess.Popen([executable] if live else [executable, "--tray-replay"],
-                           env={**os.environ, "PROCGLASS_TRACE_FRAMES": "1"}, stderr=trace)
+    env = {**os.environ, "PROCGLASS_TRACE_FRAMES": "1"}
+    customPixels = env.get("PROCGLASS_TRAY_PIXELS", "")
+    sizes = [int(customPixels)] if customPixels.isascii() and customPixels.isdecimal() and (
+        16 <= int(customPixels) <= 128) else [32, 48, 64]
+    app = subprocess.Popen([executable] if live else [executable, "--tray-replay"], env=env, stderr=trace)
     try:
         def ownItem():
             for item in set(registered()) - previous:
@@ -71,10 +74,11 @@ def exerciseTray(executable, live, trace):
 
         def pixmap():
             props, = call(service, path, PROPERTIES, "GetAll", "(s)", (ITEM,))
-            width, height, data = props["IconPixmap"][0]
+            images = props["IconPixmap"]
             assert props["Id"] == "procglass" and not props["ItemIsMenu"]
-            assert (width, height, len(data)) == (32, 32, 4096)
-            return data
+            assert [(width, height, len(data)) for width, height, data in images] == [
+                (size, size, size * size * 4) for size in sizes]
+            return [data for _, _, data in images]
 
         initial = pixmap()
         waitFor(lambda: pixmap() != initial)

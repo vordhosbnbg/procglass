@@ -9,7 +9,7 @@ namespace procglass {
 
 class PlasmaTray {
   public:
-    PlasmaTray(const TrayGraph& graph, TrayHandler handler, void* context);
+    PlasmaTray(std::span<const TrayGraph> graphs, TrayHandler handler, void* context);
     ~PlasmaTray();
     PlasmaTray(const PlasmaTray&) = delete;
     PlasmaTray& operator=(const PlasmaTray&) = delete;
@@ -24,7 +24,7 @@ class PlasmaTray {
     void registerWithHost();
     void setAvailable(bool available);
     GVariant* property(const char* name) const;
-    const TrayGraph& graph_;
+    std::span<const TrayGraph> graphs_;
     TrayHandler handler_;
     void* context_;
     GDBusConnection* bus_{};

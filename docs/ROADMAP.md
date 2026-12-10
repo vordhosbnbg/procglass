@@ -1,6 +1,6 @@
 # ProcGlass roadmap
 
-Updated 2026-12-09. The default executable records a CPU tray graph and synchronized CPU, RAM, disk, network and per-adapter GPU and VRAM history for the Vulkan timeline. Default workload capture uses the 100 ms BPF iterator when available and four-second procfs otherwise. The desktop also supports deterministic replay. [Build and run](../README.md) · [Ownership decision](architecture/0001-history-and-presentation.md)
+Updated 2026-12-10. The default executable records a CPU tray graph and synchronized CPU, RAM, disk, network and per-adapter GPU and VRAM history for the Vulkan timeline. Default workload capture uses the 100 ms BPF iterator when available and four-second procfs otherwise. The desktop also supports deterministic replay. [Build and run](../README.md) · [Ownership decision](architecture/0001-history-and-presentation.md)
 
 Stable IDs survive reordering. **Pending** items describe the implementation path. **Exploration** items preserve a question, its prerequisites, and the evidence needed to adopt a solution. Move an item to **In progress** when work begins and to **Done** after its acceptance checks pass. Record the date, preset, checks run, and outstanding platform limits. Keep long results in a linked report when needed. Run `python3 tools/checkRoadmap.py` after moving or adding items.
 
@@ -49,6 +49,12 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-057 · Render native tray sizes and step by whole columns
+
+**Depends on** R-002. Measure the physical Plasma tray icon against the supplied bitmap. Render directly into native-sized bitmaps, including the measured size. Keep 30 seconds in the chart and advance one pixel per completed capture-time column. Preserve prior columns, short peaks, zero and blank gaps. Check that the host displays the measured variant without filtering and that late samples catch up without drifting the time axis.
+
+**Completed 2026-12-10 · 0.12.2.** On the 200% Plasma panel the old 32-pixel bitmap occupied a 64 × 64 physical slot. The old capture had 684 pixels outside the source palette. The new capture had zero with both the default 32, 48 and 64 pixel variants and the single-size override. Each bitmap retains the peak in fixed capture-time columns over 30 seconds. Once a column closes, it moves intact at each step. The 64-pixel bitmap uses 62 data columns, with a mean step of 484 ms. `app.tray-graph` checked exact boundaries, pixel copying, short peaks, zero, gaps, catch-up and expiry. Both Clang presets passed 27/27. The isolated Plasma lifecycle check passed with the default variants and a 60-pixel override. StatusNotifierItem hosts select their own display size. [Tray sizing](../README.md#what-runs-today)
 
 ### R-056 · Enable automatic workload capture at desktop startup
 
