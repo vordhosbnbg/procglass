@@ -1,6 +1,8 @@
 #include "app/PlasmaTray.hpp"
 
+#include "app/MetricFormat.hpp"
 #include "app/TrayGraph.hpp"
+#include "core/WorkloadRanking.hpp"
 
 #include <charconv>
 #include <cstdio>
@@ -33,6 +35,95 @@ int trayExtent() {
     }
     return TrayGraph::defaultExtent;
 }
+using namespace std::chrono_literals;
+struct TrayReading {
+    double value{noReading};
+    Unit unit{Unit::percent};
+    double cpuCapacity{};
+};
+TrayReading latestReading(const CpuHistory& cpu, const HardwareHistory& hardware, GraphRow row, Milliseconds end) {
+    if (row.resource == Resource::cpu) {
+        const auto parts = cpu.intervals();
+        const auto part = parts[1].empty() ? parts[0] : parts[1];
+        if (!part.empty() && part.back().end == end)
+            return {part.back().busyFraction, Unit::percent, part.back().capacityCores};
+        return {};
+    }
+    const auto value = [&](Metric metric) {
+        double reading = noReading;
+        hardware.forMetric(
+            metric, row.slot,
+            [&](const auto& ring) {
+                if (const auto* sample = ring.at(end - 1ms); sample && sample->end == end)
+                    reading = sample->endValue(metric, row.slot);
+            },
+            row.slot);
+        return reading;
+    };
+    switch (row.resource) {
+    case Resource::memory:
+        return {value(Metric::usedRam), Unit::bytes};
+    case Resource::disk:
+        return {value(Metric::diskRead) + value(Metric::diskWrite), Unit::bytesPerSecond};
+    case Resource::network:
+        return {value(Metric::receive) + value(Metric::transmit), Unit::bytesPerSecond};
+    case Resource::gpu:
+        return {value(Metric::gpuBusy), Unit::percent};
+    case Resource::vram:
+        return {value(Metric::vramUsed), Unit::bytes};
+    case Resource::cpu:
+        return {};
+    }
+    return {};
+}
+
+const ContributorList* trayContributors(HoverContributors& ranking, const WorkloadHistory& history,
+                                        ContributorScope scope, Milliseconds end) {
+    if (usesGpuAdapter(scope.resource) && history.hasClientObservations(scope.resource, scope.device)) {
+        const auto* reading = history.deviceObservation(scope.resource, scope.device, end).reading;
+        const auto frames = history.frameCount();
+        const auto scan = frames ? history.frame(frames - 1).end - history.frame(frames - 1).begin : 0ms;
+        const auto window = std::max(scope.resource == Resource::gpu ? 2000ms : 4000ms, 2 * scan);
+        if (reading && reading->available && end - reading->begin <= window)
+            return &ranking.prepareDevice(history, *reading, scope);
+        return nullptr;
+    }
+    const auto kind = contributorKind(history, scope);
+    const auto count = history.frameCount(kind);
+    if (!count)
+        return nullptr;
+    const auto& newest = history.frame(count - 1, kind);
+    const auto* frame = newest.end <= end ? &newest : history.at(end, kind);
+    if (!frame || end - frame->end > std::max(1000ms, 2 * (frame->end - frame->begin)))
+        return nullptr;
+    const bool scanned = kind == SubjectKind::process ? frame->coverage.processScan : frame->coverage.groupScan;
+    return scanned ? &ranking.prepare(history, *frame, scope) : nullptr;
+}
+
+constexpr unsigned contributorNameLimit = 56;
+using ContributorLines = std::array<char, 3 * (contributorNameLimit + Label{}.size() + 4)>;
+ContributorLines formatContributors(const WorkloadHistory& work, const ContributorList& ranked, unsigned count,
+                                    TrayReading reading) {
+    ContributorLines lines{};
+    auto* out = lines.data();
+    for (const auto& entry : ranked.rows(count)) {
+        auto name = work.metadata(entry.subject.slot).name().substr(0, contributorNameLimit);
+        const char* valid = name.data();
+        if (!name.empty() && !g_utf8_validate(name.data(), name.size(), &valid))
+            name = name.substr(0, valid - name.data());
+        if (name.empty())
+            name = "Process";
+        if (out != lines.data())
+            *out++ = '\n';
+        for (const auto ch : name)
+            *out++ = (static_cast<unsigned char>(ch) < 32 || ch == '<' || ch == '>') ? ' ' : ch;
+        const auto formatted =
+            formatValue(reading.cpuCapacity > 0 ? entry.amount / reading.cpuCapacity : entry.amount, reading.unit);
+        const auto len = std::snprintf(out, lines.data() + lines.size() - out, " - %s", formatted.data());
+        out += std::min<std::ptrdiff_t>(len, lines.data() + lines.size() - out - 1);
+    }
+    return lines;
+}
 } // namespace
 
 struct PlasmaTray::Item {
@@ -44,6 +135,7 @@ struct PlasmaTray::Item {
         if (!spec->device.empty())
             id += "=" + spec->device;
         graph.emplace(trayExtent(), spec->resource, light);
+        std::snprintf(tooltipTitle.data(), tooltipTitle.size(), "%s n/a", resourceLabel(spec->resource));
     }
     ~Item() {
         if (bus) {
@@ -64,6 +156,11 @@ struct PlasmaTray::Item {
     GraphRow row;
     std::string id{"procglass-launcher"}, title{"ProcGlass"}, registeredOwner;
     std::optional<TrayGraph> graph;
+    ContributorScope scope;
+    HoverContributors ranking;
+    std::array<char, 64> tooltipTitle{};
+    ContributorLines tooltipDetails{};
+    bool tooltipChanged{};
     TrayHandler handler;
     void* context;
     struct UnrefConnection {
@@ -112,7 +209,7 @@ GVariant* PlasmaTray::Item::property(const char* name) const {
         return g_variant_new_string(spec ? "" : "utilities-system-monitor");
     if (std::strcmp(name, "ToolTip") == 0)
         return g_variant_new("(s@a(iiay)ss)", "", g_variant_new_array(G_VARIANT_TYPE("(iiay)"), nullptr, 0),
-                             title.c_str(), spec ? "30-second history" : "");
+                             spec ? tooltipTitle.data() : "Show or hide the overview", tooltipDetails.data());
     return g_variant_new_string("");
 }
 
@@ -236,6 +333,13 @@ void PlasmaTray::Item::updateSource(GraphRow source, const DeviceNames& devices)
     if (graph && row.slot != source.slot)
         graph->reset();
     row = source;
+    const bool primaryDisk = row.resource == Resource::disk && row.slot < devices.disks.size() &&
+                             devices.disks[row.slot].name == devices.disk;
+    scope = {row.resource,
+             {},
+             {},
+             usesGpuAdapter(row.resource) || (row.resource == Resource::disk && !primaryDisk) ? row.slot
+                                                                                              : primaryIoDevice};
     std::string nextTitle = "ProcGlass · ";
     nextTitle += resourceLabel(row.resource);
     const auto appendDevice = [&](const std::string& name) { nextTitle += " · " + name; };
@@ -248,7 +352,6 @@ void PlasmaTray::Item::updateSource(GraphRow source, const DeviceNames& devices)
     if (title != nextTitle) {
         title = std::move(nextTitle);
         signal("NewTitle");
-        signal("NewToolTip");
     }
 }
 
@@ -299,6 +402,31 @@ void PlasmaTray::setLightTheme(bool light) {
     }
 }
 
+bool PlasmaTray::tooltipsDue(Milliseconds end, bool refresh) const {
+    return available_ && !items_.empty() && items_.front()->graph && (refresh || end >= nextTooltips_);
+}
+
+void PlasmaTray::refreshTooltips(const CpuHistory& cpu, const HardwareHistory& hardware, Milliseconds end,
+                                 const WorkloadHistory* workloads, unsigned count) {
+    nextTooltips_ = (end / 1s + 1) * 1s;
+    for (const auto& item : items_) {
+        if (!item->graph || item->registeredOwner.empty())
+            continue;
+        const auto reading = latestReading(cpu, hardware, item->row, end);
+        std::array<char, 64> heading{};
+        std::snprintf(heading.data(), heading.size(), "%s %s", resourceLabel(item->row.resource),
+                      formatValue(reading.value, reading.unit).data());
+        ContributorLines details{};
+        if (count && workloads && std::isfinite(reading.value) && item->row.resource != Resource::network &&
+            (item->row.resource != Resource::cpu || reading.cpuCapacity > 0))
+            if (const auto* ranked = trayContributors(item->ranking, *workloads, item->scope, end))
+                details = formatContributors(*workloads, *ranked, count, reading);
+        item->tooltipChanged = heading != item->tooltipTitle || details != item->tooltipDetails;
+        item->tooltipTitle = heading;
+        item->tooltipDetails = details;
+    }
+}
+
 void PlasmaTray::update(const CpuHistory& cpu, const HardwareHistory& hardware, Milliseconds end) {
     if (!available_)
         return;
@@ -309,6 +437,9 @@ void PlasmaTray::update(const CpuHistory& cpu, const HardwareHistory& hardware, 
                                                                   : item->graph->advance(hardware, item->row, end);
         if (advanced)
             item->signal("NewIcon");
+        else if (item->tooltipChanged)
+            item->signal("NewToolTip");
+        item->tooltipChanged = false;
     }
 }
 } // namespace procglass

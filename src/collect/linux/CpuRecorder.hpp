@@ -74,6 +74,8 @@ class CpuRecorder {
     }
     [[nodiscard]] bool readLatest(CpuSnapshot& destination, bool includeHardware = true,
                                   WorkloadHistory* workloads = nullptr, bool includeTrayHardware = false);
+    // The inspection is synchronous. Copy any results that must outlive the call.
+    void inspectWorkloads(void* context, void (*inspect)(void*, const WorkloadHistory&));
 
   private:
     struct WorkloadSampler;

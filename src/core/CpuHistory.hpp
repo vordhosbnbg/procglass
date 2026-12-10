@@ -11,6 +11,7 @@ struct CpuInterval {
     Milliseconds begin;
     Milliseconds end;
     double busyFraction;
+    double capacityCores{};
 };
 
 struct CpuSummary {

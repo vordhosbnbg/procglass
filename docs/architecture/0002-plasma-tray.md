@@ -8,6 +8,8 @@ GIO dispatches panel requests and watcher changes on the desktop main thread. Ea
 
 The tray uses the overview graph palette and recolors completed columns once per effective theme change. The desktop Settings portal supplies the system color scheme while the overview is closed.
 
+Tray tooltips read the latest captured totals and retain compact contributor text. The desktop briefly inspects the collector-owned workload history to prepare the lines and publishes them after releasing the capture lock. Tooltip refreshes share a tray icon notification when both change on the same publication.
+
 If the watcher disappears, ProcGlass opens the window so the user retains access. It registers the enabled items again when a host returns. Closing the window hides it while a tray host is available. Without a tray host, closing the window exits. The Quit action exits in either mode.
 
 The visible window uses SDL's public native display handle to wake the same event loop for input. Vulkan resources belong to the desktop thread. ProcGlass owns the swapchain and transitions each acquired image in the render pass. Hiding the window preserves the history and its selection and suspends main-window submissions. The collector and history interfaces remain independent of GLib, SDL, and Vulkan.

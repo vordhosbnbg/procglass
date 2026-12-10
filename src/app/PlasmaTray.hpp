@@ -8,6 +8,7 @@
 
 namespace procglass {
 
+class WorkloadHistory;
 class PlasmaTray {
   public:
     PlasmaTray(TrayHandler handler, void* context);
@@ -24,6 +25,9 @@ class PlasmaTray {
     }
     void configure(const DesktopPreferences& preferences, const DeviceNames& devices, unsigned adapter);
     void setLightTheme(bool light);
+    [[nodiscard]] bool tooltipsDue(Milliseconds end, bool refresh) const;
+    void refreshTooltips(const CpuHistory& cpu, const HardwareHistory& hardware, Milliseconds end,
+                         const WorkloadHistory* workloads, unsigned count);
     void update(const CpuHistory& cpu, const HardwareHistory& hardware, Milliseconds end);
 
   private:
@@ -37,6 +41,7 @@ class PlasmaTray {
     GDBusNodeInfo* node_{};
     gchar* address_{};
     std::vector<std::unique_ptr<Item>> items_;
+    Milliseconds nextTooltips_{};
     bool available_{}, needsHardware_{}, light_{};
 };
 

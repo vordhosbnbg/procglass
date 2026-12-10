@@ -654,11 +654,15 @@ void CpuCapture::observe(Milliseconds bootTime, Milliseconds awakeTime, std::opt
         auto interval = hardwareInterval(snapshot_.end, bootTime, previousHardware_, hardware);
         if (previous_ && counters) {
             if (auto busy = cpuBusyFraction(*previous_, *counters)) {
-                (void)snapshot_.history.append({snapshot_.end, bootTime, *busy});
+                const auto busyTicks = counters->busyTicks - previous_->busyTicks;
+                const double idleTicks = counters->idleTicks - previous_->idleTicks;
+                const double capacity = ticksPerSecond_ > 0 ? (static_cast<double>(busyTicks) + idleTicks) * 1000. /
+                                                                  ticksPerSecond_ / elapsed.count()
+                                                            : 0.;
+                (void)snapshot_.history.append({snapshot_.end, bootTime, *busy, capacity});
                 interval.measured[Metric::cpu] = *busy;
                 appendStack(bootTime, logical);
                 if (ticksPerSecond_ > 0 && counters->stealTicks >= previous_->stealTicks) {
-                    const auto busyTicks = counters->busyTicks - previous_->busyTicks;
                     const auto stolen = counters->stealTicks - previous_->stealTicks;
                     if (busyTicks >= stolen)
                         interval.measured[Metric::cores] =
@@ -901,6 +905,12 @@ void CpuRecorder::collect() {
         failed_ = true;
     }
     notify(ready_);
+}
+
+void CpuRecorder::inspectWorkloads(void* context, void (*inspect)(void*, const WorkloadHistory&)) {
+    std::lock_guard lock(mutex_);
+    if (workloads_)
+        inspect(context, workloads_->capture.history());
 }
 
 bool CpuRecorder::readLatest(CpuSnapshot& destination, bool includeHardware, WorkloadHistory* workloads,

@@ -100,6 +100,27 @@ def exerciseTray(executable, live, trace, config):
         initial = {address: pixmap(address) for address in own.values()}
         waitFor(lambda: all(pixmap(address) != pixels for address, pixels in initial.items()))
         assert "libvulkan.so" not in Path(f"/proc/{app.pid}/maps").read_text()
+
+        def tooltip(address):
+            _, _, heading, detail = call(*address, PROPERTIES, "Get", "(ss)", (ITEM, "ToolTip"))[0]
+            return heading, detail.splitlines()
+
+        if not live:
+            def cpuDetails():
+                title, lines = tooltip(own["procglass"])
+                return (title, lines) if lines else None
+
+            title, lines = waitFor(cpuDetails)
+            assert title.startswith("CPU ") and title.endswith("%") and len(lines) == 3
+            shares = [float(line.rsplit(" - ", 1)[1].removesuffix("%")) for line in lines]
+            assert shares == sorted(shares, reverse=True) and all(0 <= share <= 100 for share in shares)
+            for label, unit in (("RAM", "B"), ("Disk", "B/s"), ("GPU", "%"), ("VRAM", "B"), ("Network", "B/s")):
+                title, lines = tooltip(own[f"procglass-{label}"])
+                assert title.startswith(f"{label} ") and title.endswith(unit)
+                assert len(lines) <= 3 and all(line.endswith(unit) for line in lines)
+                if label == "Network":
+                    assert not lines
+
         menuPath, = call(service, path, PROPERTIES, "Get", "(ss)", (ITEM, "Menu"))
         _, tree = call(service, menuPath, MENU, "GetLayout", "(iias)", (0, -1, []))
         entries = {item[1]["label"]: item[0] for item in tree[2]}

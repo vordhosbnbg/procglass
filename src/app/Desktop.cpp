@@ -223,7 +223,20 @@ class Desktop {
                         trayAdapter_);
     }
 
-    void updateTray() {
+    void refreshTrayTooltips(const WorkloadHistory* work) {
+        tray_.refreshTooltips(snapshot_.history, snapshot_.hardware, snapshot_.end, work,
+                              savedPreferences_.hoverContributors);
+    }
+
+    void updateTray(bool refresh = false) {
+        if (tray_.tooltipsDue(snapshot_.end, refresh)) {
+            if (recorder_ && workloads_ && savedPreferences_.hoverContributors) {
+                recorder_->inspectWorkloads(this, [](void* data, const WorkloadHistory& work) {
+                    static_cast<Desktop*>(data)->refreshTrayTooltips(&work);
+                });
+            } else
+                refreshTrayTooltips(workloadHistory());
+        }
         tray_.update(snapshot_.history, snapshot_.hardware, snapshot_.end);
     }
 
@@ -650,9 +663,11 @@ class Desktop {
                 break;
             ImGui::EndFrame();
         }
+        bool tooltipChanged = false;
         bool trayChanged = trayAdapter_ != timeline_.gpuSlot();
         if (timeline_.takePreferencesChanged()) {
             const auto& preferences = timeline_.settings().preferences;
+            tooltipChanged = savedPreferences_.hoverContributors != preferences.hoverContributors;
             const bool layoutChanged = savedPreferences_.graphs != preferences.graphs;
             trayChanged |= layoutChanged || savedPreferences_.hiddenTrayGraphs != preferences.hiddenTrayGraphs;
             if (layoutChanged) {
@@ -669,10 +684,10 @@ class Desktop {
                 std::fprintf(stderr, "ProcGlass could not save %s\n", settingsPath_.c_str());
         }
         tray_.setLightTheme(timeline_.appearance().light());
-        if (trayChanged) {
+        if (trayChanged)
             configureTray();
-            updateTray();
-        }
+        if (trayChanged || tooltipChanged)
+            updateTray(true);
         if (samplingInterval_ != timeline_.settings().samplingInterval()) {
             samplingInterval_ = timeline_.settings().samplingInterval();
             if (recorder_)
