@@ -204,6 +204,23 @@ The storage prototype added the signal's accumulated I/O to accounting from each
 
 The RSS prototype used a separate task-VMA iterator, which holds a reference to the address space while visiting mappings. Reading the RSS counters under that reference matched procfs for every returned process across a 16 MiB allocation and release in the guest. The missing rows all had zero RSS in procfs. A same-guest control took 0.376 ms median across 20 reads. Adding eight processes with 8,192 mappings each increased the median to 12.150 ms (p95 12.826 ms), even though the program emitted just one row per process. That extra scan scales with the number of mappings. Leave RSS disabled in the BPF path until it can be sampled with a safe address-space reference and bounded per-process work. The ordinary procfs mode continues to supply per-process RSS and storage I/O. [Linux task-VMA iterator](https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux/+/master/kernel/bpf/task_iter.c)
 
+#### First-mapping BPF RSS at 100 ms
+
+The 2026-12-11 prototype added RSS to the 0.12.16 task iterator alongside CPU and cgroup identity. For a process with an address space, it calls the open-coded task-VMA iterator once for the first available mapping, reads the file, anonymous and shared RSS counters while the iterator holds the address space, then destroys the iterator. It reports an unavailable field if the iterator cannot supply the mapping or counters. The kernel can skip a contended mapping inside that single call. [Linux task-VMA iterator](https://github.com/torvalds/linux/blob/master/kernel/bpf/task_iter.c) · [RSS counter semantics](https://github.com/torvalds/linux/blob/master/include/linux/mm.h)
+
+The verifier accepted the prototype in the four-vCPU Arch KVM guest on Linux 7.3.7-zen1-1-zen. The probe bracketed each BPF snapshot with procfs stat field 24 reads and joined by PID and lifetime start ticks. All 243 stable positive-RSS comparisons matched exactly across six snapshots, including before, during and after touching 16 MiB of anonymous memory in each fixture. The 112 rows without an address space in each snapshot had zero RSS in procfs. There were no missing positive readings.
+
+The Clang 23.1.5 Release probe ran two rounds in reverse order per fixture, with ten warm-up scans and 50 measured scans per arm at 100 ms. The control used eight sleeping processes with 42 mappings each. The stress fixture used the earlier alternating-protection pattern to add about 8,192 mappings per worker. CPU is mean probe-thread user plus kernel time per scan. Wall time starts when the probe wakes and includes reading the entire iterator stream or procfs scan. Values are in milliseconds.
+
+| Collection path | Control CPU | Control wall p50 / p95 | Mapping-heavy CPU | Mapping-heavy wall p50 / p95 |
+|---|---:|---:|---:|---:|
+| BPF task iterator, CPU and cgroup | 0.265 | 0.259 / 0.324 | 0.255 | 0.253 / 0.389 |
+| BPF task iterator, CPU, cgroup and first-mapping RSS | 0.314 | 0.326 / 0.402 | 0.314 | 0.323 / 0.384 |
+| BPF full mapping walk, RSS | 0.785 | 0.807 / 0.912 | 27.168 | 27.650 / 30.496 |
+| Procfs PID discovery and stat read for RSS | 2.493 | 2.477 / 3.492 | 2.342 | 2.447 / 2.651 |
+
+Both BPF RSS arms recorded 33 resident readings in every timed scan. The first-mapping arm also returned the existing CPU and cgroup fields. Adding RSS cost 49–59 µs of CPU per scan, or about 0.05–0.06% of one logical CPU at 10 scans per second. None of the 800 measured scans missed a deadline. The longest first-mapping scan was 0.596 ms. This qualifies the technique for an integration experiment on the tested kernel. The timings cover standalone collection, excluding socket transport, desktop work and CPU charged to other kernel threads. The fixtures held their mapping layouts steady. Prototype sources, guest logs and per-scan timings are under `build/profiles/first-mapping-rss/`.
+
 ### Split collection costs and coverage
 
 A 0.11.8 diagnostic recorded thread CPU separately for each collector phase on the Arch host. Cgroup sampling walked 105 groups. Five topology refreshes averaged 3.208 ms each. Across 40 counter reads, `cpu.stat` averaged 1.776 ms and `io.stat` averaged 0.510 ms per scan. I/O covered one of the 105 groups. The other reads recorded unavailable counters, and the fixture checks rates for readable counters. These measurements include diagnostic instrumentation and ran at the production cadence. The earlier uninstrumented, back-to-back cache test measured 0.748 ms per scan, compared with 1.512 ms with a full walk every time.
