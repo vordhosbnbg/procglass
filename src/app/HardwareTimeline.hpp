@@ -38,6 +38,9 @@ class HardwareTimeline {
         const auto dialog = settings_.takePreferencesChanged();
         return std::exchange(graphsEdited_, false) || dialog;
     }
+    [[nodiscard]] unsigned gpuSlot() const {
+        return gpuSlot_;
+    }
     [[nodiscard]] bool plotFocused() const {
         return plotFocused_;
     }

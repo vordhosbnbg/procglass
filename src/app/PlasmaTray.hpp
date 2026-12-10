@@ -1,15 +1,16 @@
 #pragma once
 
-#include "app/TrayGraph.hpp"
-
+#include "app/DesktopPreferences.hpp"
 #include "app/TrayMenu.hpp"
-#include <gio/gio.h>
+#include "core/CpuHistory.hpp"
+
+#include <memory>
 
 namespace procglass {
 
 class PlasmaTray {
   public:
-    PlasmaTray(std::span<const TrayGraph> graphs, TrayHandler handler, void* context);
+    PlasmaTray(TrayHandler handler, void* context);
     ~PlasmaTray();
     PlasmaTray(const PlasmaTray&) = delete;
     PlasmaTray& operator=(const PlasmaTray&) = delete;
@@ -18,21 +19,24 @@ class PlasmaTray {
     [[nodiscard]] bool available() const {
         return available_;
     }
-    void publish();
+    [[nodiscard]] bool needsHardware() const {
+        return needsHardware_;
+    }
+    void configure(const DesktopPreferences& preferences, const DeviceNames& devices, unsigned adapter);
+    void update(const CpuHistory& cpu, const HardwareHistory& hardware, Milliseconds end);
 
   private:
+    struct Item;
     void registerWithHost();
     void setAvailable(bool available);
-    GVariant* property(const char* name) const;
-    std::span<const TrayGraph> graphs_;
     TrayHandler handler_;
     void* context_;
     GDBusConnection* bus_{};
     GDBusProxy* watcher_{};
     GDBusNodeInfo* node_{};
-    TrayMenu menu_;
-    guint object_{};
-    bool available_{};
+    gchar* address_{};
+    std::vector<std::unique_ptr<Item>> items_;
+    bool available_{}, needsHardware_{};
 };
 
 } // namespace procglass

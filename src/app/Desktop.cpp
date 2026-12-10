@@ -21,7 +21,6 @@
 #include <glib-unix.h>
 
 #include <array>
-#include <charconv>
 #include <chrono>
 #include <cinttypes>
 #include <cstdio>
@@ -74,29 +73,11 @@ GSource* deadlineSource(GSourceFunc function, void* data) {
     return source;
 }
 
-std::vector<TrayGraph> createTrayGraphs() {
-    std::vector<TrayGraph> graphs;
-    if (const char* value = g_getenv("PROCGLASS_TRAY_PIXELS")) {
-        const std::string_view text{value};
-        int extent{};
-        const auto result = std::from_chars(text.data(), text.data() + text.size(), extent);
-        if (result.ec == std::errc{} && result.ptr == text.data() + text.size() && extent >= TrayGraph::minExtent &&
-            extent <= TrayGraph::maxExtent) {
-            graphs.emplace_back(extent);
-            return graphs;
-        }
-    }
-    graphs.reserve(TrayGraph::defaultExtents.size());
-    for (const int extent : TrayGraph::defaultExtents)
-        graphs.emplace_back(extent);
-    return graphs;
-}
-
 class Desktop {
   public:
     explicit Desktop(DesktopSource source, WorkloadOptions options)
         : source_(source), workloadOptions_(options), loop_(g_main_loop_new(nullptr, false)),
-          tray_(trayGraphs_, onTrayAction, this) {}
+          tray_(onTrayAction, this) {}
     ~Desktop() {
         frameClock_.cancel();
         if (animationSource_) {
@@ -142,7 +123,8 @@ class Desktop {
                     auto& self = *static_cast<Desktop*>(data);
                     const auto previousEnd = self.snapshot_.end;
                     if (!self.recorder_->readLatest(self.snapshot_, self.visible_,
-                                                    self.visible_ ? self.workloads_.get() : nullptr)) {
+                                                    self.visible_ ? self.workloads_.get() : nullptr,
+                                                    self.tray_.needsHardware())) {
                         std::fputs("CPU recorder stopped unexpectedly\n", stderr);
                         self.failed_ = true;
                         g_main_loop_quit(self.loop_);
@@ -168,7 +150,9 @@ class Desktop {
                 std::chrono::duration_cast<std::chrono::microseconds>(samplingInterval_.duration()).count();
             advanceReplay();
         }
+        configureTray();
         const bool trayAvailable = tray_.start();
+        updateTray();
         if ((!trayAvailable || !savedPreferences_.startMinimizedInTray) && !openWindow())
             return 1;
         g_main_loop_run(loop_);
@@ -200,10 +184,10 @@ class Desktop {
                                                         : std::span<const std::optional<CpuCounters>>{});
             if (*due.hardware >= replayThermalAt_) {
                 replay_->observeTemperatures(*due.hardware, *due.hardware, replayTemperatures(*due.hardware),
-                                            replayTracking_, std::max(1000ms, samplingInterval_.duration()));
+                                             replayTracking_, std::max(1000ms, samplingInterval_.duration()));
                 replayThermalAt_ = *due.hardware + 1s;
             }
-            replay_->snapshot().publishTo(snapshot_, visible_);
+            replay_->snapshot().publishTo(snapshot_, visible_, tray_.needsHardware());
         }
         if (due.workloads)
             workloadReplay_->observe(*due.workloads,
@@ -223,12 +207,14 @@ class Desktop {
         return work && work->frameCount() ? work->frame(work->frameCount() - 1).end : -1ms;
     }
 
+    void configureTray() {
+        trayAdapter_ = timeline_.gpuSlot();
+        tray_.configure(savedPreferences_, recorder_ ? recorder_->devices() : replay_->snapshot().devices,
+                        trayAdapter_);
+    }
+
     void updateTray() {
-        bool advanced = false;
-        for (auto& graph : trayGraphs_)
-            advanced |= graph.advance(snapshot_.history, snapshot_.end);
-        if (advanced)
-            tray_.publish();
+        tray_.update(snapshot_.history, snapshot_.hardware, snapshot_.end);
     }
 
     void updateViews(bool hardwareChanged) {
@@ -584,20 +570,27 @@ class Desktop {
                 break;
             ImGui::EndFrame();
         }
+        bool trayChanged = trayAdapter_ != timeline_.gpuSlot();
         if (timeline_.takePreferencesChanged()) {
-            if (savedPreferences_.graphs != timeline_.settings().preferences.graphs) {
-                const auto& graphs = timeline_.settings().preferences.graphs;
+            const auto& preferences = timeline_.settings().preferences;
+            const bool layoutChanged = savedPreferences_.graphs != preferences.graphs;
+            trayChanged |= layoutChanged || savedPreferences_.hiddenTrayGraphs != preferences.hiddenTrayGraphs;
+            if (layoutChanged) {
                 if (recorder_)
-                    recorder_->setGraphLayout(graphs);
+                    recorder_->setGraphLayout(preferences.graphs);
                 if (replay_) {
-                    replayTracking_ = resolveGraphs(graphs, replay_->snapshot().devices).tracking;
+                    replayTracking_ = resolveGraphs(preferences.graphs, replay_->snapshot().devices).tracking;
                     replay_->retainSources(replayTracking_);
                     workloadReplay_->retainSources(replayTracking_);
                 }
             }
-            savedPreferences_ = timeline_.settings().preferences;
+            savedPreferences_ = preferences;
             if (!savePreferences(settingsPath_, savedPreferences_))
                 std::fprintf(stderr, "ProcGlass could not save %s\n", settingsPath_.c_str());
+        }
+        if (trayChanged) {
+            configureTray();
+            updateTray();
         }
         if (samplingInterval_ != timeline_.settings().samplingInterval()) {
             samplingInterval_ = timeline_.settings().samplingInterval();
@@ -668,7 +661,7 @@ class Desktop {
     GSource* replaySource_{};
     gint64 replayOriginUs_{};
     Milliseconds replayThermalAt_{};
-    std::vector<TrayGraph> trayGraphs_ = createTrayGraphs();
+    unsigned trayAdapter_{missingDevice};
     PlasmaTray tray_;
     SDL_Window* window_{};
     std::unique_ptr<TimelineRenderer> renderer_;

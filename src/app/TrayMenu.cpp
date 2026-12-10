@@ -74,8 +74,9 @@ bool TrayMenu::publish(GDBusConnection* bus) {
         .set_property = nullptr,
         .padding = {}};
     g_autoptr(GDBusNodeInfo) node = g_dbus_node_info_new_for_xml(xml, nullptr);
-    bus_ = G_DBUS_CONNECTION(g_object_ref(bus));
     object_ = g_dbus_connection_register_object(bus, "/MenuBar", node->interfaces[0], &api, this, nullptr, nullptr);
+    if (object_)
+        bus_ = G_DBUS_CONNECTION(g_object_ref(bus));
     return object_ != 0;
 }
 

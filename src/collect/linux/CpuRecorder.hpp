@@ -21,7 +21,7 @@ struct CpuSnapshot {
     CpuStackHistory stacks;
     DeviceNames devices;
     Milliseconds end{};
-    void publishTo(CpuSnapshot& destination, bool includeHardware) const;
+    void publishTo(CpuSnapshot& destination, bool includeHardware, bool includeTrayHardware = false) const;
 };
 
 // All times are elapsed since capture start. Linux boot time includes suspend.
@@ -69,8 +69,11 @@ class CpuRecorder {
     [[nodiscard]] int notificationFd() const {
         return ready_;
     }
+    [[nodiscard]] const DeviceNames& devices() const {
+        return sampler_.devices();
+    }
     [[nodiscard]] bool readLatest(CpuSnapshot& destination, bool includeHardware = true,
-                                  WorkloadHistory* workloads = nullptr);
+                                  WorkloadHistory* workloads = nullptr, bool includeTrayHardware = false);
 
   private:
     struct WorkloadSampler;

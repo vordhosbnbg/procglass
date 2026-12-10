@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/CpuHistory.hpp"
+#include "core/GraphLayout.hpp"
 
 #include <array>
 #include <cstdint>
@@ -15,7 +16,7 @@ class TrayGraph {
     static constexpr std::array defaultExtents{32, 48, 64};
     using Pixel = std::array<std::uint8_t, 4>; // Network byte order for StatusNotifierItem IconPixmap.
 
-    explicit TrayGraph(int extent);
+    explicit TrayGraph(int extent, Resource resource = Resource::cpu);
     [[nodiscard]] int extent() const {
         return extent_;
     }
@@ -24,8 +25,13 @@ class TrayGraph {
     }
     [[nodiscard]] bool advance(const CpuHistory& history, Milliseconds end);
 
+    [[nodiscard]] bool advance(const HardwareHistory& history, GraphRow row, Milliseconds end);
+    void reset();
+
   private:
+    template <class Peak> bool advanceColumns(Milliseconds end, Peak peak);
     int extent_;
+    Resource resource_;
     std::vector<Pixel> pixels_;
     std::optional<Milliseconds::rep> completed_;
 };

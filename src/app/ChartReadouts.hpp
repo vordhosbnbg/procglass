@@ -33,10 +33,11 @@ struct ValueField {
 // keep their anchors when readings change or a series has a gap.
 class ChartReadouts {
   public:
-    ChartReadouts(float width, int maxColumns)
-        : width_(width), line_(ImGui::GetTextLineHeight()), gap_(ImGui::GetStyle().ItemInnerSpacing.x),
-          labelWidth_(ImGui::CalcTextSize("Anon resident").x), numberWidth_(valueTextWidth("99999.999")),
-          fieldWidth_(numberWidth_ + gap_ + valueTextWidth("MiB/s")), axisWidth_(valueTextWidth("0 – ") + fieldWidth_) {
+    ChartReadouts(float width, int maxColumns, float headingControlWidth = 0)
+        : width_(width), headingControlWidth_(headingControlWidth), line_(ImGui::GetTextLineHeight()),
+          gap_(ImGui::GetStyle().ItemInnerSpacing.x), labelWidth_(ImGui::CalcTextSize("Anon resident").x),
+          numberWidth_(valueTextWidth("99999.999")), fieldWidth_(numberWidth_ + gap_ + valueTextWidth("MiB/s")),
+          axisWidth_(valueTextWidth("0 – ") + fieldWidth_) {
         const auto minCell = labelWidth_ + gap_ + fieldWidth_;
         identityWidth_ = std::max(9.f * line_, 1.15f * fieldWidth_);
         legendWidth_ = minCell + line_;
@@ -46,7 +47,7 @@ class ChartReadouts {
         stacked_ = width_ < minCell;
     }
     [[nodiscard]] int headingLines() const {
-        return width_ < axisWidth_ + labelWidth_ + gap_ ? 2 : 1;
+        return width_ < axisWidth_ + labelWidth_ + gap_ + headingControlWidth_ ? 2 : 1;
     }
     [[nodiscard]] int legendLines(int count) const {
         return ((count + columns_ - 1) / columns_) * (stacked_ ? 2 : 1);
@@ -59,6 +60,9 @@ class ChartReadouts {
     }
     [[nodiscard]] float plotWidth() const {
         return wide_ ? width_ - plotLeft() - line_ - legendWidth_ : width_;
+    }
+    [[nodiscard]] float headingRight() const {
+        return wide_ ? identityWidth_ : width_;
     }
     [[nodiscard]] float plotTop(int entries) const {
         return wide_ ? line_ * .5f : (headingLines() + legendLines(entries)) * line_ + 2;
@@ -73,7 +77,7 @@ class ChartReadouts {
         if (wide_) {
             const float right = pos.x + identityWidth_;
             const float top = pos.y + .5f * line_;
-            clipped({pos.x, top}, right, ink, title);
+            clipped({pos.x, top}, right - headingControlWidth_, ink, title);
             const ImVec4 sourceClip{pos.x, top + 1.2f * line_, right, top + 3.2f * line_};
             ImGui::GetWindowDrawList()->AddText(nullptr, 0, {pos.x, sourceClip.y}, muted, source, nullptr,
                                                 identityWidth_, &sourceClip);
@@ -92,9 +96,11 @@ class ChartReadouts {
         char text[384];
         std::snprintf(text, sizeof text, "%s   %s", title, source);
         const bool wrap = headingLines() == 2;
-        const float axisX = wrap ? pos.x : pos.x + width_ - axisWidth_;
+        const float titleRight = pos.x + width_ - headingControlWidth_;
+        const float axisRight = wrap ? pos.x + width_ : titleRight;
+        const float axisX = wrap ? pos.x : axisRight - axisWidth_;
         const float axisY = wrap ? pos.y + line_ : pos.y;
-        const float right = wrap ? pos.x + width_ : axisX - gap_;
+        const float right = wrap ? titleRight : axisX - gap_;
         clipped(pos, right, ink, text);
         const bool overSource = ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(pos, {right, pos.y + line_});
         ImVec4 sourceHint{};
@@ -104,8 +110,8 @@ class ChartReadouts {
                 ImGui::SetTooltip("%s", text);
         }
         ValueFont font;
-        clipped({axisX, axisY}, pos.x + width_, muted, "0 –");
-        reading({axisX + axisWidth_ - fieldWidth_, axisY}, pos.x + width_, maximum, muted, axis);
+        clipped({axisX, axisY}, axisRight, muted, "0 –");
+        reading({axisX + axisWidth_ - fieldWidth_, axisY}, axisRight, maximum, muted, axis);
         return sourceHint;
     }
     void entry(ImVec2 origin, int index, const char* labelText, const Label& value, ImU32 color, bool series = true,
@@ -147,7 +153,7 @@ class ChartReadouts {
         else
             field.draw(*ImGui::GetWindowDrawList(), value);
     }
-    float width_, line_, gap_, labelWidth_, numberWidth_, fieldWidth_, axisWidth_, stride_;
+    float width_, headingControlWidth_, line_, gap_, labelWidth_, numberWidth_, fieldWidth_, axisWidth_, stride_;
     float identityWidth_, legendWidth_;
     int columns_;
     bool stacked_, wide_;

@@ -569,14 +569,15 @@ CpuRecorder::CpuRecorder(bool workloads, const GraphLayout& layout, WorkloadOpti
         workloads_ = std::make_unique<WorkloadSampler>(options);
 }
 
-void CpuSnapshot::publishTo(CpuSnapshot& destination, bool includeHardware) const {
+void CpuSnapshot::publishTo(CpuSnapshot& destination, bool includeHardware, bool includeTrayHardware) const {
     destination.end = end;
     destination.history = history;
     if (includeHardware) {
         destination.hardware = hardware;
         destination.devices = devices;
         destination.stacks.syncFrom(stacks);
-    }
+    } else if (includeTrayHardware)
+        hardware.publishTrayTo(destination.hardware);
 }
 
 void CpuCapture::appendStack(Milliseconds end, std::span<const std::optional<CpuCounters>> logical) {
@@ -902,12 +903,13 @@ void CpuRecorder::collect() {
     notify(ready_);
 }
 
-bool CpuRecorder::readLatest(CpuSnapshot& destination, bool includeHardware, WorkloadHistory* workloads) {
+bool CpuRecorder::readLatest(CpuSnapshot& destination, bool includeHardware, WorkloadHistory* workloads,
+                             bool includeTrayHardware) {
     eventfd_t count{};
     while (eventfd_read(ready_, &count) < 0 && errno == EINTR) {
     }
     std::lock_guard lock(mutex_);
-    capture_.snapshot().publishTo(destination, includeHardware);
+    capture_.snapshot().publishTo(destination, includeHardware, includeTrayHardware);
     if (workloads && workloads_ && workloads->publicationId() != workloads_->capture.history().publicationId())
         workloads_->capture.history().publishTo(*workloads);
     return !failed_;

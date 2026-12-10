@@ -1,5 +1,7 @@
 #include "app/TrayGraph.hpp"
 
+#include "app/ResourceColors.hpp"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -10,14 +12,16 @@ namespace {
 using namespace std::chrono_literals;
 constexpr Milliseconds span = 30s;
 constexpr TrayGraph::Pixel background{255, 32, 37, 45};
-constexpr TrayGraph::Pixel area{255, 109, 89, 43};
-constexpr TrayGraph::Pixel peak{255, 234, 196, 100};
 } // namespace
 
-TrayGraph::TrayGraph(int extent)
-    : extent_(std::clamp(extent, minExtent, maxExtent)), pixels_(extent_ * extent_, background) {}
+TrayGraph::TrayGraph(int extent, Resource resource)
+    : extent_(std::clamp(extent, minExtent, maxExtent)), resource_(resource), pixels_(extent_ * extent_, background) {}
 
-bool TrayGraph::advance(const CpuHistory& history, Milliseconds end) {
+void TrayGraph::reset() {
+    completed_.reset();
+}
+
+template <class Peak> bool TrayGraph::advanceColumns(Milliseconds end, Peak peak) {
     const int columns = extent_ - 2;
     // Anchor columns to capture time, including widths that do not divide 30 seconds exactly.
     const auto complete = std::max(0ms, end).count() * columns / span.count();
@@ -38,27 +42,79 @@ bool TrayGraph::advance(const CpuHistory& history, Milliseconds end) {
     const auto boundary = [columns](Milliseconds::rep slot) {
         return Milliseconds{(slot * span.count() + columns - 1) / columns};
     };
-    const auto segments = history.intervals();
+    const auto rgb = darkResourceColors[static_cast<unsigned>(resource_)];
+    const Pixel trace{255, static_cast<std::uint8_t>(rgb >> 16), static_cast<std::uint8_t>(rgb >> 8),
+                      static_cast<std::uint8_t>(rgb)};
+    auto area = background;
+    for (unsigned i = 1; i < area.size(); ++i)
+        area[i] = static_cast<std::uint8_t>(background[i] + .38 * (trace[i] - background[i]));
     auto slot = complete - columns + retained;
     for (int x = retained + 1; x <= columns; ++x, ++slot) {
         if (slot < 0)
             continue;
-        const auto begin = boundary(slot);
-        const auto finish = boundary(slot + 1);
-        double maximum = -1.0; // A gap stays blank. Measured zero has a visible baseline.
-        for (const auto segment : segments) {
+        const double maximum = peak(boundary(slot), boundary(slot + 1));
+        if (maximum < 0)
+            continue;
+        const int top = columns - static_cast<int>(std::lround((columns - 1) * std::min(maximum, 1.)));
+        for (int y = top; y <= columns; ++y)
+            pixels_[y * extent_ + x] = y == top ? trace : area;
+    }
+    return true;
+}
+
+bool TrayGraph::advance(const CpuHistory& history, Milliseconds end) {
+    return advanceColumns(end, [&](Milliseconds begin, Milliseconds finish) {
+        double maximum = -1; // A gap stays blank. Measured zero has a visible baseline.
+        for (const auto segment : history.intervals()) {
             auto first = std::partition_point(segment.begin(), segment.end(),
                                               [begin](const CpuInterval& interval) { return interval.end <= begin; });
             for (; first != segment.end() && first->begin < finish; ++first)
                 maximum = std::max(maximum, first->busyFraction);
         }
-        if (maximum < 0)
-            continue;
-        const int top = columns - static_cast<int>(std::lround((columns - 1) * maximum));
-        for (int y = top; y <= columns; ++y)
-            pixels_[y * extent_ + x] = y == top ? peak : area;
-    }
-    return true;
+        return maximum;
+    });
+}
+
+bool TrayGraph::advance(const HardwareHistory& history, GraphRow row, Milliseconds end) {
+    struct Series {
+        Metric first, second;
+        bool throughput{};
+    };
+    constexpr std::array<Series, 6> series{{
+        {Metric::cpu, Metric::count},
+        {Metric::usedRam, Metric::ramTotal},
+        {Metric::diskRead, Metric::diskWrite, true},
+        {Metric::receive, Metric::transmit, true},
+        {Metric::gpuBusy, Metric::count},
+        {Metric::vramUsed, Metric::vramTotal},
+    }};
+    const auto [first, second, throughput] = series[static_cast<unsigned>(row.resource)];
+    bool advanced = false, hasHistory = false;
+    history.forMetric(
+        first, row.slot,
+        [&](const auto& ring) {
+            hasHistory = true;
+            advanced = advanceColumns(end, [&](Milliseconds begin, Milliseconds finish) {
+                double maximum = -1;
+                for (const auto part : ring.intervals(begin, finish))
+                    for (const auto& sample : part) {
+                        const double input = sample.value(first, row.slot);
+                        double value = input;
+                        if (second != Metric::count) {
+                            const double output = sample.value(second, row.slot);
+                            if (throughput)
+                                value = std::isfinite(input) && std::isfinite(output) ? input + output : noReading;
+                            else
+                                value = output > 0 ? input / output : noReading;
+                        }
+                        maximum = std::max(maximum, value);
+                    }
+                // A fixed logarithmic scale keeps older columns unchanged as they move.
+                return throughput && maximum >= 0 ? std::log2(1 + maximum / 65536.) / 17. : maximum;
+            });
+        },
+        row.slot);
+    return hasHistory ? advanced : advanceColumns(end, [](Milliseconds, Milliseconds) { return -1.; });
 }
 
 } // namespace procglass

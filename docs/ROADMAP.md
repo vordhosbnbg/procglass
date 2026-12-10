@@ -50,6 +50,16 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 
 ## Done
 
+### R-059 · Add tray graphs for the tracked overview rows
+
+**Depends on** R-002, R-035 and R-057. Give each tracked overview row a native tray history icon with the row’s resource color. Provide a per-row control that persists the tray choice by resource and device binding. Apply changes immediately when the user toggles a row or edits the graph layout. Keep the 30-second whole-pixel scroll and preserve measurement gaps.
+
+**Completed 2026-12-10 · 0.12.10.** Tracked rows start with their tray graphs enabled. Explicit device rows are independent, and GPU and VRAM rows can follow the overview adapter selector. CPU and GPU show utilization, RAM and VRAM show capacity used, and Disk and Network show combined throughput on a fixed logarithmic scale. A launcher remains available for Open and Quit when every graph icon is off. [Tray transport and lifetime](architecture/0002-plasma-tray.md)
+
+**Verification** Clang Debug and Release each passed 27/27. The tray raster, desktop preferences and timeline interaction fixtures cover device binding, missing readings, whole-pixel shifts, config round trips and toggle input at wide and compact sizes. On Plasma 6.8.4 Wayland, the replay registered and updated all six items with both default bitmap sizes and the 60-pixel override. Activation, minimize, restore, close, reopen and Quit passed. A standalone Xvfb overview on the same session bus exercised the CPU button. The CPU item disappeared immediately, the other five retained their D-Bus identities, and the disabled state survived restart. The explicit second disk and GPU and the all-disabled launcher also passed.
+
+Two order-balanced pairs used Clang Release, the Plasma host, live hardware-only sampling at 100 ms and the unopened overview. Each run warmed for five seconds and measured for 12 seconds. ProcGlass averaged 0.92% of one logical CPU and 45.33 MiB RSS with the single CPU icon in 0.12.9, compared with 1.74% and 46.07 MiB with all six icons in 0.12.10. Voluntary context switches averaged 57 and 99 per second, respectively. Raw results are under `build/profiles/multi-tray-0.12.10/`.
+
 ### R-058 · Overlay CPU, GPU and disk temperatures
 
 **Depends on** R-003 and R-009. Record CPU package, GPU adapter and disk temperatures on the shared timeline. Bind adapter and drive temperatures to the selected device. Use a muted dashed overlay on its own Celsius scale, preserve unobserved gaps and make recorded peaks available to the existing peak labels and interval inspector. Bound thermal sampling and history and verify native sensor values and the retained Vulkan presentation.

@@ -172,6 +172,50 @@ bool stableChartReadouts(float width, int uiScale, int fontScale) {
     return stable;
 }
 
+bool toggleTrayGraph(const procglass::HardwareHistory& history, ImVec2 size) {
+    using namespace procglass;
+    using namespace std::chrono_literals;
+    HardwareTimeline timeline;
+    timeline.appearance().animateTransitions = false;
+    timeline.appearance().apply(true);
+    auto& io = ImGui::GetIO();
+    const auto previousSize = std::exchange(io.DisplaySize, size);
+    auto frame = [&] {
+        timeline.appearance().apply();
+        ImGui::NewFrame();
+        timeline.draw(history, 50s, {});
+        ImGui::Render();
+    };
+    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    frame();
+    frame();
+    const auto* window = ImGui::FindWindowByName("Hardware history");
+    // The Settings gear is on the far right. The first regular button at chart height is CPU's tray toggle.
+    const auto& vertices = window->DrawList->VtxBuffer;
+    const auto button = ImGui::GetColorU32(ImGuiCol_Button);
+    const auto first = std::find_if(vertices.begin(), vertices.end(), [&](const ImDrawVert& vertex) {
+        return vertex.col == button && vertex.pos.y > 55.f;
+    });
+    if (first == vertices.end())
+        return false;
+    const auto pos = first->pos;
+    io.AddMousePosEvent(pos.x + 8, pos.y + 3);
+    frame();
+    io.AddMouseButtonEvent(0, true);
+    frame();
+    io.AddMouseButtonEvent(0, false);
+    frame();
+    const auto& preferences = timeline.settings().preferences;
+    const bool disabled = timeline.takePreferencesChanged() && !preferences.trayEnabled(Resource::cpu, {}) &&
+                          preferences.trayEnabled(Resource::memory, {}) && !timeline.view().selection();
+    io.AddMouseButtonEvent(0, true);
+    frame();
+    io.AddMouseButtonEvent(0, false);
+    frame();
+    io.DisplaySize = previousSize;
+    return disabled && timeline.takePreferencesChanged() && preferences.trayEnabled(Resource::cpu, {});
+}
+
 bool closeSettingsAtScale(int uiScale, int fontScale) {
     procglass::SettingsDialog dialog;
     procglass::Appearance appearance;
@@ -1657,6 +1701,10 @@ int main() {
     io.DisplaySize = {1100, 800};
     if (!wideChartInput(history, false) || !wideChartInput(history, true) || !stableChartReadouts(1050, 100, 100)) {
         std::fputs("Wide chart anchors or time selection moved outside the plot\n", stderr);
+        return 1;
+    }
+    if (!toggleTrayGraph(history, {1100, 800}) || !toggleTrayGraph(history, {420, 800})) {
+        std::fputs("The chart tray toggle failed in the wide or compact layout\n", stderr);
         return 1;
     }
     if (!editGraphRows()) {

@@ -1,4 +1,5 @@
 #include "app/Appearance.hpp"
+#include "app/ResourceColors.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -21,12 +22,12 @@ constexpr PlotPalette dark{
     .temperature = rgb(0xd48f9d),
     .contributorFill = rgb(0xbbcada, 65),
     .graphs = {{
-        {rgb(0xf1ca61), rgb(0xffe4a5)}, // CPU
-        {rgb(0x79aeff), rgb(0xabc8fa)}, // RAM
-        {rgb(0xba92f8), rgb(0xd8b9ff)}, // Disk
-        {rgb(0xa6b3c4), rgb(0xd2dae5)}, // Network
-        {rgb(0x8bd76a), rgb(0xbce8a8)}, // GPU
-        {rgb(0x58d9cd), rgb(0x9deee2)}, // VRAM
+        {rgb(darkResourceColors[0]), rgb(0xffe4a5)}, // CPU
+        {rgb(darkResourceColors[1]), rgb(0xabc8fa)}, // RAM
+        {rgb(darkResourceColors[2]), rgb(0xd8b9ff)}, // Disk
+        {rgb(darkResourceColors[3]), rgb(0xd2dae5)}, // Network
+        {rgb(darkResourceColors[4]), rgb(0xbce8a8)}, // GPU
+        {rgb(darkResourceColors[5]), rgb(0x9deee2)}, // VRAM
     }},
 };
 constexpr PlotPalette lightTheme{

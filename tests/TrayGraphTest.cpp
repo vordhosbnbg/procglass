@@ -64,9 +64,53 @@ bool fixedColumnClock() {
            std::ranges::equal(pixels, rebuilt.pixels());
 }
 
+bool hardwareSources() {
+    using namespace procglass;
+    HardwareHistory producer(8), published(8);
+    producer.setPrimaryIoDevices(0, 0);
+    HardwareInterval sample{.begin = 0ms, .end = 1s, .measured = {}};
+    sample.measured[Metric::usedRam] = 50;
+    sample.measured[Metric::ramTotal] = 100;
+    sample.measured[Metric::diskRead] = sample.measured[Metric::diskWrite] = 0;
+    sample.measured[Metric::receive] = sample.measured[Metric::transmit] = 0;
+    sample.gpu.percent[0] = 25;
+    sample.gpu.percent[1] = 75;
+    if (!producer.append(sample))
+        return false;
+    producer.observeVram(1, 0ms, 1s, {2, 8}, {2, 8});
+    producer.appendIo(Resource::disk, 1, {0ms, 1s, 32 * 1024., 32 * 1024.});
+    producer.appendIo(Resource::network, 1, {0ms, 1s, 0, 0});
+    producer.appendIo(Resource::network, 1, {1s, 2s, noReading, noReading});
+    producer.publishTrayTo(published);
+
+    auto pixel = [](const TrayGraph& graph, int x, int y) { return graph.pixels()[y * graph.extent() + x]; };
+    auto reaches = [&](const TrayGraph& graph, int x, int top) {
+        const auto background = pixel(graph, 0, 0);
+        return pixel(graph, x, top) != background && pixel(graph, x, top - 1) == background;
+    };
+    TrayGraph ram(32, Resource::memory), gpu(32, Resource::gpu), vram(32, Resource::vram), disk(32, Resource::disk),
+        network(32, Resource::network);
+    if (!ram.advance(published, {Resource::memory}, 2s) || !reaches(ram, 29, 15) ||
+        !gpu.advance(published, {Resource::gpu, 0}, 2s) || !reaches(gpu, 29, 23) ||
+        !vram.advance(published, {Resource::vram, 1}, 2s) || !reaches(vram, 29, 23) ||
+        !disk.advance(published, {Resource::disk, 1}, 2s) || !reaches(disk, 29, 28) ||
+        !network.advance(published, {Resource::network, 1}, 2s) || !reaches(network, 29, 30) ||
+        pixel(network, 30, 30) != pixel(network, 0, 0))
+        return false;
+    if (pixel(gpu, 29, 23) == pixel(vram, 29, 23) || gpu.advance(published, {Resource::gpu, 0}, 2100ms))
+        return false;
+    gpu.reset();
+    return gpu.advance(published, {Resource::gpu, 1}, 2100ms) && reaches(gpu, 29, 8) &&
+           pixel(gpu, 30, 30) == pixel(gpu, 0, 0);
+}
+
 int main() {
     if (!fixedColumnClock()) {
         std::cerr << "Tray column deadlines, retained pixels, or catch-up changed\n";
+        return 1;
+    }
+    if (!hardwareSources()) {
+        std::cerr << "Tray hardware scaling, device binding, colors or missing samples changed\n";
         return 1;
     }
     return peaksGapsAndExpiration() ? 0 : 1;

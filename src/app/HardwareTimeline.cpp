@@ -728,7 +728,9 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
     const auto origin = ImGui::GetCursorScreenPos();
     const float line = ImGui::GetTextLineHeight();
     const float width = std::max(1.f, ImGui::GetContentRegionAvail().x);
-    const ChartReadouts readouts(width, 4);
+    const float trayWidth =
+        std::max(ImGui::CalcTextSize("Tray off").x, ImGui::CalcTextSize("Tray on").x) + 2 * style.FramePadding.x;
+    const ChartReadouts readouts(width, 4, trayWidth + style.ItemInnerSpacing.x);
     const float plotX = origin.x + readouts.plotLeft(), plotWidth = readouts.plotWidth();
     const float detailLines = contributors_.detailOpen() && inspection_ == Inspection::contributors ? 28.f : 16.f;
     const float inspectorLines =
@@ -801,6 +803,35 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
                  (ImGui::GetContentRegionAvail().y - inspectorLines * line - 12 - pickerHeight) / rowCount);
     const auto plotOffset = [&](unsigned row) { return readouts.plotTop(entriesAt(row)); };
     const float bottom = origin.y + rowCount * rowHeight;
+    const auto deviceKey = [&](int row) -> std::string_view {
+        const auto& layout = settings_.preferences.graphs.rows;
+        return layout ? std::string_view((*layout)[row].device) : std::string_view{};
+    };
+    // Submit the row controls first so they receive input before the shared plot hit area.
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {style.FramePadding.x, 0});
+    for (int i = 0; i < rowCount; ++i) {
+        const auto row = visible[i];
+        const float y = origin.y + i * rowHeight + (readouts.wide() ? line * .5f : 0);
+        const float x = origin.x + readouts.headingRight() - trayWidth;
+        if (!ImGui::IsRectVisible({x, y}, {x + trayWidth, y + line}))
+            continue;
+        ImGui::PushID(i);
+        ImGui::SetCursorScreenPos({x, y});
+        const bool enabled = settings_.preferences.trayEnabled(row.resource, deviceKey(i));
+        if (!enabled)
+            ImGui::PushStyleColor(ImGuiCol_Text, style.Colors[ImGuiCol_TextDisabled]);
+        if (ImGui::Button(enabled ? "Tray on###Tray" : "Tray off###Tray", {trayWidth, line})) {
+            settings_.preferences.toggleTray(row.resource, deviceKey(i));
+            graphsEdited_ = true;
+            layoutChanged_ = true;
+        }
+        if (!enabled)
+            ImGui::PopStyleColor();
+        ImGui::SetItemTooltip("%s %s graph in the system tray", enabled ? "Hide" : "Show", resourceLabel(row.resource));
+        ImGui::PopID();
+    }
+    ImGui::PopStyleVar();
+    ImGui::SetCursorScreenPos(origin);
     if (ImGui::Shortcut(ImGuiKey_F6, ImGuiInputFlags_RouteGlobal) || restorePlotFocus_) {
         restorePlotFocus_ = false;
         ImGui::SetWindowFocus();

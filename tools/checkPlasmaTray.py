@@ -27,15 +27,15 @@ def waitFor(readValue):
 
 
 def checkTray(executable, live):
-    with tempfile.TemporaryFile() as trace:
+    with tempfile.TemporaryFile() as trace, tempfile.TemporaryDirectory() as config:
         try:
-            exerciseTray(executable, live, trace)
+            exerciseTray(executable, live, trace, config)
         except Exception as error:
             error.add_note(os.pread(trace.fileno(), 65536, 0).decode(errors="replace"))
             raise
 
 
-def exerciseTray(executable, live, trace):
+def exerciseTray(executable, live, trace, config):
     bus = Gio.bus_get_sync(Gio.BusType.SESSION)
 
     def lastEvent(event):
@@ -57,31 +57,49 @@ def exerciseTray(executable, live, trace):
                     (WATCHER, "RegisteredStatusNotifierItems"))[0]
 
     previous = set(registered())
-    env = {**os.environ, "PROCGLASS_TRACE_FRAMES": "1"}
+    env = {**os.environ, "PROCGLASS_TRACE_FRAMES": "1", "XDG_CONFIG_HOME": config}
     customPixels = env.get("PROCGLASS_TRAY_PIXELS", "")
     sizes = [int(customPixels)] if customPixels.isascii() and customPixels.isdecimal() and (
         16 <= int(customPixels) <= 128) else [32, 48, 64]
     app = subprocess.Popen([executable] if live else [executable, "--tray-replay"], env=env, stderr=trace)
     try:
-        def ownItem():
+        def ownItems():
+            owned = {}
             for item in set(registered()) - previous:
                 name, _, path = item.partition("/")
-                pid, = call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
-                            "GetConnectionUnixProcessID", "(s)", (name,))
-                if pid == app.pid:
-                    return name, "/" + path
-        service, path = waitFor(ownItem)
+                try:
+                    pid, = call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                                "GetConnectionUnixProcessID", "(s)", (name,))
+                    if pid == app.pid:
+                        address = (name, "/" + path)
+                        identity, = call(*address, PROPERTIES, "Get", "(ss)", (ITEM, "Id"))
+                        owned[identity] = address
+                except GLib.Error:
+                    # An unrelated item may leave the bus during discovery.
+                    continue
+            return owned
 
-        def pixmap():
-            props, = call(service, path, PROPERTIES, "GetAll", "(s)", (ITEM,))
+        expected = {"procglass"} if live else {
+            "procglass", "procglass-RAM", "procglass-GPU", "procglass-VRAM", "procglass-Disk", "procglass-Network"
+        }
+
+        def ready():
+            owned = ownItems()
+            return owned if owned.keys() >= expected else None
+
+        own = waitFor(ready)
+        service, path = own["procglass"]
+
+        def pixmap(address=(service, path)):
+            props, = call(*address, PROPERTIES, "GetAll", "(s)", (ITEM,))
             images = props["IconPixmap"]
-            assert props["Id"] == "procglass" and not props["ItemIsMenu"]
+            assert not props["ItemIsMenu"]
             assert [(width, height, len(data)) for width, height, data in images] == [
                 (size, size, size * size * 4) for size in sizes]
             return [data for _, _, data in images]
 
-        initial = pixmap()
-        waitFor(lambda: pixmap() != initial)
+        initial = {address: pixmap(address) for address in own.values()}
+        waitFor(lambda: all(pixmap(address) != pixels for address, pixels in initial.items()))
         assert "libvulkan.so" not in Path(f"/proc/{app.pid}/maps").read_text()
         menuPath, = call(service, path, PROPERTIES, "Get", "(ss)", (ITEM, "Menu"))
         _, tree = call(service, menuPath, MENU, "GetLayout", "(iias)", (0, -1, []))
@@ -148,7 +166,7 @@ def exerciseTray(executable, live, trace):
         waitFor(lambda: int(lastEvent("frame").get("frames", 0)) > int(first["frames"]))
         click("Quit")
         assert app.wait(5) == 0
-        waitFor(lambda: service + path not in registered())
+        waitFor(lambda: set(registered()).isdisjoint(name + path for name, path in own.values()))
         print("Plasma tray, activation, compositor minimize/restore, close/reopen, advancing hidden history, and Quit passed.")
     finally:
         if app.poll() is None:

@@ -186,6 +186,13 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
             ring.emplace(capacity_);
         (void)ring->append({begin, end, first, last});
     }
+    void publishTrayTo(HardwareHistory& destination) const {
+        // The tray only reads aggregate hardware series. Keep stack and thermal history out of this publication.
+        static_cast<IntervalRing&>(destination) = *this;
+        destination.setPrimaryIoDevices(diskSlot_, networkSlot_);
+        destination.io_ = io_;
+        destination.vram_ = vram_;
+    }
     void setPrimaryIoDevices(unsigned disk, unsigned network) {
         diskSlot_ = disk;
         networkSlot_ = network;

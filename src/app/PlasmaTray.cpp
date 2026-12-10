@@ -1,5 +1,8 @@
 #include "app/PlasmaTray.hpp"
 
+#include "app/TrayGraph.hpp"
+
+#include <charconv>
 #include <cstdio>
 #include <cstring>
 
@@ -16,28 +19,85 @@ constexpr char itemXml[] = R"xml(<node><interface name="org.kde.StatusNotifierIt
 <property name="Menu" type="o" access="read"/><property name="ItemIsMenu" type="b" access="read"/>
 <method name="Activate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
 <method name="SecondaryActivate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
-<signal name="NewIcon"/>
+<property name="ToolTip" type="(sa(iiay)ss)" access="read"/>
+<signal name="NewIcon"/><signal name="NewTitle"/><signal name="NewToolTip"/>
 </interface></node>)xml";
+std::vector<TrayGraph> createBitmaps(Resource resource) {
+    std::vector<TrayGraph> bitmaps;
+    if (const char* value = g_getenv("PROCGLASS_TRAY_PIXELS")) {
+        const std::string_view text{value};
+        int extent{};
+        const auto result = std::from_chars(text.data(), text.data() + text.size(), extent);
+        if (result.ec == std::errc{} && result.ptr == text.data() + text.size() && extent >= TrayGraph::minExtent &&
+            extent <= TrayGraph::maxExtent) {
+            bitmaps.emplace_back(extent, resource);
+            return bitmaps;
+        }
+    }
+    bitmaps.reserve(TrayGraph::defaultExtents.size());
+    for (const int extent : TrayGraph::defaultExtents)
+        bitmaps.emplace_back(extent, resource);
+    return bitmaps;
+}
 } // namespace
 
-PlasmaTray::PlasmaTray(std::span<const TrayGraph> graphs, TrayHandler handler, void* context)
-    : graphs_(graphs), handler_(handler), context_(context), menu_(handler, context) {}
+struct PlasmaTray::Item {
+    Item(std::optional<GraphSpec> key, TrayHandler callback, void* data)
+        : spec(std::move(key)), handler(callback), context(data), menu(callback, data) {
+        if (!spec)
+            return;
+        id = spec->resource == Resource::cpu ? "procglass" : "procglass-" + std::string(resourceLabel(spec->resource));
+        if (!spec->device.empty())
+            id += "=" + spec->device;
+        graphs = createBitmaps(spec->resource);
+    }
+    ~Item() {
+        if (bus) {
+            if (object)
+                g_dbus_connection_unregister_object(bus.get(), object);
+            // The watcher removes this item when its connection leaves the bus.
+            g_dbus_connection_close_sync(bus.get(), nullptr, nullptr);
+        }
+    }
+    bool registerWith(const char* owner, const char* address, GDBusInterfaceInfo* interface);
+    GVariant* property(const char* name) const;
+    void signal(const char* name) const {
+        if (bus && !registeredOwner.empty())
+            g_dbus_connection_emit_signal(bus.get(), nullptr, itemPath, itemInterface, name, nullptr, nullptr);
+    }
+    void updateSource(GraphRow source, const DeviceNames& devices);
+    std::optional<GraphSpec> spec;
+    GraphRow row;
+    std::string id{"procglass-launcher"}, title{"ProcGlass"}, registeredOwner;
+    std::vector<TrayGraph> graphs;
+    TrayHandler handler;
+    void* context;
+    struct UnrefConnection {
+        void operator()(GDBusConnection* connection) const {
+            g_object_unref(connection);
+        }
+    };
+    std::unique_ptr<GDBusConnection, UnrefConnection> bus;
+    TrayMenu menu;
+    guint object{};
+    bool retained{};
+};
+
+PlasmaTray::PlasmaTray(TrayHandler handler, void* context) : handler_(handler), context_(context) {}
 
 PlasmaTray::~PlasmaTray() {
     g_clear_object(&watcher_);
-    if (object_) {
-        g_dbus_connection_unregister_object(bus_, object_);
-    }
-
+    items_.clear();
     g_clear_pointer(&node_, g_dbus_node_info_unref);
+    g_clear_pointer(&address_, g_free);
     g_clear_object(&bus_);
 }
 
-GVariant* PlasmaTray::property(const char* name) const {
+GVariant* PlasmaTray::Item::property(const char* name) const {
     if (std::strcmp(name, "IconPixmap") == 0) {
         GVariantBuilder entries;
         g_variant_builder_init(&entries, G_VARIANT_TYPE("a(iiay)"));
-        for (const auto& graph : graphs_) {
+        for (const auto& graph : graphs) {
             const auto pixels = graph.pixels();
             auto* bytes = g_variant_new_fixed_array(G_VARIANT_TYPE_BYTE, pixels.data(), pixels.size_bytes(), 1);
             g_variant_builder_add(&entries, "(ii@ay)", graph.extent(), graph.extent(), bytes);
@@ -53,14 +113,21 @@ GVariant* PlasmaTray::property(const char* name) const {
     if (std::strcmp(name, "Status") == 0)
         return g_variant_new_string("Active");
     if (std::strcmp(name, "Title") == 0)
-        return g_variant_new_string("ProcGlass");
+        return g_variant_new_string(title.c_str());
     if (std::strcmp(name, "Id") == 0)
-        return g_variant_new_string("procglass");
+        return g_variant_new_string(id.c_str());
+    if (std::strcmp(name, "IconName") == 0)
+        return g_variant_new_string(spec ? "" : "utilities-system-monitor");
+    if (std::strcmp(name, "ToolTip") == 0)
+        return g_variant_new("(s@a(iiay)ss)", "", g_variant_new_array(G_VARIANT_TYPE("(iiay)"), nullptr, 0),
+                             title.c_str(), spec ? "30-second history" : "");
     return g_variant_new_string("");
 }
 
 void PlasmaTray::setAvailable(bool available) {
     const bool lost = available_ && !available;
+    if (!available)
+        needsHardware_ = false;
     available_ = available;
     if (lost)
         handler_(context_, TrayAction::hostLost);
@@ -87,10 +154,58 @@ void PlasmaTray::registerWithHost() {
         setAvailable(false);
         return;
     }
+    bool available = false;
+    needsHardware_ = false;
+    for (const auto& item : items_) {
+        if (!item->retained || !item->registerWith(owner, address_, node_->interfaces[0]))
+            continue;
+        available = true;
+        needsHardware_ |= item->spec && item->row.resource != Resource::cpu;
+    }
+    setAvailable(available);
+}
+
+bool PlasmaTray::Item::registerWith(const char* owner, const char* address, GDBusInterfaceInfo* interface) {
+    if (registeredOwner == owner)
+        return true;
+    g_autoptr(GError) error = nullptr;
+    if (!bus) {
+        constexpr auto flags = static_cast<GDBusConnectionFlags>(G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
+                                                                 G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION);
+        bus.reset(g_dbus_connection_new_for_address_sync(address, flags, nullptr, nullptr, &error));
+        if (!bus) {
+            std::fprintf(stderr, "Tray connection: %s\n", error->message);
+            return false;
+        }
+        static const GDBusInterfaceVTable methods{
+            .method_call =
+                [](GDBusConnection*, const gchar*, const gchar*, const gchar*, const gchar*, GVariant*,
+                   GDBusMethodInvocation* invocation, gpointer data) {
+                    auto& item = *static_cast<Item*>(data);
+                    g_dbus_method_invocation_return_value(invocation, nullptr);
+                    item.handler(item.context, TrayAction::open);
+                },
+            .get_property = [](GDBusConnection*, const gchar*, const gchar*, const gchar*, const gchar* name, GError**,
+                               gpointer data) { return static_cast<Item*>(data)->property(name); },
+            .set_property = nullptr,
+            .padding = {}};
+        object = g_dbus_connection_register_object(bus.get(), itemPath, interface, &methods, this, nullptr, &error);
+        if (!object || !menu.publish(bus.get())) {
+            if (error)
+                std::fprintf(stderr, "Tray item: %s\n", error->message);
+            if (object)
+                g_dbus_connection_unregister_object(bus.get(), std::exchange(object, 0));
+            bus.reset();
+            return false;
+        }
+    }
     g_autoptr(GVariant) reply = g_dbus_connection_call_sync(
-        bus_, owner, "/StatusNotifierWatcher", watcherName, "RegisterStatusNotifierItem",
+        bus.get(), owner, "/StatusNotifierWatcher", watcherName, "RegisterStatusNotifierItem",
         g_variant_new("(s)", itemPath), G_VARIANT_TYPE_UNIT, G_DBUS_CALL_FLAGS_NO_AUTO_START, 1000, nullptr, nullptr);
-    setAvailable(reply != nullptr);
+    if (!reply)
+        return false;
+    registeredOwner = owner;
+    return true;
 }
 
 bool PlasmaTray::start() {
@@ -100,27 +215,11 @@ bool PlasmaTray::start() {
         std::fprintf(stderr, "Session bus: %s\n", error->message);
         return false;
     }
+    address_ = g_dbus_address_get_for_bus_sync(G_BUS_TYPE_SESSION, nullptr, &error);
+    if (!address_)
+        return false;
     node_ = g_dbus_node_info_new_for_xml(itemXml, &error);
     if (!node_)
-        return false;
-    static const GDBusInterfaceVTable methods{
-        .method_call =
-            [](GDBusConnection*, const gchar*, const gchar*, const gchar*, const gchar*, GVariant*,
-               GDBusMethodInvocation* invocation, gpointer data) {
-                auto& tray = *static_cast<PlasmaTray*>(data);
-                g_dbus_method_invocation_return_value(invocation, nullptr);
-                tray.handler_(tray.context_, TrayAction::open);
-            },
-        .get_property = [](GDBusConnection*, const gchar*, const gchar*, const gchar*, const gchar* name, GError**,
-                           gpointer data) { return static_cast<PlasmaTray*>(data)->property(name); },
-        .set_property = nullptr,
-        .padding = {}};
-    object_ = g_dbus_connection_register_object(bus_, itemPath, node_->interfaces[0], &methods, this, nullptr, &error);
-    if (!object_) {
-        std::fprintf(stderr, "Tray item: %s\n", error->message);
-        return false;
-    }
-    if (!menu_.publish(bus_))
         return false;
     watcher_ = g_dbus_proxy_new_sync(bus_, G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START, nullptr, watcherName,
                                      "/StatusNotifierWatcher", watcherName, nullptr, &error);
@@ -141,8 +240,74 @@ bool PlasmaTray::start() {
     return available_;
 }
 
-void PlasmaTray::publish() {
-    if (available_)
-        g_dbus_connection_emit_signal(bus_, nullptr, itemPath, itemInterface, "NewIcon", nullptr, nullptr);
+void PlasmaTray::Item::updateSource(GraphRow source, const DeviceNames& devices) {
+    if (row.slot != source.slot)
+        for (auto& graph : graphs)
+            graph.reset();
+    row = source;
+    std::string nextTitle = "ProcGlass · ";
+    nextTitle += resourceLabel(row.resource);
+    const auto appendDevice = [&](const std::string& name) { nextTitle += " · " + name; };
+    if (usesGpuAdapter(row.resource) && row.slot < devices.gpus.size())
+        appendDevice(devices.gpus[row.slot].label);
+    if (row.resource == Resource::disk && row.slot < devices.disks.size())
+        appendDevice(devices.disks[row.slot].name);
+    if (row.resource == Resource::network && row.slot < devices.interfaces.size())
+        appendDevice(devices.interfaces[row.slot].name);
+    if (title != nextTitle) {
+        title = std::move(nextTitle);
+        signal("NewTitle");
+        signal("NewToolTip");
+    }
+}
+
+void PlasmaTray::configure(const DesktopPreferences& preferences, const DeviceNames& devices, unsigned adapter) {
+    for (const auto& item : items_)
+        item->retained = false;
+    const auto retain = [&](Resource resource, std::string_view device, bool launcher) -> Item& {
+        auto existing = std::ranges::find_if(items_, [&](const auto& item) {
+            return launcher ? !item->spec
+                            : item->spec && item->spec->resource == resource && item->spec->device == device;
+        });
+        if (existing == items_.end()) {
+            auto key = launcher ? std::nullopt : std::optional(GraphSpec{resource, std::string(device)});
+            items_.push_back(std::make_unique<Item>(std::move(key), handler_, context_));
+            existing = std::prev(items_.end());
+        }
+        (*existing)->retained = true;
+        return **existing;
+    };
+    const auto resolved = resolveGraphs(preferences.graphs, devices, adapter);
+    bool hasGraph = false;
+    for (unsigned i = 0; i < resolved.count; ++i) {
+        const auto row = resolved.rows[i];
+        const std::string_view device =
+            preferences.graphs.rows ? (*preferences.graphs.rows)[i].device : std::string_view{};
+        if (!preferences.trayEnabled(row.resource, device))
+            continue;
+        retain(row.resource, device, false).updateSource(row, devices);
+        hasGraph = true;
+    }
+    if (!hasGraph)
+        retain(Resource::cpu, {}, true);
+    // Keep the surviving icons' identities and connect replacements before retiring the old ones.
+    if (watcher_)
+        registerWithHost();
+    std::erase_if(items_, [](const auto& item) { return !item->retained; });
+}
+
+void PlasmaTray::update(const CpuHistory& cpu, const HardwareHistory& hardware, Milliseconds end) {
+    if (!available_)
+        return;
+    for (const auto& item : items_) {
+        if (item->registeredOwner.empty())
+            continue;
+        bool advanced = false;
+        for (auto& graph : item->graphs)
+            advanced |=
+                item->row.resource == Resource::cpu ? graph.advance(cpu, end) : graph.advance(hardware, item->row, end);
+        if (advanced)
+            item->signal("NewIcon");
+    }
 }
 } // namespace procglass

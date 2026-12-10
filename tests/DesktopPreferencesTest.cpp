@@ -28,6 +28,22 @@ int main() {
         {Resource::network, "a;b=1"}, {Resource::memory, {}}, {Resource::disk, "disk-a"}});
     if (!savePreferences(path, custom) || loadPreferences(path) != custom)
         return 1;
+    if (!custom.trayEnabled(Resource::disk, "disk-a"))
+        return 1;
+    custom.toggleTray(Resource::disk, "disk-a");
+    custom.toggleTray(Resource::gpu, {});
+    custom.toggleTray(Resource::network, "a;b=1");
+    std::ranges::reverse(*custom.graphs.rows);
+    if (!savePreferences(path, custom))
+        return 1;
+    auto restored = loadPreferences(path);
+    if (restored != custom || restored.trayEnabled(Resource::disk, "disk-a") ||
+        !restored.trayEnabled(Resource::disk, "disk-b") || restored.trayEnabled(Resource::gpu, {}) ||
+        !restored.trayEnabled(Resource::gpu, "gpu-a") || restored.trayEnabled(Resource::network, "a;b=1"))
+        return 1;
+    restored.toggleTray(Resource::disk, "disk-a");
+    if (!savePreferences(path, restored) || !loadPreferences(path).trayEnabled(Resource::disk, "disk-a"))
+        return 1;
     for (int count = 0; count <= 3; ++count)
         for (int thermal = 0; thermal <= 3; ++thermal) {
             custom.peakLabels = count;
