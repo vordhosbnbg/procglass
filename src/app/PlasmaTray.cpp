@@ -22,22 +22,16 @@ constexpr char itemXml[] = R"xml(<node><interface name="org.kde.StatusNotifierIt
 <property name="ToolTip" type="(sa(iiay)ss)" access="read"/>
 <signal name="NewIcon"/><signal name="NewTitle"/><signal name="NewToolTip"/>
 </interface></node>)xml";
-std::vector<TrayGraph> createBitmaps(Resource resource) {
-    std::vector<TrayGraph> bitmaps;
+int trayExtent() {
     if (const char* value = g_getenv("PROCGLASS_TRAY_PIXELS")) {
         const std::string_view text{value};
         int extent{};
         const auto result = std::from_chars(text.data(), text.data() + text.size(), extent);
         if (result.ec == std::errc{} && result.ptr == text.data() + text.size() && extent >= TrayGraph::minExtent &&
-            extent <= TrayGraph::maxExtent) {
-            bitmaps.emplace_back(extent, resource);
-            return bitmaps;
-        }
+            extent <= TrayGraph::maxExtent)
+            return extent;
     }
-    bitmaps.reserve(TrayGraph::defaultExtents.size());
-    for (const int extent : TrayGraph::defaultExtents)
-        bitmaps.emplace_back(extent, resource);
-    return bitmaps;
+    return TrayGraph::defaultExtent;
 }
 } // namespace
 
@@ -49,7 +43,7 @@ struct PlasmaTray::Item {
         id = spec->resource == Resource::cpu ? "procglass" : "procglass-" + std::string(resourceLabel(spec->resource));
         if (!spec->device.empty())
             id += "=" + spec->device;
-        graphs = createBitmaps(spec->resource);
+        graph.emplace(trayExtent(), spec->resource);
     }
     ~Item() {
         if (bus) {
@@ -69,7 +63,7 @@ struct PlasmaTray::Item {
     std::optional<GraphSpec> spec;
     GraphRow row;
     std::string id{"procglass-launcher"}, title{"ProcGlass"}, registeredOwner;
-    std::vector<TrayGraph> graphs;
+    std::optional<TrayGraph> graph;
     TrayHandler handler;
     void* context;
     struct UnrefConnection {
@@ -95,14 +89,12 @@ PlasmaTray::~PlasmaTray() {
 
 GVariant* PlasmaTray::Item::property(const char* name) const {
     if (std::strcmp(name, "IconPixmap") == 0) {
-        GVariantBuilder entries;
-        g_variant_builder_init(&entries, G_VARIANT_TYPE("a(iiay)"));
-        for (const auto& graph : graphs) {
-            const auto pixels = graph.pixels();
-            auto* bytes = g_variant_new_fixed_array(G_VARIANT_TYPE_BYTE, pixels.data(), pixels.size_bytes(), 1);
-            g_variant_builder_add(&entries, "(ii@ay)", graph.extent(), graph.extent(), bytes);
-        }
-        return g_variant_builder_end(&entries);
+        if (!graph)
+            return g_variant_new_array(G_VARIANT_TYPE("(iiay)"), nullptr, 0);
+        const auto pixels = graph->pixels();
+        auto* bytes = g_variant_new_fixed_array(G_VARIANT_TYPE_BYTE, pixels.data(), pixels.size_bytes(), 1);
+        auto* bitmap = g_variant_new("(ii@ay)", graph->extent(), graph->extent(), bytes);
+        return g_variant_new_array(G_VARIANT_TYPE("(iiay)"), &bitmap, 1);
     }
     if (std::strcmp(name, "ItemIsMenu") == 0)
         return g_variant_new_boolean(false);
@@ -241,9 +233,8 @@ bool PlasmaTray::start() {
 }
 
 void PlasmaTray::Item::updateSource(GraphRow source, const DeviceNames& devices) {
-    if (row.slot != source.slot)
-        for (auto& graph : graphs)
-            graph.reset();
+    if (graph && row.slot != source.slot)
+        graph->reset();
     row = source;
     std::string nextTitle = "ProcGlass · ";
     nextTitle += resourceLabel(row.resource);
@@ -300,12 +291,10 @@ void PlasmaTray::update(const CpuHistory& cpu, const HardwareHistory& hardware, 
     if (!available_)
         return;
     for (const auto& item : items_) {
-        if (item->registeredOwner.empty())
+        if (!item->graph || item->registeredOwner.empty())
             continue;
-        bool advanced = false;
-        for (auto& graph : item->graphs)
-            advanced |=
-                item->row.resource == Resource::cpu ? graph.advance(cpu, end) : graph.advance(hardware, item->row, end);
+        const bool advanced = item->row.resource == Resource::cpu ? item->graph->advance(cpu, end)
+                                                                  : item->graph->advance(hardware, item->row, end);
         if (advanced)
             item->signal("NewIcon");
     }

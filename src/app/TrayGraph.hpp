@@ -12,8 +12,7 @@ namespace procglass {
 
 class TrayGraph {
   public:
-    static constexpr int minExtent = 16, maxExtent = 128;
-    static constexpr std::array defaultExtents{32, 48, 64};
+    static constexpr int minExtent = 16, maxExtent = 128, defaultExtent = 64;
     using Pixel = std::array<std::uint8_t, 4>; // Network byte order for StatusNotifierItem IconPixmap.
 
     explicit TrayGraph(int extent, Resource resource = Resource::cpu);

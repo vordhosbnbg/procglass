@@ -59,8 +59,8 @@ def exerciseTray(executable, live, trace, config):
     previous = set(registered())
     env = {**os.environ, "PROCGLASS_TRACE_FRAMES": "1", "XDG_CONFIG_HOME": config}
     customPixels = env.get("PROCGLASS_TRAY_PIXELS", "")
-    sizes = [int(customPixels)] if customPixels.isascii() and customPixels.isdecimal() and (
-        16 <= int(customPixels) <= 128) else [32, 48, 64]
+    size = int(customPixels) if customPixels.isascii() and customPixels.isdecimal() and (
+        16 <= int(customPixels) <= 128) else 64
     app = subprocess.Popen([executable] if live else [executable, "--tray-replay"], env=env, stderr=trace)
     try:
         def ownItems():
@@ -94,8 +94,7 @@ def exerciseTray(executable, live, trace, config):
             props, = call(*address, PROPERTIES, "GetAll", "(s)", (ITEM,))
             images = props["IconPixmap"]
             assert not props["ItemIsMenu"]
-            assert [(width, height, len(data)) for width, height, data in images] == [
-                (size, size, size * size * 4) for size in sizes]
+            assert [(width, height, len(data)) for width, height, data in images] == [(size, size, size * size * 4)]
             return [data for _, _, data in images]
 
         initial = {address: pixmap(address) for address in own.values()}

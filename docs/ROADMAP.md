@@ -94,6 +94,8 @@ On Plasma Wayland, a Clang Release probe observed median intervals of 100 ms for
 
 Separate eight-second traces counted 163 to 80 `GetAll` calls live and 174 to 102 in replay. Raw bitmap payload per response fell from 29 to 16 KiB. A separate 60-second replay matched the 64 × 64 pixels at all 601 sample timestamps for every graph and matched each graph's 124 visible column steps. `app.tray-graph` passed on Clang Release. Raw results are under `build/profiles/tray-64-benchmark/`.
 
+**Single bitmap default, 2026-12-10 · 0.12.13.** Each tray graph publishes one 64 × 64 bitmap by default. A valid `PROCGLASS_TRAY_PIXELS` value selects one size from 16 to 128 pixels. Both Clang presets passed 27/27. The Plasma 6.8.4 Wayland replay checked the single 64-pixel default, a 60-pixel override, the fallback for invalid input, and the launcher when all graphs are off.
+
 ### R-056 · Enable automatic workload capture at desktop startup
 
 **Depends on** R-048 and R-055. Launch workload capture by default. Use BPF at 100 ms with an available helper and the existing four-second procfs workload cadence otherwise. Keep hardware sampling independent, retry the helper while recording the fallback, and establish a fresh baseline on source changes. Preserve explicit procfs and hardware-only modes.

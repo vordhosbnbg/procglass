@@ -10,7 +10,7 @@ The executable is `procglass`. Run it with no arguments to record hardware and w
 
 Use **Tray on** or **Tray off** in a chart header to show or hide its tray graph. ProcGlass saves the choice for each chart and its device binding. GPU and VRAM icons that follow the overview’s adapter selector show the selected adapter. A plain ProcGlass icon remains available for Open and Quit when all tray graphs are off.
 
-Each tray graph advances in whole-pixel steps, retaining the peak reading in each completed time column. CPU and GPU show utilization. RAM and VRAM show the fraction of capacity used. Disk and Network combine both directions on a fixed logarithmic throughput scale. Missing measurements leave gaps. ProcGlass supplies native 32, 48 and 64 pixel bitmaps so Plasma can pick one for its panel. For another tray slot size, set `PROCGLASS_TRAY_PIXELS` to its physical width in pixels (16–128) before launching.
+Each tray graph advances in whole-pixel steps, retaining the peak reading in each completed time column. CPU and GPU show utilization. RAM and VRAM show the fraction of capacity used. Disk and Network combine both directions on a fixed logarithmic throughput scale. Missing measurements leave gaps. ProcGlass supplies one 64 × 64 pixel bitmap per tray graph by default. For another tray slot size, set `PROCGLASS_TRAY_PIXELS` to its physical width in pixels (16–128) before launching.
 
 Minimizing the window or closing it to the tray stops chart rendering while collection continues. On KWin 6.8.4, a window fully covered by another window can still render because KWin reports it as visible.
 
