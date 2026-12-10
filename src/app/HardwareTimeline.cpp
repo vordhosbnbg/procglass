@@ -48,12 +48,13 @@ double axisLimit(const HardwarePlot& plot, const Row& row) {
 }
 
 std::array<PeakSeries, 4> peakSeries(const HardwarePlot& plot, const Row& row, double limit, const PlotPalette& colors,
-                                     float plotTop, float plotEnd, float band) {
+                                     Resource resource, float plotTop, float plotEnd, float band) {
     static constexpr ChartPeaks empty;
-    return std::array{PeakSeries{plot.recordedPeaks(row.first), row.firstLabel, row.unit, limit, colors.primary,
+    const auto& series = colors.series(resource);
+    return std::array{PeakSeries{plot.recordedPeaks(row.first), row.firstLabel, row.unit, limit, series.primary,
                                  plotTop, plotEnd - band},
                       PeakSeries{row.second == absent ? empty : plot.recordedPeaks(row.second), row.secondLabel,
-                                 row.unit, limit, colors.secondary, plotTop, plotEnd - band},
+                                 row.unit, limit, series.secondary, plotTop, plotEnd - band},
                       PeakSeries{row.stall == absent ? empty : plot.recordedPeaks(row.stall), "Stall", Unit::percent, 1,
                                  colors.pressure, plotEnd - band + 1, plotEnd},
                       PeakSeries{row.temperature == absent ? empty : plot.recordedPeaks(row.temperature), "Temp",
@@ -180,6 +181,7 @@ void HardwareTimeline::paintPlot(ImDrawList& draw, unsigned i, const PlotRow& pa
         return plotX + plotWidth * (t - range.begin).count() / (range.end - range.begin).count();
     };
     const auto& colors = appearance_.palette();
+    const auto& series = colors.series(pane.graph.resource);
     auto& plot = plots_[i];
     auto* overlay = retained && painter ? painter->overlay() : nullptr;
     const OverlayBrush brush(draw, overlay);
@@ -189,13 +191,13 @@ void HardwareTimeline::paintPlot(ImDrawList& draw, unsigned i, const PlotRow& pa
     const bool cpu = row.first == Metric::cpu;
     if (!cpu || stackOpacity < 1)
         paintSeries(draw, painter, i * 4, plot, range, row.first, limit, {plotX, plotTop}, plotWidth,
-                    plotEnd - band - plotTop, colors.primary, true, cpu ? 1 - stackOpacity : 1);
+                    plotEnd - band - plotTop, series.primary, true, cpu ? 1 - stackOpacity : 1);
     if (cpu && stackOpacity > 0 && stacks)
         drawCpuStack(draw, painter, stackPlot_, *stacks, range, {plotX, plotTop}, {plotWidth, plotEnd - band - plotTop},
                      colors, stackOpacity);
     if (row.second != absent)
         paintSeries(draw, painter, i * 4 + 1, plot, range, row.second, limit, {plotX, plotTop}, plotWidth,
-                    plotEnd - band - plotTop, colors.secondary, false);
+                    plotEnd - band - plotTop, series.secondary, false);
     if (row.temperature != absent)
         paintSeries(draw, painter, i * 4 + 3, plot, range, row.temperature, temperatureLimit, {plotX, plotTop},
                     plotWidth, plotEnd - band - plotTop, colors.temperature, false, .58f, true, view_.following());
@@ -215,9 +217,9 @@ void HardwareTimeline::paintPlot(ImDrawList& draw, unsigned i, const PlotRow& pa
                   colors.contributorFill);
     const auto counts = peakCounts(settings_.preferences);
     if (counts.chart || (counts.temperature && row.temperature != absent)) {
-        const auto series = peakSeries(plot, row, limit, colors, plotTop, plotEnd, band);
+        const auto peaks = peakSeries(plot, row, limit, colors, pane.graph.resource, plotTop, plotEnd, band);
         peakLabels_[i].draw(draw, *motion_.face, motion_.line, range, {plotX, plotTop}, {plotX + plotWidth, plotEnd},
-                            series, counts, hover ? std::optional<float>(xAt(*hover)) : std::nullopt, overlay);
+                            peaks, counts, hover ? std::optional<float>(xAt(*hover)) : std::nullopt, overlay);
     }
     if (hover && !contributorRange)
         brush.line({xAt(*hover), plotTop}, {xAt(*hover), plotEnd}, ImGui::GetColorU32(ImGuiCol_Text));
@@ -620,8 +622,9 @@ bool HardwareTimeline::pinUnchanged(const HardwareHistory& history, Milliseconds
             const auto& row = rows[static_cast<unsigned>(pane.graph.resource)];
             auto& plot = plots_[i];
             const auto ranked = [&] {
-                return rankPeakLabels(
-                    peakSeries(plot, row, pane.axis, appearance_.palette(), pane.min.y, pane.max.y, pane.band), counts);
+                return rankPeakLabels(peakSeries(plot, row, pane.axis, appearance_.palette(), pane.graph.resource,
+                                                 pane.min.y, pane.max.y, pane.band),
+                                      counts);
             };
             const auto before = ranked();
             plot.refreshPinnedPeaks(history, range, pane.graph.slot, ioSlot(pane.graph));
@@ -944,6 +947,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
             const auto& row = rowAt(i);
             const float top = origin.y + i * rowHeight;
             const auto slot = visible[i].slot;
+            const auto& series = colors.series(visible[i].resource);
             auto& plot = plots_[i];
             const auto limit = axisLimit(plot, row);
             const auto* source = sourceAt(i);
@@ -966,9 +970,9 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
             legend(row.first == Metric::gpuBusy && (slot >= adapterCount || !devices.gpus[slot].hasUtilization)
                        ? "Unavailable"
                        : row.firstLabel,
-                   0, row.unit, colors.primary);
+                   0, row.unit, series.primary);
             if (row.second != absent)
-                legend(row.secondLabel, 1, row.unit, colors.secondary);
+                legend(row.secondLabel, 1, row.unit, series.secondary);
             if (row.stall != absent)
                 legend("System stall", 2, Unit::percent, colors.pressure);
             if (row.temperature != absent)

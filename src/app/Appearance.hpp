@@ -1,12 +1,22 @@
 #pragma once
 #include "app/Easing.hpp"
+#include "core/HardwareHistory.hpp"
+#include <array>
 #include <imgui.h>
 
 namespace procglass {
 enum class ThemeChoice { system, light, dark };
+struct SeriesColors {
+    ImU32 primary, secondary;
+};
 struct PlotPalette {
-    ImU32 background, grid, divider, primary, secondary, pressure, selectionFill, selectionEdge, focus, temperature,
+    ImU32 background, grid, divider, accent, pressure, selectionFill, selectionEdge, focus, temperature,
         contributorFill;
+    std::array<SeriesColors, static_cast<unsigned>(Resource::vram) + 1> graphs;
+
+    [[nodiscard]] const SeriesColors& series(Resource resource) const {
+        return graphs[static_cast<unsigned>(resource)];
+    }
 };
 class Appearance {
   public:

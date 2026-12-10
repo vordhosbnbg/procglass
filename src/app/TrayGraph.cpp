@@ -9,9 +9,9 @@ namespace procglass {
 namespace {
 using namespace std::chrono_literals;
 constexpr Milliseconds span = 30s;
-constexpr TrayGraph::Pixel background{255, 31, 39, 43};
-constexpr TrayGraph::Pixel area{255, 47, 105, 108};
-constexpr TrayGraph::Pixel peak{255, 133, 220, 207};
+constexpr TrayGraph::Pixel background{255, 32, 37, 45};
+constexpr TrayGraph::Pixel area{255, 109, 89, 43};
+constexpr TrayGraph::Pixel peak{255, 234, 196, 100};
 } // namespace
 
 TrayGraph::TrayGraph(int extent)

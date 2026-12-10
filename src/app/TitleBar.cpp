@@ -46,13 +46,13 @@ WindowAction TitleBar::draw(bool maximized, bool focused, const Appearance& appe
     draw->PushClipRect(pos, {start, pos.y + height_}, true);
     const float r = em * .43f;
     const ImVec2 lens{pos.x + em * 1.1f, mid - r * .18f};
-    draw->AddLine({lens.x + r * .65f, lens.y + r * .65f}, {lens.x + r * 1.52f, lens.y + r * 1.52f}, colors.primary,
+    draw->AddLine({lens.x + r * .65f, lens.y + r * .65f}, {lens.x + r * 1.52f, lens.y + r * 1.52f}, colors.accent,
                   std::max(1.5f, r * .36f));
-    draw->AddCircle(lens, r, colors.primary, 24, std::max(1.3f, r * .24f));
+    draw->AddCircle(lens, r, colors.accent, 24, std::max(1.3f, r * .24f));
     const ImVec2 pulse[]{{lens.x - r * .66f, lens.y + r * .12f}, {lens.x - r * .38f, lens.y + r * .12f},
                          {lens.x - r * .18f, lens.y - r * .45f}, {lens.x + r * .1f, lens.y + r * .43f},
                          {lens.x + r * .33f, lens.y - r * .11f}, {lens.x + r * .62f, lens.y - r * .11f}};
-    draw->AddPolyline(pulse, 6, colors.primary, 1.f, ImDrawFlags_None);
+    draw->AddPolyline(pulse, 6, colors.accent, 1.f, ImDrawFlags_None);
     draw->AddText({pos.x + 2.15f * em, mid - .5f * em},
                   ImGui::GetColorU32(focused ? ImGuiCol_Text : ImGuiCol_TextDisabled), "ProcGlass");
     draw->PopClipRect();

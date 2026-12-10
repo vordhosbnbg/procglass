@@ -9,20 +9,54 @@ namespace {
 constexpr ImU32 rgb(unsigned value, unsigned alpha = 255) {
     return IM_COL32(value >> 16, (value >> 8) & 255, value & 255, alpha);
 }
-constexpr PlotPalette dark{rgb(0x030505), rgb(0x202728), rgb(0x394244),     rgb(0x49dfc2),
-                           rgb(0xb7a6eb), rgb(0xedb15f), rgb(0x85bebf, 50), rgb(0xd0e3e3),
-                           rgb(0x8cf5f2), rgb(0xd8929d), rgb(0xb7a6eb, 83)};
-constexpr PlotPalette lightTheme{rgb(0xffffff), rgb(0xdbe4e3), rgb(0xaab9b8),     rgb(0x006e5c),
-                                 rgb(0x684d9b), rgb(0x825008), rgb(0x336d78, 46), rgb(0x355d6a),
-                                 rgb(0x00656b), rgb(0x9b4e5e), rgb(0x684d9b, 72)};
+constexpr PlotPalette dark{
+    .background = rgb(0x010203),
+    .grid = rgb(0x1a2028),
+    .divider = rgb(0x303944),
+    .accent = rgb(0x63d8c6),
+    .pressure = rgb(0xee9457),
+    .selectionFill = rgb(0x72bfb9, 49),
+    .selectionEdge = rgb(0xccdfeb),
+    .focus = rgb(0x90eee1),
+    .temperature = rgb(0xd48f9d),
+    .contributorFill = rgb(0xbbcada, 65),
+    .graphs = {{
+        {rgb(0xf1ca61), rgb(0xffe4a5)}, // CPU
+        {rgb(0x79aeff), rgb(0xabc8fa)}, // RAM
+        {rgb(0xba92f8), rgb(0xd8b9ff)}, // Disk
+        {rgb(0xa6b3c4), rgb(0xd2dae5)}, // Network
+        {rgb(0x8bd76a), rgb(0xbce8a8)}, // GPU
+        {rgb(0x58d9cd), rgb(0x9deee2)}, // VRAM
+    }},
+};
+constexpr PlotPalette lightTheme{
+    .background = rgb(0xffffff),
+    .grid = rgb(0xdfe6ee),
+    .divider = rgb(0xaab9c9),
+    .accent = rgb(0x006d60),
+    .pressure = rgb(0x98461b),
+    .selectionFill = rgb(0x377b77, 42),
+    .selectionEdge = rgb(0x315e70),
+    .focus = rgb(0x00656b),
+    .temperature = rgb(0x7f3042),
+    .contributorFill = rgb(0x425978, 51),
+    .graphs = {{
+        {rgb(0x866100), rgb(0x654309)}, // CPU
+        {rgb(0x225daf), rgb(0x173d77)}, // RAM
+        {rgb(0x7543a7), rgb(0x513477)}, // Disk
+        {rgb(0x4d6073), rgb(0x354556)}, // Network
+        {rgb(0x2e6d35), rgb(0x1b4e29)}, // GPU
+        {rgb(0x006e68), rgb(0x00514d)}, // VRAM
+    }},
+};
 
 struct SurfaceColors {
     ImU32 canvas, panel, control, hover, pressed, border, ink, muted, selected, thumb;
 };
-constexpr SurfaceColors night{rgb(0x090c0d), rgb(0x141819), rgb(0x202628), rgb(0x303b3c), rgb(0x374b4b),
-                              rgb(0x404a4c), rgb(0xe4e9e9), rgb(0xb3bfc0), rgb(0x244441), rgb(0x869b99)};
-constexpr SurfaceColors day{rgb(0xf4f7f6), rgb(0xffffff), rgb(0xe4ebea), rgb(0xd0dfdd), rgb(0xc0d6d3),
-                            rgb(0x9cadab), rgb(0x172b2a), rgb(0x475957), rgb(0xc3e7df), rgb(0x5b7975)};
+constexpr SurfaceColors night{rgb(0x040509), rgb(0x0b0e13), rgb(0x151a21), rgb(0x222c36), rgb(0x303c49),
+                              rgb(0x35414e), rgb(0xe9edf3), rgb(0xaebac7), rgb(0x223039), rgb(0x74879a)};
+constexpr SurfaceColors day{rgb(0xf7f9fc), rgb(0xffffff), rgb(0xe8edf4), rgb(0xdce5ee), rgb(0xd1dde9),
+                            rgb(0xa6b4c4), rgb(0x172333), rgb(0x424f60), rgb(0xdceaef), rgb(0x637c93)};
 
 auto styleColors(const SurfaceColors& surface, const PlotPalette& plot) {
     std::array<ImVec4, ImGuiCol_COUNT> colors{};
@@ -42,8 +76,8 @@ auto styleColors(const SurfaceColors& surface, const PlotPalette& plot) {
     set(surface.border, {ImGuiCol_Border, ImGuiCol_TableBorderStrong, ImGuiCol_ScrollbarGrab, ImGuiCol_ResizeGrip});
     set(plot.divider, {ImGuiCol_Separator, ImGuiCol_TreeLines, ImGuiCol_TableBorderLight});
     set(surface.thumb, {ImGuiCol_ScrollbarGrabHovered, ImGuiCol_SliderGrab, ImGuiCol_TabDimmedSelectedOverline});
-    set(plot.primary, {ImGuiCol_PlotLines, ImGuiCol_PlotHistogram, ImGuiCol_SliderGrabActive, ImGuiCol_TextLink,
-                       ImGuiCol_CheckMark, ImGuiCol_TabSelectedOverline, ImGuiCol_ScrollbarGrabActive});
+    set(plot.accent, {ImGuiCol_PlotLines, ImGuiCol_PlotHistogram, ImGuiCol_SliderGrabActive, ImGuiCol_TextLink,
+                      ImGuiCol_CheckMark, ImGuiCol_TabSelectedOverline, ImGuiCol_ScrollbarGrabActive});
     set(plot.pressure, {ImGuiCol_UnsavedMarker, ImGuiCol_PlotHistogramHovered});
     set(plot.focus,
         {ImGuiCol_NavCursor, ImGuiCol_ResizeGripActive, ImGuiCol_ResizeGripHovered, ImGuiCol_SeparatorActive,

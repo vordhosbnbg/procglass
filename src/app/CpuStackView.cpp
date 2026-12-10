@@ -6,11 +6,11 @@
 namespace procglass {
 namespace {
 std::array<ImU32, 4> stackPalette(const PlotPalette& colors, float opacity) {
+    const auto& cpu = colors.series(Resource::cpu);
     const auto alpha = [opacity](ImU32 color, float a) {
         return (color & ~IM_COL32_A_MASK) | (static_cast<ImU32>(255 * opacity * a) << IM_COL32_A_SHIFT);
     };
-    return {alpha(colors.primary, .9f), alpha(colors.secondary, .85f), alpha(colors.primary, .51f),
-            alpha(colors.secondary, .54f)};
+    return {alpha(cpu.primary, .9f), alpha(cpu.secondary, .85f), alpha(cpu.primary, .51f), alpha(cpu.secondary, .54f)};
 }
 } // namespace
 
@@ -43,7 +43,7 @@ void writeCpuStack(TooltipText& out, const StackSpan* span, const CpuStackHistor
     out.line(out.normal, "%.3f–%.3f s   %.1f%% busy", frame.begin.count() / 1000., frame.end.count() / 1000.,
              frame.machineFraction() * 100);
     const auto describe = [&](unsigned id) {
-        out.line(palette[id % palette.size()], "CPU %u", id);
+        out.line(palette[id % palette.size()] | IM_COL32_A_MASK, "CPU %u", id);
         out.sameLine();
         if (values[id] == CpuStackHistory::offline)
             out.line(out.muted, "offline");

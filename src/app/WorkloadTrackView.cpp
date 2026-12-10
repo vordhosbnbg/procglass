@@ -219,6 +219,7 @@ void WorkloadTrackView::paintRow(ImDrawList& draw, ChartPainter* painter, unsign
                                  bool retained, std::optional<TimeRange> contributorRange) {
     const auto& row = rows_[index];
     const auto m = metrics[index];
+    const auto& ink = colors.series(resources[index]);
     const bool io = index == 1;
     const auto width = plotMax_.x - plotMin_.x;
     const float top = row.top, bottom = row.bottom;
@@ -237,9 +238,9 @@ void WorkloadTrackView::paintRow(ImDrawList& draw, ChartPainter* painter, unsign
         paintWorkloadSeries(draw, painter, tracks_.history(), visible, metric, viewport,
                             {{plotMin_.x, top}, width, bottom, row.limit, color, shade, tint(colors.pressure)});
     };
-    series(m, tint(colors.primary), true);
+    series(m, tint(ink.primary), true);
     if (io)
-        series(WorkMetric::writes, tint(colors.secondary), false);
+        series(WorkMetric::writes, tint(ink.secondary), false);
     brush.box({xAt(selection.begin), top}, {xAt(selection.end), bottom}, tint(colors.selectionFill));
     brush.line({xAt(cursor), top}, {xAt(cursor), bottom}, tint(colors.selectionEdge));
     if (contributorRange)
@@ -247,9 +248,9 @@ void WorkloadTrackView::paintRow(ImDrawList& draw, ChartPainter* painter, unsign
                   tint(colors.contributorFill));
     if (peakLabels) {
         const std::array labels{PeakSeries{plot_.peaks(m), io ? "Read" : names[index], units[index], row.limit,
-                                           tint(colors.primary), top, bottom},
+                                           tint(ink.primary), top, bottom},
                                 PeakSeries{plot_.peaks(WorkMetric::writes), "Write", units[index], row.limit,
-                                           tint(colors.secondary), top, bottom}};
+                                           tint(ink.secondary), top, bottom}};
         peakLabels_[index].draw(draw, *face_, line_, viewport, {plotMin_.x, top}, {plotMax_.x, bottom},
                                 std::span(labels).first(io ? 2 : 1), {static_cast<unsigned>(peakLabels), 0},
                                 hover ? std::optional<float>(xAt(*hover)) : std::nullopt, overlay);
@@ -349,6 +350,7 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
         const auto m = metrics[row];
         const bool io = row == 1;
         const auto unit = units[row];
+        const auto& ink = palette.series(resources[row]);
         auto& pane = rows_[row];
         const float legendY = y + (readouts.wide() ? 0 : readouts.headingLines() * line);
         pane.top = y + readouts.plotTop(io ? 2 : 1);
@@ -359,9 +361,9 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
             readouts.heading({origin.x, y}, names[row], sources[row], label(io ? value + second : value),
                              label(pane.limit), retain ? &pane.summary : nullptr, retain ? &pane.maximum : nullptr);
         readouts.entry({origin.x, legendY}, 0, io ? "Read" : (m == WorkMetric::cpu ? "Running" : "Resident"),
-                       label(value), tint(palette.primary), true, retain ? &pane.first : nullptr);
+                       label(value), tint(ink.primary), true, retain ? &pane.first : nullptr);
         if (io)
-            readouts.entry({origin.x, legendY}, 1, "Write", label(second), tint(palette.secondary), true,
+            readouts.entry({origin.x, legendY}, 1, "Write", label(second), tint(ink.secondary), true,
                            retain ? &pane.second : nullptr);
         if (readouts.wide())
             draw->AddLine({origin.x, y + rowHeight(row) - 1}, {origin.x + width, y + rowHeight(row) - 1},
