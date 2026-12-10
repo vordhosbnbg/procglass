@@ -95,6 +95,28 @@ bool fastSourceTransitions() {
            reader.frame(0).begin == 10s && reader.frame(reader.frameCount() - 1).end == 310s &&
            reader.contains(identity);
 }
+bool failedProcfsScan() {
+    AttributionCapture capture(100);
+    std::array tasks{proc(30, 0, "test")};
+    AttributionInput input{tasks, {.processScan = true}};
+    const auto observe = [&](Milliseconds time, bool scanned) {
+        tasks[0].cpuTicks += 200;
+        input.coverage.processScan = scanned;
+        capture.observe(time, time, input);
+    };
+    observe(0s, true);
+    observe(4s, true);
+    observe(8s, false);
+    observe(12s, true);
+    observe(16s, true);
+    const auto& history = capture.history();
+    const auto* before = history.at(2s);
+    const auto* after = history.at(12s);
+    const auto* measured = find(history, 4, 30);
+    return before && before->begin == 0s && before->end == 4s && !history.at(4s) && !history.at(8s) &&
+           !history.at(11s) && after && after->begin == 12s && after->end == 16s && measured &&
+           measured->cpuCores == .5;
+}
 bool independentServiceIntervals() {
     AttributionCapture capture(100, WorkloadHistory::fastFrameLimit);
     std::array tasks{proc(30, 0, "test")};
@@ -284,7 +306,7 @@ bool schedulerContinuity() {
 }
 } // namespace
 int main() {
-    if (!fastSourceTransitions())
+    if (!fastSourceTransitions() || !failedProcfsScan())
         return 1;
     if (!extraDiskLifetimes())
         return 1;

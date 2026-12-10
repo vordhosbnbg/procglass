@@ -612,7 +612,7 @@ bool timedContributorHover() {
            !hoveredContributors(&work, scope, 490ms, range, false).highlight;
 }
 
-bool bpfHoverBand() {
+bool cpuHoverBand(procglass::WorkloadCounterSource source) {
     using namespace procglass;
     using namespace std::chrono_literals;
     HardwareHistory history(64);
@@ -623,7 +623,7 @@ bool bpfHoverBand() {
     WorkloadHistory work;
     const auto scan = [&](Milliseconds begin, Milliseconds end) {
         work.beginFrame(begin, end);
-        work.coverage().source = WorkloadCounterSource::bpf;
+        work.coverage().source = source;
         work.coverage().processScan = true;
     };
     scan(29s, 36s);
@@ -678,19 +678,26 @@ bool bpfHoverBand() {
                timeline.drawMotion(history, 60s, 12., painter, layer, &work, nullptr, next) &&
                ImGui::GetFrameCount() == before && band(layer.plots, expected);
     };
-    if (!check(32s, {30s, 36s}) || !check(38s, {36s, 40s}) || !check(55s, {43s, 60s}))
+    const bool procfs = source == WorkloadCounterSource::procfs;
+    if (!check(32s, {30s, 36s}) || !check(38s, {36s, 40s}) ||
+        !(procfs ? check(44s, {43s, 46s}) : check(55s, {43s, 60s})))
         return false;
-    const auto gap = point(41s);
-    io.AddMousePosEvent(gap.x, gap.y);
-    full(true);
-    if (!band(layer.plots, {}))
+    const auto noBand = [&](Milliseconds time) {
+        const auto pos = point(time);
+        io.AddMousePosEvent(pos.x, pos.y);
+        full(true);
+        return band(layer.plots, {});
+    };
+    if (!noBand(41s) || (procfs && !noBand(55s)))
         return false;
+    if (procfs) {
+        work.beginFrame(47s, 50s); // Coverage is false even with stored start and end timestamps.
+        if (!noBand(48s))
+            return false;
+    }
     work.beginFrame(53s, 53s);
     work.coverage().source = WorkloadCounterSource::missing;
-    const auto lost = point(55s);
-    io.AddMousePosEvent(lost.x, lost.y);
-    full(true);
-    if (!band(layer.plots, {}))
+    if (!noBand(55s))
         return false;
     auto preferences = timeline.settings().preferences;
     preferences.hoverContributors = 0;
@@ -1614,7 +1621,8 @@ int main() {
     const bool peaksMatch = cachedChartGlyphs() && cachedPeakLabels();
     const bool retained = retainedOverview(history) && liveObservationCrossing();
     const bool hoverMatches = retainedHover();
-    const bool hoverBands = timedContributorHover() && bpfHoverBand();
+    const bool hoverBands = timedContributorHover() && cpuHoverBand(procglass::WorkloadCounterSource::bpf) &&
+                            cpuHoverBand(procglass::WorkloadCounterSource::procfs);
     const bool pointerMatches = retainedPointer();
     const bool detailMatches = retainedDetail();
     const bool modalMatches = retainedSettings();

@@ -371,7 +371,8 @@ void AttributionCapture::observe(Milliseconds boot, Milliseconds awake, const At
     if (boot <= boot_ || awake < awake_)
         return;
     const auto elapsed = boot - boot_;
-    const bool lost = input.coverage.source == WorkloadCounterSource::scheduler && input.coverage.omitted != 0;
+    const bool lost = !input.coverage.processScan ||
+                      (input.coverage.source == WorkloadCounterSource::scheduler && input.coverage.omitted != 0);
     const bool contiguous = boot_ >= 0ms && source_ == input.coverage.source && !lost && !previousLoss_ &&
                             continuous(elapsed, awake - awake_, input.period);
     history_.beginFrame(contiguous ? boot_ : boot, boot);

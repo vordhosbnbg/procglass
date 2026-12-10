@@ -388,6 +388,8 @@ Add a persistent integer **Hover contributors** setting from 0 through 3. On eac
 
 **Hover interval follow-up, 2026-12-10 · 0.12.6.** A translucent band on the hovered chart shows the scan interval used for BPF CPU contributors or the span from a GPU or VRAM observation to its next observation. The latest valid reading can extend to the visible edge. The band is clipped to the chart, and recorded gaps end the highlight. Both Clang presets passed 27/27. The timeline interaction fixture verified next-observation boundaries, gaps, clipped and latest intervals, and matching full and retained drawing. An isolated X11 run with software Vulkan and a simulated BPF feed showed the band alongside its matching scan tooltip with Vulkan validation clean.
 
+**Procfs hover follow-up, 2026-12-10 · 0.12.7.** CPU contributor shading uses the recorded bounds of each completed procfs scan. A failed scan leaves a gap, and the next successful read starts a new baseline. Both Clang presets passed 27/27, including failed-scan recovery and hover checks before and after the last completed scan. An isolated X11 run fell back to procfs after a missing helper socket. It shaded the 4.016–8.008 s scan, left the period after 8.008 s unshaded, and passed Vulkan validation.
+
 **Release group.** Version 0.8.0 completes R-031 through R-037.
 
 ### R-037 · Mark and label up to three recorded peaks per chart

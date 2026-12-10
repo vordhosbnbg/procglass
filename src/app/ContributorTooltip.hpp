@@ -31,6 +31,11 @@ inline ContributorObservation hoveredContributors(const WorkloadHistory* work, C
         result.scan = work->at(time, kind);
         const auto count = work->frameCount(kind);
         if (scope.resource == Resource::cpu && kind == SubjectKind::process && count) {
+            if (result.scan && result.scan->coverage.source == WorkloadCounterSource::procfs &&
+                result.scan->coverage.processScan) {
+                result.highlight = highlight(result.scan->begin, result.scan->end);
+                return result;
+            }
             const auto& latest = work->frame(count - 1, kind);
             const auto* frame = !result.scan && latest.end <= time ? &latest : result.scan;
             if (frame && frame->begin < frame->end && frame->coverage.processScan &&
