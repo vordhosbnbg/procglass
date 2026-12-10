@@ -386,6 +386,8 @@ Add a persistent integer **Hover contributors** setting from 0 through 3. On eac
 
 **Live coverage.** The host exposed three whole disks but its cgroup v2 root delegated CPU, memory and PIDs without delegating the I/O controller. Hardware throughput remained available and per-unit disk attribution correctly had no measurement. The cgroup filesystem fixture and native two-disk replay verified positive per-unit rates. Network hover identifies unavailable per-interface process counters. R-012 retains the DRM client-counter investigation for other GPU drivers.
 
+**Hover interval follow-up, 2026-12-10 · 0.12.6.** A translucent band on the hovered chart shows the scan interval used for BPF CPU contributors or the span from a GPU or VRAM observation to its next observation. The latest valid reading can extend to the visible edge. The band is clipped to the chart, and recorded gaps end the highlight. Both Clang presets passed 27/27. The timeline interaction fixture verified next-observation boundaries, gaps, clipped and latest intervals, and matching full and retained drawing. An isolated X11 run with software Vulkan and a simulated BPF feed showed the band alongside its matching scan tooltip with Vulkan validation clean.
+
 **Release group.** Version 0.8.0 completes R-031 through R-037.
 
 ### R-037 · Mark and label up to three recorded peaks per chart

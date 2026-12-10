@@ -290,6 +290,23 @@ const DeviceWorkFrame* WorkloadHistory::deviceAt(Resource resource, std::size_t 
     const auto tail = parts[1].empty() ? parts[0] : parts[1];
     return tail.empty() ? nullptr : &tail.back();
 }
+DeviceWorkObservation WorkloadHistory::deviceObservation(Resource resource, std::size_t device,
+                                                         Microseconds time) const {
+    DeviceWorkObservation result;
+    if (!hasClientObservations(resource, device))
+        return result;
+    for (const auto part : deviceClients_[deviceIndex(resource, device)].frames.intervals()) {
+        const auto next = std::partition_point(part.begin(), part.end(),
+                                               [time](const DeviceWorkFrame& frame) { return frame.begin <= time; });
+        if (next != part.begin())
+            result.reading = &*(next - 1);
+        if (next != part.end()) {
+            result.next = &*next;
+            break;
+        }
+    }
+    return result;
+}
 bool WorkloadHistory::hasClientObservations(Resource resource, std::size_t device) const {
     return usesGpuAdapter(resource) && device < GpuPercentages::capacity &&
            deviceClients_[deviceIndex(resource, device)].frames.capacity() != 0;

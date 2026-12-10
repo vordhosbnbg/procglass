@@ -204,10 +204,11 @@ void WorkloadTrackView::drawNumbers(ImDrawList& draw) const {
 
 void WorkloadTrackView::drawPlots(ImDrawList& draw, ChartPainter& painter, TimeRange viewport, TimeRange selection,
                                   Milliseconds cursor, std::optional<Milliseconds> hover, const PlotPalette& colors,
-                                  int peakLabels) {
+                                  int peakLabels, int contributorRow, std::optional<TimeRange> contributorRange) {
     const PlotParts visible{tracks_.history().intervals(viewport.begin, viewport.end)};
     for (unsigned i = 0; i < rowCount_; ++i)
-        paintRow(draw, &painter, i, visible, viewport, selection, cursor, hover, colors, peakLabels, true);
+        paintRow(draw, &painter, i, visible, viewport, selection, cursor, hover, colors, peakLabels, true,
+                 static_cast<int>(i) == contributorRow ? contributorRange : std::nullopt);
     OverlayBrush(draw, painter.overlay())
         .text(face_, line_, footer_, muted_, inspectionLabel(viewport, hover.value_or(cursor)).data());
 }
@@ -215,7 +216,7 @@ void WorkloadTrackView::drawPlots(ImDrawList& draw, ChartPainter& painter, TimeR
 void WorkloadTrackView::paintRow(ImDrawList& draw, ChartPainter* painter, unsigned index, PlotParts<WorkSpan> visible,
                                  TimeRange viewport, TimeRange selection, Milliseconds cursor,
                                  std::optional<Milliseconds> hover, const PlotPalette& colors, int peakLabels,
-                                 bool retained) {
+                                 bool retained, std::optional<TimeRange> contributorRange) {
     const auto& row = rows_[index];
     const auto m = metrics[index];
     const bool io = index == 1;
@@ -241,6 +242,9 @@ void WorkloadTrackView::paintRow(ImDrawList& draw, ChartPainter* painter, unsign
         series(WorkMetric::writes, tint(colors.secondary), false);
     brush.box({xAt(selection.begin), top}, {xAt(selection.end), bottom}, tint(colors.selectionFill));
     brush.line({xAt(cursor), top}, {xAt(cursor), bottom}, tint(colors.selectionEdge));
+    if (contributorRange)
+        brush.box({xAt(contributorRange->begin), top}, {xAt(contributorRange->end), bottom},
+                  tint(colors.contributorFill));
     if (peakLabels) {
         const std::array labels{PeakSeries{plot_.peaks(m), io ? "Read" : names[index], units[index], row.limit,
                                            tint(colors.primary), top, bottom},
@@ -250,7 +254,7 @@ void WorkloadTrackView::paintRow(ImDrawList& draw, ChartPainter* painter, unsign
                                 std::span(labels).first(io ? 2 : 1), {static_cast<unsigned>(peakLabels), 0},
                                 hover ? std::optional<float>(xAt(*hover)) : std::nullopt, overlay);
     }
-    if (hover)
+    if (hover && !contributorRange)
         brush.line({xAt(*hover), top}, {xAt(*hover), bottom}, ImGui::GetColorU32(ImGuiCol_Text));
     draw.PopClipRect();
 }
@@ -363,9 +367,16 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
             draw->AddLine({origin.x, y + rowHeight(row) - 1}, {origin.x + width, y + rowHeight(row) - 1},
                           tint(palette.divider));
         if (!retain) {
-            paintRow(*draw, painter, row, visible, viewport, selection, cursor, hover, palette, peakLabels);
-            if (hoverContributors && hovered && mouse.y >= pane.top && mouse.y < pane.bottom)
-                drawContributorTooltip(&work, inspected, scope(row), hoverRanking_, hoverContributors, hasReading(row));
+            const bool inspectContributors =
+                hoverContributors && hovered && mouse.y >= pane.top && mouse.y < pane.bottom;
+            const auto contributorScope = scope(row);
+            const bool hasMeasurement = inspectContributors && hasReading(row);
+            const auto observation = hoveredContributors(&work, contributorScope, inspected, viewport, hasMeasurement);
+            paintRow(*draw, painter, row, visible, viewport, selection, cursor, hover, palette, peakLabels, false,
+                     observation.highlight);
+            if (inspectContributors)
+                drawContributorTooltip(&work, contributorScope, hoverRanking_, hoverContributors, hasMeasurement,
+                                       nullptr, observation);
         }
         y += rowHeight(row);
     }

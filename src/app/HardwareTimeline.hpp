@@ -130,9 +130,8 @@ class HardwareTimeline {
 
         bool operator==(const TooltipInput&) const = default;
     };
-    bool updateTooltip(ChartLayer& layer, const HardwareHistory& history, const DeviceNames& devices,
-                       const WorkloadHistory* workloads, const CpuStackHistory* stacks, Milliseconds time,
-                       bool fullFrame);
+    bool updateTooltip(ChartLayer& layer, TimeRange range, const DeviceNames& devices, const WorkloadHistory* workloads,
+                       const CpuStackHistory* stacks, Milliseconds time, bool fullFrame);
     struct PlotLayout {
         std::array<PlotRow, GraphLayout::limit> rows{};
         unsigned count{};
@@ -156,6 +155,7 @@ class HardwareTimeline {
             bool nativeTooltip{};
             ImGuiDir direction{ImGuiDir_None};
             std::optional<TooltipInput> tooltip{};
+            std::optional<TimeRange> contributorRange{};
         };
         std::optional<Hover> hover;
     } motion_;
@@ -191,7 +191,8 @@ class HardwareTimeline {
     bool pinShowsWorkloads_{};
     void paintPlot(ImDrawList& draw, unsigned i, const PlotRow& pane, TimeRange range, ChartPainter* painter,
                    std::optional<TimeRange> selection = {}, std::optional<Milliseconds> hover = {},
-                   const CpuStackHistory* stacks = nullptr, float stackOpacity = 0, bool retained = false);
+                   const CpuStackHistory* stacks = nullptr, float stackOpacity = 0, bool retained = false,
+                   std::optional<TimeRange> contributorRange = {});
     void drawNumbers(ChartLayer& layer);
     void drawLayer(TimeRange range, ChartPainter& painter, ChartLayer& layer, const char* captureLabel,
                    std::optional<Milliseconds> hover, bool observed, const CpuStackHistory* stacks);

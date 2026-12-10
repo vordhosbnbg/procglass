@@ -45,7 +45,8 @@ class WorkloadTrackView {
     [[nodiscard]] bool coverageFits() const;
     void drawNumbers(ImDrawList& draw) const;
     void drawPlots(ImDrawList& draw, ChartPainter& painter, TimeRange viewport, TimeRange selection,
-                   Milliseconds cursor, std::optional<Milliseconds> hover, const PlotPalette& colors, int peakLabels);
+                   Milliseconds cursor, std::optional<Milliseconds> hover, const PlotPalette& colors, int peakLabels,
+                   int contributorRow, std::optional<TimeRange> contributorRange);
     [[nodiscard]] SubjectRef expandedMember() const {
         return expanded_;
     }
@@ -62,7 +63,8 @@ class WorkloadTrackView {
     };
     void paintRow(ImDrawList& draw, ChartPainter* painter, unsigned index, PlotParts<WorkSpan> visible,
                   TimeRange viewport, TimeRange selection, Milliseconds cursor, std::optional<Milliseconds> hover,
-                  const PlotPalette& colors, int peakLabels, bool retained = false);
+                  const PlotPalette& colors, int peakLabels, bool retained = false,
+                  std::optional<TimeRange> contributorRange = {});
     void chooseMember(const WorkloadHistory& work);
     WorkloadTracks tracks_;
     WorkloadPlot plot_;

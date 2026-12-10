@@ -1,25 +1,60 @@
 #pragma once
 #include "app/MetricFormat.hpp"
+#include "app/TimelineView.hpp"
 #include "app/TooltipText.hpp"
 #include "core/WorkloadRanking.hpp"
 
 namespace procglass {
-inline const DeviceWorkFrame* deviceContributorsAt(const WorkloadHistory* work, ContributorScope scope,
-                                                   const HardwareInterval* interval) {
-    return work && interval ? work->deviceAt(scope.resource, scope.device, interval->begin, interval->end) : nullptr;
+struct ContributorObservation {
+    const WorkFrame* scan{};
+    const DeviceWorkFrame* device{};
+    std::optional<TimeRange> highlight{};
+};
+inline ContributorObservation hoveredContributors(const WorkloadHistory* work, ContributorScope scope,
+                                                  Milliseconds time, TimeRange viewport, bool hasReading) {
+    ContributorObservation result;
+    if (!work || !hasReading)
+        return result;
+    const auto highlight = [&](Milliseconds begin, Milliseconds end) -> std::optional<TimeRange> {
+        begin = std::max(begin, viewport.begin);
+        end = std::min(end, viewport.end);
+        return end > begin ? std::optional<TimeRange>{{begin, end}} : std::nullopt;
+    };
+    if (work->hasClientObservations(scope.resource, scope.device)) {
+        const auto [reading, next] = work->deviceObservation(scope.resource, scope.device, time);
+        result.device = reading;
+        if (reading && reading->available)
+            result.highlight = highlight(std::chrono::ceil<Milliseconds>(reading->begin),
+                                         next ? std::chrono::ceil<Milliseconds>(next->begin) : viewport.end);
+    } else {
+        const auto kind = contributorKind(*work, scope);
+        result.scan = work->at(time, kind);
+        const auto count = work->frameCount(kind);
+        if (scope.resource == Resource::cpu && kind == SubjectKind::process && count) {
+            const auto& latest = work->frame(count - 1, kind);
+            const auto* frame = !result.scan && latest.end <= time ? &latest : result.scan;
+            if (frame && frame->begin < frame->end && frame->coverage.processScan &&
+                (frame->coverage.source == WorkloadCounterSource::bpf ||
+                 frame->coverage.source == WorkloadCounterSource::scheduler)) {
+                result.scan = frame;
+                result.highlight = highlight(frame->begin, frame == &latest ? viewport.end : frame->end);
+            }
+        }
+    }
+    return result;
 }
-inline void writeContributors(TooltipText& out, const WorkloadHistory* work, Milliseconds time, ContributorScope scope,
+inline void writeContributors(TooltipText& out, const WorkloadHistory* work, ContributorScope scope,
                               HoverContributors& ranking, unsigned count, bool hasReading, const char* unavailable,
-                              const DeviceWorkFrame* device = nullptr) {
+                              const ContributorObservation& observation) {
     out.technical = false;
     out.line(out.normal, "Contributors");
-    const bool timedDevice = work && work->hasClientObservations(scope.resource, scope.device);
-    const auto* frame = work && !timedDevice ? work->at(time, contributorKind(*work, scope)) : nullptr;
+    const auto* frame = observation.scan;
+    const auto* device = observation.device;
     if (!work)
         out.line(out.muted, "Workload capture is off");
     else if (!hasReading)
         out.line(out.muted, "No chart measurement at this time");
-    else if (timedDevice && !device)
+    else if (!device && work->hasClientObservations(scope.resource, scope.device))
         out.line(out.muted, "No client observation in this interval");
     else if (!frame && !device)
         out.line(out.muted, "No workload scan covers this time");
@@ -65,14 +100,13 @@ inline void writeContributors(TooltipText& out, const WorkloadHistory* work, Mil
         }
     }
 }
-inline void drawContributorTooltip(const WorkloadHistory* work, Milliseconds time, ContributorScope scope,
-                                   HoverContributors& ranking, unsigned count, bool hasReading,
-                                   const char* unavailable = nullptr, const HardwareInterval* interval = nullptr) {
+inline void drawContributorTooltip(const WorkloadHistory* work, ContributorScope scope, HoverContributors& ranking,
+                                   unsigned count, bool hasReading, const char* unavailable,
+                                   const ContributorObservation& observation) {
     if (!count || !ImGui::BeginTooltip())
         return;
     TooltipText out;
-    writeContributors(out, work, time, scope, ranking, count, hasReading, unavailable,
-                      deviceContributorsAt(work, scope, interval));
+    writeContributors(out, work, scope, ranking, count, hasReading, unavailable, observation);
     ImGui::EndTooltip();
 }
 } // namespace procglass

@@ -1,4 +1,5 @@
 #include "app/ChartReadouts.hpp"
+#include "app/ContributorTooltip.hpp"
 #include "app/FrameWork.hpp"
 #include "app/HardwareTimeline.hpp"
 #include "app/PeakLabels.hpp"
@@ -588,6 +589,118 @@ bool sameVertices(const ImDrawList& list, const std::vector<ImDrawVert>& expecte
             std::memcmp(list.VtxBuffer.Data, expected.data(), expected.size() * sizeof(ImDrawVert)) == 0);
 }
 
+bool timedContributorHover() {
+    using namespace procglass;
+    using namespace std::chrono_literals;
+    WorkloadHistory work;
+    const auto observe = [&](Microseconds time, bool available) {
+        return work.recordClients(Resource::gpu, 0, time, {}, available, available);
+    };
+    if (!observe(101250us, true) || !observe(150100us, true) || !observe(280ms, false) || !observe(395ms, true))
+        return false;
+    const ContributorScope scope{.resource = Resource::gpu, .device = 0};
+    const TimeRange range{120ms, 500ms};
+    const auto at = [&](Milliseconds time) { return hoveredContributors(&work, scope, time, range, true); };
+    const auto matches = [&](Milliseconds time, Microseconds observed, Milliseconds begin, Milliseconds end) {
+        const auto result = at(time);
+        return result.device && result.device->begin == observed && result.highlight &&
+               result.highlight->begin == begin && result.highlight->end == end;
+    };
+    return !at(99ms).device && matches(130ms, 101250us, 120ms, 151ms) && matches(150ms, 101250us, 120ms, 151ms) &&
+           matches(151ms, 150100us, 151ms, 280ms) && matches(250ms, 150100us, 151ms, 280ms) && at(280ms).device &&
+           !at(320ms).highlight && matches(490ms, 395ms, 395ms, 500ms) &&
+           !hoveredContributors(&work, scope, 490ms, range, false).highlight;
+}
+
+bool bpfHoverBand() {
+    using namespace procglass;
+    using namespace std::chrono_literals;
+    HardwareHistory history(64);
+    HardwareInterval interval{0s, 60s, {}};
+    interval.measured[Metric::cpu] = .25;
+    if (!history.append(interval))
+        return false;
+    WorkloadHistory work;
+    const auto scan = [&](Milliseconds begin, Milliseconds end) {
+        work.beginFrame(begin, end);
+        work.coverage().source = WorkloadCounterSource::bpf;
+        work.coverage().processScan = true;
+    };
+    scan(29s, 36s);
+    scan(36s, 40s);
+    scan(43s, 46s);
+    HardwareTimeline timeline;
+    timeline.appearance().animateTransitions = false;
+    timeline.appearance().apply(true);
+    TestPainter painter;
+    ChartLayer layer;
+    const auto full = [&](bool retain) {
+        ImGui::NewFrame();
+        layer.clear();
+        timeline.draw(history, 60s, {}, &work, 12., nullptr, 0, &painter, retain ? &layer : nullptr);
+        ImGui::Render();
+    };
+    auto& io = ImGui::GetIO();
+    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    full(false);
+    full(false);
+    const auto bounds = plottedRow(timeline, 0);
+    const auto range = timeline.displayedRange();
+    const auto xAt = [&](Milliseconds time) {
+        return bounds.Min.x + bounds.GetWidth() * (time - range.begin).count() / (range.end - range.begin).count();
+    };
+    const auto point = [&](Milliseconds time) { return ImVec2{xAt(time), bounds.GetCenter().y}; };
+    const auto band = [&](const ImDrawList& list, std::optional<TimeRange> expected) {
+        ImRect actual{FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX};
+        unsigned count = 0;
+        for (const auto& v : list.VtxBuffer)
+            if (v.col == timeline.appearance().palette().contributorFill) {
+                actual.Add(v.pos);
+                ++count;
+            }
+        return !expected ? count == 0
+                         : count == 4 && std::abs(actual.Min.x - xAt(expected->begin)) < .01f &&
+                               std::abs(actual.Max.x - xAt(expected->end)) < .01f && actual.Min.y == bounds.Min.y &&
+                               actual.Max.y >= bounds.Max.y;
+    };
+    const auto check = [&](Milliseconds time, TimeRange expected) {
+        const auto pos = point(time);
+        io.AddMousePosEvent(pos.x, pos.y);
+        full(false);
+        const auto* window = ImGui::FindWindowByName("Hardware history");
+        if (!band(*window->DrawList, expected))
+            return false;
+        for (int i = 0; i < 4; ++i)
+            full(true);
+        const auto before = ImGui::GetFrameCount();
+        const auto next = point(time + 500ms);
+        return layer.tooltip && band(layer.plots, expected) &&
+               timeline.drawMotion(history, 60s, 12., painter, layer, &work, nullptr, next) &&
+               ImGui::GetFrameCount() == before && band(layer.plots, expected);
+    };
+    if (!check(32s, {30s, 36s}) || !check(38s, {36s, 40s}) || !check(55s, {43s, 60s}))
+        return false;
+    const auto gap = point(41s);
+    io.AddMousePosEvent(gap.x, gap.y);
+    full(true);
+    if (!band(layer.plots, {}))
+        return false;
+    work.beginFrame(53s, 53s);
+    work.coverage().source = WorkloadCounterSource::missing;
+    const auto lost = point(55s);
+    io.AddMousePosEvent(lost.x, lost.y);
+    full(true);
+    if (!band(layer.plots, {}))
+        return false;
+    auto preferences = timeline.settings().preferences;
+    preferences.hoverContributors = 0;
+    timeline.setPreferences(preferences);
+    const auto disabled = point(32s);
+    io.AddMousePosEvent(disabled.x, disabled.y);
+    full(true);
+    return !layer.tooltip && band(layer.plots, {});
+}
+
 bool retainedHover() {
     using namespace procglass;
     using namespace std::chrono_literals;
@@ -883,6 +996,8 @@ bool retainedDetail() {
         if (i == 5)
             continue;
         work.beginFrame(30s + i * 4s, 34s + i * 4s);
+        work.coverage().source = WorkloadCounterSource::bpf;
+        work.coverage().processScan = true;
         if (!i) {
             job = work.create(SubjectKind::process, noSubject, LaneBoundary::root);
             worker = work.create(SubjectKind::process, job, LaneBoundary::inherited);
@@ -1499,6 +1614,7 @@ int main() {
     const bool peaksMatch = cachedChartGlyphs() && cachedPeakLabels();
     const bool retained = retainedOverview(history) && liveObservationCrossing();
     const bool hoverMatches = retainedHover();
+    const bool hoverBands = timedContributorHover() && bpfHoverBand();
     const bool pointerMatches = retainedPointer();
     const bool detailMatches = retainedDetail();
     const bool modalMatches = retainedSettings();
@@ -1527,6 +1643,10 @@ int main() {
     }
     if (!hoverMatches) {
         std::fputs("Retained hover diverged from the inspected reading or contributor scan\n", stderr);
+        return 1;
+    }
+    if (!hoverBands) {
+        std::fputs("Contributor hover band spans the wrong observation or viewport bounds\n", stderr);
         return 1;
     }
     if (!observationsStable) {

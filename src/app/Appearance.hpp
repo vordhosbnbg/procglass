@@ -5,7 +5,8 @@
 namespace procglass {
 enum class ThemeChoice { system, light, dark };
 struct PlotPalette {
-    ImU32 background, grid, divider, primary, secondary, pressure, selectionFill, selectionEdge, focus, temperature;
+    ImU32 background, grid, divider, primary, secondary, pressure, selectionFill, selectionEdge, focus, temperature,
+        contributorFill;
 };
 class Appearance {
   public:

@@ -70,6 +70,10 @@ struct DeviceWorkFrame {
     unsigned count{}, omitted{};
     bool available{}, complete{};
 };
+struct DeviceWorkObservation {
+    const DeviceWorkFrame* reading{};
+    const DeviceWorkFrame* next{};
+};
 enum class WorkloadCounterSource { procfs, bpf, missing, scheduler };
 struct WorkCoverage {
     unsigned missedProcesses{}, missedGroups{}, missingTaskIo{}, missingGroupIo{}, omitted{}, skew{};
@@ -108,6 +112,8 @@ class WorkloadHistory {
                                      unsigned omitted = 0);
     [[nodiscard]] const DeviceWorkFrame* deviceAt(Resource resource, std::size_t device, Microseconds begin,
                                                   Microseconds end) const;
+    [[nodiscard]] DeviceWorkObservation deviceObservation(Resource resource, std::size_t device,
+                                                          Microseconds time) const;
     [[nodiscard]] bool hasClientObservations(Resource resource, std::size_t device) const;
     [[nodiscard]] std::array<std::span<const DeviceClientValue>, 2> clients(Resource resource, std::size_t device,
                                                                             const DeviceWorkFrame& frame) const;
