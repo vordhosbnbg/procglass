@@ -3,7 +3,7 @@
 #include <gio/gio.h>
 
 namespace procglass {
-enum class TrayAction { open, quit, hostLost };
+enum class TrayAction { open, toggleWindow, quit, hostLost };
 using TrayHandler = void (*)(void*, TrayAction);
 
 class TrayMenu {

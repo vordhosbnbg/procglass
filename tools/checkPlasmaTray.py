@@ -119,7 +119,10 @@ def exerciseTray(executable, live, trace, config):
                         return info
             return None
 
-        call(service, path, ITEM, "Activate", "(ii)", (0, 0))
+        def activate(address):
+            call(*address, ITEM, "Activate", "(ii)", (0, 0))
+
+        activate((service, path))
         state = waitFor(windowInfo)
         assert state["width"] > 0 and state["height"] > 0
 
@@ -147,15 +150,24 @@ def exerciseTray(executable, live, trace, config):
         first = waitFor(minimizedSample)
         waitFor(lambda: int(lastEvent("sample")["capture_ms"]) >= int(first["capture_ms"]) + 500)
         assert lastEvent("sample")["frames"] == first["frames"]
-        windowAction("w.minimized = false; workspace.activeWindow = w;",
-                     lambda: (windowInfo() or {}).get("minimized") is False)
+        activate((service, path))
+        waitFor(lambda: (windowInfo() or {}).get("minimized") is False)
         waitFor(lambda: int(lastEvent("frame").get("frames", 0)) > int(first["frames"]))
 
-        windowAction("w.closeWindow();", lambda: not windowInfo())
-        hidden = pixmap()
         def hiddenSample():
             state = lastEvent("sample")
             return state if state.get("visible") == "0" and state.get("renderer") == "0" else None
+
+        for address in own.values():
+            activate(address)
+            waitFor(lambda: not windowInfo())
+            hidden = waitFor(hiddenSample)
+            activate(address)
+            waitFor(windowInfo)
+            waitFor(lambda: int(lastEvent("frame").get("frames", 0)) > int(hidden["frames"]))
+
+        windowAction("w.closeWindow();", lambda: not windowInfo())
+        hidden = pixmap()
         first = waitFor(hiddenSample)
         waitFor(lambda: pixmap() != hidden)
         waitFor(lambda: lastEvent("sample").get("capture_ms") != first["capture_ms"])
@@ -163,10 +175,14 @@ def exerciseTray(executable, live, trace, config):
         click("Open")
         waitFor(windowInfo)
         waitFor(lambda: int(lastEvent("frame").get("frames", 0)) > int(first["frames"]))
+        capture = lastEvent("sample").get("capture_ms")
+        click("Open")
+        waitFor(lambda: lastEvent("sample").get("capture_ms") != capture)
+        assert windowInfo() and lastEvent("sample").get("visible") == "1"
         click("Quit")
         assert app.wait(5) == 0
         waitFor(lambda: set(registered()).isdisjoint(name + path for name, path in own.values()))
-        print("Plasma tray, activation, compositor minimize/restore, close/reopen, advancing hidden history, and Quit passed.")
+        print("Tray icon toggles, minimize/restore, close/reopen, advancing hidden history, and menu actions passed.")
     finally:
         if app.poll() is None:
             app.terminate()

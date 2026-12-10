@@ -171,6 +171,9 @@ class Desktop {
         auto& self = *static_cast<Desktop*>(data);
         if (action == TrayAction::quit) {
             g_main_loop_quit(self.loop_);
+        } else if (action == TrayAction::toggleWindow && self.visible_) {
+            self.hideWindow();
+            self.pumpEvents();
         } else if (!self.openWindow()) {
             self.failed_ = true;
             g_main_loop_quit(self.loop_);
@@ -417,8 +420,14 @@ class Desktop {
             g_main_loop_quit(loop_);
             return;
         }
-        SDL_HideWindow(window_);
-        releaseRenderer_ = true;
+        hideWindow();
+    }
+
+    void hideWindow() {
+        if (SDL_HideWindow(window_))
+            releaseRenderer_ = true;
+        else
+            reportSdlFailure();
     }
 
     void pumpEvents(unsigned causes = 0) {

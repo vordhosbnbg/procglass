@@ -175,7 +175,7 @@ bool PlasmaTray::Item::registerWith(const char* owner, const char* address, GDBu
                    GDBusMethodInvocation* invocation, gpointer data) {
                     auto& item = *static_cast<Item*>(data);
                     g_dbus_method_invocation_return_value(invocation, nullptr);
-                    item.handler(item.context, TrayAction::open);
+                    item.handler(item.context, TrayAction::toggleWindow);
                 },
             .get_property = [](GDBusConnection*, const gchar*, const gchar*, const gchar*, const gchar* name, GError**,
                                gpointer data) { return static_cast<Item*>(data)->property(name); },

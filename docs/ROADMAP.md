@@ -72,6 +72,8 @@ Clang Debug and Release each passed 27/27. The whole-pixel test covers rounded r
 
 **Tray fill follow-up, 2026-12-10 · 0.12.12.** Tray graphs use one muted fill per resource, including the top pixel in each column. Recorded peaks still set the column height. Measured zero keeps a one-pixel baseline, and gaps stay blank. Clang Debug and Release each passed 27/27. Plasma 6.8.4 Wayland replay verified all six icons have distinct single-color fills at 32, 48, and 64 pixels. The tray lifecycle check passed.
 
+**Tray activation follow-up, 2026-12-11 · 0.12.15.** Clicking any graph icon or the launcher toggles the overview. A click restores a minimized window. Hiding suspends rendering while capture continues, regardless of the close-to-tray setting. Open and Quit retain their separate menu actions. Both Clang presets passed 27/27. Plasma 6.8.4 replay exercised every graph icon on Wayland and Xwayland, including restoration, reopen, and continued tray updates. The launcher test verified toggling and an ordinary window close with minimize-to-tray disabled.
+
 ### R-058 · Overlay CPU, GPU and disk temperatures
 
 **Depends on** R-003 and R-009. Record CPU package, GPU adapter and disk temperatures on the shared timeline. Bind adapter and drive temperatures to the selected device. Use a muted dashed overlay on its own Celsius scale, preserve unobserved gaps and make recorded peaks available to the existing peak labels and interval inspector. Bound thermal sampling and history and verify native sensor values and the retained Vulkan presentation.
