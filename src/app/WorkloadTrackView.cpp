@@ -371,7 +371,8 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
                 hoverContributors && hovered && mouse.y >= pane.top && mouse.y < pane.bottom;
             const auto contributorScope = scope(row);
             const bool hasMeasurement = inspectContributors && hasReading(row);
-            const auto observation = hoveredContributors(&work, contributorScope, inspected, viewport, hasMeasurement);
+            const auto observation =
+                hoveredContributors(&work, contributorScope, inspected, viewport, hasMeasurement, hoverRanking_);
             paintRow(*draw, painter, row, visible, viewport, selection, cursor, hover, palette, peakLabels, false,
                      observation.highlight);
             if (inspectContributors)

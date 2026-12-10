@@ -390,6 +390,8 @@ Add a persistent integer **Hover contributors** setting from 0 through 3. On eac
 
 **Procfs hover follow-up, 2026-12-10 · 0.12.7.** CPU contributor shading uses the recorded bounds of each completed procfs scan. A failed scan leaves a gap, and the next successful read starts a new baseline. Both Clang presets passed 27/27, including failed-scan recovery and hover checks before and after the last completed scan. An isolated X11 run fell back to procfs after a missing helper socket. It shaded the 4.016–8.008 s scan, left the period after 8.008 s unshaded, and passed Vulkan validation.
 
+**RAM and Disk hover follow-up, 2026-12-10 · 0.12.8.** RAM shading follows process RSS scans. Disk shading follows the selected disk's cgroup I/O scans on the overview and uses the selected workload's contributor scan in the detail view. Each band stops at the recorded scan end. Gaps and scans without the relevant measurements remain unshaded, and measured zero qualifies for shading. Both Clang presets passed 27/27, including independent process and cgroup bounds, missing RSS and disk data, and selected-device coverage. The X11 replay showed both overlays with Vulkan validation clean.
+
 **Release group.** Version 0.8.0 completes R-031 through R-037.
 
 ### R-037 · Mark and label up to three recorded peaks per chart

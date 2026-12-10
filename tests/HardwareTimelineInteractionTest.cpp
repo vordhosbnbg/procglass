@@ -600,7 +600,8 @@ bool timedContributorHover() {
         return false;
     const ContributorScope scope{.resource = Resource::gpu, .device = 0};
     const TimeRange range{120ms, 500ms};
-    const auto at = [&](Milliseconds time) { return hoveredContributors(&work, scope, time, range, true); };
+    HoverContributors ranking;
+    const auto at = [&](Milliseconds time) { return hoveredContributors(&work, scope, time, range, true, ranking); };
     const auto matches = [&](Milliseconds time, Microseconds observed, Milliseconds begin, Milliseconds end) {
         const auto result = at(time);
         return result.device && result.device->begin == observed && result.highlight &&
@@ -609,7 +610,57 @@ bool timedContributorHover() {
     return !at(99ms).device && matches(130ms, 101250us, 120ms, 151ms) && matches(150ms, 101250us, 120ms, 151ms) &&
            matches(151ms, 150100us, 151ms, 280ms) && matches(250ms, 150100us, 151ms, 280ms) && at(280ms).device &&
            !at(320ms).highlight && matches(490ms, 395ms, 395ms, 500ms) &&
-           !hoveredContributors(&work, scope, 490ms, range, false).highlight;
+           !hoveredContributors(&work, scope, 490ms, range, false, ranking).highlight;
+}
+
+bool ramAndDiskHoverIntervals() {
+    using namespace procglass;
+    using namespace std::chrono_literals;
+    WorkloadHistory work;
+    work.beginFrame(1s, 4s);
+    work.coverage().processScan = true;
+    const auto job = work.create(SubjectKind::process, noSubject, LaneBoundary::root);
+    work.record({.subject = job, .readRate = 10, .writeRate = 5, .residentBytes = 1024});
+    work.beginFrame(4s, 7s);
+    work.coverage().processScan = true;
+    work.coverage().source = WorkloadCounterSource::bpf;
+    work.record({.subject = job, .cpuCores = .5});
+    work.beginFrame(8s, 10s);
+    work.coverage().processScan = true;
+    work.record({.subject = job, .residentBytes = 0});
+
+    work.beginFrame(2s, 5s, SubjectKind::cgroup);
+    work.coverage().groupScan = true;
+    const auto unit = work.create(SubjectKind::cgroup, noSubject, LaneBoundary::unit);
+    work.metadata(unit).cgroup = "/test.service";
+    work.record({.subject = unit, .readRate = 20, .writeRate = 5});
+    ContributorList idleDisk;
+    idleDisk.add({work.metadata(unit).ref, 0});
+    work.record(DeviceContributors{Resource::disk, 1, idleDisk});
+    work.beginFrame(5s, 7s, SubjectKind::cgroup);
+    work.coverage().groupScan = true;
+    work.record({.subject = unit, .cpuCores = .2});
+    work.beginFrame(8s, 10s, SubjectKind::cgroup);
+    work.record({.subject = unit, .readRate = 20, .writeRate = 5});
+
+    const TimeRange view{1500ms, 12s};
+    HoverContributors ranking;
+    const auto at = [&](ContributorScope scope, Milliseconds time) {
+        return hoveredContributors(&work, scope, time, view, true, ranking);
+    };
+    const auto covers = [&](ContributorScope scope, Milliseconds time, Milliseconds begin, Milliseconds end) {
+        const auto reading = at(scope, time);
+        return reading.highlight && reading.highlight->begin == begin && reading.highlight->end == end;
+    };
+    const ContributorScope ram{.resource = Resource::memory};
+    const ContributorScope disk{.resource = Resource::disk};
+    const ContributorScope namedDisk{.resource = Resource::disk, .device = 1};
+    const ContributorScope otherDisk{.resource = Resource::disk, .device = 2};
+    const ContributorScope jobDisk{.resource = Resource::disk, .lane = work.metadata(job).ref};
+    return covers(ram, 3s, 1500ms, 4s) && covers(disk, 3s, 2s, 5s) && covers(jobDisk, 3s, 1500ms, 4s) &&
+           covers(namedDisk, 3s, 2s, 5s) && !at(otherDisk, 3s).highlight && !at(ram, 4s).highlight &&
+           !at(disk, 5s).highlight && !at(ram, 7500ms).highlight && !at(disk, 7500ms).highlight &&
+           covers(ram, 9s, 8s, 10s) && !at(disk, 9s).highlight && !at(ram, 10500ms).highlight;
 }
 
 bool cpuHoverBand(procglass::WorkloadCounterSource source) {
@@ -1621,7 +1672,8 @@ int main() {
     const bool peaksMatch = cachedChartGlyphs() && cachedPeakLabels();
     const bool retained = retainedOverview(history) && liveObservationCrossing();
     const bool hoverMatches = retainedHover();
-    const bool hoverBands = timedContributorHover() && cpuHoverBand(procglass::WorkloadCounterSource::bpf) &&
+    const bool hoverBands = timedContributorHover() && ramAndDiskHoverIntervals() &&
+                            cpuHoverBand(procglass::WorkloadCounterSource::bpf) &&
                             cpuHoverBand(procglass::WorkloadCounterSource::procfs);
     const bool pointerMatches = retainedPointer();
     const bool detailMatches = retainedDetail();

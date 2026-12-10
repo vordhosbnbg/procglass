@@ -268,7 +268,8 @@ bool HardwareTimeline::updateTooltip(ChartLayer& layer, TimeRange range, const D
     input.workloads = count ? workloads : nullptr;
     input.reading =
         count && (pane ? hasChartReading(pane->graph.resource, pane->readings) : tracks.hasReading(hover.row));
-    const auto observation = hoveredContributors(input.workloads, input.scope, time, range, input.reading);
+    const auto observation =
+        hoveredContributors(input.workloads, input.scope, time, range, input.reading, hoverRanking_);
     hover.contributorRange = observation.highlight;
     if (observation.device || observation.scan) {
         input.scan = observation.device ? observation.device->id : observation.scan->id;
@@ -978,8 +979,8 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
             const bool inspectContributors = !retain && count && hovered && mouse.y >= plotTop && mouse.y < plotEnd;
             const auto scope = inspectContributors ? contributorScope(visible[i], devices) : ContributorScope{};
             const bool hasReading = inspectContributors && hasChartReading(visible[i].resource, readings);
-            const auto contributors =
-                hoveredContributors(inspectContributors ? workloads : nullptr, scope, time, range, hasReading);
+            const auto contributors = hoveredContributors(inspectContributors ? workloads : nullptr, scope, time, range,
+                                                          hasReading, hoverRanking_);
             if (!retain)
                 paintPlot(*draw, i, pane, range, painter, paintedSelection, hover, stacks, stackOpacity, false,
                           contributors.highlight);

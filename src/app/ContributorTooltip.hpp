@@ -11,7 +11,8 @@ struct ContributorObservation {
     std::optional<TimeRange> highlight{};
 };
 inline ContributorObservation hoveredContributors(const WorkloadHistory* work, ContributorScope scope,
-                                                  Milliseconds time, TimeRange viewport, bool hasReading) {
+                                                  Milliseconds time, TimeRange viewport, bool hasReading,
+                                                  HoverContributors& ranking) {
     ContributorObservation result;
     if (!work || !hasReading)
         return result;
@@ -29,8 +30,13 @@ inline ContributorObservation hoveredContributors(const WorkloadHistory* work, C
     } else {
         const auto kind = contributorKind(*work, scope);
         result.scan = work->at(time, kind);
-        const auto count = work->frameCount(kind);
-        if (scope.resource == Resource::cpu && kind == SubjectKind::process && count) {
+        if (result.scan && (scope.resource == Resource::memory || scope.resource == Resource::disk)) {
+            const auto& coverage = result.scan->coverage;
+            const bool scanned = kind == SubjectKind::process ? coverage.processScan : coverage.groupScan;
+            if (scanned && ranking.prepare(*work, *result.scan, scope).measured)
+                result.highlight = highlight(result.scan->begin, result.scan->end);
+        } else if (const auto count = work->frameCount(kind);
+                   scope.resource == Resource::cpu && kind == SubjectKind::process && count) {
             if (result.scan && result.scan->coverage.source == WorkloadCounterSource::procfs &&
                 result.scan->coverage.processScan) {
                 result.highlight = highlight(result.scan->begin, result.scan->end);
