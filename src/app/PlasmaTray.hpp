@@ -23,6 +23,7 @@ class PlasmaTray {
         return needsHardware_;
     }
     void configure(const DesktopPreferences& preferences, const DeviceNames& devices, unsigned adapter);
+    void setLightTheme(bool light);
     void update(const CpuHistory& cpu, const HardwareHistory& hardware, Milliseconds end);
 
   private:
@@ -36,7 +37,7 @@ class PlasmaTray {
     GDBusNodeInfo* node_{};
     gchar* address_{};
     std::vector<std::unique_ptr<Item>> items_;
-    bool available_{}, needsHardware_{};
+    bool available_{}, needsHardware_{}, light_{};
 };
 
 } // namespace procglass

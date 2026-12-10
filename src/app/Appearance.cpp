@@ -11,7 +11,7 @@ constexpr ImU32 rgb(unsigned value, unsigned alpha = 255) {
     return IM_COL32(value >> 16, (value >> 8) & 255, value & 255, alpha);
 }
 constexpr PlotPalette dark{
-    .background = rgb(0x010203),
+    .background = rgb(darkGraphColors.background),
     .grid = rgb(0x1a2028),
     .divider = rgb(0x303944),
     .accent = rgb(0x63d8c6),
@@ -22,16 +22,16 @@ constexpr PlotPalette dark{
     .temperature = rgb(0xd48f9d),
     .contributorFill = rgb(0xbbcada, 65),
     .graphs = {{
-        {rgb(darkResourceColors[0]), rgb(0xffe4a5)}, // CPU
-        {rgb(darkResourceColors[1]), rgb(0xabc8fa)}, // RAM
-        {rgb(darkResourceColors[2]), rgb(0xd8b9ff)}, // Disk
-        {rgb(darkResourceColors[3]), rgb(0xd2dae5)}, // Network
-        {rgb(darkResourceColors[4]), rgb(0xbce8a8)}, // GPU
-        {rgb(darkResourceColors[5]), rgb(0x9deee2)}, // VRAM
+        {rgb(darkGraphColors.resources[0]), rgb(0xffe4a5)}, // CPU
+        {rgb(darkGraphColors.resources[1]), rgb(0xabc8fa)}, // RAM
+        {rgb(darkGraphColors.resources[2]), rgb(0xd8b9ff)}, // Disk
+        {rgb(darkGraphColors.resources[3]), rgb(0xd2dae5)}, // Network
+        {rgb(darkGraphColors.resources[4]), rgb(0xbce8a8)}, // GPU
+        {rgb(darkGraphColors.resources[5]), rgb(0x9deee2)}, // VRAM
     }},
 };
 constexpr PlotPalette lightTheme{
-    .background = rgb(0xffffff),
+    .background = rgb(lightGraphColors.background),
     .grid = rgb(0xdfe6ee),
     .divider = rgb(0xaab9c9),
     .accent = rgb(0x006d60),
@@ -42,12 +42,12 @@ constexpr PlotPalette lightTheme{
     .temperature = rgb(0x7f3042),
     .contributorFill = rgb(0x425978, 51),
     .graphs = {{
-        {rgb(0x866100), rgb(0x654309)}, // CPU
-        {rgb(0x225daf), rgb(0x173d77)}, // RAM
-        {rgb(0x7543a7), rgb(0x513477)}, // Disk
-        {rgb(0x4d6073), rgb(0x354556)}, // Network
-        {rgb(0x2e6d35), rgb(0x1b4e29)}, // GPU
-        {rgb(0x006e68), rgb(0x00514d)}, // VRAM
+        {rgb(lightGraphColors.resources[0]), rgb(0x654309)}, // CPU
+        {rgb(lightGraphColors.resources[1]), rgb(0x173d77)}, // RAM
+        {rgb(lightGraphColors.resources[2]), rgb(0x513477)}, // Disk
+        {rgb(lightGraphColors.resources[3]), rgb(0x354556)}, // Network
+        {rgb(lightGraphColors.resources[4]), rgb(0x1b4e29)}, // GPU
+        {rgb(lightGraphColors.resources[5]), rgb(0x00514d)}, // VRAM
     }},
 };
 

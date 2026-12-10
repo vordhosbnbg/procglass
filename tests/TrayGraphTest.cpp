@@ -83,6 +83,30 @@ bool unchangedPixelsStillAdvanceTheClock() {
            graph.pixels()[30 * 32 + 28] != graph.pixels()[0];
 }
 
+bool themePreservesCoverageAndCadence() {
+    using namespace procglass;
+    CpuHistory history(8);
+    TrayGraph graph{32};
+    if (!history.append({0ms, 1s, 0.}) || !history.append({2s, 3s, .75}) || !graph.advance(history, 3s))
+        return false;
+    const auto pixels = graph.pixels();
+    const std::vector dark(pixels.begin(), pixels.end());
+    const TrayGraph::Pixel darkBackground{255, 1, 2, 3}, lightBackground{255, 255, 255, 255};
+    if (dark[0] != darkBackground || TrayGraph(32, Resource::cpu, true).pixels()[0] != lightBackground)
+        return false;
+    graph.setLightTheme(true);
+    for (std::size_t i = 0; i < pixels.size(); ++i)
+        if ((dark[i] == darkBackground) != (pixels[i] == lightBackground))
+            return false;
+    if (graph.advance(history, 3999ms))
+        return false;
+    graph.setLightTheme(false);
+    if (!std::ranges::equal(pixels, dark) || !graph.advance(history, 4s))
+        return false;
+    TrayGraph rebuilt{32};
+    return rebuilt.advance(history, 4s) && std::ranges::equal(pixels, rebuilt.pixels());
+}
+
 bool hardwareSources() {
     using namespace procglass;
     HardwareHistory producer(8), published(8);
@@ -130,6 +154,10 @@ int main() {
     }
     if (!unchangedPixelsStillAdvanceTheClock()) {
         std::cerr << "Suppressing unchanged tray bitmaps shifted a later visible update\n";
+        return 1;
+    }
+    if (!themePreservesCoverageAndCadence()) {
+        std::cerr << "Changing the tray theme moved the graph or lost its coverage\n";
         return 1;
     }
     if (!hardwareSources()) {

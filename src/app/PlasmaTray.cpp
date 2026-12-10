@@ -36,14 +36,14 @@ int trayExtent() {
 } // namespace
 
 struct PlasmaTray::Item {
-    Item(std::optional<GraphSpec> key, TrayHandler callback, void* data)
+    Item(std::optional<GraphSpec> key, TrayHandler callback, void* data, bool light)
         : spec(std::move(key)), handler(callback), context(data), menu(callback, data) {
         if (!spec)
             return;
         id = spec->resource == Resource::cpu ? "procglass" : "procglass-" + std::string(resourceLabel(spec->resource));
         if (!spec->device.empty())
             id += "=" + spec->device;
-        graph.emplace(trayExtent(), spec->resource);
+        graph.emplace(trayExtent(), spec->resource, light);
     }
     ~Item() {
         if (bus) {
@@ -262,7 +262,7 @@ void PlasmaTray::configure(const DesktopPreferences& preferences, const DeviceNa
         });
         if (existing == items_.end()) {
             auto key = launcher ? std::nullopt : std::optional(GraphSpec{resource, std::string(device)});
-            items_.push_back(std::make_unique<Item>(std::move(key), handler_, context_));
+            items_.push_back(std::make_unique<Item>(std::move(key), handler_, context_, light_));
             existing = std::prev(items_.end());
         }
         (*existing)->retained = true;
@@ -285,6 +285,18 @@ void PlasmaTray::configure(const DesktopPreferences& preferences, const DeviceNa
     if (watcher_)
         registerWithHost();
     std::erase_if(items_, [](const auto& item) { return !item->retained; });
+}
+
+void PlasmaTray::setLightTheme(bool light) {
+    if (std::exchange(light_, light) == light)
+        return;
+    for (const auto& item : items_) {
+        if (item->graph) {
+            item->graph->setLightTheme(light);
+            if (available_)
+                item->signal("NewIcon");
+        }
+    }
 }
 
 void PlasmaTray::update(const CpuHistory& cpu, const HardwareHistory& hardware, Milliseconds end) {

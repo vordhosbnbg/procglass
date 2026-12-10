@@ -96,6 +96,8 @@ Separate eight-second traces counted 163 to 80 `GetAll` calls live and 174 to 10
 
 **Single bitmap default, 2026-12-10 · 0.12.13.** Each tray graph publishes one 64 × 64 bitmap by default. A valid `PROCGLASS_TRAY_PIXELS` value selects one size from 16 to 128 pixels. Both Clang presets passed 27/27. The Plasma 6.8.4 Wayland replay checked the single 64-pixel default, a 60-pixel override, the fallback for invalid input, and the launcher when all graphs are off.
 
+**Tray theme follow-up, 2026-12-10 · 0.12.14.** Tray and overview graphs share their background and resource palette. The tray recolors its existing bitmap once per effective theme change and keeps the column clock and coverage. The Settings portal supplies the system scheme even before the overview opens. Both Clang presets passed 27/27. An isolated Plasma 6.8.4 replay with a test Settings portal verified both system colors before the first window opened. An X11 overview on the same bus verified the Light/Dark override across system changes, and the Wayland tray lifecycle check passed.
+
 ### R-056 · Enable automatic workload capture at desktop startup
 
 **Depends on** R-048 and R-055. Launch workload capture by default. Use BPF at 100 ms with an available helper and the existing four-second procfs workload cadence otherwise. Keep hardware sampling independent, retry the helper while recording the fallback, and establish a fresh baseline on source changes. Preserve explicit procfs and hardware-only modes.

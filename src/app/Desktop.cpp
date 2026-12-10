@@ -31,6 +31,11 @@
 namespace procglass {
 namespace {
 using namespace std::chrono_literals;
+constexpr char desktopPortal[] = "org.freedesktop.portal.Desktop";
+constexpr char portalPath[] = "/org/freedesktop/portal/desktop";
+constexpr char portalSettings[] = "org.freedesktop.portal.Settings";
+constexpr char portalAppearance[] = "org.freedesktop.appearance";
+constexpr char portalColorScheme[] = "color-scheme";
 enum FrameCause : unsigned {
     hardwareChange = 1,
     workloadChange = 2,
@@ -79,6 +84,7 @@ class Desktop {
         : source_(source), workloadOptions_(options), loop_(g_main_loop_new(nullptr, false)),
           tray_(onTrayAction, this) {}
     ~Desktop() {
+        g_clear_object(&themePortal_);
         frameClock_.cancel();
         if (animationSource_) {
             g_source_destroy(animationSource_);
@@ -150,6 +156,7 @@ class Desktop {
                 std::chrono::duration_cast<std::chrono::microseconds>(samplingInterval_.duration()).count();
             advanceReplay();
         }
+        watchDesktopTheme();
         configureTray();
         const bool trayAvailable = tray_.start();
         updateTray();
@@ -289,8 +296,72 @@ class Desktop {
         }
         const float density = SDL_GetWindowPixelDensity(window_);
         const float scale = SDL_GetWindowDisplayScale(window_);
-        timeline_.appearance().setDesktop(SDL_GetSystemTheme() == SDL_SYSTEM_THEME_LIGHT,
-                                          density > 0 ? scale / density : 0.f);
+        const bool light = portalLight_.value_or(SDL_GetSystemTheme() == SDL_SYSTEM_THEME_LIGHT);
+        auto& appearance = timeline_.appearance();
+        appearance.setDesktop(light, density > 0 ? scale / density : 0.f);
+        tray_.setLightTheme(appearance.light());
+    }
+
+    void watchDesktopTheme() {
+        // The portal reports the color scheme before SDL video or the renderer is initialized.
+        constexpr auto flags = static_cast<GDBusProxyFlags>(G_DBUS_PROXY_FLAGS_DO_NOT_LOAD_PROPERTIES |
+                                                            G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START_AT_CONSTRUCTION);
+        themePortal_ = g_dbus_proxy_new_for_bus_sync(G_BUS_TYPE_SESSION, flags, nullptr, desktopPortal, portalPath,
+                                                     portalSettings, nullptr, nullptr);
+        if (!themePortal_)
+            return;
+        g_signal_connect(themePortal_, "g-signal",
+                         G_CALLBACK(+[](GDBusProxy*, gchar*, gchar* signal, GVariant* args, gpointer data) {
+                             if (std::string_view(signal) != "SettingChanged" ||
+                                 !g_variant_is_of_type(args, G_VARIANT_TYPE("(ssv)")))
+                                 return;
+                             const char* group;
+                             const char* key;
+                             g_autoptr(GVariant) value = nullptr;
+                             g_variant_get(args, "(&s&sv)", &group, &key, &value);
+                             if (std::string_view(group) == portalAppearance &&
+                                 std::string_view(key) == portalColorScheme)
+                                 static_cast<Desktop*>(data)->applyDesktopTheme(value);
+                         }),
+                         this);
+        g_signal_connect(themePortal_, "notify::g-name-owner", G_CALLBACK(+[](GObject*, GParamSpec*, gpointer data) {
+                             auto& self = *static_cast<Desktop*>(data);
+                             g_autofree char* owner = g_dbus_proxy_get_name_owner(self.themePortal_);
+                             if (owner)
+                                 self.readDesktopTheme();
+                         }),
+                         this);
+        readDesktopTheme();
+    }
+
+    void readDesktopTheme() {
+        g_autoptr(GVariant) reply =
+            g_dbus_proxy_call_sync(themePortal_, "Read", g_variant_new("(ss)", portalAppearance, portalColorScheme),
+                                   G_DBUS_CALL_FLAGS_NONE, 300, nullptr, nullptr);
+        if (!reply || !g_variant_is_of_type(reply, G_VARIANT_TYPE("(v)")))
+            return;
+        g_autoptr(GVariant) value = nullptr;
+        g_variant_get(reply, "(v)", &value);
+        applyDesktopTheme(value);
+    }
+
+    void applyDesktopTheme(GVariant* value) {
+        // Some portal versions return an additional variant around the color-scheme value.
+        g_autoptr(GVariant) wrapped =
+            g_variant_is_of_type(value, G_VARIANT_TYPE_VARIANT) ? g_variant_get_variant(value) : nullptr;
+        if (wrapped)
+            value = wrapped;
+        if (!g_variant_is_of_type(value, G_VARIANT_TYPE_UINT32))
+            return;
+        const auto scheme = g_variant_get_uint32(value);
+        if (scheme > 2 || portalLight_ == (scheme == 2))
+            return;
+        portalLight_ = scheme == 2;
+        auto& appearance = timeline_.appearance();
+        appearance.setDesktop(*portalLight_, appearance.scale());
+        tray_.setLightTheme(appearance.light());
+        if (visible_ && appearance.pending())
+            pumpEvents(windowChange);
     }
     void attachDisplay() {
         const auto props = SDL_GetWindowProperties(window_);
@@ -588,6 +659,7 @@ class Desktop {
             if (!savePreferences(settingsPath_, savedPreferences_))
                 std::fprintf(stderr, "ProcGlass could not save %s\n", settingsPath_.c_str());
         }
+        tray_.setLightTheme(timeline_.appearance().light());
         if (trayChanged) {
             configureTray();
             updateTray();
@@ -663,6 +735,8 @@ class Desktop {
     Milliseconds replayThermalAt_{};
     unsigned trayAdapter_{missingDevice};
     PlasmaTray tray_;
+    GDBusProxy* themePortal_{};
+    std::optional<bool> portalLight_;
     SDL_Window* window_{};
     std::unique_ptr<TimelineRenderer> renderer_;
     HardwareTimeline timeline_;

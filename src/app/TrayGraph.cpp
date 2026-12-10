@@ -11,11 +11,35 @@ namespace procglass {
 namespace {
 using namespace std::chrono_literals;
 constexpr Milliseconds span = 30s;
-constexpr TrayGraph::Pixel background{255, 32, 37, 45};
+constexpr TrayGraph::Pixel pixel(unsigned rgb) {
+    return {255, static_cast<std::uint8_t>(rgb >> 16), static_cast<std::uint8_t>(rgb >> 8),
+            static_cast<std::uint8_t>(rgb)};
+}
+constexpr const GraphColors& graphColors(bool light) {
+    return light ? lightGraphColors : darkGraphColors;
+}
+TrayGraph::Pixel fillColor(bool light, Resource resource, TrayGraph::Pixel background) {
+    const auto primary = pixel(graphColors(light).resources[static_cast<unsigned>(resource)]);
+    for (unsigned i = 1; i < background.size(); ++i)
+        background[i] = static_cast<std::uint8_t>(background[i] + .38 * (primary[i] - background[i]));
+    return background;
+}
 } // namespace
 
-TrayGraph::TrayGraph(int extent, Resource resource)
-    : extent_(std::clamp(extent, minExtent, maxExtent)), resource_(resource), pixels_(extent_ * extent_, background) {}
+TrayGraph::TrayGraph(int extent, Resource resource, bool light)
+    : extent_(std::clamp(extent, minExtent, maxExtent)), resource_(resource),
+      background_(pixel(graphColors(light).background)), fill_(fillColor(light, resource_, background_)),
+      pixels_(extent_ * extent_, background_) {}
+
+void TrayGraph::setLightTheme(bool light) {
+    const auto background = pixel(graphColors(light).background);
+    if (background == background_)
+        return;
+    const auto previous = std::exchange(background_, background);
+    fill_ = fillColor(light, resource_, background_);
+    for (auto& pixel : pixels_)
+        pixel = pixel == previous ? background_ : fill_;
+}
 
 void TrayGraph::reset() {
     completed_.reset();
@@ -50,19 +74,13 @@ template <class Peak> bool TrayGraph::advanceColumns(Milliseconds end, Peak peak
         auto* row = pixels_.data() + y * extent_ + 1;
         if (retained)
             std::memmove(row, row + advanced, retained * sizeof(Pixel));
-        std::fill_n(row + retained, advanced, background);
+        std::fill_n(row + retained, advanced, background_);
     }
 
-    const auto rgb = darkResourceColors[static_cast<unsigned>(resource_)];
-    const Pixel color{255, static_cast<std::uint8_t>(rgb >> 16), static_cast<std::uint8_t>(rgb >> 8),
-                      static_cast<std::uint8_t>(rgb)};
-    auto area = background;
-    for (unsigned i = 1; i < area.size(); ++i)
-        area[i] = static_cast<std::uint8_t>(background[i] + .38 * (color[i] - background[i]));
     for (int x = retained; x < columns; ++x) {
         const int top = columns + 1 - heights_[x];
         for (int y = top; y <= columns; ++y)
-            pixels_[y * extent_ + x + 1] = area;
+            pixels_[y * extent_ + x + 1] = fill_;
     }
     return true;
 }

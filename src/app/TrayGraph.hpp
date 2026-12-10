@@ -15,7 +15,7 @@ class TrayGraph {
     static constexpr int minExtent = 16, maxExtent = 128, defaultExtent = 64;
     using Pixel = std::array<std::uint8_t, 4>; // Network byte order for StatusNotifierItem IconPixmap.
 
-    explicit TrayGraph(int extent, Resource resource = Resource::cpu);
+    explicit TrayGraph(int extent, Resource resource = Resource::cpu, bool light = false);
     [[nodiscard]] int extent() const {
         return extent_;
     }
@@ -27,11 +27,13 @@ class TrayGraph {
 
     [[nodiscard]] bool advance(const HardwareHistory& history, GraphRow row, Milliseconds end);
     void reset();
+    void setLightTheme(bool light);
 
   private:
     template <class Peak> bool advanceColumns(Milliseconds end, Peak peak);
     int extent_;
     Resource resource_;
+    Pixel background_, fill_;
     std::vector<Pixel> pixels_;
     std::array<std::uint8_t, maxExtent - 2> heights_{}; // Zero represents a gap.
     std::optional<Milliseconds::rep> completed_;
