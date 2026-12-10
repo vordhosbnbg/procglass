@@ -57,7 +57,19 @@ struct task_struct {
     struct sched_entity se;
     struct signal_struct* signal;
     struct css_set* cgroups;
+    struct mm_struct* mm;
 };
+#ifdef PROCGLASS_TASK_RESIDENT
+struct percpu_counter {
+    long long count;
+};
+struct mm_struct {
+    struct percpu_counter rss_stat[4];
+};
+struct vm_area_struct {
+    struct mm_struct* vm_mm;
+};
+#endif
 #pragma clang attribute pop
 
 struct bpf_iter_task {
@@ -71,7 +83,37 @@ extern void bpf_rcu_read_lock(void) __ksym;
 extern void bpf_rcu_read_unlock(void) __ksym;
 
 enum { BPF_TASK_ITER_PROC_THREADS = 2, threadLimit = 2048 };
-volatile unsigned int includeCgroup;
+volatile unsigned int sampleFields;
+
+#ifdef PROCGLASS_TASK_RESIDENT
+struct bpf_iter_task_vma {
+    __u64 __opaque[1];
+} __attribute__((aligned(8)));
+
+extern int bpf_iter_task_vma_new(struct bpf_iter_task_vma*, struct task_struct*, __u64) __ksym;
+extern struct vm_area_struct* bpf_iter_task_vma_next(struct bpf_iter_task_vma*) __ksym;
+extern void bpf_iter_task_vma_destroy(struct bpf_iter_task_vma*) __ksym;
+
+static __always_inline unsigned long long readResidentPages(struct task_struct* task) {
+    // Test for an address space before opening the iterator. Only dereference the address space the iterator pins.
+    if (!BPF_CORE_READ(task, mm))
+        return noResidentPages;
+    struct bpf_iter_task_vma iter;
+    unsigned long long pages = noResidentPages;
+    if (!bpf_iter_task_vma_new(&iter, task, 0)) {
+        const struct vm_area_struct* mapping = bpf_iter_task_vma_next(&iter);
+        const struct mm_struct* mm = mapping ? BPF_CORE_READ(mapping, vm_mm) : 0;
+        long long file = 0, anon = 0, shared = 0;
+        // Match /proc/PID/stat: read the positive global counts for file, anonymous and shared pages.
+        if (mm && !bpf_core_read(&file, sizeof(file), &mm->rss_stat[0].count) &&
+            !bpf_core_read(&anon, sizeof(anon), &mm->rss_stat[1].count) &&
+            !bpf_core_read(&shared, sizeof(shared), &mm->rss_stat[3].count))
+            pages = (file > 0 ? (__u64)file : 0) + (anon > 0 ? (__u64)anon : 0) + (shared > 0 ? (__u64)shared : 0);
+    }
+    bpf_iter_task_vma_destroy(&iter);
+    return pages;
+}
+#endif
 
 static __always_inline void readGroupCpu(struct task_struct* leader, struct TaskRow* row) {
     bpf_rcu_read_lock();
@@ -115,17 +157,27 @@ int sampleTasks(struct bpf_iter__task* context) {
     if (pid <= 0 || pid != BPF_CORE_READ(task, tgid))
         return 0;
 
-    struct TaskRow row = {.pid = pid};
-    if (bpf_core_read(&row.startedNs, sizeof(row.startedNs), &task->start_boottime))
+    struct ResidentTaskRow result = {.task.pid = pid};
+    struct TaskRow* row = &result.task;
+    if (bpf_core_read(&row->startedNs, sizeof(row->startedNs), &task->start_boottime))
         return 0;
-    readGroupCpu(task, &row);
-    if (includeCgroup && bpf_core_field_exists(task->cgroups) && bpf_core_field_exists(struct css_set, dfl_cgrp) &&
-        bpf_core_field_exists(struct cgroup, kn) && bpf_core_field_exists(struct kernfs_node, id)) {
+    readGroupCpu(task, row);
+    const unsigned int fields = sampleFields;
+    if ((fields & taskCgroup) && bpf_core_field_exists(task->cgroups) &&
+        bpf_core_field_exists(struct css_set, dfl_cgrp) && bpf_core_field_exists(struct cgroup, kn) &&
+        bpf_core_field_exists(struct kernfs_node, id)) {
         bpf_rcu_read_lock();
-        row.cgroupId = BPF_CORE_READ(task, cgroups, dfl_cgrp, kn, id);
+        row->cgroupId = BPF_CORE_READ(task, cgroups, dfl_cgrp, kn, id);
         bpf_rcu_read_unlock();
     }
-    bpf_seq_write(context->meta->seq, &row, sizeof(row));
+#ifdef PROCGLASS_TASK_RESIDENT
+    if (fields & taskResident) {
+        result.residentPages = readResidentPages(task);
+        bpf_seq_write(context->meta->seq, &result, sizeof(result));
+        return 0;
+    }
+#endif
+    bpf_seq_write(context->meta->seq, row, sizeof(*row));
     return 0;
 }
 

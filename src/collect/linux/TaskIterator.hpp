@@ -19,9 +19,10 @@ class TaskIterator {
   private:
     std::unique_ptr<bpf_object, void (*)(bpf_object*)> object_;
     std::unique_ptr<bpf_link, int (*)(bpf_link*)> link_;
-    long ticks_;
+    const long ticks_, pageSize_;
     int configuration_{-1};
-    std::uint32_t includeCgroup_{};
+    std::uint32_t sampleFields_{};
+    bool residentSupported_{};
 };
 
 } // namespace procglass::collector

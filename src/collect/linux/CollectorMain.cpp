@@ -196,7 +196,7 @@ int serve(int listener, std::optional<uid_t> uid, auto& backend, int signals) {
                 }
                 const auto result = backend.sample(*request, records);
                 if (!result)
-                    report("sample process CPU", result.error());
+                    report("sample process counters", result.error());
                 const auto reply = result.value_or(SnapshotHeader{.request = *request, .status = Status::unavailable});
                 if (!sendSnapshot(client.get(), reply, std::span(records).first(reply.count)))
                     client.reset();
@@ -228,11 +228,13 @@ int main(int argc, char** argv) {
         if (auto result = iterator.attach(); !result)
             return report("load the bundled BPF task iterator", result.error());
         std::array<ProcessCounters, recordLimit> records{};
-        const auto result = iterator.sample({}, records);
+        const auto result = iterator.sample({.fields = cpu | cgroup | resident}, records);
         if (!result)
             return report("sample the task iterator", result.error());
-        std::printf("%u process records, %u missing CPU values, %u or more omitted\n", result->count,
-                    result->unavailable, result->omitted);
+        const auto residentCount = std::ranges::count_if(std::span(records).first(result->count),
+                                                         [](const auto& row) { return row.available & resident; });
+        std::printf("%u process records, %u missing CPU values, %td RSS readings, %u or more omitted\n", result->count,
+                    result->unavailable, residentCount, result->omitted);
         return 0;
     }
     const bool systemd = argc == 2 && std::string_view(argv[1]) == "--systemd";

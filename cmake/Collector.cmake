@@ -34,13 +34,13 @@ if(CMAKE_C_BYTE_ORDER STREQUAL "BIG_ENDIAN")
 else()
     set(bpfTarget bpfel)
 endif()
-function(bundleCollectorProgram name rows)
+function(bundleCollectorProgram name source rows)
     set(object "${collectorBuild}/${name}.bpf.o")
     set(header "${collectorBuild}/${name}Bpf.inc")
     add_custom_command(OUTPUT "${object}"
         COMMAND "${collectorClang}" -target "${bpfTarget}" -O2 -g -Wall -Wextra -Werror
-            "-I${libbpfHeaders}" -c "${bpfSource}/${name}.bpf.c" -o "${object}"
-        DEPENDS "${bpfSource}/${name}.bpf.c" "${bpfSource}/${rows}" "${libbpfHeaders}/bpf/bpf_helpers.h"
+            "-I${libbpfHeaders}" ${ARGN} -c "${bpfSource}/${source}.bpf.c" -o "${object}"
+        DEPENDS "${bpfSource}/${source}.bpf.c" "${bpfSource}/${rows}" "${libbpfHeaders}/bpf/bpf_helpers.h"
         VERBATIM)
     add_custom_command(OUTPUT "${header}"
         COMMAND "${CMAKE_COMMAND}" "-Dinput=${object}" "-Doutput=${header}" -P "${PROJECT_SOURCE_DIR}/cmake/PackBytes.cmake"
@@ -48,11 +48,12 @@ function(bundleCollectorProgram name rows)
         VERBATIM)
     set("${name}Header" "${header}" PARENT_SCOPE)
 endfunction()
-bundleCollectorProgram(Tasks TaskRow.h)
-bundleCollectorProgram(Runtime RuntimeRows.h)
+bundleCollectorProgram(Tasks Tasks TaskRow.h)
+bundleCollectorProgram(TasksResident Tasks TaskRow.h -DPROCGLASS_TASK_RESIDENT)
+bundleCollectorProgram(Runtime Runtime RuntimeRows.h)
 
 add_executable(procglass-collector src/collect/linux/CollectorMain.cpp src/collect/linux/TaskIterator.cpp
-    src/collect/linux/SchedulerEvents.cpp "${libbpfArchive}" "${TasksHeader}" "${RuntimeHeader}")
+    src/collect/linux/SchedulerEvents.cpp "${libbpfArchive}" "${TasksHeader}" "${TasksResidentHeader}" "${RuntimeHeader}")
 target_include_directories(procglass-collector PRIVATE "${collectorBuild}")
 target_include_directories(procglass-collector SYSTEM PRIVATE "${libbpfHeaders}")
 target_link_libraries(procglass-collector PRIVATE procglass_linux "${libbpfArchive}" PkgConfig::CollectorSystem)

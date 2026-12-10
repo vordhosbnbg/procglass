@@ -199,7 +199,7 @@ struct CpuRecorder::WorkloadSampler {
     std::vector<ProcessObservation> merged;
     Milliseconds requestedSlot{}, helperDeadline{}, helperRequestAt{}, fallbackAt{}, metadataAt{};
     Milliseconds topologyAt{};
-    bool hadHelper{}, gap{}, failureReported{};
+    bool hadHelper{}, legacyHelper{}, gap{}, failureReported{};
 
     explicit WorkloadSampler(WorkloadOptions options)
         : capture(sysconf(_SC_CLK_TCK), options.fast ? WorkloadHistory::fastFrameLimit : WorkloadHistory::frameLimit),
@@ -207,6 +207,7 @@ struct CpuRecorder::WorkloadSampler {
           servicePeriod(options.fast ? AttributionCapture::fastServiceCadence : AttributionCapture::cadence),
           fallback(options.fallback), automatic(!options.alternateCollectorSocket.empty()),
           collectorFields(collector::cpu | (options.kernelMembership ? collector::cgroup : 0u) |
+                          (options.kernelResident ? collector::resident : 0u) |
                           (options.schedulerEvents ? collector::scheduler : 0u)) {
         if (!options.collectorSocket.empty()) {
             client = std::make_unique<collector::Client>(options.collectorSocket, options.alternateCollectorSocket);
@@ -252,6 +253,7 @@ struct CpuRecorder::WorkloadSampler {
             std::fprintf(stderr, "ProcGlass workload helper: %s\n", std::strerror(error));
         failureReported = true;
         hadHelper = false;
+        legacyHelper = false;
         client->disconnect();
         helperRequestAt = elapsed + 1s;
     }
@@ -265,6 +267,12 @@ struct CpuRecorder::WorkloadSampler {
             failureReported = false;
             return *snapshot;
         }
+        if (!snapshot && snapshot.error() == ECONNRESET && !hadHelper && !legacyHelper &&
+            (collectorFields & collector::resident) && elapsed < helperDeadline) {
+            // Older helpers close the socket when they receive an unknown request field.
+            legacyHelper = true;
+            return {};
+        }
         if (snapshot || snapshot.error() != EAGAIN || elapsed >= helperDeadline)
             loseHelper(elapsed, elapsed >= helperDeadline ? ETIMEDOUT : snapshot ? EIO : snapshot.error());
         return {};
@@ -273,7 +281,8 @@ struct CpuRecorder::WorkloadSampler {
     void request(Milliseconds elapsed) {
         if (pendingFd() >= 0 || elapsed < helperRequestAt)
             return;
-        if (const auto sent = client->request(collectorFields); sent) {
+        const auto fields = legacyHelper ? collectorFields & ~collector::resident : collectorFields;
+        if (const auto sent = client->request(static_cast<std::uint16_t>(fields)); sent) {
             requestedSlot = elapsed - elapsed % period;
             helperRequestAt = requestedSlot + period;
             // Socket activation can start and verify the iterator while procfs capture is running.

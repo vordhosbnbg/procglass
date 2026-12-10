@@ -77,21 +77,21 @@ bool clientRoundTrip() {
     const int listenFd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
     const auto run = [&] {
         Client client(address.sun_path);
-        if (!client.request(cpu | cgroup) || client.pendingFd() < 0 || client.request().error_or(0) != EBUSY ||
-            client.receive({}).error_or(0) != EAGAIN)
+        if (!client.request(cpu | cgroup | resident) || client.pendingFd() < 0 ||
+            client.request().error_or(0) != EBUSY || client.receive({}).error_or(0) != EAGAIN)
             return false;
         const int server = accept4(listenFd, nullptr, nullptr, SOCK_CLOEXEC | SOCK_NONBLOCK);
         if (server < 0)
             return false;
         const auto request = receiveRequest(server);
-        const ProcessCounters row{.cgroupId = 40, .pid = 25, .available = cgroup};
-        const auto sent = request && request->fields == (cpu | cgroup) &&
+        const ProcessCounters row{.residentBytes = 8192, .cgroupId = 40, .pid = 25, .available = cgroup | resident};
+        const auto sent = request && request->fields == (cpu | cgroup | resident) &&
                           sendSnapshot(server, SnapshotHeader{.request = *request, .count = 1}, {&row, 1});
         close(server);
         ProcessCounters received{};
         const auto reply = client.receive({&received, 1});
-        return sent && reply && reply->count == 1 && received.cgroupId == 40 && received.available == cgroup &&
-               client.pendingFd() < 0;
+        return sent && reply && reply->count == 1 && received.cgroupId == 40 && received.residentBytes == 8192 &&
+               received.available == (cgroup | resident) && client.pendingFd() < 0;
     };
     const bool ok = listenFd >= 0 &&
                     bind(listenFd, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0 &&

@@ -8,3 +8,11 @@ struct TaskRow {
     unsigned int pid;
     unsigned int cpuAvailable;
 };
+
+struct ResidentTaskRow {
+    struct TaskRow task;
+    unsigned long long residentPages;
+};
+
+static const unsigned long long noResidentPages = ~0ULL;
+enum TaskFields { taskCgroup = 1, taskResident = 2 };

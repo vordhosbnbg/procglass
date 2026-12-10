@@ -9,6 +9,7 @@ struct WorkloadOptions {
     bool fallback{true};
     bool cpuOnly{};
     bool kernelMembership{};
+    bool kernelResident{};
     bool schedulerEvents{};
     std::string_view alternateCollectorSocket{};
 };

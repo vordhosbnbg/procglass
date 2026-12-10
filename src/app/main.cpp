@@ -23,7 +23,7 @@ void printUsage(std::ostream& out) {
            "  --workloads   Use four-second procfs workload sampling\n"
            "  --workloads-procfs-100ms   Use procfs workload scans every 100 ms\n"
            "  --workloads-procfs-cpu-100ms   Use 100 ms procfs CPU scans and 1 s metadata\n"
-           "  --workloads-bpf [SOCKET]   Request BPF CPU and membership every 100 ms with procfs fallback\n"
+           "  --workloads-bpf [SOCKET]   Request BPF CPU, membership and RSS every 100 ms with procfs fallback\n"
            "  --workloads-bpf-strict [SOCKET]   Request CPU-only BPF snapshots without procfs fallback\n"
            "  --workloads-bpf-events [SOCKET]   Request experimental scheduler event accounting\n"
            "  --tray-replay  Show the Plasma tray and window with deterministic hardware activity\n"
@@ -78,6 +78,7 @@ int main(int argc, char** argv) {
                                      {.fast = true,
                                       .collectorSocket = procglass::collector::systemSocket,
                                       .kernelMembership = true,
+                                      .kernelResident = true,
                                       .alternateCollectorSocket = procglass::collector::developmentSocket});
     if (argc == 2 && std::string_view(argv[1]) == "--help") {
         printUsage(std::cout);
@@ -97,6 +98,7 @@ int main(int argc, char** argv) {
                                                                            .collectorSocket = path,
                                                                            .fallback = interactive,
                                                                            .kernelMembership = interactive || events,
+                                                                           .kernelResident = interactive,
                                                                            .schedulerEvents = events});
     }
     if (argc == 2) {

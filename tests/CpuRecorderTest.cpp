@@ -192,6 +192,7 @@ bool asynchronousWorkloads() {
                                        {.fast = true,
                                         .collectorSocket = missingSocket,
                                         .kernelMembership = true,
+                                        .kernelResident = true,
                                         .alternateCollectorSocket = address.sun_path});
     if (!recorder)
         return false;
@@ -211,17 +212,22 @@ bool asynchronousWorkloads() {
         clock_gettime(clock, &ts);
         return std::uint64_t{1000000000} * ts.tv_sec + ts.tv_nsec;
     };
-    const auto respond = [&](unsigned sample) {
+    constexpr std::uint64_t residentBytes = 16 * 1024 * 1024;
+    const auto respond = [&](unsigned sample, bool hasRss = true) {
         if (!readable(endpoint.peer, 1000))
             return false;
         const auto request = receiveRequest(endpoint.peer);
-        if (!request || request->fields != (cpu | cgroup))
+        if (!request || request->fields != (cpu | cgroup | (hasRss ? resident : 0u)))
             return false;
         if (sample == 1)
             std::this_thread::sleep_for(200ms); // Allow a cold service to start while procfs is active.
         const auto boot = stamp(CLOCK_BOOTTIME);
         const auto awake = stamp(CLOCK_MONOTONIC);
-        const ProcessCounters row{.startTicks = 1, .cpuNs = sample * 50000000u, .pid = 1, .available = cpu};
+        const ProcessCounters row{.startTicks = 1,
+                                  .cpuNs = sample * 50000000u,
+                                  .residentBytes = residentBytes,
+                                  .pid = 1,
+                                  .available = cpu | (hasRss && sample != 4 ? resident : 0u)};
         return bool(sendSnapshot(endpoint.peer,
                                  {.request = *request,
                                   .bootBeginNs = boot,
@@ -231,7 +237,7 @@ bool asynchronousWorkloads() {
                                   .count = 1},
                                  {&row, 1}));
     };
-    for (unsigned sample = 1; sample <= 3; ++sample)
+    for (unsigned sample = 1; sample <= 4; ++sample)
         if (!respond(sample))
             return false;
     // Leave the next request unanswered while hardware capture keeps running.
@@ -240,7 +246,8 @@ bool asynchronousWorkloads() {
     CpuSnapshot hardware;
     WorkloadHistory history{WorkloadHistory::fastFrameLimit};
     Milliseconds latestBpf{};
-    bool startupFallback = false, hadCpu = false, gap = false, fallback = false;
+    bool startupFallback = false, hadCpu = false, hadResident = false, missingResident = false, gap = false,
+         fallback = false;
     const auto end = std::chrono::steady_clock::now() + 2500ms;
     while (std::chrono::steady_clock::now() < end) {
         if (!readable((*recorder)->notificationFd(), 250) || !(*recorder)->readLatest(hardware, true, &history))
@@ -249,7 +256,12 @@ bool asynchronousWorkloads() {
             const auto& frame = history.frame(n);
             if (frame.coverage.source == WorkloadCounterSource::bpf) {
                 latestBpf = frame.end;
-                hadCpu |= !frame.samples.empty() && std::isfinite(frame.samples.front().cpuCores);
+                if (!frame.samples.empty() && std::isfinite(frame.samples.front().cpuCores)) {
+                    hadCpu = true;
+                    const auto value = frame.samples.front().residentBytes;
+                    hadResident |= value == residentBytes;
+                    missingResident |= !std::isfinite(value);
+                }
             } else if (frame.coverage.source == WorkloadCounterSource::missing) {
                 gap = true;
             } else if (frame.coverage.source == WorkloadCounterSource::procfs && frame.coverage.processScan &&
@@ -257,14 +269,27 @@ bool asynchronousWorkloads() {
                 (gap ? fallback : startupFallback) = true;
             }
         }
-        if (startupFallback && hadCpu && gap && fallback && hardware.end - latestBpf >= 100ms)
+        if (startupFallback && hadCpu && hadResident && missingResident && gap && fallback &&
+            hardware.end - latestBpf >= 100ms)
             break;
     }
-    if (!(startupFallback && hadCpu && gap && fallback) || !readable(endpoint.listenFd, 2000))
+    if (!(startupFallback && hadCpu && hadResident && missingResident && gap && fallback) ||
+        !readable(endpoint.listenFd, 2000))
         return false;
     close(endpoint.peer);
     endpoint.peer = accept4(endpoint.listenFd, nullptr, nullptr, SOCK_CLOEXEC | SOCK_NONBLOCK);
-    if (endpoint.peer < 0 || !respond(4))
+    if (endpoint.peer < 0 || !readable(endpoint.peer, 1000))
+        return false;
+    const auto unsupported = receiveRequest(endpoint.peer);
+    if (!unsupported || unsupported->fields != (cpu | cgroup | resident))
+        return false;
+    // An older helper closes the connection on a request containing an unknown field.
+    close(endpoint.peer);
+    endpoint.peer = -1;
+    if (!readable(endpoint.listenFd, 1000))
+        return false;
+    endpoint.peer = accept4(endpoint.listenFd, nullptr, nullptr, SOCK_CLOEXEC | SOCK_NONBLOCK);
+    if (endpoint.peer < 0 || !respond(5, false))
         return false;
     const auto retryEnd = std::chrono::steady_clock::now() + 1s;
     while (std::chrono::steady_clock::now() < retryEnd) {
