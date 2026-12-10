@@ -603,24 +603,35 @@ void CpuCapture::appendStack(Milliseconds end, std::span<const std::optional<Cpu
 
 void CpuCapture::retainSources(const TrackingSources& sources, HardwareReading* inFlight) {
     previousHardware_.retainSources(sources, defaultDisk_, defaultInterface_);
-    retainTemperatures(previousTemperatures_, sources);
+    if (!sources.cpuDetails)
+        snapshot_.hardware.invalidateTemperature(Metric::cpuTemperature, 0);
+    for (std::size_t slot = 0; slot < sources.gpuBusy.size(); ++slot)
+        if (!sources.gpuBusy[slot])
+            snapshot_.hardware.invalidateTemperature(Metric::gpuTemperature, slot);
+    for (std::size_t slot = 0; slot < sources.disks.size(); ++slot)
+        if (!sources.disks[slot])
+            snapshot_.hardware.invalidateTemperature(Metric::diskTemperature, slot);
     if (!sources.cpuDetails)
         previousLogical_.clear();
     if (inFlight)
         inFlight->retainSources(sources, defaultDisk_, defaultInterface_);
 }
+TemperatureTiming CpuCapture::TemperatureClock::advance(Milliseconds boot, Milliseconds awake, Milliseconds period) {
+    const auto elapsed = boot - lastBoot;
+    const bool continuous = lastBoot >= 0ms && elapsed > 0ms && elapsed <= 2 * std::max(period, lastPeriod) &&
+                            std::abs((elapsed - (awake - lastAwake)).count()) <= 2;
+    lastBoot = boot;
+    lastAwake = awake;
+    lastPeriod = period;
+    return {boot, boot + 2 * period, continuous};
+}
 void CpuCapture::observeTemperatures(Milliseconds boot, Milliseconds awake, Temperatures readings,
-                                     const TrackingSources& sources, Milliseconds period) {
+                                     const TrackingSources& sources, Milliseconds period, bool disksDue) {
     retainTemperatures(readings, sources);
-    const auto elapsed = boot - lastTemperature_;
-    const bool continuous = lastTemperature_ >= 0ms && elapsed > 0ms &&
-                            elapsed <= 2 * std::max(period, thermalPeriod_) &&
-                            std::abs((elapsed - (awake - lastTemperatureAwake_)).count()) <= 2;
-    snapshot_.hardware.observeTemperatures(lastTemperature_, boot, previousTemperatures_, readings, continuous);
-    previousTemperatures_ = readings;
-    lastTemperature_ = boot;
-    lastTemperatureAwake_ = awake;
-    thermalPeriod_ = period;
+    std::optional<TemperatureTiming> disk;
+    if (disksDue)
+        disk = diskThermals_.advance(boot, awake, std::max(period, 1000ms));
+    snapshot_.hardware.observeTemperatures(readings, fastThermals_.advance(boot, awake, period), disk);
 }
 void CpuCapture::observe(Milliseconds bootTime, Milliseconds awakeTime, std::optional<CpuCounters> counters,
                          const HardwareReading& hardware, SamplingInterval interval,
@@ -742,7 +753,7 @@ void CpuRecorder::collect() {
     const char* trace = std::getenv("PROCGLASS_TRACE_FRAMES");
     const bool traceWork = trace && std::string_view(trace) == "1";
     LogicalCpuCounters logical;
-    Milliseconds temperaturesAt{};
+    Milliseconds diskTemperaturesAt{};
     do {
         const int step = requestedStep_.load();
         if (step == 0)
@@ -762,7 +773,8 @@ void CpuRecorder::collect() {
         if (!due.hardware && !due.services && !due.gpuUsage && !due.gpuMemory && !snapshot && !scan && !gap)
             continue;
         HardwareReading hardware;
-        std::optional<Temperatures> temperatures;
+        Temperatures temperatures;
+        bool disksDue = false;
         std::optional<CpuCounters> cpu;
         TrackingSources sources;
         {
@@ -783,10 +795,11 @@ void CpuRecorder::collect() {
                 logical.clear();
             if (const auto value = readSystemCpu(sources.cpuDetails ? &logical : nullptr))
                 cpu = *value;
-            hardware = sampler_.read();
-            if (elapsed >= temperaturesAt) {
-                temperatures = sampler_.readTemperatures(hardware);
-                temperaturesAt = elapsed + 1s;
+            hardware = sampler_.read(&temperatures);
+            if (elapsed >= diskTemperaturesAt) {
+                sampler_.readDiskTemperatures(hardware, temperatures);
+                diskTemperaturesAt = elapsed + 1s;
+                disksDue = true;
             }
         }
         const auto boot = clockTime(CLOCK_BOOTTIME) - bootOrigin;
@@ -848,9 +861,7 @@ void CpuRecorder::collect() {
                         logical.clear();
                 }
                 capture_.observe(boot, awake, cpu, hardware, interval, logical);
-                if (temperatures)
-                    capture_.observeTemperatures(boot, awake, *temperatures, *inFlight_,
-                                                 std::max(1000ms, interval.duration()));
+                capture_.observeTemperatures(boot, awake, temperatures, *inFlight_, interval.duration(), disksDue);
                 inFlight_.reset();
                 if (workloads_)
                     workloads_->capture.advance(boot);

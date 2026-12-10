@@ -758,9 +758,10 @@ bool thermalPeaks() {
         values.cpu = cpu;
         return values;
     };
-    history.observeTemperatures(0s, 1s, at(40), at(82), true);
-    history.observeTemperatures(1s, 2s, at(82), at(48), true);
-    history.observeTemperatures(2s, 3s, at(48), at(47), true);
+    history.observeTemperatures(at(40), {0s, 2s, false}, {});
+    history.observeTemperatures(at(82), {1s, 3s, true}, {});
+    history.observeTemperatures(at(48), {2s, 4s, true}, {});
+    history.observeTemperatures(at(47), {3s, 5s, true}, {});
     for (auto [start, value] : {std::pair{0s, .1}, std::pair{1s, .9}, std::pair{2s, .2}}) {
         HardwareInterval interval{start, start + 1s, {}};
         interval.measured[Metric::cpu] = value;
@@ -783,8 +784,48 @@ bool thermalPeaks() {
            plot.recordedPeaks(Metric::cpu).entries().size() == 1;
 }
 
+bool liveTemperatureTail() {
+    HardwareHistory history(300);
+    history.setPrimaryIoDevices(0, primaryIoDevice);
+    HardwarePlot plot;
+    constexpr auto metric = Metric::diskTemperature;
+    constexpr auto mask = 1u << static_cast<unsigned>(metric);
+    const auto observe = [&](Milliseconds time, float temperature, bool continuous) {
+        Temperatures sample;
+        sample.disks[0] = temperature;
+        const TemperatureTiming timing{time, time + 2s, continuous};
+        history.observeTemperatures(sample, timing, timing);
+    };
+    const auto prepare = [&](TimeRange range) {
+        plot.prepare(history, range, 600, 0, 0, mask, mask, ChartCapture::following);
+    };
+    observe(0s, 45, false);
+    const TimeRange startup{0ms, 900ms};
+    prepare(startup);
+    if (!plot.spans(metric).empty() || plot.spans(metric, startup).size() != 1 ||
+        plot.spans(metric, startup)[0].peak != 45)
+        return false;
+    for (int i = 1; i < 7; ++i)
+        observe(i * 1s, 45 + i, true);
+    const TimeRange live{0s, 6500ms};
+    prepare(live);
+    const auto spans = plot.spans(metric, live);
+    if (spans.size() != 7 || spans[5].end != 6s || spans[6].begin != 6s || spans[6].end <= live.end ||
+        spans[6].peak != 51 || std::isfinite(history.valueAt(metric, 6200ms, 0, 0)))
+        return false;
+    const auto slice = ChartSlice::select(plot.capturedSpans(metric), spans, live);
+    if (!slice || !slice->hasEdges || slice->edges.back() != chartInstance(spans, 6) ||
+        slice->edges.back().previous != 50)
+        return false;
+    observe(7s, noReading, true);
+    const TimeRange missing{0s, 7500ms};
+    prepare(missing);
+    const auto after = plot.spans(metric, missing);
+    return after.size() == 7 && after[6].end == 6001ms;
+}
+
 int main() {
-    if (!thermalPeaks())
+    if (!thermalPeaks() || !liveTemperatureTail())
         return 1;
     if (!bidirectionalScalarNavigation() || !preloadedMotion() || !scalarRawResolution())
         return 1;

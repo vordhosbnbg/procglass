@@ -89,9 +89,11 @@ std::optional<DeviceCounters> HardwareSampler::readDisk() const {
     return io_.disk(defaultDisk_);
 }
 
-HardwareReading HardwareSampler::read() {
+HardwareReading HardwareSampler::read(Temperatures* temperatures) {
     HardwareReading reading;
-    reading.gpu = gpus_.read(reading.vram, tracking_);
+    reading.gpu = gpus_.read(reading.vram, tracking_, temperatures);
+    if (temperatures && tracking_.cpuDetails)
+        temperatures->cpu = thermal_.readCpu();
     if (tracking_.ram) {
         reading.memory = readRows("/proc/meminfo", memoryReading);
         reading.memoryStall = readRows("/proc/pressure/memory", pressureMicros);
@@ -108,11 +110,8 @@ HardwareReading HardwareSampler::read() {
     return reading;
 }
 
-Temperatures HardwareSampler::readTemperatures(const HardwareReading& hardware) {
-    Temperatures readings;
-    thermal_.read(tracking_, hardware.disks, readings);
-    gpus_.readTemperatures(tracking_, readings);
-    return readings;
+void HardwareSampler::readDiskTemperatures(const HardwareReading& hardware, Temperatures& temperatures) {
+    thermal_.readDisks(tracking_, hardware.disks, temperatures);
 }
 
 void HardwareReading::retainSources(const TrackingSources& sources, unsigned primaryDisk, unsigned primaryInterface) {

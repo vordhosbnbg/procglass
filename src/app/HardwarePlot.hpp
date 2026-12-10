@@ -66,10 +66,13 @@ class HardwarePlot {
     [[nodiscard]] const ChartPeaks& recordedPeaks(Metric metric) const {
         return series_[static_cast<unsigned>(metric)].peaks.labels();
     }
-    [[nodiscard]] ChartView spans(Metric metric) const {
+    [[nodiscard]] ChartView spans(Metric metric, std::optional<TimeRange> live = {}) const {
         const auto& series = series_[static_cast<unsigned>(metric)];
         const auto all = series.spans.view();
-        return series.window ? series.window->view(all) : ChartView(all);
+        auto view = series.window ? series.window->view(all) : ChartView(all);
+        if (live && series.liveTail && series.liveTail->begin <= live->end && series.liveTail->end > live->begin)
+            view.parts.back() = {&*series.liveTail, 1};
+        return view;
     }
     ChartSpans& capturedSpans(Metric metric) {
         return series_[static_cast<unsigned>(metric)].spans;
@@ -106,6 +109,7 @@ class HardwarePlot {
         PlotDeque<Maximum> maxima;
         RecordedPeaks peaks;
         std::unique_ptr<ScalarWindow> window;
+        std::optional<PlotSpan> liveTail;
     };
     std::array<Series, static_cast<unsigned>(Metric::count)> series_;
     std::uint32_t metrics_{}, peakMetrics_{};

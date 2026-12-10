@@ -33,7 +33,7 @@ class CpuCapture {
                  const HardwareReading& hardware = {}, SamplingInterval interval = {},
                  std::span<const std::optional<CpuCounters>> logical = {});
     void observeTemperatures(Milliseconds boot, Milliseconds awake, Temperatures readings,
-                             const TrackingSources& sources, Milliseconds period);
+                             const TrackingSources& sources, Milliseconds period, bool disksDue = true);
     [[nodiscard]] const CpuSnapshot& snapshot() const {
         return snapshot_;
     }
@@ -46,8 +46,10 @@ class CpuCapture {
     unsigned defaultDisk_{missingDevice}, defaultInterface_{missingDevice};
     long ticksPerSecond_;
     HardwareReading previousHardware_;
-    Temperatures previousTemperatures_;
-    Milliseconds lastTemperature_{-1}, lastTemperatureAwake_{}, thermalPeriod_{};
+    struct TemperatureClock {
+        Milliseconds lastBoot{-1}, lastAwake{}, lastPeriod{};
+        TemperatureTiming advance(Milliseconds boot, Milliseconds awake, Milliseconds period);
+    } fastThermals_, diskThermals_;
     SamplingInterval previousInterval_;
     Milliseconds lastAwake_{};
     std::optional<CpuCounters> previous_;

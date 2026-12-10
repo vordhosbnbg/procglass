@@ -43,8 +43,8 @@ class GpuSampler {
     explicit GpuSampler(std::vector<GpuAdapter>& adapters,
                         const std::filesystem::path& pciDevices = "/sys/bus/pci/devices");
     ~GpuSampler();
-    [[nodiscard]] GpuPercentages read(VramReadings& vram, const TrackingSources& sources);
-    void readTemperatures(const TrackingSources& sources, Temperatures& readings);
+    [[nodiscard]] GpuPercentages read(VramReadings& vram, const TrackingSources& sources,
+                                      Temperatures* temperatures = nullptr);
 
     void readClientUsage(const TrackingSources& sources, GpuUsageBatches& output);
     void readClientMemory(const TrackingSources& sources, GpuMemorySnapshots& output);
@@ -52,6 +52,7 @@ class GpuSampler {
   private:
     struct Nvidia;
     struct Device;
+    [[nodiscard]] float readTemperature(Device& device);
     bool clientDevice(Device& device);
     std::unique_ptr<Nvidia> nvidia_;
     std::vector<Device> devices_;

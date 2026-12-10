@@ -458,7 +458,7 @@ void HardwarePlot::prepare(const HardwareHistory& history, TimeRange range, int 
         const auto metric = static_cast<Metric>(m);
         auto& series = series_[m];
         if (!(metrics & bit) || (usesAdapter(metric) && gpuSlot >= GpuPercentages::capacity)) {
-            if (metrics_ & bit && series.ring)
+            if (metrics_ & bit && (series.ring || series.liveTail))
                 series = {};
             continue;
         }
@@ -522,6 +522,13 @@ void HardwarePlot::prepare(const HardwareHistory& history, TimeRange range, int 
             ioSlot);
         if (!found && series.ring)
             series = {};
+        if (isTemperature(metric)) {
+            const auto prior = history.latestTemperatureReading(metric, gpuSlot, ioSlot);
+            // Hold the reading at the live edge without adding fabricated history or peaks.
+            series.liveTail = std::isfinite(prior.value)
+                                  ? std::optional<PlotSpan>{{prior.time, prior.until, prior.value}}
+                                  : std::nullopt;
+        }
     }
     metrics_ = metrics;
     peakMetrics_ = metrics & peakMetrics;

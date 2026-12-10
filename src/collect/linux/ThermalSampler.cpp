@@ -1,5 +1,6 @@
 #include "collect/linux/ThermalSampler.hpp"
 #include "collect/linux/ProcFiles.hpp"
+#include <utility>
 
 namespace procglass {
 namespace {
@@ -36,15 +37,23 @@ std::vector<fs::path> cpuInputs(const fs::path& sensor, bool amd) {
     }
     return cores;
 }
+
+float parseTemperature(std::string_view text) {
+    const auto value = proc::number<int>(proc::field(text));
+    return value && proc::field(text).empty() && *value >= -273150 && *value <= 250000 ? *value / 1000.f : noReading;
+}
 } // namespace
 
 float readTemperature(const std::filesystem::path& input) {
-    if (input.empty())
-        return noReading;
     std::array<char, 32> buffer;
-    auto text = sensorText(input, buffer);
-    const auto value = proc::number<int>(proc::field(text));
-    return value && proc::field(text).empty() && *value >= -273150 && *value <= 250000 ? *value / 1000.f : noReading;
+    return input.empty() ? noReading : parseTemperature(sensorText(input, buffer));
+}
+
+ThermalSampler::PackageSensor::PackageSensor(const fs::path& input) : fd(open(input.c_str(), O_RDONLY | O_CLOEXEC)) {}
+ThermalSampler::PackageSensor::PackageSensor(PackageSensor&& other) noexcept : fd(std::exchange(other.fd, -1)) {}
+ThermalSampler::PackageSensor::~PackageSensor() {
+    if (fd >= 0)
+        close(fd);
 }
 
 std::filesystem::path findTemperature(const std::filesystem::path& device, std::string_view driver) {
@@ -66,18 +75,35 @@ std::filesystem::path findTemperature(const std::filesystem::path& device, std::
 }
 
 void ThermalSampler::bind(const DeviceNames& devices, const std::filesystem::path& sysClass) {
+    packages_.clear();
     cpu_.clear();
     disks_ = {};
     std::error_code error;
     std::array<char, 64> buffer;
+    std::size_t intelPackages = 0;
+    bool amdCpu = false;
     for (fs::directory_iterator it(sysClass / "hwmon", error), end; !error && it != end; it.increment(error)) {
         const auto driver = sensorText(it->path() / "name", buffer);
         if (driver != "coretemp" && driver != "k10temp")
             continue;
         auto inputs = cpuInputs(it->path(), driver == "k10temp");
+        intelPackages += driver == "coretemp" && !inputs.empty();
+        amdCpu |= driver == "k10temp" && !inputs.empty();
         for (auto& input : inputs)
             if (cpu_.size() < cpuSensorLimit)
                 cpu_.push_back(std::move(input));
+    }
+    if (!amdCpu) {
+        for (fs::directory_iterator it(sysClass / "thermal", error), end; !error && it != end; it.increment(error)) {
+            if (!it->path().filename().native().starts_with("thermal_zone") ||
+                sensorText(it->path() / "type", buffer) != "x86_pkg_temp")
+                continue;
+            PackageSensor sensor(it->path() / "temp");
+            if (sensor.fd >= 0 && packages_.size() < cpuSensorLimit)
+                packages_.push_back(std::move(sensor));
+        }
+        if (packages_.size() < intelPackages)
+            packages_.clear(); // A partial set could hide the hottest package.
     }
     for (std::size_t i = 0; i < std::min(disks_.size(), devices.disks.size()); ++i) {
         if (devices.disks[i].kind != DeviceKind::disk)
@@ -94,10 +120,29 @@ void ThermalSampler::bind(const DeviceNames& devices, const std::filesystem::pat
     }
 }
 
-void ThermalSampler::read(const TrackingSources& sources, const IoCounters& disks, Temperatures& result) {
-    if (sources.cpuDetails)
-        for (const auto& input : cpu_)
-            result.cpu = std::fmax(result.cpu, readTemperature(input));
+float ThermalSampler::readCpu() const {
+    float hottest = noReading;
+    if (!packages_.empty()) {
+        std::array<char, 32> buffer;
+        bool complete = true;
+        for (const auto& sensor : packages_) {
+            // Offset zero asks sysfs for a fresh reading without reopening the file.
+            const auto size = pread(sensor.fd, buffer.data(), buffer.size(), 0);
+            const float value = size > 0 && static_cast<std::size_t>(size) < buffer.size()
+                                    ? parseTemperature({buffer.data(), static_cast<std::size_t>(size)})
+                                    : noReading;
+            hottest = std::fmax(hottest, value);
+            complete &= std::isfinite(value);
+        }
+        if (complete)
+            return hottest;
+    }
+    for (const auto& input : cpu_)
+        hottest = std::fmax(hottest, readTemperature(input));
+    return hottest;
+}
+
+void ThermalSampler::readDisks(const TrackingSources& sources, const IoCounters& disks, Temperatures& result) {
     for (std::size_t i = 0; i < disks_.size(); ++i) {
         auto& sensor = disks_[i];
         if (sensor.input.empty() || !sources.disks[i] || !disks[i]) {

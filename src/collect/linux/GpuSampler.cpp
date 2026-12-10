@@ -1,6 +1,7 @@
 #include "collect/linux/GpuSampler.hpp"
 #include "collect/linux/ProcFiles.hpp"
 #include "collect/linux/ThermalSampler.hpp"
+#include <bit>
 #include <cmath>
 #include <dlfcn.h>
 #include <time.h>
@@ -57,6 +58,13 @@ struct GpuSampler::Nvidia {
         unsigned long long timestamp;
         unsigned sm, memory, encoder, decoder;
     };
+    // nvmlFieldValue_t ABI. The temperature field uses the double member of nvmlValue_t.
+    struct Field {
+        unsigned id{}, scope{};
+        long long timestamp{}, latency{};
+        int type{}, status{};
+        std::uint64_t value{};
+    };
     struct Scratch {
         std::array<Client, AdapterClients::limit> memory;
         std::array<ClientSample, 4096> utilization;
@@ -73,6 +81,7 @@ struct GpuSampler::Nvidia {
     int (*rates)(DeviceHandle*, Utilization*) = symbol<decltype(rates)>("nvmlDeviceGetUtilizationRates");
     int (*memory)(DeviceHandle*, Memory*) = symbol<decltype(memory)>("nvmlDeviceGetMemoryInfo_v2");
     int (*temperature)(DeviceHandle*, int, unsigned*) = symbol<decltype(temperature)>("nvmlDeviceGetTemperature");
+    int (*fields)(DeviceHandle*, int, Field*) = symbol<decltype(fields)>("nvmlDeviceGetFieldValues");
     using Clients = int (*)(DeviceHandle*, unsigned*, Client*);
     Clients graphics = symbol<Clients>("nvmlDeviceGetGraphicsRunningProcesses_v3");
     Clients compute = symbol<Clients>("nvmlDeviceGetComputeRunningProcesses_v3");
@@ -95,6 +104,7 @@ struct GpuSampler::Device {
     fs::path temperatureInput;
     unsigned long long cursor{};
     Microseconds lastWall{}, lastBoot{};
+    bool legacyTemperature{};
 };
 
 GpuSampler::GpuSampler(std::vector<GpuAdapter>& adapters, const fs::path& pciDevices) {
@@ -151,7 +161,8 @@ GpuSampler::GpuSampler(std::vector<GpuAdapter>& adapters, const fs::path& pciDev
 GpuSampler::~GpuSampler() = default;
 
 namespace {
-constexpr int nvmlNotFound = 6, nvmlInsufficientSize = 7, nvmlGpuLost = 15;
+constexpr int nvmlInvalidArgument = 2, nvmlNotSupported = 3, nvmlNotFound = 6, nvmlInsufficientSize = 7,
+              nvmlGpuLost = 15;
 Microseconds bootTime() {
     timespec stamp{};
     clock_gettime(CLOCK_BOOTTIME, &stamp);
@@ -301,7 +312,7 @@ void GpuSampler::readClientMemory(const TrackingSources& sources, GpuMemorySnaps
     }
 }
 
-GpuPercentages GpuSampler::read(VramReadings& vram, const TrackingSources& sources) {
+GpuPercentages GpuSampler::read(VramReadings& vram, const TrackingSources& sources, Temperatures* temperatures) {
     vram.fill({});
     GpuPercentages result;
     std::array<char, 32> buf;
@@ -309,7 +320,10 @@ GpuPercentages GpuSampler::read(VramReadings& vram, const TrackingSources& sourc
         auto& d = devices_[i];
         if (!sources.gpuBusy[i] && !sources.vram[i])
             continue;
-        if ((d.source == Device::Source::unavailable && !d.sysfsUsed && !d.sysfsTotal) || asleep(d.directory.fd))
+        const bool thermal = temperatures && sources.gpuBusy[i];
+        if ((d.source == Device::Source::unavailable && !d.sysfsUsed && !d.sysfsTotal &&
+             !(thermal && !d.temperatureInput.empty())) ||
+            asleep(d.directory.fd))
             continue;
         auto bytes = [&](const char* name) {
             return proc::number<std::uint64_t>(attribute(d.directory.fd, name, buf)).value_or(VramReading::missing);
@@ -338,29 +352,39 @@ GpuPercentages GpuSampler::read(VramReadings& vram, const TrackingSources& sourc
                     vram[i].used = memory.used;
             }
         }
+        if (thermal)
+            temperatures->gpus[i] = readTemperature(d);
     }
     return result;
 }
 
-void GpuSampler::readTemperatures(const TrackingSources& sources, Temperatures& readings) {
-    constexpr int gpuSensor = 0; // NVML_TEMPERATURE_GPU
-    for (std::size_t i = 0; i < devices_.size(); ++i) {
-        auto& device = devices_[i];
-        if (!sources.gpuBusy[i] || (device.temperatureInput.empty() && device.source != Device::Source::nvml) ||
-            asleep(device.directory.fd))
-            continue;
-        if (device.source != Device::Source::nvml) {
-            readings.gpus[i] = readTemperature(device.temperatureInput);
-            continue;
-        }
-        if (!nvidia_->temperature || (!device.handle && nvidia_->byBus(device.bus.c_str(), &device.handle) != 0))
-            continue;
-        unsigned value{};
-        const auto status = nvidia_->temperature(device.handle, gpuSensor, &value);
-        if (status == 0 && value <= 250)
-            readings.gpus[i] = static_cast<float>(value);
-        else if (status == nvmlGpuLost)
+float GpuSampler::readTemperature(Device& device) {
+    if (device.source != Device::Source::nvml)
+        return procglass::readTemperature(device.temperatureInput);
+    constexpr unsigned gpuTemperatureField = 308; // NVML_FI_DEV_GPU_TEMP
+    constexpr int doubleValue = 0;                // NVML_VALUE_TYPE_DOUBLE
+    if (nvidia_->fields && !device.legacyTemperature) {
+        Nvidia::Field field{};
+        field.id = gpuTemperatureField;
+        const auto call = nvidia_->fields(device.handle, 1, &field);
+        const int status = call ? call : field.status;
+        const auto value = std::bit_cast<double>(field.value);
+        if (status == 0 && field.type == doubleValue && std::isfinite(value) && value >= -273.15 && value <= 250)
+            return static_cast<float>(value);
+        if (status == nvmlGpuLost) {
             device.handle = nullptr;
+            return noReading;
+        }
+        // An older driver or adapter may reject the field while supporting the legacy call.
+        device.legacyTemperature = status == nvmlNotSupported || status == nvmlInvalidArgument;
     }
+    constexpr int gpuSensor = 0; // NVML_TEMPERATURE_GPU
+    if (!nvidia_->temperature)
+        return noReading;
+    unsigned value{};
+    const auto status = nvidia_->temperature(device.handle, gpuSensor, &value);
+    if (status == nvmlGpuLost)
+        device.handle = nullptr;
+    return status == 0 && value <= 250 ? static_cast<float>(value) : noReading;
 }
 } // namespace procglass

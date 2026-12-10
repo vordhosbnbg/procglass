@@ -14,7 +14,7 @@ class ChartSpans;
 // A viewport can borrow both contiguous portions of a captured ring and replace
 // the two clipped ends with short, independently reduced span sequences.
 struct ChartView {
-    std::array<std::span<const PlotSpan>, 4> parts;
+    std::array<std::span<const PlotSpan>, 5> parts;
     ChartSpans* storage{};
 
     ChartView(PlotParts<PlotSpan> ring) : parts{ring.parts[0], ring.parts[1]} {}
@@ -22,7 +22,7 @@ struct ChartView {
     ChartView(std::span<const PlotSpan> left, PlotParts<PlotSpan> middle, std::span<const PlotSpan> right)
         : parts{left, middle.parts[0], middle.parts[1], right} {}
     [[nodiscard]] std::size_t size() const {
-        return parts[0].size() + parts[1].size() + parts[2].size() + parts[3].size();
+        return parts[0].size() + parts[1].size() + parts[2].size() + parts[3].size() + parts[4].size();
     }
     [[nodiscard]] bool empty() const {
         return !size();

@@ -62,15 +62,16 @@ std::array<PeakSeries, 4> peakSeries(const HardwarePlot& plot, const Row& row, d
 
 void paintSeries(ImDrawList& draw, ChartPainter* painter, unsigned slot, HardwarePlot& plot, TimeRange range,
                  Metric metric, double limit, ImVec2 origin, float width, float height, ImU32 color, bool filled,
-                 float opacity = 1.f, bool thin = false) {
+                 float opacity = 1.f, bool thin = false, bool follow = false) {
     TraceChartVertices trace(draw.VtxBuffer.Size);
     const auto rgb = color & ~IM_COL32_A_MASK;
     const auto stroke = rgb | (static_cast<ImU32>(255 * opacity) << IM_COL32_A_SHIFT);
     const auto fill = filled ? rgb | (static_cast<ImU32>(64 * opacity) << IM_COL32_A_SHIFT) : 0;
-    if (painter && painter->queue(slot, plot.capturedSpans(metric), plot.spans(metric), range,
+    const auto spans = plot.spans(metric, follow ? std::optional(range) : std::nullopt);
+    if (painter && painter->queue(slot, plot.capturedSpans(metric), spans, range,
                                   {origin, {width, height}, limit, stroke, fill, thin}, draw))
         return;
-    drawStaircase(draw, plot.spans(metric), range, origin, {width, height}, limit, stroke, fill, thin ? 1.f : 1.3f);
+    drawStaircase(draw, spans, range, origin, {width, height}, limit, stroke, fill, thin ? 1.f : 1.3f);
 }
 std::size_t ioSlot(GraphRow graph) {
     return graph.resource == Resource::disk || graph.resource == Resource::network ? graph.slot : primaryIoDevice;
@@ -81,7 +82,7 @@ std::array<double, 4> rowReadings(const HardwareHistory& history, const Hardware
         if (metric == absent)
             return noReading;
         if (isTemperature(metric) && live)
-            return history.latestTemperature(metric, graph.slot);
+            return history.latestTemperature(metric, graph.slot, ioSlot(graph));
         if (isTemperature(metric) || metric == Metric::vramUsed || metric == Metric::vramTotal ||
             ioSlot(graph) != primaryIoDevice)
             return history.valueAt(metric, time, graph.slot, ioSlot(graph));
@@ -197,7 +198,7 @@ void HardwareTimeline::paintPlot(ImDrawList& draw, unsigned i, const PlotRow& pa
                     plotEnd - band - plotTop, colors.secondary, false);
     if (row.temperature != absent)
         paintSeries(draw, painter, i * 4 + 3, plot, range, row.temperature, temperatureLimit, {plotX, plotTop},
-                    plotWidth, plotEnd - band - plotTop, colors.temperature, false, .58f, true);
+                    plotWidth, plotEnd - band - plotTop, colors.temperature, false, .58f, true, view_.following());
     if (band) {
         brush.line({plotX, plotEnd - band}, {plotX + plotWidth, plotEnd - band}, colors.divider);
         paintSeries(draw, painter, i * 4 + 2, plot, range, row.stall, 1, {plotX, plotEnd - band + 1}, plotWidth,

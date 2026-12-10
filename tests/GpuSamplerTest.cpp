@@ -54,11 +54,10 @@ int main() {
     all.gpuBusy.set();
     all.vram.set();
     Temperatures initialTemperatures;
-    sampler.readTemperatures(all, initialTemperatures);
+    before.gpu = sampler.read(before.vram, all, &initialTemperatures);
     if (initialTemperatures.gpus[0] != 43.5 || initialTemperatures.gpus[1] != 62 ||
         std::isfinite(initialTemperatures.gpus[2]))
         return 1;
-    before.gpu = sampler.read(before.vram, all);
     if (before.vram[0].used != 0 || before.vram[0].total != 8589934592 || before.vram[1].used != 3000 ||
         before.vram[1].total != VramReading::missing || before.vram[2].total != 512000000 ||
         before.vram[2].used != VramReading::missing)
@@ -74,10 +73,9 @@ int main() {
     std::ofstream(first / "gpu_busy_percent") << "100\n";
     std::ofstream(second / "power/runtime_status") << "suspended\n";
     Temperatures suspendedTemperatures;
-    sampler.readTemperatures(all, suspendedTemperatures);
+    after.gpu = sampler.read(after.vram, all, &suspendedTemperatures);
     if (suspendedTemperatures.gpus[0] != 43.5 || std::isfinite(suspendedTemperatures.gpus[1]))
         return 1;
-    after.gpu = sampler.read(after.vram, all);
     if (after.vram[1].used != VramReading::missing || after.vram[1].total != VramReading::missing)
         return 1;
     const auto interval = hardwareInterval(0ms, 100ms, before, after);

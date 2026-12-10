@@ -130,13 +130,27 @@ bool thermalSensors() {
     counters[0] = DeviceCounters{1, 0, 0};
     counters[1] = DeviceCounters{2, 0, 0};
     Temperatures initial, active, idle;
-    sampler.read(tracking, counters, initial);
+    sampler.readDisks(tracking, counters, initial);
     ++counters[1]->written;
-    sampler.read(tracking, counters, active);
+    sampler.readDisks(tracking, counters, active);
     fixture.write("block/nvme0n1/device/power/runtime_status", "suspended");
-    sampler.read(tracking, counters, idle);
-    return initial.cpu == 60 && initial.disks[0] == 37.25 && !std::isfinite(initial.disks[1]) &&
-           active.disks[1] == 28 && !std::isfinite(idle.disks[0]) && !std::isfinite(idle.disks[1]);
+    sampler.readDisks(tracking, counters, idle);
+    if (sampler.readCpu() != 60 || initial.disks[0] != 37.25 || std::isfinite(initial.disks[1]) ||
+        active.disks[1] != 28 || std::isfinite(idle.disks[0]) || std::isfinite(idle.disks[1]))
+        return false;
+    fs::remove_all(fixture.root / "hwmon/hwmon1");
+    fixture.write("thermal/thermal_zone0/type", "acpitz");
+    fixture.write("thermal/thermal_zone0/temp", "96000");
+    fixture.write("thermal/thermal_zone1/type", "x86_pkg_temp");
+    fixture.write("thermal/thermal_zone1/temp", "51000");
+    sampler.bind(devices, fixture.root);
+    if (sampler.readCpu() != 51)
+        return false;
+    fixture.write("thermal/thermal_zone1/temp", "37000");
+    if (sampler.readCpu() != 37)
+        return false;
+    fixture.write("thermal/thermal_zone1/temp", "invalid");
+    return sampler.readCpu() == 42;
 }
 
 bool thermalHistory() {
@@ -163,13 +177,36 @@ bool thermalHistory() {
         return false;
     const auto second = summarizeHardware(history, Metric::diskTemperature, 1s, 11s, 0, 1);
     observe(331s, 322s);
-    return second.peak == 41 && history.latestTemperature(Metric::diskTemperature, 1) == 37 &&
+    return second.peak == 41 && history.latestTemperature(Metric::diskTemperature, 0, 1) == 37 &&
            !std::isfinite(capture.snapshot().hardware.valueAt(Metric::cpuTemperature, 8s, 0)) &&
            history.valueAt(Metric::cpuTemperature, 8s, 0) == 79;
 }
 
+bool mixedThermalCadence() {
+    const auto devices = replayDevices();
+    CpuCapture capture(devices);
+    const auto sources = resolveGraphs({}, devices).tracking;
+    auto sample = replayTemperatures(0ms);
+    sample.cpu = 60;
+    sample.disks[0] = 45;
+    capture.observeTemperatures(0ms, 0ms, sample, sources, 100ms);
+    sample.cpu = 61;
+    sample.disks[0] = 99;
+    capture.observeTemperatures(100ms, 100ms, sample, sources, 100ms, false);
+    const auto& history = capture.snapshot().hardware;
+    if (history.valueAt(Metric::cpuTemperature, 50ms, 0) != 60 ||
+        history.latestTemperature(Metric::cpuTemperature, 0) != 61 ||
+        history.latestTemperature(Metric::diskTemperature, 0) != 45)
+        return false;
+    sample.disks[0] = 46;
+    capture.observeTemperatures(1s, 1s, sample, sources, 100ms);
+    return history.valueAt(Metric::diskTemperature, 500ms, 0) == 45 &&
+           history.latestTemperature(Metric::diskTemperature, 0) == 46 &&
+           !std::isfinite(history.valueAt(Metric::cpuTemperature, 500ms, 0));
+}
+
 int main() {
-    if (!thermalSensors() || !thermalHistory())
+    if (!thermalSensors() || !thermalHistory() || !mixedThermalCadence())
         return 1;
     if (!replayDistributions() || !replayVram() || !independentDevices() || !removeAndReaddBetweenSamples())
         return 1;

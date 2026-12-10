@@ -151,6 +151,14 @@ struct TemperatureInterval {
         return last;
     }
 };
+struct TemperatureReading {
+    Milliseconds time{}, until{};
+    float value{static_cast<float>(noReading)};
+};
+struct TemperatureTiming {
+    Milliseconds time, until;
+    bool continuous;
+};
 struct IoInterval {
     Milliseconds begin, end;
     double input, output;
@@ -182,35 +190,42 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
         diskSlot_ = disk;
         networkSlot_ = network;
     }
-    void observeTemperatures(Milliseconds begin, Milliseconds end, const Temperatures& before,
-                             const Temperatures& after, bool continuous) {
-        latestTemperatures_ = after;
-        // Keep the genuine leading observation even if the next one is unavailable.
-        if (begin < Milliseconds{} || end <= begin || end - begin >= std::chrono::minutes(5))
-            return;
-        const auto append = [&](std::size_t slot, float first, float last) {
-            if (!std::isfinite(first))
+    void observeTemperatures(const Temperatures& readings, TemperatureTiming fast,
+                             std::optional<TemperatureTiming> disk) {
+        const auto append = [&](std::size_t slot, float value, TemperatureTiming timing, std::size_t capacity) {
+            auto& track = temperatures_[slot];
+            if (!std::isfinite(value) && !std::isfinite(track.latest.value))
                 return;
-            const bool pair = continuous && std::isfinite(last);
-            auto& ring = temperatures_[slot];
-            if (!ring)
-                ring.emplace(301); // Five minutes at the fastest one-second thermal cadence.
-            (void)ring->append({begin, pair ? end : begin + Milliseconds{1}, first, pair ? last : first});
+            const auto prior = std::exchange(track.latest, TemperatureReading{timing.time, timing.until, value});
+            if (!std::isfinite(prior.value) || timing.time <= prior.time ||
+                timing.time - prior.time >= std::chrono::minutes(5))
+                return;
+            const bool pair = timing.continuous && std::isfinite(value);
+            if (!track.history)
+                track.history.emplace(capacity);
+            // Keep the leading observation when a completed interval would cross a gap.
+            (void)track.history->append({prior.time, pair ? timing.time : prior.time + Milliseconds{1}, prior.value,
+                                         pair ? value : prior.value});
         };
-        append(0, before.cpu, after.cpu);
-        for (std::size_t i = 0; i < before.gpus.size(); ++i)
-            append(1 + i, before.gpus[i], after.gpus[i]);
-        for (std::size_t i = 0; i < before.disks.size(); ++i)
-            append(1 + before.gpus.size() + i, before.disks[i], after.disks[i]);
+        append(0, readings.cpu, fast, capacity_);
+        for (std::size_t i = 0; i < readings.gpus.size(); ++i)
+            append(1 + i, readings.gpus[i], fast, capacity_);
+        if (disk)
+            for (std::size_t i = 0; i < readings.disks.size(); ++i)
+                append(1 + readings.gpus.size() + i, readings.disks[i], *disk, 301);
     }
-    [[nodiscard]] double latestTemperature(Metric metric, std::size_t slot) const {
-        if (metric == Metric::cpuTemperature)
-            return latestTemperatures_.cpu;
-        if (metric == Metric::gpuTemperature && slot < latestTemperatures_.gpus.size())
-            return latestTemperatures_.gpus[slot];
-        if (metric == Metric::diskTemperature && slot < latestTemperatures_.disks.size())
-            return latestTemperatures_.disks[slot];
-        return noReading;
+    void invalidateTemperature(Metric metric, std::size_t slot) {
+        if (const auto index = temperatureSlot(metric, slot, slot))
+            temperatures_[*index].latest = {};
+    }
+    [[nodiscard]] TemperatureReading latestTemperatureReading(Metric metric, std::size_t slot,
+                                                              std::size_t ioSlot = primaryIoDevice) const {
+        const auto index = temperatureSlot(metric, slot, ioSlot);
+        return index ? temperatures_[*index].latest : TemperatureReading{};
+    }
+    [[nodiscard]] double latestTemperature(Metric metric, std::size_t slot,
+                                           std::size_t ioSlot = primaryIoDevice) const {
+        return latestTemperatureReading(metric, slot, ioSlot).value;
     }
     void appendIo(Resource resource, std::size_t slot, const IoInterval& interval) {
         const bool disk = resource == Resource::disk;
@@ -229,24 +244,17 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
     void discardBefore(Milliseconds cutoff) {
         IntervalRing::discardBefore(cutoff);
         visitDeviceRings([&](auto& ring) { ring.discardBefore(cutoff); });
-        for (auto& ring : temperatures_)
-            if (ring)
-                ring->discardBefore(cutoff);
+        for (auto& track : temperatures_)
+            if (track.history)
+                track.history->discardBefore(cutoff);
     }
     // Query only the selected source. An adapter with no observations owns no ring storage.
     template <class Visit>
     void forMetric(Metric metric, std::size_t slot, Visit visit, std::size_t ioSlot = primaryIoDevice) const {
         if (isTemperature(metric)) {
-            if (metric == Metric::diskTemperature)
-                slot = ioSlot == primaryIoDevice ? diskSlot_ : ioSlot;
-            if ((metric == Metric::gpuTemperature && slot >= GpuPercentages::capacity) ||
-                (metric == Metric::diskTemperature && slot >= DeviceNames::maxIoDevices))
-                return;
-            const auto index = metric == Metric::cpuTemperature   ? 0u
-                               : metric == Metric::gpuTemperature ? 1 + slot
-                                                                  : 1 + GpuPercentages::capacity + slot;
-            if (const auto& ring = temperatures_[index])
-                visit(*ring);
+            if (const auto index = temperatureSlot(metric, slot, ioSlot))
+                if (const auto& ring = temperatures_[*index].history)
+                    visit(*ring);
             return;
         }
         if (metric == Metric::vramUsed || metric == Metric::vramTotal) {
@@ -282,6 +290,21 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
     }
 
   private:
+    [[nodiscard]] std::optional<std::size_t> temperatureSlot(Metric metric, std::size_t slot,
+                                                             std::size_t ioSlot) const {
+        if (metric == Metric::cpuTemperature)
+            return 0;
+        if (metric == Metric::gpuTemperature && slot < GpuPercentages::capacity)
+            return 1 + slot;
+        slot = ioSlot == primaryIoDevice ? diskSlot_ : ioSlot;
+        if (metric == Metric::diskTemperature && slot < DeviceNames::maxIoDevices)
+            return 1 + GpuPercentages::capacity + slot;
+        return std::nullopt;
+    }
+    struct TemperatureTrack {
+        std::optional<IntervalRing<TemperatureInterval>> history;
+        TemperatureReading latest;
+    };
     template <class Visit> void visitDeviceRings(Visit visit) {
         for (auto& ring : vram_)
             if (ring)
@@ -294,10 +317,7 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
     std::array<std::optional<IntervalRing<IoInterval>>, DeviceNames::maxIoDevices * 2> io_;
     std::size_t capacity_;
     std::array<std::optional<IntervalRing<VramInterval>>, GpuPercentages::capacity> vram_;
-    std::array<std::optional<IntervalRing<TemperatureInterval>>,
-               1 + GpuPercentages::capacity + DeviceNames::maxIoDevices>
-        temperatures_;
-    Temperatures latestTemperatures_;
+    std::array<TemperatureTrack, 1 + GpuPercentages::capacity + DeviceNames::maxIoDevices> temperatures_;
 };
 
 } // namespace procglass

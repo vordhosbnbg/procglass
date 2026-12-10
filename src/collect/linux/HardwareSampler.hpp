@@ -29,8 +29,8 @@ class HardwareSampler {
     [[nodiscard]] std::optional<DeviceCounters> readDisk(unsigned slot) const {
         return io_.disk(slot);
     }
-    [[nodiscard]] HardwareReading read();
-    [[nodiscard]] Temperatures readTemperatures(const HardwareReading& hardware);
+    [[nodiscard]] HardwareReading read(Temperatures* temperatures = nullptr);
+    void readDiskTemperatures(const HardwareReading& hardware, Temperatures& temperatures);
     void readGpuClientUsage(const TrackingSources& sources, GpuUsageBatches& out) {
         gpus_.readClientUsage(sources, out);
     }
