@@ -40,7 +40,7 @@ bool fixedColumnClock() {
     if (!history.append({100ms, 101ms, 1.0}) || !history.append({484ms, 600ms, 0.5}) ||
         !history.append({600ms, 968ms, 0.0}) || !history.append({1250ms, 1500ms, 0.25}))
         return false;
-    if (!graph.advance(history, 0ms) || graph.advance(history, 483ms) || !graph.advance(history, 484ms))
+    if (graph.advance(history, 0ms) || graph.advance(history, 483ms) || !graph.advance(history, 484ms))
         return false;
     const auto pixels = graph.pixels();
     const std::vector old(pixels.begin(), pixels.end());
@@ -62,6 +62,24 @@ bool fixedColumnClock() {
         return false;
     return graph.advance(history, 968ms) && rebuilt.advance(history, 968ms) &&
            std::ranges::equal(pixels, rebuilt.pixels());
+}
+
+bool unchangedPixelsStillAdvanceTheClock() {
+    procglass::CpuHistory history(8);
+    procglass::TrayGraph graph{32};
+    if (!history.append({0ms, 30s, .50}) || !graph.advance(history, 30s))
+        return false;
+    const std::vector steady(graph.pixels().begin(), graph.pixels().end());
+    // Distinct readings can quantize to the same height. A missing column is still visible on schedule.
+    if (!history.append({30s, 31s, .51}) || graph.advance(history, 31s) ||
+        !std::ranges::equal(steady, graph.pixels()) || graph.advance(history, 31999ms) || !graph.advance(history, 32s))
+        return false;
+    if (graph.pixels()[30 * 32 + 30] != graph.pixels()[0] || graph.pixels()[30 * 32 + 29] == graph.pixels()[0])
+        return false;
+    if (!history.append({32s, 33s, 0.}) || !graph.advance(history, 33s))
+        return false;
+    return graph.pixels()[30 * 32 + 30] != graph.pixels()[0] && graph.pixels()[30 * 32 + 29] == graph.pixels()[0] &&
+           graph.pixels()[30 * 32 + 28] != graph.pixels()[0];
 }
 
 bool hardwareSources() {
@@ -107,6 +125,10 @@ bool hardwareSources() {
 int main() {
     if (!fixedColumnClock()) {
         std::cerr << "Tray column deadlines, retained pixels, or catch-up changed\n";
+        return 1;
+    }
+    if (!unchangedPixelsStillAdvanceTheClock()) {
+        std::cerr << "Suppressing unchanged tray bitmaps shifted a later visible update\n";
         return 1;
     }
     if (!hardwareSources()) {

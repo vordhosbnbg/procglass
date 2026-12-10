@@ -60,6 +60,14 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 
 Two order-balanced pairs used Clang Release, the Plasma host, live hardware-only sampling at 100 ms and the unopened overview. Each run warmed for five seconds and measured for 12 seconds. ProcGlass averaged 0.92% of one logical CPU and 45.33 MiB RSS with the single CPU icon in 0.12.9, compared with 1.74% and 46.07 MiB with all six icons in 0.12.10. Voluntary context switches averaged 57 and 99 per second, respectively. Raw results are under `build/profiles/multi-tray-0.12.10/`.
 
+**Tray publication follow-up, 2026-12-10 · 0.12.11.** In 16-second Callgrind captures on isolated Plasma 6.8.4 with 100 ms hardware-only sampling, enabling all six icons raised ProcGlass from 36.3 to 165.1 million instructions. Of the 128.8 million added instructions, 66.3 million served Plasma’s D-Bus `GetAll` calls, 48.2 million ran on the shared GDBus worker and 10.5 million emitted the icon signals. The extra graph raster work used 1.7 million instructions and the snapshot read path added 0.23 million.
+
+The tray now compares the quantized column heights before moving bitmap pixels or notifying the host. Identical images need no transport. Each size still advances on its capture-time column boundaries. A change in one column, including the transition between zero and missing data, becomes visible on the same step.
+
+Two order-balanced native Release pairs used a 32-second warmup and 14-second timing with all six icons enabled and the overview unopened. ProcGlass averaged 1.85% to 1.59% of a logical CPU. Plasma and the session bus together averaged 4.10% to 3.33%. ProcGlass averaged 46.45 to 46.16 MiB RSS and 92 to 94 voluntary context switches per second. A separate six-second traffic trace counted 132 to 94 `NewIcon` signals and the same number of `GetAll` calls. A single busy replay pair emitted 138 icon signals per six seconds in both versions.
+
+Clang Debug and Release each passed 27/27. The whole-pixel test covers rounded readings with identical output, clock advancement, and the next visible gap or zero. A deterministic comparison matched bitmap hashes for all six resources at seven extents from 16 to 128 pixels, including catch-up and source reset. Native Plasma lifecycle checks passed with the default bitmaps and a 60-pixel override. Raw captures are under `build/profiles/multi-tray-cpu/`.
+
 ### R-058 · Overlay CPU, GPU and disk temperatures
 
 **Depends on** R-003 and R-009. Record CPU package, GPU adapter and disk temperatures on the shared timeline. Bind adapter and drive temperatures to the selected device. Use a muted dashed overlay on its own Celsius scale, preserve unobserved gaps and make recorded peaks available to the existing peak labels and interval inspector. Bound thermal sampling and history and verify native sensor values and the retained Vulkan presentation.

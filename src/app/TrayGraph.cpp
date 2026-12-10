@@ -32,6 +32,20 @@ template <class Peak> bool TrayGraph::advanceColumns(Milliseconds end, Peak peak
                              : columns;
     completed_ = complete;
     const int retained = columns - advanced;
+    const auto boundary = [columns](Milliseconds::rep slot) {
+        return Milliseconds{(slot * span.count() + columns - 1) / columns};
+    };
+    std::array<std::uint8_t, maxExtent - 2> next;
+    std::copy_n(heights_.begin() + advanced, retained, next.begin());
+    auto slot = complete - advanced;
+    for (int x = retained; x < columns; ++x, ++slot) {
+        const double maximum = slot < 0 ? -1 : peak(boundary(slot), boundary(slot + 1));
+        next[x] = maximum < 0 ? 0 : 1 + std::lround((columns - 1) * std::min(maximum, 1.));
+    }
+    // A flat or blank history can step without changing the icon at all.
+    if (std::equal(next.begin(), next.begin() + columns, heights_.begin()))
+        return false;
+    std::copy_n(next.begin(), columns, heights_.begin());
     for (int y = 1; y <= columns; ++y) {
         auto* row = pixels_.data() + y * extent_ + 1;
         if (retained)
@@ -39,25 +53,16 @@ template <class Peak> bool TrayGraph::advanceColumns(Milliseconds end, Peak peak
         std::fill_n(row + retained, advanced, background);
     }
 
-    const auto boundary = [columns](Milliseconds::rep slot) {
-        return Milliseconds{(slot * span.count() + columns - 1) / columns};
-    };
     const auto rgb = darkResourceColors[static_cast<unsigned>(resource_)];
     const Pixel trace{255, static_cast<std::uint8_t>(rgb >> 16), static_cast<std::uint8_t>(rgb >> 8),
                       static_cast<std::uint8_t>(rgb)};
     auto area = background;
     for (unsigned i = 1; i < area.size(); ++i)
         area[i] = static_cast<std::uint8_t>(background[i] + .38 * (trace[i] - background[i]));
-    auto slot = complete - columns + retained;
-    for (int x = retained + 1; x <= columns; ++x, ++slot) {
-        if (slot < 0)
-            continue;
-        const double maximum = peak(boundary(slot), boundary(slot + 1));
-        if (maximum < 0)
-            continue;
-        const int top = columns - static_cast<int>(std::lround((columns - 1) * std::min(maximum, 1.)));
+    for (int x = retained; x < columns; ++x) {
+        const int top = columns + 1 - heights_[x];
         for (int y = top; y <= columns; ++y)
-            pixels_[y * extent_ + x] = y == top ? trace : area;
+            pixels_[y * extent_ + x + 1] = y == top ? trace : area;
     }
     return true;
 }

@@ -23,6 +23,7 @@ class TrayGraph {
     [[nodiscard]] std::span<const Pixel> pixels() const {
         return pixels_;
     }
+    // Advance the capture clock and report whether any visible pixel changed.
     [[nodiscard]] bool advance(const CpuHistory& history, Milliseconds end);
 
     [[nodiscard]] bool advance(const HardwareHistory& history, GraphRow row, Milliseconds end);
@@ -33,6 +34,7 @@ class TrayGraph {
     int extent_;
     Resource resource_;
     std::vector<Pixel> pixels_;
+    std::array<std::uint8_t, maxExtent - 2> heights_{}; // Zero represents a gap.
     std::optional<Milliseconds::rep> completed_;
 };
 
