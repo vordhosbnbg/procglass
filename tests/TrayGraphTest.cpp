@@ -18,9 +18,10 @@ bool peaksGapsAndExpiration() {
         return false;
     const auto pixel = [&](int x, int y) { return graph.pixels()[y * graph.extent() + x]; };
     const auto background = pixel(0, 0);
-    if (pixel(28, 30) == background || pixel(28, 29) != background || pixel(29, 30) != background ||
-        pixel(30, 1) != pixel(28, 30) || pixel(30, 30) == background) {
-        std::cerr << "Tray pixels lost a short peak, a gap, or measured zero\n";
+    const auto fill = pixel(28, 30);
+    if (fill == background || pixel(28, 29) != background || pixel(29, 30) != background || pixel(30, 1) != fill ||
+        pixel(30, 2) != fill || pixel(30, 30) != fill) {
+        std::cerr << "Tray pixels lost a uniform fill, a short peak, a gap, or measured zero\n";
         return false;
     }
     if (!graph.advance(history, 33s))

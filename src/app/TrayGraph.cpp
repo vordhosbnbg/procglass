@@ -54,15 +54,15 @@ template <class Peak> bool TrayGraph::advanceColumns(Milliseconds end, Peak peak
     }
 
     const auto rgb = darkResourceColors[static_cast<unsigned>(resource_)];
-    const Pixel trace{255, static_cast<std::uint8_t>(rgb >> 16), static_cast<std::uint8_t>(rgb >> 8),
+    const Pixel color{255, static_cast<std::uint8_t>(rgb >> 16), static_cast<std::uint8_t>(rgb >> 8),
                       static_cast<std::uint8_t>(rgb)};
     auto area = background;
     for (unsigned i = 1; i < area.size(); ++i)
-        area[i] = static_cast<std::uint8_t>(background[i] + .38 * (trace[i] - background[i]));
+        area[i] = static_cast<std::uint8_t>(background[i] + .38 * (color[i] - background[i]));
     for (int x = retained; x < columns; ++x) {
         const int top = columns + 1 - heights_[x];
         for (int y = top; y <= columns; ++y)
-            pixels_[y * extent_ + x + 1] = y == top ? trace : area;
+            pixels_[y * extent_ + x + 1] = area;
     }
     return true;
 }
