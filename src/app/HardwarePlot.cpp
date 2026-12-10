@@ -8,6 +8,9 @@
 
 namespace procglass {
 namespace {
+constexpr bool usesAdapter(Metric metric) {
+    return (metric >= Metric::gpuBusy && metric <= Metric::vramTotal) || metric == Metric::gpuTemperature;
+}
 Milliseconds bucketWidth(TimeRange range, int pixels) {
     return std::max(Milliseconds{1}, (range.end - range.begin) / std::clamp(pixels, 1, 2048));
 }
@@ -454,7 +457,7 @@ void HardwarePlot::prepare(const HardwareHistory& history, TimeRange range, int 
         const auto bit = 1u << m;
         const auto metric = static_cast<Metric>(m);
         auto& series = series_[m];
-        if (!(metrics & bit) || (metric >= Metric::gpuBusy && gpuSlot >= GpuPercentages::capacity)) {
+        if (!(metrics & bit) || (usesAdapter(metric) && gpuSlot >= GpuPercentages::capacity)) {
             if (metrics_ & bit && series.ring)
                 series = {};
             continue;

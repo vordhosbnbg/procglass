@@ -10,9 +10,9 @@ constexpr ImU32 rgb(unsigned value, unsigned alpha = 255) {
     return IM_COL32(value >> 16, (value >> 8) & 255, value & 255, alpha);
 }
 constexpr PlotPalette dark{rgb(0x030505), rgb(0x202728),     rgb(0x394244), rgb(0x49dfc2), rgb(0xb7a6eb),
-                           rgb(0xedb15f), rgb(0x85bebf, 50), rgb(0xd0e3e3), rgb(0x8cf5f2)};
+                           rgb(0xedb15f), rgb(0x85bebf, 50), rgb(0xd0e3e3), rgb(0x8cf5f2), rgb(0xd8929d)};
 constexpr PlotPalette lightTheme{rgb(0xffffff), rgb(0xdbe4e3),     rgb(0xaab9b8), rgb(0x006e5c), rgb(0x684d9b),
-                                 rgb(0x825008), rgb(0x336d78, 46), rgb(0x355d6a), rgb(0x00656b)};
+                                 rgb(0x825008), rgb(0x336d78, 46), rgb(0x355d6a), rgb(0x00656b), rgb(0x9b4e5e)};
 
 struct SurfaceColors {
     ImU32 canvas, panel, control, hover, pressed, border, ink, muted, selected, thumb;
@@ -108,7 +108,7 @@ void Appearance::apply(bool freshContext, double now) {
     };
     for (int i = 0; i < ImGuiCol_COUNT; ++i)
         style.Colors[i] = mix(themes[0][i], themes[1][i]);
-    using Channels = std::array<ImU32, 9>;
+    using Channels = std::array<ImU32, 10>;
     constexpr auto darkColors = std::bit_cast<Channels>(dark), lightColors = std::bit_cast<Channels>(lightTheme);
     Channels blended;
     for (size_t i = 0; i < blended.size(); ++i)

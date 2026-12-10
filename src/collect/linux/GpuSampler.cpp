@@ -1,5 +1,6 @@
 #include "collect/linux/GpuSampler.hpp"
 #include "collect/linux/ProcFiles.hpp"
+#include "collect/linux/ThermalSampler.hpp"
 #include <cmath>
 #include <dlfcn.h>
 #include <time.h>
@@ -71,6 +72,7 @@ struct GpuSampler::Nvidia {
     int (*name)(DeviceHandle*, char*, unsigned) = symbol<decltype(name)>("nvmlDeviceGetName");
     int (*rates)(DeviceHandle*, Utilization*) = symbol<decltype(rates)>("nvmlDeviceGetUtilizationRates");
     int (*memory)(DeviceHandle*, Memory*) = symbol<decltype(memory)>("nvmlDeviceGetMemoryInfo_v2");
+    int (*temperature)(DeviceHandle*, int, unsigned*) = symbol<decltype(temperature)>("nvmlDeviceGetTemperature");
     using Clients = int (*)(DeviceHandle*, unsigned*, Client*);
     Clients graphics = symbol<Clients>("nvmlDeviceGetGraphicsRunningProcesses_v3");
     Clients compute = symbol<Clients>("nvmlDeviceGetComputeRunningProcesses_v3");
@@ -90,6 +92,7 @@ struct GpuSampler::Device {
     enum class Source { unavailable, sysfs, nvml } source;
     Nvidia::DeviceHandle* handle{};
     bool sysfsUsed, sysfsTotal;
+    fs::path temperatureInput;
     unsigned long long cursor{};
     Microseconds lastWall{}, lastBoot{};
 };
@@ -115,6 +118,7 @@ GpuSampler::GpuSampler(std::vector<GpuAdapter>& adapters, const fs::path& pciDev
         auto source = Device::Source::unavailable;
         Nvidia::DeviceHandle* handle{};
         const auto vendor = attribute(dir.fd, "vendor", buf);
+        const bool amd = vendor == "0x1002";
         const char* maker = vendor == "0x10de"   ? "NVIDIA"
                             : vendor == "0x1002" ? "AMD"
                             : vendor == "0x8086" ? "Intel"
@@ -137,7 +141,8 @@ GpuSampler::GpuSampler(std::vector<GpuAdapter>& adapters, const fs::path& pciDev
         }
         const bool sysfsUsed = faccessat(dir.fd, "mem_info_vram_used", R_OK, 0) == 0;
         const bool sysfsTotal = faccessat(dir.fd, "mem_info_vram_total", R_OK, 0) == 0;
-        devices_.push_back({std::move(dir), bus, source, handle, sysfsUsed, sysfsTotal});
+        devices_.push_back({std::move(dir), bus, source, handle, sysfsUsed, sysfsTotal,
+                            amd ? findTemperature(path, "amdgpu") : fs::path{}});
         adapters.push_back({model + " · " + bus,
                             source == Device::Source::sysfs || (source == Device::Source::nvml && nvidia_->rates),
                             bus});
@@ -335,5 +340,27 @@ GpuPercentages GpuSampler::read(VramReadings& vram, const TrackingSources& sourc
         }
     }
     return result;
+}
+
+void GpuSampler::readTemperatures(const TrackingSources& sources, Temperatures& readings) {
+    constexpr int gpuSensor = 0; // NVML_TEMPERATURE_GPU
+    for (std::size_t i = 0; i < devices_.size(); ++i) {
+        auto& device = devices_[i];
+        if (!sources.gpuBusy[i] || (device.temperatureInput.empty() && device.source != Device::Source::nvml) ||
+            asleep(device.directory.fd))
+            continue;
+        if (device.source != Device::Source::nvml) {
+            readings.gpus[i] = readTemperature(device.temperatureInput);
+            continue;
+        }
+        if (!nvidia_->temperature || (!device.handle && nvidia_->byBus(device.bus.c_str(), &device.handle) != 0))
+            continue;
+        unsigned value{};
+        const auto status = nvidia_->temperature(device.handle, gpuSensor, &value);
+        if (status == 0 && value <= 250)
+            readings.gpus[i] = static_cast<float>(value);
+        else if (status == nvmlGpuLost)
+            device.handle = nullptr;
+    }
 }
 } // namespace procglass

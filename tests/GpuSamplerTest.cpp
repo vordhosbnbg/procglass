@@ -35,6 +35,15 @@ int main() {
     std::ofstream(third / "mem_info_gtt_used") << "4096\n";
     std::ofstream(first / "gpu_busy_percent") << "0\n";
     std::ofstream(second / "gpu_busy_percent") << "75\n";
+    const auto thermal = [](const fs::path& card, int millidegrees) {
+        const auto hwmon = card / "hwmon/hwmon0";
+        fs::create_directories(hwmon);
+        std::ofstream(hwmon / "name") << "amdgpu\n";
+        std::ofstream(hwmon / "temp1_input") << millidegrees << '\n';
+        std::ofstream(hwmon / "temp2_input") << "99000\n";
+    };
+    thermal(first, 43500);
+    thermal(second, 62000);
     std::vector<GpuAdapter> names;
     GpuSampler sampler(names, fixture.root);
     if (names.size() != 3 || !names[0].label.ends_with("01:00.0") || !names[1].label.ends_with("03:00.0") ||
@@ -44,6 +53,11 @@ int main() {
     TrackingSources all;
     all.gpuBusy.set();
     all.vram.set();
+    Temperatures initialTemperatures;
+    sampler.readTemperatures(all, initialTemperatures);
+    if (initialTemperatures.gpus[0] != 43.5 || initialTemperatures.gpus[1] != 62 ||
+        std::isfinite(initialTemperatures.gpus[2]))
+        return 1;
     before.gpu = sampler.read(before.vram, all);
     if (before.vram[0].used != 0 || before.vram[0].total != 8589934592 || before.vram[1].used != 3000 ||
         before.vram[1].total != VramReading::missing || before.vram[2].total != 512000000 ||
@@ -59,6 +73,10 @@ int main() {
             return 1;
     std::ofstream(first / "gpu_busy_percent") << "100\n";
     std::ofstream(second / "power/runtime_status") << "suspended\n";
+    Temperatures suspendedTemperatures;
+    sampler.readTemperatures(all, suspendedTemperatures);
+    if (suspendedTemperatures.gpus[0] != 43.5 || std::isfinite(suspendedTemperatures.gpus[1]))
+        return 1;
     after.gpu = sampler.read(after.vram, all);
     if (after.vram[1].used != VramReading::missing || after.vram[1].total != VramReading::missing)
         return 1;

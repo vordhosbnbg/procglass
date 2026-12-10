@@ -30,6 +30,16 @@ void notify(int fd) {
     while (eventfd_write(fd, 1) < 0 && errno == EINTR) {
     }
 }
+void retainTemperatures(Temperatures& readings, const TrackingSources& sources) {
+    if (!sources.cpuDetails)
+        readings.cpu = noReading;
+    for (std::size_t i = 0; i < readings.gpus.size(); ++i)
+        if (!sources.gpuBusy[i])
+            readings.gpus[i] = noReading;
+    for (std::size_t i = 0; i < readings.disks.size(); ++i)
+        if (!sources.disks[i])
+            readings.disks[i] = noReading;
+}
 bool waitForDeadline(int timer, int control, Milliseconds deadline, int collectorFd) {
     const itimerspec schedule{{}, {deadline.count() / 1000, (deadline.count() % 1000) * 1000000}};
     if (timerfd_settime(timer, TFD_TIMER_ABSTIME, &schedule, nullptr) < 0)
@@ -593,10 +603,24 @@ void CpuCapture::appendStack(Milliseconds end, std::span<const std::optional<Cpu
 
 void CpuCapture::retainSources(const TrackingSources& sources, HardwareReading* inFlight) {
     previousHardware_.retainSources(sources, defaultDisk_, defaultInterface_);
+    retainTemperatures(previousTemperatures_, sources);
     if (!sources.cpuDetails)
         previousLogical_.clear();
     if (inFlight)
         inFlight->retainSources(sources, defaultDisk_, defaultInterface_);
+}
+void CpuCapture::observeTemperatures(Milliseconds boot, Milliseconds awake, Temperatures readings,
+                                     const TrackingSources& sources, Milliseconds period) {
+    retainTemperatures(readings, sources);
+    const auto elapsed = boot - lastTemperature_;
+    const bool continuous = lastTemperature_ >= 0ms && elapsed > 0ms &&
+                            elapsed <= 2 * std::max(period, thermalPeriod_) &&
+                            std::abs((elapsed - (awake - lastTemperatureAwake_)).count()) <= 2;
+    snapshot_.hardware.observeTemperatures(lastTemperature_, boot, previousTemperatures_, readings, continuous);
+    previousTemperatures_ = readings;
+    lastTemperature_ = boot;
+    lastTemperatureAwake_ = awake;
+    thermalPeriod_ = period;
 }
 void CpuCapture::observe(Milliseconds bootTime, Milliseconds awakeTime, std::optional<CpuCounters> counters,
                          const HardwareReading& hardware, SamplingInterval interval,
@@ -718,6 +742,7 @@ void CpuRecorder::collect() {
     const char* trace = std::getenv("PROCGLASS_TRACE_FRAMES");
     const bool traceWork = trace && std::string_view(trace) == "1";
     LogicalCpuCounters logical;
+    Milliseconds temperaturesAt{};
     do {
         const int step = requestedStep_.load();
         if (step == 0)
@@ -737,6 +762,7 @@ void CpuRecorder::collect() {
         if (!due.hardware && !due.services && !due.gpuUsage && !due.gpuMemory && !snapshot && !scan && !gap)
             continue;
         HardwareReading hardware;
+        std::optional<Temperatures> temperatures;
         std::optional<CpuCounters> cpu;
         TrackingSources sources;
         {
@@ -758,6 +784,10 @@ void CpuRecorder::collect() {
             if (const auto value = readSystemCpu(sources.cpuDetails ? &logical : nullptr))
                 cpu = *value;
             hardware = sampler_.read();
+            if (elapsed >= temperaturesAt) {
+                temperatures = sampler_.readTemperatures(hardware);
+                temperaturesAt = elapsed + 1s;
+            }
         }
         const auto boot = clockTime(CLOCK_BOOTTIME) - bootOrigin;
         const auto awake = clockTime(CLOCK_MONOTONIC) - awakeOrigin;
@@ -817,8 +847,11 @@ void CpuRecorder::collect() {
                     if (!inFlight_->cpuDetails)
                         logical.clear();
                 }
-                inFlight_.reset();
                 capture_.observe(boot, awake, cpu, hardware, interval, logical);
+                if (temperatures)
+                    capture_.observeTemperatures(boot, awake, *temperatures, *inFlight_,
+                                                 std::max(1000ms, interval.duration()));
+                inFlight_.reset();
                 if (workloads_)
                     workloads_->capture.advance(boot);
             }

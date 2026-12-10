@@ -198,6 +198,11 @@ class Desktop {
                              replayHardware(*due.hardware, replayTracking_), samplingInterval_,
                              replayTracking_.cpuDetails ? std::span(cpu.logical)
                                                         : std::span<const std::optional<CpuCounters>>{});
+            if (*due.hardware >= replayThermalAt_) {
+                replay_->observeTemperatures(*due.hardware, *due.hardware, replayTemperatures(*due.hardware),
+                                            replayTracking_, std::max(1000ms, samplingInterval_.duration()));
+                replayThermalAt_ = *due.hardware + 1s;
+            }
             replay_->snapshot().publishTo(snapshot_, visible_);
         }
         if (due.workloads)
@@ -662,6 +667,7 @@ class Desktop {
     TrackingSources replayTracking_;
     GSource* replaySource_{};
     gint64 replayOriginUs_{};
+    Milliseconds replayThermalAt_{};
     std::vector<TrayGraph> trayGraphs_ = createTrayGraphs();
     PlasmaTray tray_;
     SDL_Window* window_{};

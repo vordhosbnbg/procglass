@@ -3,6 +3,8 @@
 #include "core/HardwareSummary.hpp"
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
+#include <fstream>
 
 using namespace procglass;
 using namespace std::chrono_literals;
@@ -86,7 +88,89 @@ bool removeAndReaddBetweenSamples() {
            std::isfinite(h.valueAt(Metric::diskRead, 150ms, 0, 0)) &&
            std::isfinite(h.valueAt(Metric::diskRead, 250ms, 0, 1));
 }
+bool thermalSensors() {
+    namespace fs = std::filesystem;
+    char root[] = "/tmp/procglass-thermal-XXXXXX";
+    if (!mkdtemp(root))
+        return false;
+    struct Fixture {
+        fs::path root;
+        ~Fixture() {
+            std::error_code error;
+            fs::remove_all(root, error);
+        }
+        void write(std::string_view child, std::string_view value) const {
+            const auto path = root / child;
+            fs::create_directories(path.parent_path());
+            std::ofstream(path) << value << '\n';
+        }
+    } fixture{root};
+    fixture.write("hwmon/hwmon0/name", "coretemp");
+    fixture.write("hwmon/hwmon0/temp1_label", "Package id 0");
+    fixture.write("hwmon/hwmon0/temp1_input", "42000");
+    fixture.write("hwmon/hwmon0/temp2_label", "Core 0");
+    fixture.write("hwmon/hwmon0/temp2_input", "90000");
+    fixture.write("hwmon/hwmon1/name", "k10temp");
+    fixture.write("hwmon/hwmon1/temp1_label", "Tctl");
+    fixture.write("hwmon/hwmon1/temp1_input", "85000");
+    fixture.write("hwmon/hwmon1/temp2_label", "Tdie");
+    fixture.write("hwmon/hwmon1/temp2_input", "60000");
+    fixture.write("block/nvme0n1/device/hwmon0/name", "nvme");
+    fixture.write("block/nvme0n1/device/hwmon0/temp1_input", "37250");
+    fixture.write("block/sda/device/hwmon/hwmon0/name", "drivetemp");
+    fixture.write("block/sda/device/hwmon/hwmon0/temp1_input", "28000");
+    DeviceNames devices{
+        "nvme0n1", "", {}, {{"nvme0n1", "nvme0n1", DeviceKind::disk}, {"sda", "sda", DeviceKind::disk}}};
+    ThermalSampler sampler;
+    sampler.bind(devices, fixture.root);
+    TrackingSources tracking;
+    tracking.cpuDetails = true;
+    tracking.disks.set(0).set(1);
+    IoCounters counters;
+    counters[0] = DeviceCounters{1, 0, 0};
+    counters[1] = DeviceCounters{2, 0, 0};
+    Temperatures initial, active, idle;
+    sampler.read(tracking, counters, initial);
+    ++counters[1]->written;
+    sampler.read(tracking, counters, active);
+    fixture.write("block/nvme0n1/device/power/runtime_status", "suspended");
+    sampler.read(tracking, counters, idle);
+    return initial.cpu == 60 && initial.disks[0] == 37.25 && !std::isfinite(initial.disks[1]) &&
+           active.disks[1] == 28 && !std::isfinite(idle.disks[0]) && !std::isfinite(idle.disks[1]);
+}
+
+bool thermalHistory() {
+    const auto devices = replayDevices();
+    CpuCapture capture(devices);
+    auto sources = resolveGraphs({}, devices).tracking;
+    sources.disks.set(1);
+    const auto observe = [&](Milliseconds t, Milliseconds awake) {
+        auto thermal = replayTemperatures(t);
+        capture.observe(t, awake, {}, replayHardware(t));
+        capture.observeTemperatures(t, awake, thermal, sources, 1s);
+    };
+    for (auto t = 0s; t <= 20s; t += 1s)
+        observe(t, t);
+    observe(30s, 21s);
+    CpuSnapshot copy;
+    capture.snapshot().publishTo(copy, true);
+    const auto& history = copy.hardware;
+    const auto peak = summarizeHardware(history, Metric::cpuTemperature, 1s, 11s);
+    if (peak.peak != 79 || history.valueAt(Metric::gpuTemperature, 8s, 0) != 62 ||
+        history.valueAt(Metric::gpuTemperature, 8s, 1) != 81 || history.valueAt(Metric::diskTemperature, 8s, 0) != 50 ||
+        !std::isnan(history.valueAt(Metric::gpuTemperature, 17s, 1)) ||
+        !std::isnan(history.valueAt(Metric::cpuTemperature, 25s, 0)))
+        return false;
+    const auto second = summarizeHardware(history, Metric::diskTemperature, 1s, 11s, 0, 1);
+    observe(331s, 322s);
+    return second.peak == 41 && history.latestTemperature(Metric::diskTemperature, 1) == 37 &&
+           !std::isfinite(capture.snapshot().hardware.valueAt(Metric::cpuTemperature, 8s, 0)) &&
+           history.valueAt(Metric::cpuTemperature, 8s, 0) == 79;
+}
+
 int main() {
+    if (!thermalSensors() || !thermalHistory())
+        return 1;
     if (!replayDistributions() || !replayVram() || !independentDevices() || !removeAndReaddBetweenSamples())
         return 1;
     // The same disk and network throughput must survive every sampling cadence.

@@ -59,7 +59,7 @@ class VulkanCharts final : public ChartPainter {
   private:
     // The five-minute, 100 ms history holds at most 3,001 spans. A power of two
     // maps logical slots (including negative ones) directly into the device ring.
-    static constexpr unsigned capacity = 4096, maxDraws = GraphLayout::limit * 3;
+    static constexpr unsigned capacity = 4096, maxDraws = GraphLayout::limit * 4;
     struct Buffer : DeviceBuffer {
         std::uint64_t identity{};
         const ChartSpans* source{};

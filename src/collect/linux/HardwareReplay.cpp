@@ -83,4 +83,16 @@ HardwareReading replayHardware(Milliseconds elapsed, const TrackingSources& sour
     h.retainSources(sources, 0, 0);
     return h;
 }
+Temperatures replayTemperatures(Milliseconds elapsed) {
+    const auto phase = (elapsed / 1s) % 20;
+    const auto rise = static_cast<float>(std::max(0l, 6 - std::abs(phase - 8)));
+    Temperatures readings;
+    readings.cpu = 43 + 6 * rise;
+    readings.gpus[0] = 38 + 4 * rise;
+    if (phase < 16 || phase >= 18)
+        readings.gpus[1] = 51 + 5 * rise;
+    readings.disks[0] = 32 + 3 * rise;
+    readings.disks[1] = 29 + 2 * rise;
+    return readings;
+}
 } // namespace procglass

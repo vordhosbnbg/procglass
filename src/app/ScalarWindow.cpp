@@ -166,7 +166,10 @@ template void ScalarWindow::sync(const IntervalRing<HardwareInterval>&, PlotPart
                                  std::size_t, bool);
 template void ScalarWindow::sync(const IntervalRing<IoInterval>&, PlotParts<IoInterval>, Metric, std::size_t, bool);
 template void ScalarWindow::sync(const IntervalRing<VramInterval>&, PlotParts<VramInterval>, Metric, std::size_t, bool);
+template void ScalarWindow::sync(const IntervalRing<TemperatureInterval>&, PlotParts<TemperatureInterval>, Metric,
+                                 std::size_t, bool);
 template void ScalarWindow::select(PlotParts<HardwareInterval>, std::uint64_t, PlotParts<PlotSpan>, Milliseconds);
 template void ScalarWindow::select(PlotParts<IoInterval>, std::uint64_t, PlotParts<PlotSpan>, Milliseconds);
 template void ScalarWindow::select(PlotParts<VramInterval>, std::uint64_t, PlotParts<PlotSpan>, Milliseconds);
+template void ScalarWindow::select(PlotParts<TemperatureInterval>, std::uint64_t, PlotParts<PlotSpan>, Milliseconds);
 } // namespace procglass

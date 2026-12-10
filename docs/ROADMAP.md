@@ -50,6 +50,12 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 
 ## Done
 
+### R-058 · Overlay CPU, GPU and disk temperatures
+
+**Depends on** R-003 and R-009. Record CPU package, GPU adapter and disk temperatures on the shared timeline. Bind adapter and drive temperatures to the selected device. Use a muted dashed overlay on its own Celsius scale, preserve unobserved gaps and make recorded peaks available to the existing peak labels and interval inspector. Bound thermal sampling and history and verify native sensor values and the retained Vulkan presentation.
+
+**Completed 2026-12-10 · 0.12.3.** Thermal capture uses bounded five-minute rings at up to one sample per second, sharing the hardware wake. CPU uses the hottest package reading, with a core fallback. GPU and disk histories follow the selected devices. ATA temperature reads require observed disk activity to limit standby interference. The retained dashed overlay uses a separate 0–120 °C scale and shares the existing peak-label budget. With two or three labels enabled, a recorded temperature peak gets a slot. The interval inspector reports the selected temperature peak. Both Clang presets passed 27/27. The sensor fixtures verified AMD sensor selection, suspended devices and idle ATA handling. The capture and plot fixtures verified distinct device histories, gaps and peak timestamps. On Plasma Wayland, a live Release run drew Intel CPU, NVIDIA RTX 3080 Ti and NVMe temperatures. The replay showed temperature peaks of 79, 62 and 50 °C, and a separate replay checked a discrete adapter gap and a second disk. Vulkan validation was clean. [Sensor and display behavior](../README.md#what-runs-today)
+
 ### R-057 · Render native tray sizes and step by whole columns
 
 **Depends on** R-002. Measure the physical Plasma tray icon against the supplied bitmap. Render directly into native-sized bitmaps, including the measured size. Keep 30 seconds in the chart and advance one pixel per completed capture-time column. Preserve prior columns, short peaks, zero and blank gaps. Check that the host displays the measured variant without filtering and that late samples catch up without drifting the time axis.

@@ -114,9 +114,9 @@ class HardwareTimeline {
         ImVec2 min{}, max{};
         float band{};
         double axis{};
-        std::array<double, 3> readings{};
+        std::array<double, 4> readings{};
         ValueField summary, maximum;
-        std::array<ValueField, 3> legends{};
+        std::array<ValueField, 4> legends{};
         ImVec4 sourceHint{};
     };
     struct TooltipInput {
@@ -177,7 +177,7 @@ class HardwareTimeline {
     };
     struct PinInputs {
         Slice hardware, stacks;
-        std::array<Slice, GraphLayout::limit> devices{};
+        std::array<Slice, GraphLayout::limit> devices{}, temperatures{};
         const WorkloadHistory* workloads{};
         std::uint64_t workFrame{};
         bool selectionExpired{};

@@ -3,6 +3,8 @@
 layout(location = 0) in uvec2 capture;
 layout(location = 1) in vec2 values;
 layout(location = 0) out vec4 ink;
+layout(location = 1) out float dashPosition;
+layout(location = 2) flat out uint dashed;
 
 struct Span { uvec2 capture; vec2 values; };
 
@@ -41,7 +43,7 @@ float heightAt(float value) {
 void main() {
     Span span = Span(capture, values);
     if ((view.spanInfo & 0x80000000u) != 0u) {
-        uint count = view.spanInfo & 0x7fffffffu;
+        uint count = view.spanInfo & 0x3fffffffu;
         uint i = (uint(gl_InstanceIndex) - view.firstSlot) & 4095u;
         if (count <= 4u || i < 2u)
             span = view.edges[i];
@@ -55,6 +57,7 @@ void main() {
     vec2 x = view.origin.x + vec2(delta) * (view.size.x / float(view.durationMs));
     float y = heightAt(span.values.x);
     int vertex = gl_VertexIndex;
+    dashed = (view.spanInfo >> 30u) & 1u;
     vec2 pos;
     if (vertex < 4) {
         pos = vec2(vertex == 0 || vertex == 3 ? x.x : x.y, vertex < 2 ? y : view.origin.y + view.size.y);
@@ -76,5 +79,6 @@ void main() {
         if (edge == 0 || edge == 3)
             ink.a = 0.0;
     }
+    dashPosition = vertex >= 12 ? pos.x - view.origin.x : pos.y - view.origin.y;
     gl_Position = vec4(pos * view.scale + view.translation, 0, 1);
 }

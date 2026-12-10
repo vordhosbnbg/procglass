@@ -44,6 +44,7 @@ class GpuSampler {
                         const std::filesystem::path& pciDevices = "/sys/bus/pci/devices");
     ~GpuSampler();
     [[nodiscard]] GpuPercentages read(VramReadings& vram, const TrackingSources& sources);
+    void readTemperatures(const TrackingSources& sources, Temperatures& readings);
 
     void readClientUsage(const TrackingSources& sources, GpuUsageBatches& output);
     void readClientMemory(const TrackingSources& sources, GpuMemorySnapshots& output);

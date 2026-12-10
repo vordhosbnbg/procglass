@@ -3,10 +3,11 @@
 #include <cstdio>
 
 namespace procglass {
-const ChartPeaks& PeakLabelCache::rank(std::span<const PeakSeries> series) {
+const ChartPeaks& PeakLabelCache::rank(std::span<const PeakSeries> series, unsigned count) {
     IM_ASSERT(series.size() <= inputs_.size());
-    bool changed = sourceCount_ != series.size();
+    bool changed = sourceCount_ != series.size() || rankedCount_ != count;
     sourceCount_ = series.size();
+    rankedCount_ = count;
     for (std::size_t i = 0; i < series.size(); ++i) {
         const auto& source = series[i];
         const double scale = std::isfinite(source.limit) && source.limit > 0 ? source.limit : 0.;
@@ -17,7 +18,7 @@ const ChartPeaks& PeakLabelCache::rank(std::span<const PeakSeries> series) {
         changed = true;
     }
     if (changed) {
-        ranked_ = rankPeakLabels(series);
+        ranked_ = rankPeakLabels(series, count);
         if (auto* work = FrameWork::current)
             ++work->peakRankings;
     }
@@ -142,7 +143,7 @@ void PeakLabelCache::draw(ImDrawList& draw, ImFont& font, float em, TimeRange ra
     const OverlayBrush brush(draw, overlay);
     if (!count || max.x <= min.x || max.y <= min.y || range.end <= range.begin)
         return;
-    const auto peaks = rank(series).entries(count);
+    const auto peaks = rank(series, count).entries(count);
     const float pad = std::max(2.f, em * .15f);
     Layout layout{min.x, min.y, max.x, max.y, em, range.end - range.begin, {}, static_cast<unsigned>(peaks.size())};
     std::array<float, ChartPeaks::limit> x{};

@@ -1,6 +1,7 @@
 #include "app/ChartReadouts.hpp"
 #include "app/FrameWork.hpp"
 #include "app/HardwareTimeline.hpp"
+#include "app/PeakLabels.hpp"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -1256,7 +1257,26 @@ bool retainedOverview(const procglass::HardwareHistory& history) {
     return retained;
 }
 
+bool temperaturePeakBudget() {
+    using namespace procglass;
+    using namespace std::chrono_literals;
+    ChartPeaks busy, thermal;
+    busy.add({1s, .9, .9});
+    busy.add({2s, .8, .8});
+    busy.add({3s, .7, .7});
+    thermal.add({4s, 72, 72});
+    const std::array series{PeakSeries{busy, "Busy", Unit::percent, 1, 0, 0, 100},
+                            PeakSeries{thermal, "Temp", Unit::celsius, 120, 0, 0, 100}};
+    const auto single = rankPeakLabels(series, 1);
+    const auto pair = rankPeakLabels(series, 2);
+    const auto three = rankPeakLabels(series, 3);
+    return single.entries(1)[0].time == 1s && pair.entries(2)[1].time == 4s && three.entries()[1].time == 2s &&
+           three.entries()[2].time == 4s;
+}
+
 int main() {
+    if (!temperaturePeakBudget())
+        return 1;
     using namespace std::chrono_literals;
     ImGui::CreateContext();
     auto& io = ImGui::GetIO();

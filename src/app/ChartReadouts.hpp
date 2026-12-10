@@ -64,11 +64,11 @@ class ChartReadouts {
         return wide_ ? line_ * .5f : (headingLines() + legendLines(entries)) * line_ + 2;
     }
     [[nodiscard]] float minimumHeight(int entries, float compactPlotLines) const {
-        return wide_ ? 5.7f * line_ : plotTop(entries) + compactPlotLines * line_;
+        return wide_ ? (entries > 3 ? 6.5f : 5.7f) * line_ : plotTop(entries) + compactPlotLines * line_;
     }
     // A retained compact row also records where a clipped device name needs a native tooltip.
     ImVec4 heading(ImVec2 pos, const char* title, const char* source, const Label& current, const Label& maximum,
-                   ValueField* summary = nullptr, ValueField* axis = nullptr) const {
+                   ValueField* summary = nullptr, ValueField* axis = nullptr, int scaleRow = 3) const {
         const auto ink = ImGui::GetColorU32(ImGuiCol_Text), muted = ImGui::GetColorU32(ImGuiCol_TextDisabled);
         if (wide_) {
             const float right = pos.x + identityWidth_;
@@ -86,7 +86,7 @@ class ChartReadouts {
                 reading({pos.x, top + 3.25f * line_}, right, current, ink, summary, numberWidth_ * 1.12f);
                 ImGui::PopFont();
             }
-            entry(pos, 3, "Scale max", maximum, muted, false, axis);
+            entry(pos, scaleRow, "Scale max", maximum, muted, false, axis);
             return {};
         }
         char text[384];

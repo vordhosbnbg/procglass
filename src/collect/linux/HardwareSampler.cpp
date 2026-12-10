@@ -74,6 +74,7 @@ HardwareSampler::HardwareSampler()
       gpus_(devices_.gpus) {
     discoverIoDevices(devices_);
     io_.bind(devices_);
+    thermal_.bind(devices_);
     const auto defaults = resolveGraphs({}, devices_);
     tracking_ = defaults.tracking;
     for (const auto& row : std::span(defaults.rows).first(defaults.count)) {
@@ -105,6 +106,13 @@ HardwareReading HardwareSampler::read() {
     if (defaultInterface_ < reading.interfaces.size())
         reading.network = reading.interfaces[defaultInterface_];
     return reading;
+}
+
+Temperatures HardwareSampler::readTemperatures(const HardwareReading& hardware) {
+    Temperatures readings;
+    thermal_.read(tracking_, hardware.disks, readings);
+    gpus_.readTemperatures(tracking_, readings);
+    return readings;
 }
 
 void HardwareReading::retainSources(const TrackingSources& sources, unsigned primaryDisk, unsigned primaryInterface) {

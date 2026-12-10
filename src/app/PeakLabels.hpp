@@ -14,8 +14,9 @@ struct PeakSeries {
     ImU32 color;
     float top, bottom;
 };
-inline ChartPeaks rankPeakLabels(std::span<const PeakSeries> series) {
+inline ChartPeaks rankPeakLabels(std::span<const PeakSeries> series, unsigned count) {
     ChartPeaks ranked;
+    std::optional<ChartPeak> hottest;
     for (unsigned i = 0; i < series.size(); ++i) {
         const auto& s = series[i];
         if (!(s.limit > 0) || !std::isfinite(s.limit))
@@ -24,11 +25,22 @@ inline ChartPeaks rankPeakLabels(std::span<const PeakSeries> series) {
             p.series = i;
             p.score = p.value / s.limit;
             ranked.add(p);
+            if (s.unit == Unit::celsius && (!hottest || p.score > hottest->score))
+                hottest = p;
         }
     }
-    return ranked;
+    if (count < 2 || !hottest ||
+        std::ranges::any_of(
+            ranked.entries(count), [&](const ChartPeak& peak) { return series[peak.series].unit == Unit::celsius; }))
+        return ranked;
+    // Keep room for a thermal peak when the user has asked for multiple labels.
+    ChartPeaks withTemperature;
+    for (const auto& peak : ranked.entries(count - 1))
+        withTemperature.add(peak);
+    withTemperature.add(*hottest);
+    return withTemperature;
 }
-// A chart has up to three sources (primary, secondary and pressure) and three displayed labels.
+// Series share the chart’s budget of up to three displayed labels.
 class PeakLabelCache {
   public:
     void draw(ImDrawList& draw, ImFont& font, float em, TimeRange range, ImVec2 min, ImVec2 max,
@@ -80,10 +92,11 @@ class PeakLabelCache {
     std::optional<float> layoutCursor_;
     float clearance_{};
     std::array<Placement, ChartPeaks::limit> placements_{};
-    const ChartPeaks& rank(std::span<const PeakSeries> series);
+    const ChartPeaks& rank(std::span<const PeakSeries> series, unsigned count);
     Label& prepareLabel(unsigned slot, const PeakSeries& series, double value, ImFont& font, float em);
-    std::array<Input, 3> inputs_{};
+    std::array<Input, 4> inputs_{};
     std::size_t sourceCount_{};
+    unsigned rankedCount_{};
     ChartPeaks ranked_;
     std::array<Label, ChartPeaks::limit> labels_{};
 };

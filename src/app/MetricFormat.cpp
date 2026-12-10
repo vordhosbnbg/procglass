@@ -8,6 +8,8 @@ Label formatValue(double value, Unit unit) {
         std::snprintf(label.data(), label.size(), "n/a");
     else if (unit == Unit::percent)
         std::snprintf(label.data(), label.size(), "%.1f%%", value * 100);
+    else if (unit == Unit::celsius)
+        std::snprintf(label.data(), label.size(), "%.1f °C", value);
     else if (unit == Unit::cores)
         std::snprintf(label.data(), label.size(), "%.3f cores", value);
     else if (unit == Unit::seconds || unit == Unit::coreSeconds)

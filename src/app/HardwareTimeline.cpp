@@ -16,20 +16,23 @@ namespace procglass {
 using namespace std::chrono_literals;
 namespace {
 constexpr auto absent = Metric::count;
+constexpr double temperatureLimit = 120;
 struct Row {
     const char* name;
     const char* firstLabel;
     const char* secondLabel;
-    Metric first, second, stall;
+    Metric first, second, stall, temperature;
     Unit unit;
 };
 constexpr std::array<Row, 6> rows{
-    {{"CPU", "Busy", "", Metric::cpu, absent, Metric::cpuStall, Unit::percent},
-     {"RAM", "Used RAM", "Anon resident", Metric::usedRam, Metric::residentAnon, Metric::memoryStall, Unit::bytes},
-     {"Disk", "Read", "Write", Metric::diskRead, Metric::diskWrite, Metric::ioStall, Unit::bytesPerSecond},
-     {"Network", "Receive", "Transmit", Metric::receive, Metric::transmit, absent, Unit::bytesPerSecond},
-     {"GPU", "Busy", "", Metric::gpuBusy, absent, absent, Unit::percent},
-     {"VRAM", "Used VRAM", "Capacity", Metric::vramUsed, Metric::vramTotal, absent, Unit::bytes}}};
+    {{"CPU", "Busy", "", Metric::cpu, absent, Metric::cpuStall, Metric::cpuTemperature, Unit::percent},
+     {"RAM", "Used RAM", "Anon resident", Metric::usedRam, Metric::residentAnon, Metric::memoryStall, absent,
+      Unit::bytes},
+     {"Disk", "Read", "Write", Metric::diskRead, Metric::diskWrite, Metric::ioStall, Metric::diskTemperature,
+      Unit::bytesPerSecond},
+     {"Network", "Receive", "Transmit", Metric::receive, Metric::transmit, absent, absent, Unit::bytesPerSecond},
+     {"GPU", "Busy", "", Metric::gpuBusy, absent, absent, Metric::gpuTemperature, Unit::percent},
+     {"VRAM", "Used VRAM", "Capacity", Metric::vramUsed, Metric::vramTotal, absent, absent, Unit::bytes}}};
 
 double axisLimit(const HardwarePlot& plot, const Row& row) {
     if (row.unit == Unit::percent)
@@ -44,7 +47,7 @@ double axisLimit(const HardwarePlot& plot, const Row& row) {
     return std::isfinite(peak) ? std::exp2(std::ceil(std::log2(std::max(1.0, peak)))) : noReading;
 }
 
-std::array<PeakSeries, 3> peakSeries(const HardwarePlot& plot, const Row& row, double limit, const PlotPalette& colors,
+std::array<PeakSeries, 4> peakSeries(const HardwarePlot& plot, const Row& row, double limit, const PlotPalette& colors,
                                      float plotTop, float plotEnd, float band) {
     static constexpr ChartPeaks empty;
     return std::array{PeakSeries{plot.recordedPeaks(row.first), row.firstLabel, row.unit, limit, colors.primary,
@@ -52,38 +55,46 @@ std::array<PeakSeries, 3> peakSeries(const HardwarePlot& plot, const Row& row, d
                       PeakSeries{row.second == absent ? empty : plot.recordedPeaks(row.second), row.secondLabel,
                                  row.unit, limit, colors.secondary, plotTop, plotEnd - band},
                       PeakSeries{row.stall == absent ? empty : plot.recordedPeaks(row.stall), "Stall", Unit::percent, 1,
-                                 colors.pressure, plotEnd - band + 1, plotEnd}};
+                                 colors.pressure, plotEnd - band + 1, plotEnd},
+                      PeakSeries{row.temperature == absent ? empty : plot.recordedPeaks(row.temperature), "Temp",
+                                 Unit::celsius, temperatureLimit, colors.temperature, plotTop, plotEnd - band}};
 }
 
 void paintSeries(ImDrawList& draw, ChartPainter* painter, unsigned slot, HardwarePlot& plot, TimeRange range,
                  Metric metric, double limit, ImVec2 origin, float width, float height, ImU32 color, bool filled,
-                 float opacity = 1.f) {
+                 float opacity = 1.f, bool dashed = false) {
     TraceChartVertices trace(draw.VtxBuffer.Size);
     const auto rgb = color & ~IM_COL32_A_MASK;
     const auto stroke = rgb | (static_cast<ImU32>(255 * opacity) << IM_COL32_A_SHIFT);
     const auto fill = filled ? rgb | (static_cast<ImU32>(64 * opacity) << IM_COL32_A_SHIFT) : 0;
     if (painter && painter->queue(slot, plot.capturedSpans(metric), plot.spans(metric), range,
-                                  {origin, {width, height}, limit, stroke, fill}, draw))
+                                  {origin, {width, height}, limit, stroke, fill, dashed}, draw))
         return;
-    drawStaircase(draw, plot.spans(metric), range, origin, {width, height}, limit, stroke, fill);
+    if (dashed)
+        drawDashedStaircase(draw, plot.spans(metric), range, origin, {width, height}, limit, stroke);
+    else
+        drawStaircase(draw, plot.spans(metric), range, origin, {width, height}, limit, stroke, fill);
 }
 std::size_t ioSlot(GraphRow graph) {
     return graph.resource == Resource::disk || graph.resource == Resource::network ? graph.slot : primaryIoDevice;
 }
-std::array<double, 3> rowReadings(const HardwareHistory& history, const HardwareInterval* sample, Milliseconds time,
-                                  GraphRow graph, const Row& row) {
+std::array<double, 4> rowReadings(const HardwareHistory& history, const HardwareInterval* sample, Milliseconds time,
+                                  GraphRow graph, const Row& row, bool live) {
     const auto value = [&](Metric metric) {
         if (metric == absent)
             return noReading;
-        if (metric == Metric::vramUsed || metric == Metric::vramTotal || ioSlot(graph) != primaryIoDevice)
+        if (isTemperature(metric) && live)
+            return history.latestTemperature(metric, graph.slot);
+        if (isTemperature(metric) || metric == Metric::vramUsed || metric == Metric::vramTotal ||
+            ioSlot(graph) != primaryIoDevice)
             return history.valueAt(metric, time, graph.slot, ioSlot(graph));
         return sample ? sample->value(metric, graph.slot) : noReading;
     };
-    return {value(row.first), value(row.second), value(row.stall)};
+    return {value(row.first), value(row.second), value(row.stall), value(row.temperature)};
 }
 std::uint32_t metricMask(const Row& row) {
     std::uint32_t mask = 1u << static_cast<unsigned>(row.first);
-    for (auto m : {row.second, row.stall})
+    for (auto m : {row.second, row.stall, row.temperature})
         if (m != absent)
             mask |= 1u << static_cast<unsigned>(m);
     if (row.first == Metric::usedRam)
@@ -112,7 +123,7 @@ std::array<char, 96> inspectionText(Milliseconds time, bool observed, bool hover
                       time.count() / 1000.);
     return text;
 }
-bool hasChartReading(Resource resource, const std::array<double, 3>& readings) {
+bool hasChartReading(Resource resource, const std::array<double, 4>& readings) {
     return std::isfinite(readings[0]) || (resource == Resource::disk && std::isfinite(readings[1]));
 }
 ContributorScope contributorScope(GraphRow graph, const DeviceNames& devices) {
@@ -171,17 +182,20 @@ void HardwareTimeline::paintPlot(ImDrawList& draw, unsigned i, const PlotRow& pa
         drawChartGrid(draw, grid, range);
     const bool cpu = row.first == Metric::cpu;
     if (!cpu || stackOpacity < 1)
-        paintSeries(draw, painter, i * 3, plot, range, row.first, limit, {plotX, plotTop}, plotWidth,
+        paintSeries(draw, painter, i * 4, plot, range, row.first, limit, {plotX, plotTop}, plotWidth,
                     plotEnd - band - plotTop, colors.primary, true, cpu ? 1 - stackOpacity : 1);
     if (cpu && stackOpacity > 0 && stacks)
         drawCpuStack(draw, painter, stackPlot_, *stacks, range, {plotX, plotTop}, {plotWidth, plotEnd - band - plotTop},
                      colors, stackOpacity);
     if (row.second != absent)
-        paintSeries(draw, painter, i * 3 + 1, plot, range, row.second, limit, {plotX, plotTop}, plotWidth,
+        paintSeries(draw, painter, i * 4 + 1, plot, range, row.second, limit, {plotX, plotTop}, plotWidth,
                     plotEnd - band - plotTop, colors.secondary, false);
+    if (row.temperature != absent)
+        paintSeries(draw, painter, i * 4 + 3, plot, range, row.temperature, temperatureLimit, {plotX, plotTop},
+                    plotWidth, plotEnd - band - plotTop, colors.temperature, false, .78f, true);
     if (band) {
         brush.line({plotX, plotEnd - band}, {plotX + plotWidth, plotEnd - band}, colors.divider);
-        paintSeries(draw, painter, i * 3 + 2, plot, range, row.stall, 1, {plotX, plotEnd - band + 1}, plotWidth,
+        paintSeries(draw, painter, i * 4 + 2, plot, range, row.stall, 1, {plotX, plotEnd - band + 1}, plotWidth,
                     band - 1, colors.pressure, true);
     }
     draw.PushClipRect({plotX, plotTop}, {plotX + plotWidth, plotEnd}, true);
@@ -211,7 +225,9 @@ void HardwareTimeline::drawNumbers(ChartLayer& layer) {
         pane.maximum.draw(layer.numbers, formatValue(pane.axis, row.unit));
         for (unsigned i = 0; i < pane.legends.size(); ++i)
             if (pane.legends[i].font)
-                pane.legends[i].draw(layer.numbers, formatValue(pane.readings[i], i == 2 ? Unit::percent : row.unit));
+                pane.legends[i].draw(layer.numbers, formatValue(pane.readings[i], i == 3   ? Unit::celsius
+                                                                                  : i == 2 ? Unit::percent
+                                                                                           : row.unit));
     }
     if (contributors_.tracks().retained())
         contributors_.tracks().drawNumbers(layer.numbers);
@@ -371,13 +387,14 @@ Milliseconds HardwareTimeline::timeToObservationEdge(const HardwareHistory& hist
     include(history);
     for (const auto& pane : std::span(motion_.rows).first(motion_.count)) {
         const auto graph = pane.graph;
-        history.forMetric(
-            rows[static_cast<unsigned>(graph.resource)].first, graph.slot,
-            [&](const auto& ring) {
-                if constexpr (!std::is_same_v<std::decay_t<decltype(ring)>, IntervalRing<HardwareInterval>>)
-                    include(ring);
-            },
-            ioSlot(graph));
+        const auto& row = rows[static_cast<unsigned>(graph.resource)];
+        const auto includeDevice = [&](const auto& ring) {
+            if constexpr (!std::is_same_v<std::decay_t<decltype(ring)>, IntervalRing<HardwareInterval>>)
+                include(ring);
+        };
+        history.forMetric(row.first, graph.slot, includeDevice, ioSlot(graph));
+        if (row.temperature != absent)
+            history.forMetric(row.temperature, graph.slot, includeDevice, ioSlot(graph));
     }
     return travel;
 }
@@ -471,7 +488,8 @@ bool HardwareTimeline::drawMotion(const HardwareHistory& history, Milliseconds c
                          settings_.preferences.peakLabels > 0,
                          view_.following() ? ChartCapture::following : ChartCapture::pinned);
             const auto axis = axisLimit(plot, row);
-            const auto readings = rowReadings(history, sample, time, pane.graph, row);
+            const auto readings =
+                rowReadings(history, sample, time, pane.graph, row, view_.following() && !hover && !selection);
             if (!same(axis, pane.axis) || !std::ranges::equal(pane.readings, readings, same)) {
                 numbersChanged = true;
                 pane.axis = axis;
@@ -550,6 +568,11 @@ HardwareTimeline::PinInputs HardwareTimeline::pinInputs(const HardwareHistory& h
     inputs.hardware = slice(history);
     for (unsigned i = 0; i < pinnedRows_; ++i) {
         const auto graph = motion_.rows[i].graph;
+        const auto temperature = rows[static_cast<unsigned>(graph.resource)].temperature;
+        if (temperature != absent)
+            history.forMetric(
+                temperature, graph.slot, [&](const auto& ring) { inputs.temperatures[i] = slice(ring); },
+                ioSlot(graph));
         if (graph.resource == Resource::cpu && settings_.stackCpuByCore() && stacks)
             inputs.stacks = slice(*stacks);
         if (graph.resource == Resource::vram || graph.resource == Resource::disk ||
@@ -585,7 +608,7 @@ bool HardwareTimeline::pinUnchanged(const HardwareHistory& history, Milliseconds
             auto& plot = plots_[i];
             const auto ranked = [&] {
                 return rankPeakLabels(
-                    peakSeries(plot, row, pane.axis, appearance_.palette(), pane.min.y, pane.max.y, pane.band));
+                    peakSeries(plot, row, pane.axis, appearance_.palette(), pane.min.y, pane.max.y, pane.band), count);
             };
             const auto before = ranked();
             plot.refreshPinnedPeaks(history, range, pane.graph.slot, ioSlot(pane.graph));
@@ -689,7 +712,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
     const auto origin = ImGui::GetCursorScreenPos();
     const float line = ImGui::GetTextLineHeight();
     const float width = std::max(1.f, ImGui::GetContentRegionAvail().x);
-    const ChartReadouts readouts(width, 3);
+    const ChartReadouts readouts(width, 4);
     const float plotX = origin.x + readouts.plotLeft(), plotWidth = readouts.plotWidth();
     const float detailLines = contributors_.detailOpen() && inspection_ == Inspection::contributors ? 28.f : 16.f;
     const float inspectorLines =
@@ -749,13 +772,17 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
         return "Unavailable";
     };
     const auto ioSlotAt = [&](int i) { return ioSlot(visible[i]); };
-    const float rowHeight =
-        std::max(readouts.minimumHeight(3, 1.9f),
-                 (ImGui::GetContentRegionAvail().y - inspectorLines * line - 12 - pickerHeight) / rowCount);
-    const auto plotOffset = [&](unsigned row) {
-        const auto entries = 1 + int(rowAt(row).second != absent) + int(rowAt(row).stall != absent);
-        return readouts.plotTop(entries);
+    const auto entriesAt = [&](unsigned i) {
+        const auto& row = rowAt(i);
+        return 1 + int(row.second != absent) + int(row.stall != absent) + int(row.temperature != absent);
     };
+    int maxEntries = 3;
+    for (int i = 0; i < rowCount; ++i)
+        maxEntries = std::max(maxEntries, entriesAt(i));
+    const float rowHeight =
+        std::max(readouts.minimumHeight(maxEntries, 1.9f),
+                 (ImGui::GetContentRegionAvail().y - inspectorLines * line - 12 - pickerHeight) / rowCount);
+    const auto plotOffset = [&](unsigned row) { return readouts.plotTop(entriesAt(row)); };
     const float bottom = origin.y + rowCount * rowHeight;
     if (ImGui::Shortcut(ImGuiKey_F6, ImGuiInputFlags_RouteGlobal) || restorePlotFocus_) {
         restorePlotFocus_ = false;
@@ -906,15 +933,17 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
             auto& plot = plots_[i];
             const auto limit = axisLimit(plot, row);
             const auto* source = sourceAt(i);
-            const auto readings = rowReadings(history, sample, time, visible[i], row);
+            const auto readings =
+                rowReadings(history, sample, time, visible[i], row, view_.following() && !hovered && !selected);
             const auto summary = row.unit == Unit::bytesPerSecond ? readings[0] + readings[1] : readings[0];
             const float plotTop = top + plotOffset(i), plotEnd = top + rowHeight - (readouts.wide() ? line * .5f : 5);
             const float band = row.stall == absent ? 0 : std::clamp((plotEnd - plotTop) * .17f, .4f * line, line);
             auto& pane = motion_.rows[i];
             pane = {visible[i], {plotX, plotTop}, {plotX + plotWidth, plotEnd}, band, limit, readings, {}, {}, {}};
-            pane.sourceHint = readouts.heading({origin.x, top}, row.name, *source ? source : "no device",
-                                               label(summary, row.unit), label(limit, row.unit),
-                                               retain ? &pane.summary : nullptr, retain ? &pane.maximum : nullptr);
+            pane.sourceHint =
+                readouts.heading({origin.x, top}, row.name, *source ? source : "no device", label(summary, row.unit),
+                                 label(limit, row.unit), retain ? &pane.summary : nullptr,
+                                 retain ? &pane.maximum : nullptr, std::max(3, entriesAt(i)));
             int column = 0;
             auto legend = [&](const char* name, unsigned index, Unit unit, ImU32 color) {
                 readouts.entry({origin.x, top + (readouts.wide() ? 0 : readouts.headingLines() * line)}, column++, name,
@@ -928,6 +957,8 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
                 legend(row.secondLabel, 1, row.unit, colors.secondary);
             if (row.stall != absent)
                 legend("System stall", 2, Unit::percent, colors.pressure);
+            if (row.temperature != absent)
+                legend("Temp 0–120", 3, Unit::celsius, colors.temperature);
             if (readouts.wide())
                 draw->AddLine({origin.x, top + rowHeight - 1}, {origin.x + width, top + rowHeight - 1}, colors.divider);
             if (!retain)

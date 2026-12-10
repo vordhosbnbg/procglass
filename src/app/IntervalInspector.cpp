@@ -13,7 +13,8 @@ struct Measure {
 };
 constexpr Measure cpu[]{{"Machine CPU mean", Metric::cpu, Unit::percent, Measure::mean},
                         {"CPU work", Metric::cores, Unit::coreSeconds, Measure::integral},
-                        {"System CPU stall", Metric::cpuStall, Unit::seconds, Measure::integral}};
+                        {"System CPU stall", Metric::cpuStall, Unit::seconds, Measure::integral},
+                        {"Peak temperature", Metric::cpuTemperature, Unit::celsius, Measure::peak}};
 constexpr Measure memory[]{{"Used RAM at start", Metric::usedRam, Unit::bytes, Measure::start},
                            {"Used RAM peak", Metric::usedRam, Unit::bytes, Measure::peak},
                            {"Used RAM at end", Metric::usedRam, Unit::bytes, Measure::end},
@@ -31,13 +32,15 @@ constexpr Measure disk[]{{"Bytes read", Metric::diskRead, Unit::bytes, Measure::
                          {"Bytes written", Metric::diskWrite, Unit::bytes, Measure::integral},
                          {"Peak read rate", Metric::diskRead, Unit::bytesPerSecond, Measure::peak},
                          {"Peak write rate", Metric::diskWrite, Unit::bytesPerSecond, Measure::peak},
-                         {"System I/O stall", Metric::ioStall, Unit::seconds, Measure::integral}};
+                         {"System I/O stall", Metric::ioStall, Unit::seconds, Measure::integral},
+                         {"Peak temperature", Metric::diskTemperature, Unit::celsius, Measure::peak}};
 constexpr Measure network[]{{"Bytes received", Metric::receive, Unit::bytes, Measure::integral},
                             {"Bytes sent", Metric::transmit, Unit::bytes, Measure::integral},
                             {"Peak receive rate", Metric::receive, Unit::bytesPerSecond, Measure::peak},
                             {"Peak transmit rate", Metric::transmit, Unit::bytesPerSecond, Measure::peak}};
 constexpr Measure gpu[]{{"Mean GPU busy", Metric::gpuBusy, Unit::percent, Measure::mean},
-                        {"Peak GPU busy", Metric::gpuBusy, Unit::percent, Measure::peak}};
+                        {"Peak GPU busy", Metric::gpuBusy, Unit::percent, Measure::peak},
+                        {"Peak temperature", Metric::gpuTemperature, Unit::celsius, Measure::peak}};
 constexpr Measure vram[]{{"Used VRAM at start", Metric::vramUsed, Unit::bytes, Measure::start},
                          {"Used VRAM peak", Metric::vramUsed, Unit::bytes, Measure::peak},
                          {"Used VRAM at end", Metric::vramUsed, Unit::bytes, Measure::end},

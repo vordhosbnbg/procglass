@@ -2,6 +2,7 @@
 
 #include "collect/linux/GpuSampler.hpp"
 #include "collect/linux/IoSampler.hpp"
+#include "collect/linux/ThermalSampler.hpp"
 #include "core/HardwareHistory.hpp"
 
 namespace procglass {
@@ -29,6 +30,7 @@ class HardwareSampler {
         return io_.disk(slot);
     }
     [[nodiscard]] HardwareReading read();
+    [[nodiscard]] Temperatures readTemperatures(const HardwareReading& hardware);
     void readGpuClientUsage(const TrackingSources& sources, GpuUsageBatches& out) {
         gpus_.readClientUsage(sources, out);
     }
@@ -43,6 +45,7 @@ class HardwareSampler {
     DeviceNames devices_;
     GpuSampler gpus_;
     IoSampler io_;
+    ThermalSampler thermal_;
     TrackingSources tracking_;
     unsigned defaultDisk_{missingDevice}, defaultInterface_{missingDevice};
 };

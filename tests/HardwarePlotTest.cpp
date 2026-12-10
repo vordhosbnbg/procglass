@@ -751,7 +751,27 @@ bool recordedPeaks() {
     plot.prepare(h, {80ms, 130ms}, 1, 0, primaryIoDevice, mask, false);
     return plot.recordedPeaks(Metric::diskRead).entries().empty();
 }
+bool thermalPeaks() {
+    HardwareHistory history(8);
+    const auto at = [](float cpu) {
+        Temperatures values;
+        values.cpu = cpu;
+        return values;
+    };
+    history.observeTemperatures(0s, 1s, at(40), at(82), true);
+    history.observeTemperatures(1s, 2s, at(82), at(48), true);
+    history.observeTemperatures(2s, 3s, at(48), at(47), true);
+    HardwarePlot plot;
+    constexpr auto metric = Metric::cpuTemperature;
+    const auto mask = 1u << static_cast<unsigned>(metric);
+    plot.prepare(history, {0s, 3s}, 2, UINT16_MAX, primaryIoDevice, mask, true, ChartCapture::following);
+    const auto peaks = plot.recordedPeaks(metric).entries();
+    return peaks.size() == 1 && peaks[0].value == 82 && peaks[0].time == 1s;
+}
+
 int main() {
+    if (!thermalPeaks())
+        return 1;
     if (!bidirectionalScalarNavigation() || !preloadedMotion() || !scalarRawResolution())
         return 1;
     if (!simultaneousPeaks() || !slidingStacks() || !stackTiesAndSkippedCapture() || !stackRawResolution() ||
