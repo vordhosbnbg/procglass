@@ -47,3 +47,7 @@ python3 tools/prepareArchPackage.py --tag vVERSION --output "$PWD/build/arch-sta
 cd build/arch-stage
 makepkg --syncdeps --check
 ```
+
+## Publish a release
+
+Every branch and tag push runs the ordinary Clang Release build and CTest. Push a `vMAJOR.MINOR.PATCH` tag for a commit with the corresponding CMake version to publish a release. CI builds the two Arch packages from the pinned source archive and checks the installed binaries. The release includes the packages, the complete source archive, and `SHA256SUMS`. The notes cover the commits since the preceding published version on that tag’s history, or the full history for the initial release.

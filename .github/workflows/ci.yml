@@ -1,0 +1,136 @@
+name: Linux Release
+
+on: push
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release-build:
+    name: Clang Release and CTest
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    timeout-minutes: 25
+    outputs:
+      version-tag: ${{ steps.tag.outputs.name }}
+    steps:
+      - name: Install build dependencies
+        run: >-
+          pacman -Syu --noconfirm --needed git python clang cmake ninja pkgconf librsvg shaderc
+          vulkan-headers vulkan-icd-loader libglvnd zstd glib2 dbus wayland wayland-protocols
+          libxkbcommon libdecor libx11 libxext libxcursor libxfixes libxi libxrandr libxss libxtst
+      - name: Check out the revision and pinned submodules
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Configure
+        run: cmake --preset linux-clang-release
+      - name: Build
+        run: cmake --build --preset linux-clang-release
+      - name: Test
+        run: |
+          ctest --preset linux-clang-release
+          python -B tests/ReleasePipelineTest.py
+      - name: Select version tags
+        id: tag
+        if: github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [[ $TAG =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            printf 'name=%s\n' "$TAG" >> "$GITHUB_OUTPUT"
+          fi
+
+  arch-package:
+    name: Build and verify Arch packages
+    needs: release-build
+    if: needs.release-build.outputs.version-tag != ''
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    timeout-minutes: 30
+    env:
+      TAG: ${{ needs.release-build.outputs.version-tag }}
+    steps:
+      - name: Install source staging dependencies
+        run: pacman -Syu --noconfirm --needed git python zstd
+      - name: Check out the tag and pinned submodules
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Verify the tag and stage the pinned archive
+        run: |
+          stage="$GITHUB_WORKSPACE/build/arch-stage"
+          useradd --create-home package-builder
+          python tools/prepareArchPackage.py --tag "$TAG" --output "$stage"
+          chown -R package-builder: "$stage"
+      - name: Install recipe dependencies and build offline from the staged archive
+        working-directory: build/arch-stage
+        run: |
+          runuser -u package-builder -- makepkg --printsrcinfo > package.srcinfo
+          mapfile -t dependencies < <(awk -F ' = ' '/^[[:space:]]*(make)?depends = / {print $2}' package.srcinfo | sort -u)
+          pacman -S --noconfirm --needed "${dependencies[@]}"
+          runuser -u package-builder -- makepkg --noconfirm --check
+      - name: Check installed packages and prepare release assets
+        working-directory: build/arch-stage
+        run: |
+          version=${TAG#v}
+          desktop="procglass-$version-1-x86_64.pkg.tar.zst"
+          collector="procglass-collector-$version-1-x86_64.pkg.tar.zst"
+          pacman -U --noconfirm "$desktop" "$collector"
+          test "$(procglass --version | cut -d ' ' -f 2)" = "$version"
+          procglass --replay | grep -Fx 'Replay CPU mean 50.0%, coverage 3000 / 4000 ms'
+          test "$(/usr/lib/procglass/procglass-collector --version)" = "ProcGlass collector $version"
+          systemd-analyze verify procglass-collector.socket procglass-collector.service
+          for executable in /usr/bin/procglass /usr/lib/procglass/procglass-collector; do
+            readelf --wide --sections "$executable" > sections.txt
+            if grep -Eq '\.symtab|\.debug_' sections.txt; then exit 1; fi
+            grep -q '\.dynsym' sections.txt
+            grep -q '\.rela.dyn' sections.txt
+            grep -q '\.eh_frame ' sections.txt
+          done
+          mkdir ../release
+          cp "$desktop" "$collector" "procglass-$version.tar.zst" ../release/
+          cd ../release
+          LC_ALL=C bash -c 'sha256sum -- *.tar.zst > SHA256SUMS'
+      - name: Store verified release assets
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: arch-release
+          path: build/release/
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    name: Publish GitHub release
+    needs: [release-build, arch-package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: procglass-release-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the tagged history
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Retrieve verified Arch assets
+        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          name: arch-release
+          path: ${{ runner.temp }}/release
+      - name: Draft, verify and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release-build.outputs.version-tag }}
+        run: |
+          python3 -B tools/publishRelease.py --repo "$GITHUB_REPOSITORY" --tag "$TAG" \
+            --repository-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --artifacts "$RUNNER_TEMP/release"

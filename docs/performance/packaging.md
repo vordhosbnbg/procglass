@@ -27,3 +27,7 @@ In the matched 12-second Wayland traces, the smaller desktop presented 1,439 fra
 ## Arch release rehearsal
 
 An offline Arch x86-64 guest built the `v0.13.0` rehearsal with the distribution’s `makepkg` flags and packaging compression. The desktop package was 2,213,595 bytes and the collector package was 196,098 bytes. The complete pinned source archive was 33,838,499 bytes. These archive sizes include the installed files and package metadata.
+
+Both the packaging and ordinary Release CTest runs passed 27/27 in the guest. The standalone desktop passed version, replay and live CPU checks. On Linux 7.3.7-zen1-1-zen and systemd 262.2, the installed collector’s single snapshot reported 151 process records, including 28 RSS readings. An authorized client received all twelve requested snapshots at 100 ms cadence with a 0.407 ms p95 reply time. An unauthorized user received `EACCES` from both the system and manual sockets.
+
+A running recorder switched to four-second procfs when the socket stopped, then resumed 100 ms BPF after the socket restarted. Hiding kernel BTF reproduced a real helper startup failure and procfs fallback. After restoring access, resetting the failed units and restarting the socket recovered the same recorder. A `pkgrel` 1 to 2 upgrade kept the socket enabled and replaced the active helper process. Removing the collector cleared the listener, stopped the helper, and returned the recorder to procfs. The desktop still ran replay before its own removal.

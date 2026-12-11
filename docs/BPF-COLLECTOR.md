@@ -36,6 +36,13 @@ Build with `PROCGLASS_BUILD_COLLECTOR=ON` and install the helper, its system uni
 
 Enable `procglass-collector.socket` in the system manager. The socket at `/run/procglass/collector.sock` accepts clients authorized by its group. The first client starts a single service instance. It runs under a dedicated dynamic user with `CAP_BPF` and `CAP_PERFMON` for the iterator. It collects on request and exits after 15 seconds with no clients. The socket remains ready for another client. See service diagnostics with `journalctl -u procglass-collector.service`.
 
+If repeated startup failures stop the listener, correct the service error, then reset both units and restart the socket.
+
+```sh
+sudo systemctl reset-failed procglass-collector.service procglass-collector.socket
+sudo systemctl restart procglass-collector.socket
+```
+
 ## Desktop capture
 
 Launch `procglass` for automatic workload capture. It tries the deployment socket first and the manual development socket when it cannot connect to the deployment socket. When a helper responds, the desktop requests process CPU, cgroup membership and RSS every 100 ms and reads cgroup service counters every 500 ms. It samples procfs and service counters every four seconds while the helper is unavailable, including during cold socket activation. It retries the helper and resumes fast capture with a fresh process CPU baseline. Hardware follows its own sampling setting.
