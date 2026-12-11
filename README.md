@@ -47,6 +47,10 @@ In **Settings → Hardware sampling interval**, choose 0.1–1.0 seconds in tent
 
 Open **Settings → Workload capture** to see the active source, process sampling interval, and any collector failure. **Collector setup** gives the systemd and group steps for enabling fast capture. [Collector setup and fallback](docs/BPF-COLLECTOR.md#systemd-deployment)
 
+## Install on Arch Linux
+
+Arch Linux x86-64 release builds include the desktop package and an optional, socket-activated workload collector. [Arch package downloads, verification, and setup](docs/PACKAGING.md#install-on-arch-linux-x86-64)
+
 ## Build on Linux
 
 Use CMake 3.28 or newer, Ninja, Clang with a C++23 standard library supporting `std::expected`, Vulkan headers and loader, the offline GLSL compiler `glslc`, `rsvg-convert` for the application icon, Zstandard for bundled fonts, and development packages for the SDL desktop backends. On Arch, the relevant packages include `base-devel`, `clang`, `cmake`, `ninja`, `vulkan-headers`, `vulkan-icd-loader`, `shaderc`, `pkgconf`, `librsvg`, `zstd`, `glib2`, `dbus`, `wayland`, `wayland-protocols`, `libglvnd`, `libxkbcommon`, and `libx11`. SDL reports which desktop backends it detected at configure time. The unit tests and headless commands run without a display. The desktop window requires a working Vulkan driver.

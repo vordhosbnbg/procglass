@@ -2,7 +2,7 @@
 
 ## Stage a release build
 
-Install the Linux desktop and [BPF collector](BPF-COLLECTOR.md) build dependencies and initialize the pinned submodules. Build with the dedicated packaging preset.
+Install the Linux desktop and [BPF collector](BPF-COLLECTOR.md) build dependencies plus LLD, and initialize the pinned submodules. Build with the dedicated packaging preset.
 
 ```sh
 cmake --preset linux-clang-package
@@ -19,3 +19,31 @@ build/linux-clang-package/stage/collector/usr/lib/procglass/procglass-collector 
 ```
 
 Use the ordinary Debug and Release presets for development and profiling.
+
+## Install on Arch Linux x86-64
+
+Download the `procglass` package from the release. Save `SHA256SUMS` with the files you download and verify them from that directory with `sha256sum --check --ignore-missing SHA256SUMS`. Substitute the release version for `VERSION` in the commands below. [ProcGlass releases](https://github.com/vordhosbnbg/procglass/releases)
+
+```sh
+sudo pacman -U ./procglass-VERSION-1-x86_64.pkg.tar.zst
+```
+
+For 100 ms workload capture, install the optional collector and enable its socket once. Sign out of the desktop and back in after joining the group. ProcGlass shows the effective backend in **Settings → Workload capture**. [BPF kernel requirements and service diagnostics](BPF-COLLECTOR.md#systemd-deployment)
+
+```sh
+sudo pacman -U ./procglass-collector-VERSION-1-x86_64.pkg.tar.zst
+sudo usermod -aG procglass-monitor "$USER"
+sudo systemctl enable --now procglass-collector.socket
+```
+
+The socket starts the helper when an authorized client connects. Stopping both the service and socket, or removing the collector package, lets the desktop return to four-second procfs captures. Pacman upgrades keep the socket setting and restart an active helper to load its new executable.
+
+## Build the Arch packages locally
+
+Start from the release commit with recursive submodules initialized. The version supplied to the staging tool must match the CMake project version. The tool archives the committed project and each pinned submodule and uses the resulting checksums in the `PKGBUILD`. Run `makepkg` as a regular user. It can install build dependencies with `--syncdeps` before building and checking the local archive.
+
+```sh
+python3 tools/prepareArchPackage.py --tag vVERSION --output "$PWD/build/arch-stage"
+cd build/arch-stage
+makepkg --syncdeps --check
+```

@@ -8,12 +8,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 R-061 through R-066 form the Arch packaging and release automation group.
 
-### R-064 · Build native Arch Linux desktop and collector packages
-
-**Depends on** R-048, R-061, R-062 and R-063. Add a versioned `PKGBUILD` that builds separate `procglass` and `procglass-collector` packages for Arch Linux x86-64 from the same tagged source using the packaging preset. Declare runtime and build dependencies. Install the desktop entry, icons and notices with the app, and the helper, systemd socket and service, sysusers definition and notices with the optional collector. Provide a pinned source input with all submodule contents needed for an offline build. Document the one-time authorization and socket enablement steps.
-
-**Accept when** `makepkg` runs in a clean Arch build environment and both package archives pass install, upgrade and removal checks. Verify that the desktop works on its own and through the optional helper, that an authorized user activates the helper, that unauthorized access is denied, and that stopping or removing the helper returns the app to procfs. Derive the package version from the tagged CMake project version. [Arch package tooling](https://wiki.archlinux.org/title/creating_packages)
-
 ### R-065 · Build and test Clang Release on every GitHub push
 
 **Depends on** R-015. Add a GitHub Actions workflow for every branch and tag push. Check out the exact revision and its recursive submodules, install Linux build dependencies, configure and build `linux-clang-release`, and run its CTest suite. Preserve offline configure and build after checkout and dependency installation. Give the build job read-only repository access.
@@ -53,6 +47,14 @@ Implemented stripped staging in 0.12.20. The package preset passed 27/27. The st
 **Accept when** the release records a measured size reduction beyond stripping and explains the trade-offs and options tried. Qualify changes with comparable builds and check native Wayland and X11 startup, tray-only CPU and memory, smooth 120 Hz live scrolling, and the optional 100 ms collector. Keep the functionality and licenses required by the shipped packages.
 
 Implemented size reductions in 0.12.21. Relative to stripped Release, the desktop shrank 14.6% and the collector 15.7%. All three Clang presets passed 27/27. Physical Wayland stayed at 120 Hz, with matching 100 ms BPF sample counts. Xwayland and Xvfb started with the X11 backend. Clean Arch package sizes and packaged collector qualification remain with R-064. [Measurements](performance/packaging.md)
+
+### R-064 · Build native Arch Linux desktop and collector packages
+
+**Depends on** R-048, R-061, R-062 and R-063. Add a versioned `PKGBUILD` that builds separate `procglass` and `procglass-collector` packages for Arch Linux x86-64 from the same tagged source using the packaging preset. Declare runtime and build dependencies. Install the desktop entry, icons and notices with the app, and the helper, systemd socket and service, sysusers definition and notices with the optional collector. Provide a pinned source input with all submodule contents needed for an offline build. Document the one-time authorization and socket enablement steps.
+
+**Accept when** `makepkg` runs in a clean Arch build environment and both package archives pass install, upgrade and removal checks. Verify that the desktop works on its own and through the optional helper, that an authorized user activates the helper, that unauthorized access is denied, and that stopping or removing the helper returns the app to procfs. Derive the package version from the tagged CMake project version. [Arch package tooling](https://wiki.archlinux.org/title/creating_packages)
+
+Implemented the split recipe and the collector package lifecycle in 0.12.22. The clean Arch x86-64 guest built both packages offline from the pinned `v0.13.0` rehearsal archive with Wayland and X11 enabled, and its package CTest run passed 27/27. The installed package and socket lifecycle checks are part of the same rehearsal. [Package guide](PACKAGING.md) · [Archive sizes](performance/packaging.md#arch-release-rehearsal)
 
 ### R-011 · Arm a bounded high-resolution Linux capture
 

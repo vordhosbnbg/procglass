@@ -30,6 +30,8 @@ The iterator walks the CPU scheduler records of live threads and includes runtim
 
 ## Systemd deployment
 
+The Arch `procglass-collector` package includes the helper, system units and group definition. [Install and authorize the Arch collector](PACKAGING.md#install-on-arch-linux-x86-64)
+
 Build with `PROCGLASS_BUILD_COLLECTOR=ON` and install the helper, its system units, and the sysusers group definition using the distribution's installation prefix. Apply the group definition with `systemd-sysusers` if the package manager does not do so automatically. Add the intended desktop user to the `procglass-monitor` group and refresh the login session so the new group takes effect.
 
 Enable `procglass-collector.socket` in the system manager. The socket at `/run/procglass/collector.sock` accepts clients authorized by its group. The first client starts a single service instance. It runs under a dedicated dynamic user with `CAP_BPF` and `CAP_PERFMON` for the iterator. It collects on request and exits after 15 seconds with no clients. The socket remains ready for another client. See service diagnostics with `journalctl -u procglass-collector.service`.

@@ -23,3 +23,7 @@ The package preset keeps section collection for both executables and applies Thi
 Each CPU sample used a 12-second window after warm-up with the same manually started helper and the app’s default 100 ms hardware and workload capture. Tray tests alternated the package and reference builds. The live overview followed newest history in a 900 × 600 logical-pixel window on physical KWin 6.8.4 Wayland at 119.88 Hz and scale 2. Live CPU varied between runs. The collector’s sampling cadence and the app’s physical presentation timing were checked separately with tracing.
 
 In the matched 12-second Wayland traces, the smaller desktop presented 1,439 frames with a median spacing of 8.341 ms and a maximum of 8.470 ms. The reference presented 1,440 frames with a median of 8.342 ms and a maximum of 8.732 ms. Neither trace had a gap over 12 ms. Both recorded 170 BPF samples across the full 17-second launch and capture window. The smaller build also started with the SDL X11 backend under Xwayland and submitted 360 frames in three seconds. A separate Xvfb smoke test presented frames with Mesa Lavapipe.
+
+## Arch release rehearsal
+
+An offline Arch x86-64 guest built the `v0.13.0` rehearsal with the distribution’s `makepkg` flags and packaging compression. The desktop package was 2,213,595 bytes and the collector package was 196,098 bytes. The complete pinned source archive was 33,838,499 bytes. These archive sizes include the installed files and package metadata.
