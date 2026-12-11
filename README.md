@@ -65,6 +65,8 @@ In an existing checkout, run `git submodule update --init --recursive` after pul
 
 To install the executable, launcher entry, scalable icon and license notices for your user, run `cmake --install build/linux-clang-release --prefix "$HOME/.local"` after a Release build. The launcher expects the installation’s `bin` directory on your desktop session’s `PATH`.
 
+The [packaging preset](docs/PACKAGING.md) stages stripped desktop and collector binaries in separate install roots.
+
 ## Run
 
 ```sh

@@ -8,12 +8,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 R-061 through R-066 form the Arch packaging and release automation group.
 
-### R-062 · Add a stripped release packaging preset
-
-**Depends on** R-015. Add `linux-clang-package` configure and build presets with a separate build directory and Release settings. Build the desktop and optional collector and provide a staging path for their install components. The package staging path must strip debug information and the ordinary symbol table from both shipped executables while retaining their loadable code, dynamic symbols, relocations and unwind data. Use the same staging path for local packaging and tagged CI builds. Follow the [packaging preset rule](../AGENTS.md#verification-and-commit-cadence) for routine development.
-
-**Accept when** a clean checkout with pinned submodules can build and stage both packages offline after system build dependencies are installed. Inspect staged ELF sections, run version and replay checks against the staged desktop, and exercise the staged collector on a supported test kernel. Run the relevant CTest suites and confirm that the Debug and ordinary Release presets still support development and profiling. [CMake install stripping](https://cmake.org/cmake/help/latest/manual/cmake.1.html#cmdoption-cmake-install-strip)
-
 ### R-063 · Reduce shipped binary size beyond stripping
 
 **Depends on** R-005, R-060 and R-062. Measure executable bytes, loadable sections and resulting package sizes for the desktop and collector. Record a matched ordinary Release baseline before and after stripping so that ELF metadata savings are visible separately from code and data reductions. Attribute the largest remaining sections and evaluate dead-section elimination, Clang link-time optimization, unused vendor features, and embedded assets where the measurements identify a useful target.
@@ -49,6 +43,14 @@ Generate release notes from the preceding published version on the tagged commit
 **Accept when** the status follows a disconnect and recovery during the same app session, shows the actual source and cadence while fallback samples continue, and gives usable setup guidance with the helper absent or access denied. Verify the supported and rejected kernel cases, explicit capture modes, and manual development startup. Keep the desktop unprivileged and reuse existing collector outcomes for status updates. Opening Settings may request diagnostics while tray-only monitoring keeps its current polling budget. [Collector setup and fallback](BPF-COLLECTOR.md#systemd-deployment)
 
 Implemented the status and setup section in 0.12.19. Both Clang presets passed 27/27. `linux.cpu-recorder` covers explicit modes, absent and inactive sockets, access denial as an unprivileged user, reply rejection, timeouts, fallback and reconnection. `app.timeline-interaction` verifies a status change in an open dialog at each supported scale limit. Native collector deployment qualification remains with R-064.
+
+### R-062 · Add a stripped release packaging preset
+
+**Depends on** R-015. Add `linux-clang-package` configure and build presets with a separate build directory and Release settings. Build the desktop and optional collector and provide a staging path for their install components. The package staging path must strip debug information and the ordinary symbol table from both shipped executables while retaining their loadable code, dynamic symbols, relocations and unwind data. Use the same staging path for local packaging and tagged CI builds. Follow the [packaging preset rule](../AGENTS.md#verification-and-commit-cadence) for routine development.
+
+**Accept when** a clean checkout with pinned submodules can build and stage both packages offline after system build dependencies are installed. Inspect staged ELF sections, run version and replay checks against the staged desktop, and exercise the staged collector on a supported test kernel. Run the relevant CTest suites and confirm that the Debug and ordinary Release presets still support development and profiling. [CMake install stripping](https://cmake.org/cmake/help/latest/manual/cmake.1.html#cmdoption-cmake-install-strip)
+
+Implemented stripped staging in 0.12.20. The package preset passed 27/27. The staged versions and desktop replay ran, and ELF inspection confirmed `.dynsym`, `.rela.dyn` and `.eh_frame` with ordinary symbols and debug sections removed. Clean Arch build and supported kernel execution remain with R-064.
 
 ### R-011 · Arm a bounded high-resolution Linux capture
 

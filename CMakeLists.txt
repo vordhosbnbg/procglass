@@ -1,9 +1,10 @@
 cmake_minimum_required(VERSION 3.28)
-project(ProcGlass VERSION 0.12.19 LANGUAGES C CXX)
+project(ProcGlass VERSION 0.12.20 LANGUAGES C CXX)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 option(PROCGLASS_BUILD_APP "Build the Linux executable and its desktop dependencies" ON)
 option(PROCGLASS_BUILD_COLLECTOR "Build the optional Linux BPF workload collector" OFF)
+option(PROCGLASS_STAGE_PACKAGES "Stage a stripped installation of both executables in the build tree" OFF)
 include(CTest)
 
 function(configureProcGlassTarget target)
@@ -94,15 +95,32 @@ if(PROCGLASS_BUILD_APP)
     configureProcGlassTarget(procglass)
 
     include(GNUInstallDirs)
-    install(TARGETS procglass RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
-    install(FILES assets/org.procglass.ProcGlass.desktop DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
-    install(FILES "${iconMaster}" DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps")
+    install(TARGETS procglass RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT Desktop)
+    install(FILES assets/org.procglass.ProcGlass.desktop DESTINATION "${CMAKE_INSTALL_DATADIR}/applications"
+        COMPONENT Desktop)
+    install(FILES "${iconMaster}" DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps"
+        COMPONENT Desktop)
     set(licenseDir "${CMAKE_INSTALL_DATADIR}/licenses/procglass")
     install(FILES LICENSE "${CMAKE_CURRENT_BINARY_DIR}/licenses/inter.txt" "${CMAKE_CURRENT_BINARY_DIR}/licenses/hack.txt"
-            DESTINATION "${licenseDir}")
-    install(FILES external/SDL/LICENSE.txt DESTINATION "${licenseDir}" RENAME SDL.txt)
-    install(FILES external/imgui/LICENSE.txt DESTINATION "${licenseDir}" RENAME imgui.txt)
-    install(FILES external/volk/LICENSE.md DESTINATION "${licenseDir}" RENAME volk.md)
+            DESTINATION "${licenseDir}" COMPONENT Desktop)
+    install(FILES external/SDL/LICENSE.txt DESTINATION "${licenseDir}" RENAME SDL.txt COMPONENT Desktop)
+    install(FILES external/imgui/LICENSE.txt DESTINATION "${licenseDir}" RENAME imgui.txt COMPONENT Desktop)
+    install(FILES external/volk/LICENSE.md DESTINATION "${licenseDir}" RENAME volk.md COMPONENT Desktop)
+endif()
+
+if(PROCGLASS_STAGE_PACKAGES)
+    if(NOT TARGET procglass OR NOT TARGET procglass-collector OR NOT CMAKE_STRIP)
+        message(FATAL_ERROR "Package staging requires both ProcGlass executables and a toolchain with strip support")
+    endif()
+    set(stageDir "${CMAKE_CURRENT_BINARY_DIR}/stage")
+    add_custom_target(procglass_stage_packages ALL
+        COMMAND "${CMAKE_COMMAND}" -E rm -rf "${stageDir}/desktop" "${stageDir}/collector"
+        COMMAND "${CMAKE_COMMAND}" -E env "DESTDIR=${stageDir}/desktop"
+            "${CMAKE_COMMAND}" --install "${CMAKE_CURRENT_BINARY_DIR}" --strip --component Desktop
+        COMMAND "${CMAKE_COMMAND}" -E env "DESTDIR=${stageDir}/collector"
+            "${CMAKE_COMMAND}" --install "${CMAKE_CURRENT_BINARY_DIR}" --strip --component Collector
+        DEPENDS procglass procglass-collector
+        VERBATIM)
 endif()
 
 if(BUILD_TESTING)
