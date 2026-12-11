@@ -20,6 +20,8 @@ Version 0.13.26 includes the verified Windows ZIP in the tag workflow with the A
 
 The [0.13.26 rehearsal](https://github.com/vordhosbnbg/procglass/actions/runs/48891361898) passed Linux Debug and Release, both Windows headless configurations, the MSVC desktop package, the Arch package and the three combined checksums. No tag or release was created. The downloaded ZIP matched the rehearsal digest. From a fresh directory with only Windows directories on PATH and no Vulkan SDK environment variable, the MSVC build rendered both live and replay windows on this Windows 11 desktop. The live trace included 105 process rows and both apps quit normally. This host has development tools installed.
 
+Version 0.13.31 adds an independent Windows package job that downloads the build artifact and repeats display-free launch checks without the development shell or SDK setup. The release workflow requires this job. Local Clang Release passed 27/27 and both packaging and standalone verification passed with the correct manifest. A deliberately incorrect digest was rejected before extraction.
+
 ### R-072 · Deliver the native Windows tray and timeline lifecycle
 
 **Depends on** R-068. Isolate platform event waits, tray transport, preferences, window movement, display pacing and presentation diagnostics. Retain the shared SDL/ImGui/Vulkan renderer and Linux Plasma path. Bring up deterministic Windows replay before connecting live capture.

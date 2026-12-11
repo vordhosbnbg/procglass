@@ -61,6 +61,8 @@ ctest --preset windows-msvc-package
 
 The script extracts `build/windows-distribution/procglass-VERSION-windows-x64.zip` to a temporary directory, checks the executable version and notices, and exercises replay and live CPU sampling from the extracted copy. The package uses the Windows GUI subsystem and a static C++ runtime. A Vulkan-capable driver is required for the window. See [running ProcGlass on Windows](WINDOWS.md).
 
+CI downloads the ZIP and its checksum onto a second Windows runner without staging the SDK or entering a compiler shell. It verifies the digest before extraction, limits PATH to the Windows system directories and repeats the display-free launch checks. To verify a downloaded `windows-release` artifact locally, unpack the artifact wrapper and run `./tools/ci/testWindowsPackage.ps1 -DistDir PATH -Version VERSION` on the directory containing the ZIP and `SHA256SUMS.windows`. Use the numeric version without a leading `v`.
+
 For local LLVM-MinGW builds, use `windows-clang-package` and pass `-BuildDir build/windows-clang-package` to the verification script.
 
 ## Rebuild the Arch CI image

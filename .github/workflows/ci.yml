@@ -98,6 +98,30 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  windows-smoke:
+    name: Run the Windows ZIP on a fresh runner
+    needs: windows-desktop
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - name: Check out verification scripts
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Retrieve the packaged executable
+        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          name: windows-release
+          path: ${{ runner.temp }}/windows-release
+      - name: Verify the archive and run replay and live sampling without the build environment
+        shell: pwsh
+        run: |
+          $version = Select-String -LiteralPath CMakeLists.txt -Pattern '^project\(ProcGlass VERSION (\d+\.\d+\.\d+) '
+          if (!$version) { throw 'Missing CMake version' }
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $env:VULKAN_SDK = $null
+          ./tools/ci/testWindowsPackage.ps1 -DistDir "$env:RUNNER_TEMP/windows-release" -Version $version.Matches[0].Groups[1].Value
+
   release-build:
     name: Clang Release and CTest
     runs-on: ubuntu-24.04
@@ -166,7 +190,7 @@ jobs:
 
   publish:
     name: Verify release assets and publish pushed tags
-    needs: [release-build, arch-package, windows-headless, windows-desktop]
+    needs: [release-build, arch-package, windows-headless, windows-smoke]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     concurrency:
