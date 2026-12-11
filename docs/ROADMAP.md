@@ -40,6 +40,8 @@ In 0.13.16, the unprivileged Windows process scan reads lifetime, cumulative CPU
 
 Native Clang/Ninja Debug and Release passed 15/15. A live child fixture recorded CPU and working set, checked the creation time against the owning process handle, and disappeared after exit. The local fixture observed 100–104 of 200–204 enumerated processes without elevation. Three successive stable samples allocated zero first-party C++ buffers. The shared normalized workload fixture covers PID reuse. Native PID reuse is not forced by the Windows fixture.
 
+Hosted MSVC Release passed at `0175e20`. Its Debug fixture failed during the process test without identifying the failed check. In 0.13.17 the scan keeps constructed string slots in both buffers and swaps only executable metadata for retained identities, avoiding debug iterator bookkeeping on repeated scans. The fixture prints details for a failure in the allocation check.
+
 
 ### R-072 · Deliver the native Windows tray and timeline lifecycle
 

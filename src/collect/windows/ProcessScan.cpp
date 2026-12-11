@@ -20,6 +20,7 @@ struct ProcessScan::State {
     std::array<DWORD, 16384> pids;
     std::array<wchar_t, 32768> image;
     std::vector<ProcessObservation> current, previous;
+    std::size_t count{};
     ProcessCoverage coverage;
     State() {
         current.reserve(limit);
@@ -40,20 +41,22 @@ struct ProcessScan::State {
 ProcessScan::ProcessScan() : state_(std::make_unique<State>()) {}
 ProcessScan::~ProcessScan() = default;
 std::span<const ProcessObservation> ProcessScan::processes() const {
-    return state_->current;
+    return state_->coverage.work.processScan ? std::span(state_->current).first(state_->count)
+                                             : std::span<const ProcessObservation>{};
 }
 ProcessCoverage ProcessScan::coverage() const {
     return state_->coverage;
 }
 bool ProcessScan::sample() {
     auto& state = *state_;
-    state.current.swap(state.previous);
-    state.current.clear(); // Previous successful rows are moved back, preserving metadata allocations.
     state.coverage = {};
     auto& coverage = state.coverage;
     DWORD bytes{};
     if (!K32EnumProcesses(state.pids.data(), sizeof(state.pids), &bytes) || bytes > sizeof(state.pids))
         return false;
+    state.current.swap(state.previous);
+    const auto previous = std::span(state.previous).first(state.count);
+    state.count = 0;
     coverage.work.processScan = true;
     coverage.enumerationTruncated = bytes == sizeof(state.pids);
     // A full enumeration buffer gives only a lower bound on omitted processes.
@@ -65,7 +68,7 @@ bool ProcessScan::sample() {
         if (!pid)
             continue; // Idle is already represented by machine CPU counters.
         ++coverage.discovered;
-        if (state.current.size() == limit) {
+        if (state.count == limit) {
             ++coverage.work.omitted;
             continue;
         }
@@ -78,19 +81,27 @@ bool ProcessScan::sample() {
             continue;
         }
         const ProcessKey key{pid, ticks(created)};
-        const auto old = std::ranges::lower_bound(state.previous, pid, {},
+        const auto old = std::ranges::lower_bound(previous, pid, {},
                                                   [](const ProcessObservation& process) { return process.key.pid; });
-        // Moving keeps names out of the hot read path; a reused PID must rediscover metadata.
-        state.current.emplace_back();
-        auto& out = state.current.back();
-        const bool known = old != state.previous.end() && old->key == key;
-        if (known)
-            out = std::move(*old);
+        // Keep constructed slots through subsequent scans. Even empty standard-library strings can hold
+        // iterator bookkeeping in a debug build.
+        if (state.count == state.current.size())
+            state.current.emplace_back();
+        auto& out = state.current[state.count++];
+        const bool known = old != previous.end() && old->key == key;
+        if (known) {
+            out.command.swap(old->command);
+            out.executable.swap(old->executable);
+            out.executableClipped = old->executableClipped;
+        } else {
+            out.command.clear();
+            out.executable.clear();
+            out.executableClipped = false;
+            state.readImage(handle.get(), out);
+        }
         out.key = key;
         out.cpuTicks = ticks(kernel) + ticks(user);
         out.laneBoundary = LaneBoundary::root;
-        if (!known)
-            state.readImage(handle.get(), out);
         if (out.command.empty())
             ++coverage.work.unlabeledTasks;
         PROCESS_MEMORY_COUNTERS memory{};
@@ -101,6 +112,8 @@ bool ProcessScan::sample() {
         else
             ++coverage.work.missingTaskMemory;
     }
+    if (state.previous.size() < state.count)
+        state.previous.resize(state.count);
     return true;
 }
 } // namespace procglass::windows

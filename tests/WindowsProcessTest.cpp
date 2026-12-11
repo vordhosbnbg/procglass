@@ -171,13 +171,17 @@ bool checkProcesses() {
         const auto current = scan.processes();
         if (current.size() == oldSize && std::ranges::equal(std::span(previousKeys).first(oldSize), current, {},
                                                             std::identity{}, &ProcessObservation::key)) {
-            if (allocations != 0)
+            if (allocations != 0) {
+                std::fprintf(stderr, "Stable process scan allocated %u C++ buffers\n", allocations.load());
                 return false;
+            }
             ++stableChecks;
         }
     }
-    if (stableChecks != 3)
+    if (stableChecks != 3) {
+        std::fputs("Could not observe three stable process scans\n", stderr);
         return false;
+    }
     const auto coverage = scan.coverage();
     std::printf(
         "Native processes: %zu/%u, missed=%u, omitted=%u, missing working sets=%u, stable allocation checks=%u\n",
