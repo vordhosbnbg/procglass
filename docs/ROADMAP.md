@@ -12,12 +12,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 **Accept when** live and replay use the same conversion, native fixtures cover missing counters, resets, topology changes, suspend/resume and slow readers, and a parallel build is retained with the window closed. Record processor-group and access limits and the R-005 collection workloads.
 
-### R-072 · Deliver the native Windows tray and timeline lifecycle
-
-**Depends on** R-068. Isolate platform event waits, tray transport, preferences, window movement, display pacing and presentation diagnostics. Retain the shared SDL/ImGui/Vulkan renderer and Linux Plasma path. Bring up deterministic Windows replay before connecting live capture.
-
-**Accept when** Windows replay and live monitoring support cold tray startup, close/reopen, explicit Quit, Explorer restart, DPI/display changes and persistent preferences, with no main-window Vulkan device before opening and zero submissions while hidden. Record actual native checks separately from fixtures.
-
 ### R-073 · Qualify Windows GPU sources and optional detail
 
 **Depends on** R-071 and R-072. Evaluate WDDM GPU utilization and adapter/process memory sources, units, permissions and cost. Distinguish shared memory and engine scope. Keep unsupported devices and temperature sources explicit. Record a bounded ETW design for future detailed capture without requiring it for ordinary monitoring.
@@ -32,17 +26,13 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## In progress
 
-### R-070 · Establish platform-neutral workload identity and capabilities
+### R-072 · Deliver the native Windows tray and timeline lifecycle
 
-**Depends on** R-068. Separate collection source/status and observed grouping from Linux procfs, BPF and cgroup implementation details. Retain process lifetime identity, historical metadata and explicit coverage. Keep the existing Linux attribution rules and make Windows path labels and process ancestry defensible.
+**Depends on** R-068. Isolate platform event waits, tray transport, preferences, window movement, display pacing and presentation diagnostics. Retain the shared SDL/ImGui/Vulkan renderer and Linux Plasma path. Bring up deterministic Windows replay before connecting live capture.
 
-**Accept when** shared workload fixtures run on Windows and Linux, PID reuse and delayed publication remain correct, and unsupported attribution never appears as measured zero or a fabricated service group.
+**Accept when** Windows replay and live monitoring support cold tray startup, close/reopen, explicit Quit, Explorer restart, DPI/display changes and persistent preferences, with no main-window Vulkan device before opening and zero submissions while hidden. Record actual native checks separately from fixtures.
 
-In 0.13.8 the workload observation values, attribution conversion, scheduling, capture status and replay moved into the shared headless library. Both native Windows Clang presets passed 11/11, including workload ranking, retained attribution and workload plots. The existing Linux replay and grouping semantics are preserved at this boundary; Windows grouping and capability adaptation remain to be implemented. Hosted Linux and MSVC verification is pending.
-
-The first hosted MSVC attempt stopped at configuration because the Windows runner did not expose a Visual Studio 2022 instance. In 0.13.9, the MSVC preset uses Ninja Multi-Config and CI discovers the installed C++ desktop toolchain through `vswhere`. Native MSVC correctness remains pending until those jobs execute the fixtures.
-
-At `46421e7`, both hosted Linux presets passed 28/28. After developer-shell discovery was corrected, the [MSVC Debug and Release jobs](https://github.com/vordhosbnbg/procglass/actions/runs/48871548029) each passed the 11 shared fixtures. In 0.13.10, explicit process grouping, Windows source/status labels and an opaque process-start token contract are covered by a normalized workload fixture. Native Clang Debug and Release each passed 12/12; the fixture covers 100 ns CPU units, independent application lanes, PID reuse, missing disk attribution, suspend gaps and an owned reader surviving eviction. The shared inspector omits cgroup controls for this source and describes its recorded scope. Linux and MSVC verification of this new fixture is pending.
+In 0.13.11, `PROCGLASS_BUILD_UI` separates display-free SDL/ImGui fixtures from the desktop executable. Windows uses pinned Zstandard font tools and a native Direct2D/WIC software icon renderer. Clang/Ninja Debug passed 19/19. The interaction fixture initially exceeded Windows default stack capacity: its main frame was 1,229,112 bytes. Four large timeline fixtures now have explicit heap owners allocated at setup; the suite passes without changing executable stack limits. The native Release UI preset also passed 19/19. Native replay window/tray lifecycle and hosted verification of this increment remain pending.
 
 
 ### R-011 · Arm a bounded high-resolution Linux capture
@@ -88,6 +78,19 @@ R-064 covers the native Arch package. R-065 establishes the hosted Release build
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-070 · Establish platform-neutral workload identity and capabilities
+
+**Depends on** R-068. Separate collection source/status and observed grouping from Linux procfs, BPF and cgroup implementation details. Retain process lifetime identity, historical metadata and explicit coverage. Keep the existing Linux attribution rules and make Windows path labels and process ancestry defensible.
+
+**Accept when** shared workload fixtures run on Windows and Linux, PID reuse and delayed publication remain correct, and unsupported attribution never appears as measured zero or a fabricated service group.
+
+In 0.13.8 the workload observation values, attribution conversion, scheduling, capture status and replay moved into the shared headless library. Both native Windows Clang presets passed 11/11, including workload ranking, retained attribution and workload plots. The existing Linux replay and grouping semantics are preserved at this boundary; Windows grouping and capability adaptation remain to be implemented. Hosted Linux and MSVC verification is pending.
+
+The first hosted MSVC attempt stopped at configuration because the Windows runner did not expose a Visual Studio 2022 instance. In 0.13.9, the MSVC preset uses Ninja Multi-Config and CI discovers the installed C++ desktop toolchain through `vswhere`. Native MSVC correctness remains pending until those jobs execute the fixtures.
+
+At `46421e7`, both hosted Linux presets passed 28/28. After developer-shell discovery was corrected, the [MSVC Debug and Release jobs](https://github.com/vordhosbnbg/procglass/actions/runs/48871548029) each passed the 11 shared fixtures. In 0.13.10, explicit process grouping, Windows source/status labels and an opaque process-start token contract are covered by a normalized workload fixture. Native Clang Debug and Release each passed 12/12; the fixture covers 100 ns CPU units, independent application lanes, PID reuse, missing disk attribution, suspend gaps and an owned reader surviving eviction. The shared inspector omits cgroup controls for this source and describes its recorded scope. At `2c66c66`, [hosted Linux Debug/Release and MSVC Debug/Release](https://github.com/vordhosbnbg/procglass/actions/runs/48872099914) passed 29/29 and 12/12 respectively. R-070 is complete in 0.13.10. Native acquisition remains R-071.
+
 
 ### R-069 · Normalize portable counter units and availability
 

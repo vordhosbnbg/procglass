@@ -22,3 +22,7 @@
 	path = external/libbpf
 	url = https://github.com/libbpf/libbpf.git
 	shallow = true
+[submodule "external/zstd"]
+	path = external/zstd
+	url = https://github.com/facebook/zstd.git
+	shallow = true

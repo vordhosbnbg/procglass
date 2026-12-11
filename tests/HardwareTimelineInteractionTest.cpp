@@ -9,6 +9,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <memory>
 
 bool cachedChartGlyphs() {
     using namespace procglass;
@@ -1529,7 +1530,8 @@ int main() {
     }
     if (!middlePan(history, false) || !middlePan(history, true))
         return 1;
-    procglass::HardwareTimeline timeline;
+    auto timelineOwner = std::make_unique<procglass::HardwareTimeline>();
+    auto& timeline = *timelineOwner;
     timeline.appearance().animateTransitions = false;
     timeline.appearance().apply(true);
     auto frame = [&](procglass::Milliseconds end) {
@@ -1573,7 +1575,8 @@ int main() {
     if (!expired || expired->end != range->end || expired->end >= 100s)
         return 1;
     // A release can be delivered on the following tick while the initial viewport is only partly filled.
-    procglass::HardwareTimeline startup;
+    auto startupOwner = std::make_unique<procglass::HardwareTimeline>();
+    auto& startup = *startupOwner;
     startup.appearance().apply(true);
     auto earlyFrame = [&](procglass::Milliseconds end) {
         ImGui::NewFrame();
@@ -1597,7 +1600,8 @@ int main() {
         startup.view().visibleRange(16s, 0ms).end != 15s)
         return 1;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-    procglass::HardwareTimeline keyboard;
+    auto keyboardOwner = std::make_unique<procglass::HardwareTimeline>();
+    auto& keyboard = *keyboardOwner;
     keyboard.appearance().animateTransitions = false;
     auto nextFrame = [&] {
         ImGui::NewFrame();
@@ -1677,7 +1681,8 @@ int main() {
     motionFrame(2.13);
     if (!keyboard.settings().buttonFocused())
         return 1;
-    procglass::HardwareTimeline live;
+    auto liveOwner = std::make_unique<procglass::HardwareTimeline>();
+    auto& live = *liveOwner;
     auto liveFrame = [&](procglass::Milliseconds captured, double now) {
         ImGui::NewFrame();
         live.draw(history, captured, {}, nullptr, now);

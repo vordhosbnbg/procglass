@@ -9,10 +9,13 @@ ProcGlass uses the Git SHA-1 object format. Each ProcGlass commit records the ex
 | [volk](https://github.com/zeux/volk/tree/916c68bc71a4ea519ed0f20e8975c7a74fc77a2c) | Static Vulkan function loader used by the ImGui Vulkan backend. Vulkan headers, the runtime loader, and GPU drivers come from the host. | MIT, `LICENSE.md` |
 | [Inter 4.1](https://github.com/rsms/inter/tree/e3a3d4c57d5ecc01453a575621882a384c1995a3) | Bundled interface face from `docs/font-files/InterVariable.ttf`. | SIL Open Font License 1.1, `LICENSE.txt`. |
 | [Hack 3.003](https://github.com/source-foundry/Hack/tree/b47d21f808fbf4784565feccde2213ef2af924b3) | Bundled technical face from `build/ttf/Hack-Regular.ttf`. | MIT and Bitstream Vera notices, `LICENSE.md`. |
+| [Zstandard 1.5.7](https://github.com/facebook/zstd/tree/f8745da6ff1ad1e7bab384bd1f9d742439278e99) | Windows static font decompressor and native build-time font compression tool. | BSD-3-Clause, `LICENSE`. |
 
 | [libbpf 1.8.0](https://github.com/libbpf/libbpf/tree/85c0d575a447651bbeb8e2376eacd64c30dce9a6) | Optional Linux helper. Builds offline with the host libelf and zlib. | BSD-2-Clause or LGPL-2.1-only. |
 
 The host `zstd` tool compresses the original font files for embedding. The desktop links against the system `libzstd` and decompresses the fonts when it initializes the atlas. Closing to the tray releases the atlas. Distribute the generated `licenses/inter.txt` and `licenses/hack.txt` alongside the executable.
+
+On Windows, the pinned Zstandard source builds the compressor and static decompressor offline. Linux retains its system compressor and library. Windows icon generation uses a first-party Direct2D/WIC build tool and the software WARP device to render the existing vector master at 128 and 256 pixels. These build-time graphics libraries are separate from the desktop's Vulkan device and are never initialized by tray-only monitoring. Linux retains `rsvg-convert` for the same asset pipeline.
 
 The desktop build compiles the chart shaders with the host `glslc` executable and embeds their Vulkan 1.0 SPIR-V in ProcGlass. The core-only build skips shader compilation. The optional helper uses Clang’s BPF backend and [the Linux BPF collector build instructions](BPF-COLLECTOR.md).
 

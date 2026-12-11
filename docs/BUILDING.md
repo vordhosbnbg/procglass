@@ -51,6 +51,8 @@ Use `windows-clang-headless-release` for the equivalent optimized checks. These 
 
 From an x64 Visual Studio Developer PowerShell with MSVC, Ninja and CMake on `PATH`, run the same fixtures through `cmake --preset windows-msvc-headless`, `cmake --build --preset windows-msvc-headless-debug` and `ctest --preset windows-msvc-headless-debug`. Substitute `release` in the build and test commands for the optimized configuration. CI discovers the installed C++ desktop toolchain with `vswhere` and initializes its developer shell before building; the preset is independent of the Visual Studio IDE version. Native desktop checks remain separate.
 
+For the display-free SDL/ImGui UI fixtures on Windows, initialize the pinned submodules and install the Vulkan SDK, then use `windows-clang-ui-debug` or `windows-clang-ui-release` for configure, build and CTest. These presets enable `PROCGLASS_BUILD_UI` while leaving the desktop executable off. Font compression builds from the pinned Zstandard source; the native icon build tool uses Windows software rendering. They require neither pkg-config, GLib nor a Unix SVG tool. The ordinary headless presets still skip the UI dependencies.
+
 The desktop executable also provides display-free commands.
 
 | Command | Result |
