@@ -6,9 +6,9 @@ ProcGlass is a lightweight Linux process and system monitor. See the last 30 sec
 
 [Build and try ProcGlass](#try-it)
 
-![ProcGlass in dark mode with synchronized CPU, RAM, GPU, and disk charts and cmake leading the selected interval’s CPU contributors](docs/design/procglass-overview.webp)
+![Live ProcGlass overview on Plasma showing CPU, RAM, GPU, VRAM, disk, and network activity](docs/design/procglass-overview.webp)
 
-*A selected CPU spike and its contributors in ProcGlass’s built-in replay.*
+*A live 30-second capture on Arch Linux with KDE Plasma.*
 
 ## What you can do
 
@@ -16,7 +16,7 @@ ProcGlass is a lightweight Linux process and system monitor. See the last 30 sec
 - **Look back across your hardware.** Zoom and pan through five minutes of synchronized CPU, RAM, GPU, VRAM, disk, and network history. Choose which devices to track and arrange their charts.
 - **Investigate a spike.** Hover over a sample or drag across an interval to see what happened. When contributor data is available, open a process or job to follow its workers and resource use on the same timeline.
 
-![ProcGlass replay in the KDE Plasma tray showing CPU, disk, GPU, network, RAM, and VRAM graphs with the CPU contributor tooltip open](docs/design/procglass-plasma-tray.webp)
+![Six live ProcGlass graphs in the KDE Plasma tray with a throughput tooltip open](docs/design/procglass-plasma-tray.webp)
 
 ## Try it
 
