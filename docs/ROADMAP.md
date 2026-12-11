@@ -6,6 +6,46 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
+R-061 through R-066 form the Arch packaging and release automation group.
+
+### R-061 · Show workload capture status and collector setup in Settings
+
+**Depends on** R-048 and R-056. Show the effective workload capture source and process sampling interval in a **Workload capture** section. Distinguish active 100 ms BPF capture, automatic four-second procfs fallback, explicit procfs capture, and workload capture turned off. When automatic capture falls back, report the reason when the evidence supports it. Cover a missing helper or socket, inactive socket, denied access, and a helper or kernel that rejects capture. If diagnostics cannot distinguish the causes, display the observed failure and a relevant check. Explain how to install the optional package, grant access through `procglass-monitor`, enable the systemd socket, and find the service logs.
+
+**Accept when** the status follows a disconnect and recovery during the same app session, shows the actual source and cadence while fallback samples continue, and gives usable setup guidance with the helper absent or access denied. Verify the supported and rejected kernel cases, explicit capture modes, and manual development startup. Keep the desktop unprivileged and reuse existing collector outcomes for status updates. Opening Settings may request diagnostics while tray-only monitoring keeps its current polling budget. [Collector setup and fallback](BPF-COLLECTOR.md#systemd-deployment)
+
+### R-062 · Add a stripped release packaging preset
+
+**Depends on** R-015. Add `linux-clang-package` configure and build presets with a separate build directory and Release settings. Build the desktop and optional collector and provide a staging path for their install components. The package staging path must strip debug information and the ordinary symbol table from both shipped executables while retaining their loadable code, dynamic symbols, relocations and unwind data. Use the same staging path for local packaging and tagged CI builds. Follow the [packaging preset rule](../AGENTS.md#verification-and-commit-cadence) for routine development.
+
+**Accept when** a clean checkout with pinned submodules can build and stage both packages offline after system build dependencies are installed. Inspect staged ELF sections, run version and replay checks against the staged desktop, and exercise the staged collector on a supported test kernel. Run the relevant CTest suites and confirm that the Debug and ordinary Release presets still support development and profiling. [CMake install stripping](https://cmake.org/cmake/help/latest/manual/cmake.1.html#cmdoption-cmake-install-strip)
+
+### R-063 · Reduce shipped binary size beyond stripping
+
+**Depends on** R-005, R-060 and R-062. Measure executable bytes, loadable sections and resulting package sizes for the desktop and collector. Record a matched ordinary Release baseline before and after stripping so that ELF metadata savings are visible separately from code and data reductions. Attribute the largest remaining sections and evaluate dead-section elimination, Clang link-time optimization, unused vendor features, and embedded assets where the measurements identify a useful target.
+
+**Accept when** the release records a measured size reduction beyond stripping and explains the trade-offs and options tried. Qualify changes with comparable builds and check native Wayland and X11 startup, tray-only CPU and memory, smooth 120 Hz live scrolling, and the optional 100 ms collector. Keep the functionality and licenses required by the shipped packages.
+
+### R-064 · Build native Arch Linux desktop and collector packages
+
+**Depends on** R-048, R-061, R-062 and R-063. Add a versioned `PKGBUILD` that builds separate `procglass` and `procglass-collector` packages for Arch Linux x86-64 from the same tagged source using the packaging preset. Declare runtime and build dependencies. Install the desktop entry, icons and notices with the app, and the helper, systemd socket and service, sysusers definition and notices with the optional collector. Provide a pinned source input with all submodule contents needed for an offline build. Document the one-time authorization and socket enablement steps.
+
+**Accept when** `makepkg` runs in a clean Arch build environment and both package archives pass install, upgrade and removal checks. Verify that the desktop works on its own and through the optional helper, that an authorized user activates the helper, that unauthorized access is denied, and that stopping or removing the helper returns the app to procfs. Derive the package version from the tagged CMake project version. [Arch package tooling](https://wiki.archlinux.org/title/creating_packages)
+
+### R-065 · Build and test Clang Release on every GitHub push
+
+**Depends on** R-015. Add a GitHub Actions workflow for every branch and tag push. Check out the exact revision and its recursive submodules, install Linux build dependencies, configure and build `linux-clang-release`, and run its CTest suite. Preserve offline configure and build after checkout and dependency installation. Give the build job read-only repository access.
+
+**Accept when** an ordinary push runs the Release build and tests and a failure fails the check. The push workflow keeps package construction and release publication in the version-tag workflow. [GitHub Actions triggers](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onpushbranchestagsbranches-ignoretags-ignore)
+
+### R-066 · Publish Arch packages and changelogs from release tags
+
+**Depends on** R-064 and R-065. On a pushed `vMAJOR.MINOR.PATCH` tag, verify that it matches the CMake project version and gate publication on Release and package checks. Build from the tagged commit and pinned submodules with the packaging preset. Automatically create the GitHub Release and attach both Arch packages, their checksums, and the complete tagged source archive.
+
+Generate release notes from the preceding published version on the tagged commit’s history through the new tag. Include direct commits as well as merged changes and link to the comparison. When there is no preceding release, use the history through the first tag and identify it as the initial release. Keep write access in the publication job. Make retries safe so an incomplete attempt can be recovered and an already-published release remains intact.
+
+**Accept when** a version-tag rehearsal verifies the publication requests and assets, the resulting packages pass inspection, and the changelog uses the correct range for both initial and later releases. Exercise a mismatched tag and a rerun using the workflow or a release API fixture. [GitHub Releases API](https://docs.github.com/en/rest/releases/releases#generate-release-notes-content-for-a-release)
+
 ## In progress
 
 ### R-011 · Arm a bounded high-resolution Linux capture
@@ -45,6 +85,8 @@ Try a per-core history grid for the case where one saturated core resembles a sm
 **Depends on** R-004, R-005. **Area** Build, release and portability.
 
 Test a clean Linux build, the headless configuration, and the packaged executable with its desktop entry, icons, and dependency notices. Establish a small hosted correctness job and diagnostic sanitizer presets as the collector becomes concurrent. Record actual native Wayland versus X11/Xwayland validation, and distinguish real panel checks from headless fixtures. Keep persistent preferences and platform paths owned by the desktop layer.
+
+R-064 covers the first native Arch packages. R-065 establishes the hosted Release build and test job.
 
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
