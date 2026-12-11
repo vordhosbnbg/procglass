@@ -8,6 +8,9 @@
 #include "core/CpuHistory.hpp"
 
 #include <SDL3/SDL_version.h>
+#ifdef PROCGLASS_WINDOWS_GUI
+#include <SDL3/SDL_main.h>
+#endif
 #include <imgui.h>
 
 #include <array>

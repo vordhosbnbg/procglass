@@ -12,13 +12,15 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 **Accept when** supported GPU readings pass burst/idle and missing-source checks against an independent reference, unresolved clients retain honest coverage, and unsupported capability behavior is verified. Record outstanding hardware limits rather than claiming universal parity.
 
+## In progress
+
 ### R-074 · Build, distribute and qualify Windows releases
 
 **Depends on** R-071 and R-072. Add native Windows CI, offline build instructions and a versioned distribution with required dependencies, icons and notices. Qualify the R-005 workload matrix and preserve routine Linux Debug/Release correctness.
 
 **Accept when** a fresh recursive checkout builds offline after documented prerequisites, a clean Windows installation runs replay and live capture, native lifecycle and performance checks are recorded, and both operating systems pass their relevant CTest presets. This completes the Windows support group R-068 through R-074 once R-073's capability qualification also passes.
 
-## In progress
+Version 0.13.23 adds versioned native GUI ZIP presets for MSVC and LLVM-MinGW. The local LLVM-MinGW package build passed 25/25 and produced a 2.82 MiB ZIP. File properties and the version command agreed. Replay and machine CPU sampling ran from an extracted directory with spaces. PE imports showed no compiler, SDL or Vulkan DLL dependency beyond Windows components. The hosted desktop job stages the checksum-pinned LunarG SDK and builds and verifies the MSVC package. Hosted results and installation on a separate clean Windows image are pending.
 
 ### R-071 · Record native Windows hardware and process history
 

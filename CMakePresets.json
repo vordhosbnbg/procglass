@@ -89,6 +89,21 @@
       "name": "windows-clang-release",
       "inherits": "windows-clang-ui-release",
       "cacheVariables": { "PROCGLASS_BUILD_APP": "ON" }
+    },
+    {
+      "name": "windows-clang-package",
+      "inherits": "windows-clang-release",
+      "cacheVariables": { "PROCGLASS_WINDOWS_PACKAGE": "ON" }
+    },
+    {
+      "name": "windows-msvc-package",
+      "inherits": "windows-msvc-headless",
+      "cacheVariables": {
+        "PROCGLASS_BUILD_APP": "ON",
+        "PROCGLASS_BUILD_UI": "ON",
+        "PROCGLASS_WINDOWS_PACKAGE": "ON",
+        "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+      }
     }
   ],
   "buildPresets": [
@@ -102,7 +117,9 @@
     { "name": "windows-clang-ui-debug", "configurePreset": "windows-clang-ui-debug" },
     { "name": "windows-clang-ui-release", "configurePreset": "windows-clang-ui-release" },
     { "name": "windows-clang-debug", "configurePreset": "windows-clang-debug" },
-    { "name": "windows-clang-release", "configurePreset": "windows-clang-release" }
+    { "name": "windows-clang-release", "configurePreset": "windows-clang-release" },
+    { "name": "windows-clang-package", "configurePreset": "windows-clang-package" },
+    { "name": "windows-msvc-package", "configurePreset": "windows-msvc-package", "configuration": "Release" }
   ],
   "testPresets": [
     { "name": "linux-clang-debug", "configurePreset": "linux-clang-debug", "output": { "outputOnFailure": true } },
@@ -115,6 +132,8 @@
     { "name": "windows-clang-ui-debug", "configurePreset": "windows-clang-ui-debug", "output": { "outputOnFailure": true } },
     { "name": "windows-clang-ui-release", "configurePreset": "windows-clang-ui-release", "output": { "outputOnFailure": true } },
     { "name": "windows-clang-debug", "configurePreset": "windows-clang-debug", "output": { "outputOnFailure": true } },
-    { "name": "windows-clang-release", "configurePreset": "windows-clang-release", "output": { "outputOnFailure": true } }
+    { "name": "windows-clang-release", "configurePreset": "windows-clang-release", "output": { "outputOnFailure": true } },
+    { "name": "windows-clang-package", "configurePreset": "windows-clang-package", "output": { "outputOnFailure": true } },
+    { "name": "windows-msvc-package", "configurePreset": "windows-msvc-package", "configuration": "Release", "output": { "outputOnFailure": true } }
   ]
 }

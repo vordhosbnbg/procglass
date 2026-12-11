@@ -45,6 +45,58 @@ jobs:
           ctest --preset windows-msvc-headless-${{ matrix.configuration }}
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
+  windows-desktop:
+    name: Windows desktop and portable ZIP
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - name: Check out the revision and pinned submodules
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Stage the pinned Vulkan SDK
+        shell: pwsh
+        run: |
+          $version = '1.4.363.0'
+          $filename = "vulkansdk-windows-X64-$version.exe"
+          $installer = Join-Path $env:RUNNER_TEMP $filename
+          $sdk = Join-Path $env:RUNNER_TEMP "VulkanSDK-$version"
+          Invoke-WebRequest "https://sdk.lunarg.com/sdk/download/$version/windows/$filename" -OutFile $installer
+          if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ne '94a82d378f7a5e3e54c9db7d2fb7016af136e14ac0a18dbf0f2f67a36352d141') {
+              throw 'The LunarG SDK installer did not match the official checksum'
+          }
+          $setup = Start-Process -FilePath $installer -ArgumentList '--root',('"' + $sdk + '"'),'--accept-licenses','--default-answer',
+              '--confirm-command','install','copy_only=1' -WindowStyle Hidden -PassThru -Wait
+          if ($setup.ExitCode -ne 0 -or !(Test-Path (Join-Path $sdk 'Bin/glslc.exe'))) {
+              throw "The LunarG SDK installer did not stage glslc (exit $($setup.ExitCode))"
+          }
+          "VULKAN_SDK=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          (Join-Path $sdk 'Bin') | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Build, test and verify the unpacked desktop
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
+          $installation = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$installation) { throw 'MSVC C++ desktop tools were not found' }
+          & "$installation/Common7/Tools/Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          cmake --preset windows-msvc-package
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build --preset windows-msvc-package
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --preset windows-msvc-package
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./tools/ci/buildWindowsPackage.ps1
+      - name: Store the verified Windows ZIP
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: windows-release
+          path: |
+            build/windows-distribution/*.zip
+            build/windows-distribution/SHA256SUMS.windows
+          if-no-files-found: error
+          compression-level: 0
+
   release-build:
     name: Clang Release and CTest
     runs-on: ubuntu-24.04

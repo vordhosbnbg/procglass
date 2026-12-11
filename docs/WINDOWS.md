@@ -1,0 +1,13 @@
+# ProcGlass on Windows
+
+Extract the ZIP on Windows 11 x64 and open `procglass.exe`. Use a Vulkan-capable graphics driver for the timeline. ProcGlass runs as your user and starts recording as soon as it launches.
+
+Click a ProcGlass graph in the Windows notification area to open or hide the timeline. If Windows places the icons in its notification overflow, open the overflow from the taskbar. Use the tray context menu or Ctrl+Q from the timeline to quit. Closing the timeline normally sends the app back to the tray, where it continues recording.
+
+Use the timeline settings to choose graphs and change close and startup behavior. Preferences are stored in `%LOCALAPPDATA%\ProcGlass\settings.ini`.
+
+The Windows port records machine CPU, physical RAM, physical disk transfers and network interface traffic. It records process CPU and working sets for processes it can read and reports missed rows. Short-lived processes can finish between samples. Command lines, process ancestry, and process disk attribution are outside the scope of the Windows process source.
+
+Launch with `--show-window` to open the timeline immediately. Use `--tray-replay` for deterministic hardware and process activity.
+
+License notices are in the `licenses` directory.

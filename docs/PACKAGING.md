@@ -1,4 +1,4 @@
-# Linux packages
+# ProcGlass packages
 
 ## Stage a release build
 
@@ -47,6 +47,21 @@ makepkg --syncdeps --check
 Every branch and tag push runs the ordinary Clang Release build and CTest. Push a `vMAJOR.MINOR.PATCH` tag for a commit with the corresponding CMake version to publish a release. CI builds one Arch package from the pinned source archive and checks both installed binaries. The release includes the package, the complete source archive, and `SHA256SUMS`. The notes cover the commits since the preceding published version on that tag’s history, or the full history for the initial release.
 
 Use `gh workflow run ci.yml --ref BRANCH -f version_tag=vVERSION` to rehearse the release checks against a branch. Use the CMake version at that revision. The run builds and stores the release assets as a workflow artifact. GitHub Release publication runs only on a pushed version tag.
+
+## Build the Windows x64 ZIP
+
+Initialize the pinned submodules and use an x64 Visual Studio Developer PowerShell with CMake, Ninja, and the Vulkan SDK's `glslc` available. CI stages the SDK with the official LunarG checksum before configuring. Build and verify the portable package offline after the prerequisites are present.
+
+```powershell
+cmake --preset windows-msvc-package
+cmake --build --preset windows-msvc-package
+ctest --preset windows-msvc-package
+./tools/ci/buildWindowsPackage.ps1
+```
+
+The script extracts `build/windows-distribution/procglass-VERSION-windows-x64.zip` to a temporary directory, checks the executable version and notices, and exercises replay and live CPU sampling from the extracted copy. The package uses the Windows GUI subsystem and a static C++ runtime. A Vulkan-capable driver is required for the window. See [running ProcGlass on Windows](WINDOWS.md).
+
+For local LLVM-MinGW builds, use `windows-clang-package` and pass `-BuildDir build/windows-clang-package` to the verification script.
 
 ## Rebuild the Arch CI image
 
