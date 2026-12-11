@@ -34,6 +34,8 @@ In 0.13.14, Windows I/O uses PDH physical-disk cumulative bytes and IP Helper in
 
 Native Clang/Ninja Debug and Release passed 14/14, including source-mask and empty-selection checks, interface byte comparisons against a direct query, and zero first-party C++ allocations in an initial empty read and 16 warmed full reads. The local host reported 3/3 physical disks and 4/16 up interfaces. Native unplug/replug, disabled performance providers, and hosts above the discovery limit remain unverified; missing readings remain uncovered. Process acquisition and resident publication are next.
 
+At `b5031e8`, hosted MSVC Debug/Release passed 14/14 and Linux Debug/Release passed 29/29. MSVC compilation of 0.13.14 then identified an indirect-header dependency for `StringFromGUID2`; 0.13.15 includes its defining `combaseapi.h` explicitly. The native hardware-counter fixture passed after that correction.
+
 
 ### R-072 · Deliver the native Windows tray and timeline lifecycle
 

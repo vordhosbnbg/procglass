@@ -7,6 +7,7 @@
 #include <ws2ipdef.h>
 
 #include <cfgmgr32.h>
+#include <combaseapi.h>
 #include <initguid.h>
 #include <iphlpapi.h>
 #include <netioapi.h>
