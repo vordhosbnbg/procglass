@@ -40,5 +40,6 @@ The Arch x86-64 package bundles the app and its socket-activated BPF helper. Pro
 - Build, test, install, or work on the headless libraries. [Developer setup](docs/BUILDING.md)
 - See what’s shipped and what’s planned. [Roadmap](docs/ROADMAP.md)
 - Explore the cost of live scrolling and sampling. [Rendering measurements](docs/performance/chart-rendering.md) · [Capture measurements](docs/performance/attribution.md)
+- Compare CPU and GPU use on the same Plasma desktop. [KDE System Monitor comparison](docs/performance/kde-system-monitor.md)
 
 [MIT license](LICENSE)
