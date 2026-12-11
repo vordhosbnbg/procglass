@@ -18,6 +18,8 @@ Rebuild the image weekly and on manual dispatch. Give registry write access to t
 
 In 0.13.1, the image definition and rebuild workflow passed shell syntax checks and `actionlint`. Docker built the image in an Arch guest. With networking disabled inside the build container, both Clang presets passed 27/27, both Arch packages built and installed, and release asset checksums matched. The `v0.13.0` rehearsal enabled SDL Wayland and X11. The shared digest and hosted runs await the first GHCR publication. [Image rebuild](PACKAGING.md#rebuild-the-arch-ci-image)
 
+A local OCI registry round trip verified the push digest and pulled the same `linux/amd64` image back by digest. `actionlint` accepted the proposed shared container configuration for the two jobs. The GitHub default branch still predates the workflows, so the first hosted dispatch and GHCR digest remain pending.
+
 ### R-011 · Arm a bounded high-resolution Linux capture
 
 **Depends on** R-005, R-008. **Area** Tracing. Decide which additional detail is affordable during a bounded recording.
