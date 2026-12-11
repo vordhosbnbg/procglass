@@ -4,7 +4,6 @@
 #include <filesystem>
 
 namespace procglass {
-using IoCounters = std::array<std::optional<DeviceCounters>, DeviceNames::maxIoDevices>;
 class IoSampler {
   public:
     IoSampler() = default;

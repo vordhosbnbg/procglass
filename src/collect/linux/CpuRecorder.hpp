@@ -1,7 +1,7 @@
 #pragma once
 
+#include "collect/CpuCapture.hpp"
 #include "collect/linux/HardwareSampler.hpp"
-#include "collect/linux/SystemCpu.hpp"
 #include "collect/linux/WorkloadCaptureStatus.hpp"
 #include "collect/linux/WorkloadOptions.hpp"
 #include "core/CpuHistory.hpp"
@@ -9,52 +9,13 @@
 #include "core/SamplingInterval.hpp"
 
 #include <atomic>
+#include <expected>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <thread>
 
 namespace procglass {
-
-struct CpuSnapshot {
-    static constexpr Milliseconds retention = std::chrono::minutes(5);
-    CpuHistory history{1 + retention / SamplingInterval{}.duration()};
-    HardwareHistory hardware{1 + retention / SamplingInterval{}.duration()};
-    CpuStackHistory stacks;
-    DeviceNames devices;
-    Milliseconds end{};
-    void publishTo(CpuSnapshot& destination, bool includeHardware, bool includeTrayHardware = false) const;
-};
-
-// All times are elapsed since capture start. Linux boot time includes suspend.
-class CpuCapture {
-  public:
-    explicit CpuCapture(DeviceNames devices = {}, long ticksPerSecond = 0);
-    void retainSources(const TrackingSources& sources, HardwareReading* inFlight = nullptr);
-    void observe(Milliseconds bootTime, Milliseconds awakeTime, std::optional<CpuCounters> counters,
-                 const HardwareReading& hardware = {}, SamplingInterval interval = {},
-                 std::span<const std::optional<CpuCounters>> logical = {});
-    void observeTemperatures(Milliseconds boot, Milliseconds awake, Temperatures readings,
-                             const TrackingSources& sources, Milliseconds period, bool disksDue = true);
-    [[nodiscard]] const CpuSnapshot& snapshot() const {
-        return snapshot_;
-    }
-
-  private:
-    void appendStack(Milliseconds end, std::span<const std::optional<CpuCounters>> logical);
-    LogicalCpuCounters previousLogical_;
-    std::vector<std::uint8_t> units_;
-    CpuSnapshot snapshot_;
-    unsigned defaultDisk_{missingDevice}, defaultInterface_{missingDevice};
-    long ticksPerSecond_;
-    HardwareReading previousHardware_;
-    struct TemperatureClock {
-        Milliseconds lastBoot{-1}, lastAwake{}, lastPeriod{};
-        TemperatureTiming advance(Milliseconds boot, Milliseconds awake, Milliseconds period);
-    } fastThermals_, diskThermals_;
-    SamplingInterval previousInterval_;
-    Milliseconds lastAwake_{};
-    std::optional<CpuCounters> previous_;
-};
 
 // The pollable notification coalesces updates. Each reader receives an independent history.
 class WorkloadHistory;

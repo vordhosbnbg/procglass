@@ -6,7 +6,51 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
+### R-069 · Normalize portable counter units and availability
+
+**Depends on** R-068. Express hardware transfers in bytes at the platform boundary and distinguish unavailable memory fields from measured zero. Preserve Linux rate, reset and device-generation behavior. Add Windows headless Debug and Release presets and move platform-independent presentation checks outside the Linux desktop build.
+
+**Accept when** portable capture fixtures pass on native Windows and Linux, missing fields remain uncovered, and equivalent byte counters yield the same throughput at each supported cadence. Both routine Linux presets retain their existing checks.
+
+### R-070 · Establish platform-neutral workload identity and capabilities
+
+**Depends on** R-068. Separate collection source/status and observed grouping from Linux procfs, BPF and cgroup implementation details. Retain process lifetime identity, historical metadata and explicit coverage. Keep the existing Linux attribution rules and make Windows path labels and process ancestry defensible.
+
+**Accept when** shared workload fixtures run on Windows and Linux, PID reuse and delayed publication remain correct, and unsupported attribution never appears as measured zero or a fabricated service group.
+
+### R-071 · Record native Windows hardware and process history
+
+**Depends on** R-069 and R-070. Add Windows CPU, RAM, disk and network collectors and process CPU/RAM attribution. Use bounded reusable buffers, stable device identities, coalesced notifications and a suspend-aware capture clock. Benchmark process capture cadence before selecting defaults. Keep ordinary monitoring read-only and unprivileged.
+
+**Accept when** live and replay use the same conversion, native fixtures cover missing counters, resets, topology changes, suspend/resume and slow readers, and a parallel build is retained with the window closed. Record processor-group and access limits and the R-005 collection workloads.
+
+### R-072 · Deliver the native Windows tray and timeline lifecycle
+
+**Depends on** R-068. Isolate platform event waits, tray transport, preferences, window movement, display pacing and presentation diagnostics. Retain the shared SDL/ImGui/Vulkan renderer and Linux Plasma path. Bring up deterministic Windows replay before connecting live capture.
+
+**Accept when** Windows replay and live monitoring support cold tray startup, close/reopen, explicit Quit, Explorer restart, DPI/display changes and persistent preferences, with no main-window Vulkan device before opening and zero submissions while hidden. Record actual native checks separately from fixtures.
+
+### R-073 · Qualify Windows GPU sources and optional detail
+
+**Depends on** R-071 and R-072. Evaluate WDDM GPU utilization and adapter/process memory sources, units, permissions and cost. Distinguish shared memory and engine scope. Keep unsupported devices and temperature sources explicit. Record a bounded ETW design for future detailed capture without requiring it for ordinary monitoring.
+
+**Accept when** supported GPU readings pass burst/idle and missing-source checks against an independent reference, unresolved clients retain honest coverage, and unsupported capability behavior is verified. Record outstanding hardware limits rather than claiming universal parity.
+
+### R-074 · Build, distribute and qualify Windows releases
+
+**Depends on** R-071 and R-072. Add native Windows CI, offline build instructions and a versioned distribution with required dependencies, icons and notices. Qualify the R-005 workload matrix and preserve routine Linux Debug/Release correctness.
+
+**Accept when** a fresh recursive checkout builds offline after documented prerequisites, a clean Windows installation runs replay and live capture, native lifecycle and performance checks are recorded, and both operating systems pass their relevant CTest presets. This completes the Windows support group R-068 through R-074 once R-073's capability qualification also passes.
+
 ## In progress
+
+### R-068 · Extract shared capture conversion and replay
+
+**Depends on** R-015. Move hardware counter values, interval conversion, CPU capture, owned snapshots and deterministic hardware replay into a headless portable capture library. Keep Linux OS reads in the Linux backend. Separate native thermal-sensor fixtures from portable hardware-history checks. [Platform capture decision](architecture/0004-platform-capture.md)
+
+**Accept when** native Windows and both routine Linux presets pass conversion, gaps, resets, device changes, retention and independent reader fixtures using the shared implementation.
+
+On 2026-12-11, native Windows x64, Clang 23.1.4/Ninja Debug passed 5/5 checks including the extracted hardware-history fixture. The extraction retains Linux sector conversion behavior; R-069 owns normalized transfer units. Linux Debug/Release verification is pending; native desktop behavior belongs to R-072.
 
 ### R-011 · Arm a bounded high-resolution Linux capture
 

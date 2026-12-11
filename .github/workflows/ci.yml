@@ -37,6 +37,11 @@ jobs:
           persist-credentials: false
       - name: Build and test Clang Release
         run: bash tools/ci/buildRelease.sh
+      - name: Build and test Clang Debug
+        run: |
+          cmake --preset linux-clang-debug
+          cmake --build --preset linux-clang-debug
+          ctest --preset linux-clang-debug
       - name: Select the release or rehearsal version
         id: tag
         if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'

@@ -1,21 +1,11 @@
 #pragma once
 
+#include "collect/CounterValues.hpp"
 #include "collect/linux/GpuSampler.hpp"
 #include "collect/linux/IoSampler.hpp"
 #include "collect/linux/ThermalSampler.hpp"
-#include "core/HardwareHistory.hpp"
 
 namespace procglass {
-struct HardwareReading {
-    void retainSources(const TrackingSources& sources, unsigned primaryDisk, unsigned primaryInterface);
-    GpuPercentages gpu;
-    VramReadings vram;
-    IoCounters disks, interfaces;
-    std::optional<MemoryReading> memory;
-    std::optional<DeviceCounters> disk, network;
-    std::optional<std::uint64_t> cpuStall, memoryStall, ioStall;
-};
-
 class HardwareSampler {
   public:
     HardwareSampler();
@@ -50,6 +40,4 @@ class HardwareSampler {
     unsigned defaultDisk_{missingDevice}, defaultInterface_{missingDevice};
 };
 
-[[nodiscard]] HardwareInterval hardwareInterval(Milliseconds begin, Milliseconds end, const HardwareReading& before,
-                                                const HardwareReading& after);
 } // namespace procglass

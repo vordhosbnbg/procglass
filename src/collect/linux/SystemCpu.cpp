@@ -136,16 +136,4 @@ std::expected<CpuCounters, std::string> readSystemCpu(LogicalCpuCounters* logica
     return aggregate;
 }
 
-std::optional<double> cpuBusyFraction(CpuCounters before, CpuCounters after) {
-    if (after.busyTicks < before.busyTicks || after.idleTicks < before.idleTicks) {
-        return std::nullopt;
-    }
-    const auto busy = static_cast<double>(after.busyTicks - before.busyTicks);
-    const auto idle = static_cast<double>(after.idleTicks - before.idleTicks);
-    if (busy + idle == 0) {
-        return std::nullopt;
-    }
-    return busy / (busy + idle);
-}
-
 } // namespace procglass

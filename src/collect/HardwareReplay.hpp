@@ -1,6 +1,5 @@
 #pragma once
-#include "collect/linux/HardwareSampler.hpp"
-#include "collect/linux/SystemCpu.hpp"
+#include "collect/CounterValues.hpp"
 
 namespace procglass {
 [[nodiscard]] DeviceNames replayDevices();

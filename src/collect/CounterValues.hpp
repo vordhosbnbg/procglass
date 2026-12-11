@@ -1,0 +1,51 @@
+#pragma once
+#include "core/GraphLayout.hpp"
+#include <cstdint>
+
+namespace procglass {
+struct CpuCounters {
+    std::uint64_t busyTicks;
+    std::uint64_t idleTicks;
+    std::uint64_t stealTicks{};
+};
+
+// Indexed by stable logical CPU position. A disengaged entry is offline.
+using LogicalCpuCounters = std::vector<std::optional<CpuCounters>>;
+struct MemoryReading {
+    std::uint64_t totalBytes;
+    std::uint64_t availableBytes;
+    std::uint64_t anonymousResidentBytes;
+};
+
+struct DeviceCounters {
+    std::uint64_t identity;
+    std::uint64_t read;
+    std::uint64_t written;
+    std::uint64_t generation{};
+};
+
+struct TransferRates {
+    double readBytesPerSecond;
+    double writtenBytesPerSecond;
+};
+
+using IoCounters = std::array<std::optional<DeviceCounters>, DeviceNames::maxIoDevices>;
+struct HardwareReading {
+    void retainSources(const TrackingSources& sources, unsigned primaryDisk, unsigned primaryInterface);
+    GpuPercentages gpu;
+    VramReadings vram;
+    IoCounters disks, interfaces;
+    std::optional<MemoryReading> memory;
+    std::optional<DeviceCounters> disk, network;
+    std::optional<std::uint64_t> cpuStall, memoryStall, ioStall;
+};
+
+[[nodiscard]] std::optional<double> cpuBusyFraction(CpuCounters before, CpuCounters after);
+[[nodiscard]] std::optional<TransferRates> transferRates(DeviceCounters before, DeviceCounters after,
+                                                         std::chrono::milliseconds elapsed, unsigned bytesPerUnit);
+[[nodiscard]] std::optional<double> stallFraction(std::uint64_t before, std::uint64_t after,
+                                                  std::chrono::milliseconds elapsed);
+
+[[nodiscard]] HardwareInterval hardwareInterval(Milliseconds begin, Milliseconds end, const HardwareReading& before,
+                                                const HardwareReading& after);
+} // namespace procglass

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(ProcGlass VERSION 0.13.4 LANGUAGES C CXX)
+project(ProcGlass VERSION 0.13.5 LANGUAGES C CXX)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 option(PROCGLASS_BUILD_APP "Build the Linux executable and its desktop dependencies" ON)
@@ -30,13 +30,17 @@ add_library(procglass_core STATIC src/core/GraphLayout.cpp src/core/CpuStackHist
 target_include_directories(procglass_core PUBLIC src)
 configureProcGlassTarget(procglass_core)
 
+add_library(procglass_capture STATIC src/collect/CounterValues.cpp src/collect/CpuCapture.cpp src/collect/HardwareReplay.cpp)
+target_link_libraries(procglass_capture PUBLIC procglass_core)
+configureProcGlassTarget(procglass_capture)
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(Threads REQUIRED)
     add_library(procglass_linux STATIC src/collect/linux/SystemCpu.cpp src/collect/linux/CpuRecorder.cpp
-        src/collect/linux/HardwareCounters.cpp src/collect/linux/DeviceDiscovery.cpp src/collect/linux/IoSampler.cpp src/collect/linux/GpuSampler.cpp src/collect/linux/HardwareSampler.cpp src/collect/linux/ThermalSampler.cpp src/collect/linux/HardwareReplay.cpp
+        src/collect/linux/HardwareCounters.cpp src/collect/linux/DeviceDiscovery.cpp src/collect/linux/IoSampler.cpp src/collect/linux/GpuSampler.cpp src/collect/linux/HardwareSampler.cpp src/collect/linux/ThermalSampler.cpp
         src/collect/linux/ProcessScan.cpp src/collect/linux/CgroupScan.cpp src/collect/linux/AttributionCapture.cpp src/collect/linux/WorkloadReplay.cpp
         src/collect/linux/CollectorProtocol.cpp src/collect/linux/CollectorClient.cpp)
-    target_link_libraries(procglass_linux PUBLIC procglass_core Threads::Threads PRIVATE ${CMAKE_DL_LIBS})
+    target_link_libraries(procglass_linux PUBLIC procglass_capture Threads::Threads PRIVATE ${CMAKE_DL_LIBS})
     target_include_directories(procglass_linux PUBLIC src)
     configureProcGlassTarget(procglass_linux)
 endif()
@@ -154,6 +158,11 @@ if(BUILD_TESTING)
     configureProcGlassTarget(procglass_hardware_summary_test)
     add_test(NAME core.hardware-summary COMMAND procglass_hardware_summary_test)
 
+    add_executable(procglass_hardware_capture_test tests/HardwareCaptureTest.cpp)
+    target_link_libraries(procglass_hardware_capture_test PRIVATE procglass_capture)
+    configureProcGlassTarget(procglass_hardware_capture_test)
+    add_test(NAME capture.hardware-history COMMAND procglass_hardware_capture_test)
+
     if(TARGET procglass_linux)
         add_executable(procglass_collector_protocol_test tests/CollectorProtocolTest.cpp)
         target_link_libraries(procglass_collector_protocol_test PRIVATE procglass_linux)
@@ -197,10 +206,10 @@ if(BUILD_TESTING)
         configureProcGlassTarget(procglass_gpu_sampler_test)
         add_test(NAME linux.gpu-sampler COMMAND procglass_gpu_sampler_test)
 
-        add_executable(procglass_hardware_capture_test tests/HardwareCaptureTest.cpp)
-        target_link_libraries(procglass_hardware_capture_test PRIVATE procglass_linux)
-        configureProcGlassTarget(procglass_hardware_capture_test)
-        add_test(NAME linux.hardware-capture COMMAND procglass_hardware_capture_test)
+        add_executable(procglass_thermal_sampler_test tests/ThermalSamplerTest.cpp)
+        target_link_libraries(procglass_thermal_sampler_test PRIVATE procglass_linux)
+        configureProcGlassTarget(procglass_thermal_sampler_test)
+        add_test(NAME linux.thermal-sampler COMMAND procglass_thermal_sampler_test)
         add_executable(procglass_recorder_test tests/CpuRecorderTest.cpp)
         target_link_libraries(procglass_recorder_test PRIVATE procglass_linux)
         configureProcGlassTarget(procglass_recorder_test)

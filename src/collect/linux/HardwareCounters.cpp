@@ -120,24 +120,4 @@ std::optional<std::uint64_t> pressureMicros(std::string_view rows) {
     return {};
 }
 
-std::optional<TransferRates> transferRates(DeviceCounters before, DeviceCounters after,
-                                           std::chrono::milliseconds elapsed, unsigned bytesPerUnit) {
-    if (elapsed.count() <= 0 || bytesPerUnit == 0 || before.identity != after.identity ||
-        before.generation != after.generation || after.read < before.read || after.written < before.written)
-        return {};
-    const double scale = bytesPerUnit * 1000.0 / elapsed.count();
-    return TransferRates{(after.read - before.read) * scale, (after.written - before.written) * scale};
-}
-
-std::optional<double> stallFraction(std::uint64_t before, std::uint64_t after, std::chrono::milliseconds elapsed) {
-    if (after < before || elapsed.count() <= 0)
-        return {};
-    const auto micros = after - before;
-    const auto durationMicros = 1000.0 * elapsed.count();
-    if (micros > durationMicros + 2000.0)
-        return {};
-    const double fraction = micros / durationMicros;
-    // Clock and kernel accounting boundaries can differ slightly at the sample edge.
-    return std::min(fraction, 1.0);
-}
 } // namespace procglass

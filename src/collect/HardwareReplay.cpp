@@ -1,4 +1,4 @@
-#include "collect/linux/HardwareReplay.hpp"
+#include "collect/HardwareReplay.hpp"
 #include <algorithm>
 namespace procglass {
 using namespace std::chrono_literals;
@@ -85,7 +85,7 @@ HardwareReading replayHardware(Milliseconds elapsed, const TrackingSources& sour
 }
 Temperatures replayTemperatures(Milliseconds elapsed) {
     const auto phase = (elapsed / 1s) % 20;
-    const auto rise = static_cast<float>(std::max(0l, 6 - std::abs(phase - 8)));
+    const auto rise = static_cast<float>(std::max<Milliseconds::rep>(0, 6 - std::abs(phase - 8)));
     Temperatures readings;
     readings.cpu = 43 + 6 * rise;
     readings.gpus[0] = 38 + 4 * rise;
