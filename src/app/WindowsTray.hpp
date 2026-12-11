@@ -6,12 +6,14 @@
 #include <string>
 
 union SDL_Event;
+struct _NOTIFYICONDATAW;
 
 namespace procglass {
 class WorkloadHistory;
 class WindowsTray {
   public:
-    WindowsTray(TrayHandler handler, void* context);
+    using NotifyIcon = bool (*)(unsigned long command, _NOTIFYICONDATAW& data);
+    WindowsTray(TrayHandler handler, void* context, NotifyIcon notify = nullptr);
     ~WindowsTray();
     WindowsTray(const WindowsTray&) = delete;
     WindowsTray& operator=(const WindowsTray&) = delete;

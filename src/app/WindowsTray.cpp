@@ -15,6 +15,10 @@ namespace {
 constexpr wchar_t trayClass[] = L"ProcGlass.NotificationArea";
 constexpr wchar_t activationName[] = L"org.procglass.ProcGlass.OpenTimeline.v1";
 constexpr UINT notifyMessage = WM_APP + 1;
+constexpr auto registrationGrace = 5s;
+bool shellNotify(DWORD command, NOTIFYICONDATAW& data) {
+    return Shell_NotifyIconW(command, &data) != FALSE;
+}
 constexpr int iconExtent = 32;
 constexpr UINT openCommand = 1, quitCommand = 2;
 struct DestroyOwnedIcon {
@@ -76,6 +80,7 @@ struct WindowsTray::State {
     };
     TrayHandler handler;
     void* context;
+    NotifyIcon notify;
     HINSTANCE instance{GetModuleHandleW(nullptr)};
     windows::detail::NativeHandle sessionLock;
     std::wstring sessionName;
@@ -84,7 +89,8 @@ struct WindowsTray::State {
     UINT activation{};
     Uint32 actionEvent{};
     std::vector<Item> items;
-    Milliseconds nextTooltips{}, nextRegistration{};
+    Milliseconds nextTooltips{}, nextRegistration{}, lastUpdate{};
+    std::optional<Milliseconds> lostDeadline;
     bool light{}, hardware{}, ownsClass{};
 
     [[nodiscard]] bool available() const {
@@ -112,11 +118,12 @@ struct WindowsTray::State {
         if (item.graph && !item.icon)
             item.icon = graphIcon(*item.graph);
         auto notification = data(item);
-        item.registered = Shell_NotifyIconW(NIM_ADD, &notification) != FALSE;
+        // A display change can also announce TaskbarCreated while an icon still exists.
+        item.registered = notify(NIM_ADD, notification) || notify(NIM_MODIFY, notification);
         if (item.registered) {
             notification.uVersion = NOTIFYICON_VERSION_4;
-            if (!Shell_NotifyIconW(NIM_SETVERSION, &notification)) {
-                Shell_NotifyIconW(NIM_DELETE, &notification);
+            if (!notify(NIM_SETVERSION, notification)) {
+                notify(NIM_DELETE, notification);
                 item.registered = false;
             }
         }
@@ -124,7 +131,7 @@ struct WindowsTray::State {
     void remove(Item& item) const {
         if (item.registered) {
             auto notification = data(item);
-            Shell_NotifyIconW(NIM_DELETE, &notification);
+            notify(NIM_DELETE, notification);
             item.registered = false;
         }
     }
@@ -132,7 +139,19 @@ struct WindowsTray::State {
         SDL_Event event{};
         event.type = actionEvent;
         event.user.code = static_cast<Sint32>(action);
-        SDL_PushEvent(&event);
+        if (SDL_PushEvent(&event) && action == TrayAction::hostLost)
+            PostMessageW(window, WM_NULL, 0, 0); // A recorder wake can discover loss before the first SDL window.
+    }
+    void checkRegistration(bool wasAvailable) {
+        if (available()) {
+            lostDeadline.reset();
+        } else if (wasAvailable) {
+            lostDeadline = lastUpdate + registrationGrace;
+            nextRegistration = lastUpdate + 1s;
+        } else if (lostDeadline && lastUpdate >= *lostDeadline) {
+            lostDeadline.reset();
+            post(TrayAction::hostLost);
+        }
     }
     void menu(Item& item) const {
         HMENU popup = CreatePopupMenu();
@@ -154,7 +173,7 @@ struct WindowsTray::State {
         DestroyMenu(popup);
         PostMessageW(window, WM_NULL, 0, 0);
         auto notification = data(item);
-        Shell_NotifyIconW(NIM_SETFOCUS, &notification);
+        notify(NIM_SETFOCUS, notification);
         if (command == openCommand)
             post(TrayAction::open);
         else if (command == quitCommand)
@@ -169,10 +188,10 @@ struct WindowsTray::State {
         if (!self)
             return DefWindowProcW(window, message, wParam, lParam);
         if (message == self->taskbarCreated) {
+            const bool wasAvailable = self->available();
             for (auto& item : self->items)
                 self->add(item);
-            if (!self->available())
-                self->post(TrayAction::hostLost);
+            self->checkRegistration(wasAvailable);
             return 0;
         }
         if (self->activation && message == self->activation) {
@@ -194,7 +213,8 @@ struct WindowsTray::State {
     }
 };
 
-WindowsTray::WindowsTray(TrayHandler handler, void* context) : state_(std::make_unique<State>(handler, context)) {}
+WindowsTray::WindowsTray(TrayHandler handler, void* context, NotifyIcon notify)
+    : state_(std::make_unique<State>(handler, context, notify ? notify : shellNotify)) {}
 WindowsTray::~WindowsTray() {
     stop();
 }
@@ -253,6 +273,7 @@ void WindowsTray::stop() {
     for (auto& item : state.items)
         state.remove(item);
     state.items.clear();
+    state.lostDeadline.reset();
     if (state.window)
         DestroyWindow(std::exchange(state.window, nullptr));
     if (std::exchange(state.ownsClass, false))
@@ -267,11 +288,14 @@ bool WindowsTray::needsHardware() const {
 bool WindowsTray::handleEvent(const SDL_Event& event) {
     if (!state_->actionEvent || event.type != state_->actionEvent)
         return false;
-    state_->handler(state_->context, static_cast<TrayAction>(event.user.code));
+    const auto action = static_cast<TrayAction>(event.user.code);
+    if (action != TrayAction::hostLost || !available())
+        state_->handler(state_->context, action);
     return true;
 }
 void WindowsTray::configure(const DesktopPreferences& preferences, const DeviceNames& devices, unsigned adapter) {
     auto& state = *state_;
+    const bool wasAvailable = available();
     const auto graphs = resolveGraphs(preferences.graphs, devices, adapter);
     std::vector<State::Item> next;
     next.reserve(graphs.count + 1);
@@ -299,6 +323,7 @@ void WindowsTray::configure(const DesktopPreferences& preferences, const DeviceN
             state.add(item);
     }
     state.nextTooltips = {};
+    state.checkRegistration(wasAvailable);
 }
 void WindowsTray::setLightTheme(bool light) {
     auto& state = *state_;
@@ -344,10 +369,11 @@ void WindowsTray::update(const CpuHistory& cpu, const HardwareHistory& hardware,
     auto& state = *state_;
     if (!state.window)
         return;
+    state.lastUpdate = end;
     const bool wasAvailable = available();
     const bool retry = end >= state.nextRegistration;
     if (retry)
-        state.nextRegistration = end + 5s;
+        state.nextRegistration = end + (state.lostDeadline ? 1s : 5s);
     for (auto& item : state.items) {
         const bool changed =
             item.graph && (item.row.resource == Resource::cpu ? item.graph->advance(cpu, end)
@@ -359,11 +385,10 @@ void WindowsTray::update(const CpuHistory& cpu, const HardwareHistory& hardware,
             state.add(item);
         else if (item.registered && (changed || item.iconDirty || item.tooltipDirty)) {
             auto notification = state.data(item);
-            item.registered = Shell_NotifyIconW(NIM_MODIFY, &notification) != FALSE;
+            item.registered = state.notify(NIM_MODIFY, notification);
         }
         item.iconDirty = item.tooltipDirty = false;
     }
-    if (wasAvailable && !available())
-        state.post(TrayAction::hostLost);
+    state.checkRegistration(wasAvailable);
 }
 } // namespace procglass
