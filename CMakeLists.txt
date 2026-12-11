@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(ProcGlass VERSION 0.14.3 LANGUAGES C CXX)
+project(ProcGlass VERSION 0.14.4 LANGUAGES C CXX)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 option(PROCGLASS_BUILD_APP "Build the executable and its desktop dependencies" ON)
@@ -7,7 +7,7 @@ option(PROCGLASS_BUILD_UI "Build the desktop UI dependencies and display-free UI
 option(PROCGLASS_BUILD_COLLECTOR "Build the optional Linux BPF workload collector" OFF)
 option(PROCGLASS_STAGE_PACKAGES "Stage a stripped installation of both executables in the build tree" OFF)
 option(PROCGLASS_OPTIMIZE_PACKAGE_SIZE "Discard unused code and data and use ThinLTO for the collector" OFF)
-option(PROCGLASS_WINDOWS_PACKAGE "Build the Windows GUI executable and a portable ZIP package" OFF)
+option(PROCGLASS_WINDOWS_PACKAGE "Build the Windows GUI executable for MSI and portable ZIP packaging" OFF)
 include(CTest)
 
 if(PROCGLASS_OPTIMIZE_PACKAGE_SIZE)
@@ -201,13 +201,16 @@ endif()
 
 if(PROCGLASS_WINDOWS_PACKAGE)
     if(NOT WIN32 OR NOT TARGET procglass)
-        message(FATAL_ERROR "The Windows ZIP requires the native Windows desktop target")
+        message(FATAL_ERROR "Windows packaging requires the native Windows desktop target")
     endif()
     set(CPACK_GENERATOR ZIP)
     set(CPACK_PACKAGE_NAME ProcGlass)
     set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
     set(CPACK_PACKAGE_FILE_NAME "procglass-${PROJECT_VERSION}-windows-x64")
     set(CPACK_COMPONENTS_ALL Desktop)
+    set(CPACK_PROCGLASS_BUILD_DIR "${PROJECT_BINARY_DIR}")
+    set(CPACK_PROCGLASS_WIX_DIR "${PROJECT_SOURCE_DIR}/build/tools/wix-5.0.2")
+    set(CPACK_PRE_BUILD_SCRIPTS "${PROJECT_SOURCE_DIR}/cmake/WindowsInstaller.cmake")
     include(CPack)
 endif()
 

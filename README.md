@@ -20,7 +20,7 @@ ProcGlass is a process and system monitor for Linux and Windows 11 x64. See the 
 
 ## Try it
 
-**Windows 11 x64** · Download the `windows-release` artifact from a successful [CI build](https://github.com/vordhosbnbg/procglass/actions/workflows/ci.yml?query=branch%3Amain). Extract the portable ZIP inside and run `procglass.exe`. The timeline requires a Vulkan driver. [Windows guide and supported counters](docs/WINDOWS.md) · [Build the ZIP](docs/PACKAGING.md#build-the-windows-x64-zip)
+**Windows 11 x64** · Download the `windows-release` artifact from a successful [CI build](https://github.com/vordhosbnbg/procglass/actions/workflows/ci.yml?query=branch%3Amain). Run the MSI to install for your account, or extract the portable ZIP and run `procglass.exe`. The timeline requires a Vulkan driver. [Windows guide and supported counters](docs/WINDOWS.md) · [Build the MSI and ZIP](docs/PACKAGING.md#build-the-windows-x64-packages)
 
 **Linux** · KDE Plasma on Arch Linux with a Vulkan driver is the primary tested setup. Install the build requirements before running the example. [Linux build requirements](docs/BUILDING.md#requirements)
 

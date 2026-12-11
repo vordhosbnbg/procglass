@@ -68,7 +68,7 @@ def releaseAssets(folder: Path, version: str) -> dict[Path, str]:
     base = f"procglass-{version}"
     expected = {
         folder / "arch" / "SHA256SUMS": [f"{base}-1-x86_64.pkg.tar.zst", f"{base}.tar.zst"],
-        folder / "windows" / "SHA256SUMS.windows": [f"{base}-windows-x64.zip"],
+        folder / "windows" / "SHA256SUMS.windows": [f"{base}-windows-x64.msi", f"{base}-windows-x64.zip"],
     }
     assets = {}
     for sums, names in expected.items():

@@ -1,16 +1,29 @@
 param(
     [Parameter(Mandatory)][string]$DistDir,
-    [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version
+    [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version,
+    [switch]$TestInstall
 )
 
 $ErrorActionPreference = 'Stop'
 $package = "procglass-$Version-windows-x64"
 $archive = Join-Path $DistDir "$package.zip"
-$digest = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-$manifest = Get-Content -LiteralPath (Join-Path $DistDir 'SHA256SUMS.windows') -Raw
-if ($manifest.TrimEnd("`r", "`n") -cne "$digest  $package.zip") {
-    throw 'Windows ZIP checksum or release name does not match the manifest'
+$msi = (Resolve-Path -LiteralPath (Join-Path $DistDir "$package.msi")).Path
+$manifest = @(Get-Content -LiteralPath (Join-Path $DistDir 'SHA256SUMS.windows'))
+if ($manifest.Count -ne 2) { throw 'Expected MSI and ZIP checksums' }
+foreach ($file in @($msi, $archive)) {
+    $digest = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($manifest -cnotcontains "$digest  $([IO.Path]::GetFileName($file))") {
+        throw "Windows checksum or release name does not match the manifest for $file"
+    }
 }
+$installer = New-Object -ComObject WindowsInstaller.Installer
+$database = $installer.OpenDatabase($msi, 0)
+$view = $database.OpenView("SELECT ``Value`` FROM ``Property`` WHERE ``Property`` = 'ProductVersion'")
+$view.Execute()
+if ($view.Fetch().StringData(1) -cne $Version -or $database.SummaryInformation(0).Property(7) -notlike 'x64;*') {
+    throw 'Incorrect MSI version or architecture'
+}
+$view.Close()
 $tempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
 $fixture = Join-Path $tempRoot "ProcGlass package $([guid]::NewGuid())"
 try {
@@ -46,6 +59,9 @@ try {
             throw "Packaged $argument failed with exit code $($child.ExitCode): $output $(Get-Content -LiteralPath $stderr -Raw)"
         }
         Write-Output $output.Trim()
+    }
+    if ($TestInstall) {
+        & (Join-Path $PSScriptRoot 'testWindowsInstall.ps1') -Msi $msi -Payload $tree
     }
 } finally {
     $resolved = [System.IO.Path]::GetFullPath($fixture)

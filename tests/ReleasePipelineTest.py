@@ -70,21 +70,24 @@ class ReleasePipelineTest(unittest.TestCase):
             (arch / name).write_text(name)
         (arch / "SHA256SUMS").write_text("".join(f"{checksum(file)}  {file.name}\n"
                                                 for file in sorted(arch.iterdir())))
-        package = windows / "procglass-1.0.0-windows-x64.zip"
-        package.write_bytes(b"test zip")
-        (windows / "SHA256SUMS.windows").write_bytes(f"{checksum(package)}  {package.name}\r\n".encode())
+        packages = [windows / f"procglass-1.0.0-windows-x64.{ext}" for ext in ("msi", "zip")]
+        for package in packages:
+            package.write_bytes(package.name.encode())
+        (windows / "SHA256SUMS.windows").write_bytes(
+            "".join(f"{checksum(package)}  {package.name}\r\n" for package in packages).encode())
         return artifacts
 
     def testRejectIncompleteOrCorruptedPackages(self):
         artifacts = self.stageArtifacts()
-        package = artifacts / "windows" / "procglass-1.0.0-windows-x64.zip"
-        package.unlink()
-        with self.assertRaises(FileNotFoundError):
-            releaseAssets(artifacts, "1.0.0")
-        package.write_bytes(b"unexpected content")
-        with self.assertRaisesRegex(ValueError, "SHA256SUMS.windows"):
-            releaseAssets(artifacts, "1.0.0")
-        package.write_bytes(b"test zip")
+        for ext in ("msi", "zip"):
+            package = artifacts / "windows" / f"procglass-1.0.0-windows-x64.{ext}"
+            package.unlink()
+            with self.assertRaises(FileNotFoundError):
+                releaseAssets(artifacts, "1.0.0")
+            package.write_bytes(b"unexpected content")
+            with self.assertRaisesRegex(ValueError, "SHA256SUMS.windows"):
+                releaseAssets(artifacts, "1.0.0")
+            package.write_bytes(package.name.encode())
         (artifacts / "arch" / "SHA256SUMS").write_bytes(b"")
         with self.assertRaisesRegex(ValueError, "SHA256SUMS"):
             releaseAssets(artifacts, "1.0.0")
@@ -126,7 +129,8 @@ class ReleasePipelineTest(unittest.TestCase):
                 files = list(map(Path, args[args.index("--clobber") + 1:]))
                 self.assertCountEqual([file.name for file in files],
                                       ["procglass-1.0.0-1-x86_64.pkg.tar.zst", "procglass-1.0.0.tar.zst",
-                                       "procglass-1.0.0-windows-x64.zip", "SHA256SUMS"])
+                                       "procglass-1.0.0-windows-x64.msi", "procglass-1.0.0-windows-x64.zip",
+                                       "SHA256SUMS"])
                 expected = sorted(file.name for file in files if file.name != "SHA256SUMS")
                 hashes = {file.name: checksum(file) for file in files}
                 self.assertEqual((artifacts / "SHA256SUMS").read_bytes(),

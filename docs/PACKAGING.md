@@ -44,13 +44,15 @@ makepkg --syncdeps --check
 
 ## Publish a release
 
-Every branch and tag push tests Linux and Windows and builds the Windows ZIP. Push a `vMAJOR.MINOR.PATCH` tag for a commit with the corresponding CMake version to publish a release. CI builds one Arch package from the pinned source archive and checks both installed binaries. The release job verifies both platform manifests and uploads the Arch package, Windows x64 ZIP, complete source archive, and a combined `SHA256SUMS`. It checks all four uploaded digests before publishing. The notes cover the commits since the preceding published version on that tag’s history, or the full history for the initial release.
+Every branch and tag push tests Linux and Windows and builds the Windows MSI and portable ZIP. Push a `vMAJOR.MINOR.PATCH` tag for a commit with the corresponding CMake version to publish a release. CI builds one Arch package from the pinned source archive and checks both installed binaries. The release job verifies both platform manifests and uploads the Arch package, Windows x64 MSI and ZIP, complete source archive, and a combined `SHA256SUMS`. It checks all five uploaded digests before publishing. The notes cover the commits since the preceding published version on that tag’s history, or the full history for the initial release.
 
 Use `gh workflow run ci.yml --ref BRANCH -f version_tag=vVERSION` to rehearse the release checks against a branch. Use the CMake version at that revision. The run stores `arch-release` and `windows-release` artifacts and checks their combined manifest. GitHub Release publication runs only on a pushed version tag.
 
-## Build the Windows x64 ZIP
+## Build the Windows x64 packages
 
-Initialize the pinned submodules and use an x64 Visual Studio Developer PowerShell with CMake, Ninja, and the Vulkan SDK's `glslc` available. CI stages the SDK with the official LunarG checksum before configuring. Build and verify the portable package offline after the prerequisites are present.
+Initialize the pinned submodules. Use 64-bit PowerShell 7 in a Visual Studio x64 developer environment with CMake, Ninja, an x64 .NET runtime (tested with .NET 10) and the Vulkan SDK's `glslc` on PATH. CI stages the SDK with the official LunarG checksum.
+
+Run `./tools/ci/stageWix.ps1` once before working offline. It checks the SHA-256 digests of the [WiX CLI](https://www.nuget.org/packages/wix/5.0.2) and [WiX UI](https://www.nuget.org/packages/WixToolset.UI.wixext/5.0.2) and extracts both into the build tree. Neither WiX nor .NET is required on the user's machine.
 
 ```powershell
 cmake --preset windows-msvc-package
@@ -59,23 +61,15 @@ ctest --preset windows-msvc-package
 ./tools/ci/buildWindowsPackage.ps1
 ```
 
-The script extracts `build/windows-distribution/procglass-VERSION-windows-x64.zip` to a temporary directory, checks the executable version and notices, and exercises replay and live CPU sampling from the extracted copy. The package uses the Windows GUI subsystem and a static C++ runtime. A Vulkan-capable driver is required for the window. See [running ProcGlass on Windows](WINDOWS.md).
+CPack stages the desktop once. Its pre-build script passes those exact files to WiX and CPack then creates the ZIP. Both packages contain a Windows GUI executable with a static C++ runtime. A Vulkan-capable driver is required for the window. See [running ProcGlass on Windows](WINDOWS.md).
 
-CI downloads the ZIP and its checksum onto a second Windows runner without staging the SDK or entering a compiler shell. It verifies the digest before extraction, limits PATH to the Windows system directories and repeats the display-free launch checks. To verify a downloaded `windows-release` artifact locally, unpack the artifact wrapper and run `./tools/ci/testWindowsPackage.ps1 -DistDir PATH -Version VERSION` on the directory containing the ZIP and `SHA256SUMS.windows`. Use the numeric version without a leading `v`.
+The build script verifies the two checksums in `build/windows-distribution/SHA256SUMS.windows`, MSI architecture and version, archived executable, notices, replay and live CPU sampling. For LLVM-MinGW use `windows-clang-package` and pass `-BuildDir build/windows-clang-package` to the script. To create only a local ZIP without WiX, use `cpack --config build/windows-msvc-package/CPackConfig.cmake -C Release -D CPACK_PROCGLASS_ZIP_ONLY=ON`.
 
-For local LLVM-MinGW builds, use `windows-clang-package` and pass `-BuildDir build/windows-clang-package` to the verification script.
+## Verify the Windows installer
 
-## Build the Windows installer
+CI downloads both files and their manifest onto a fresh runner without compiler or SDK setup. It limits PATH to Windows system directories, verifies the packages and tests installation with and without launch at sign-in. To check a downloaded `windows-release` artifact locally without installing, run `./tools/ci/testWindowsPackage.ps1 -DistDir PATH -Version VERSION` on the directory containing both packages and the manifest. Use the numeric version without a leading `v`.
 
-Use 64-bit PowerShell 7 and an x64 .NET runtime (tested with .NET 10). Before working offline, run `./tools/ci/stageWix.ps1` once. It checks the SHA-256 digests of the [WiX CLI](https://www.nuget.org/packages/wix/5.0.2) and [WiX UI](https://www.nuget.org/packages/WixToolset.UI.wixext/5.0.2) and extracts both into the build tree. Neither tool is required on the user's machine.
-
-After building the ZIP, extract it to a new directory. Pass the directory containing `procglass.exe` as `$payload`.
-
-```powershell
-./tools/ci/buildWindowsMsi.ps1 -Payload $payload -BuildDir build/windows-msvc-package -DistDir build/windows-distribution
-```
-
-In a disposable Windows profile, run `./tools/ci/testWindowsInstall.ps1 -Msi $msi -Payload $payload` with the path to the MSI. This installs and uninstalls the product twice. The fixture refuses to replace an existing installation or shortcuts. Add `-PreviousMsi $older` to test upgrades and downgrade rejection with a temporary preferences file. This requires an unused preferences directory. On an interactive desktop with Explorer, also pass `-RunTray` to exercise Restart Manager with the older application running.
+In a disposable Windows profile, add `-TestInstall` to test installation and removal. For upgrades extract the ZIP, then run `./tools/ci/testWindowsInstall.ps1 -Msi $msi -Payload $payload -PreviousMsi $older` with the paths to both installers and the directory containing the extracted `procglass.exe`. The test requires unused installation, shortcut and preferences paths. On an interactive desktop with Explorer, also pass `-RunTray` to exercise Restart Manager with the older application running.
 
 For unattended installation, use `msiexec /i "PATH.msi" /qn /norestart` as the intended user. Append `ADDLOCAL=Monitor,Startup` for a new installation with automatic startup. Use the same install command without feature overrides to upgrade, or `msiexec /x "PATH.msi" /qn /norestart` to remove it.
 

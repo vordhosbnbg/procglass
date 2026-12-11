@@ -14,7 +14,9 @@ $null = New-Item -ItemType Directory -Force -Path $DistDir
 $distPath = (Resolve-Path -LiteralPath $DistDir).Path
 cpack --config (Join-Path $buildPath 'CPackConfig.cmake') -C $Configuration -B $distPath
 if ($LASTEXITCODE) { throw "CPack failed with exit code $LASTEXITCODE" }
-$archive = Join-Path $distPath "$package.zip"
-$digest = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-"$digest  $package.zip" | Set-Content -LiteralPath (Join-Path $distPath 'SHA256SUMS.windows') -Encoding ascii
+$manifest = foreach ($name in @("$package.msi", "$package.zip")) {
+    $digest = (Get-FileHash -LiteralPath (Join-Path $distPath $name) -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$digest  $name"
+}
+$manifest | Set-Content -LiteralPath (Join-Path $distPath 'SHA256SUMS.windows') -Encoding ascii
 & (Join-Path $PSScriptRoot 'testWindowsPackage.ps1') -Version $version -DistDir $distPath

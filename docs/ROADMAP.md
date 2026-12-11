@@ -6,13 +6,15 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
+## In progress
+
 ### R-076 · Verify and publish both Windows packages
 
 **Depends on** R-075. Keep the portable ZIP alongside the MSI and support signing when credentials are available. Verify the full set of assets before tag publication.
 
 **Accept when** CI builds and tests both packages, the publication fixtures reject missing and altered assets, and a branch rehearsal verifies both Windows formats, Arch and source together. This completes the Windows installer group R-075 and R-076.
 
-## In progress
+In 0.14.4, CPack builds the MSI and ZIP from one staging directory. Native Windows Clang Release passed 27/27. With only Windows directories on PATH, both silent install cycles, replay and live sampling passed. Corrupting either package caused verification to stop before extraction. A ZIP-only CPack run also succeeded. The three release pipeline fixtures passed, covering both missing and altered Windows assets, combined checksums, interrupted upload recovery and all five uploaded digests. Hosted package checks and rehearsal remain pending.
 
 ### R-011 · Arm a bounded high-resolution Linux capture
 
@@ -66,7 +68,7 @@ R-064 covers the native Arch package. R-065 establishes the hosted Release build
 
 In 0.14.1 the hidden tray window accepts a [Restart Manager query](https://learn.microsoft.com/en-us/windows/win32/rstmgr/guidelines-for-applications) and requests normal desktop shutdown only after confirmation. On 2026-12-12, `windows-clang-debug` and `windows-clang-release` each passed 27/27 including a canceled and a confirmed request to the fixture's own window. An actual Windows Installer upgrade remains to be tested.
 
-Version 0.14.2 adds the [WiX package](PACKAGING.md#build-the-windows-installer) and native install fixture. On Windows 11 the Clang Release suite passed 27/27. With HTTP and HTTPS proxies pointing to an unused port, the staged WiX tools built an MSI from an extracted ZIP with spaces in the path. Silent per-user installation and removal passed with startup both off and on. The fixture matched all nine installed files against the ZIP, checked the per-user registration and shortcut targets, then verified removal. Interactive setup and upgrades are still untested.
+Version 0.14.2 adds the [WiX package](PACKAGING.md#build-the-windows-x64-packages) and native install fixture. On Windows 11 the Clang Release suite passed 27/27. With HTTP and HTTPS proxies pointing to an unused port, the staged WiX tools built an MSI from an extracted ZIP with spaces in the path. Silent per-user installation and removal passed with startup both off and on. The fixture matched all nine installed files against the ZIP, checked the per-user registration and shortcut targets, then verified removal. Interactive setup and upgrades are still untested.
 
 R-075 completed in 0.14.3. Windows 11 Clang Release passed 27/27 and the ZIP passed its version, notice, replay and CPU checks. Native silent upgrades from 0.14.2 exited the running installed tray with code zero, retained the exact preferences file, matched all installed bytes to the new ZIP and kept the selected sign-in behavior in both configurations. Windows Installer rejected the older version with the authored downgrade message. Removal left no registered product, installer markers, application directory or shortcuts. The wizard and a real sign-out were not exercised.
 
