@@ -1,4 +1,5 @@
 #include "app/DesktopLoop.hpp"
+#include "app/DesktopWindowSize.hpp"
 #include "collect/windows/NativeHandle.hpp"
 
 namespace {
@@ -9,8 +10,21 @@ struct Fixture {
     bool failed{};
 };
 constexpr auto testMessage = WM_APP + 1;
+bool checkDisplaySizes() {
+    using Size = procglass::DesktopWindowSize;
+    const SDL_Rect large{1920, 0, 3840, 2080};
+    const auto first = Size::scaled(Size::initial, 1.f, 2.f, large);
+    const auto resized = Size::scaled({2200, 1500}, 2.f, 1.5f, large);
+    const auto returnTrip = Size::scaled(resized, 1.5f, 2.f, large);
+    const auto small = Size::scaled(Size::initial, 1.f, 2.f, {0, 0, 1366, 728});
+    const auto fallback = Size::scaled(Size::initial, 1.f, 0.f, {});
+    return first.x == 1800 && first.y == 1200 && resized.x == 1650 && resized.y == 1125 && returnTrip.x == 2200 &&
+           returnTrip.y == 1500 && small.x == 1366 && small.y == 728 && fallback.x == 900 && fallback.y == 600;
+}
 } // namespace
 int main() {
+    if (!checkDisplaySizes())
+        return 1;
     using procglass::DesktopLoop;
     const auto notification = procglass::windows::detail::ownHandle(CreateEventW(nullptr, TRUE, TRUE, nullptr));
     if (!notification)

@@ -1,6 +1,7 @@
 #include "app/Desktop.hpp"
 #include "app/DesktopLoop.hpp"
 #include "app/DesktopPlatform.hpp"
+#include "app/DesktopWindowSize.hpp"
 #include "app/DisplayFrameClock.hpp"
 #include "app/FrameWork.hpp"
 #include "app/HardwareTimeline.hpp"
@@ -247,9 +248,10 @@ class Desktop {
         if (!window_) {
             if (!SDL_WasInit(SDL_INIT_VIDEO) && !SDL_Init(SDL_INIT_VIDEO))
                 return reportSdlFailure();
+            const auto size = windowSize_.first();
             window_ = SDL_CreateWindow(
                 source_ != DesktopSource::replay ? "ProcGlass — Live hardware history" : "ProcGlass — Hardware replay",
-                900, 600,
+                size.x, size.y,
                 SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_BORDERLESS | SDL_WINDOW_HIGH_PIXEL_DENSITY);
             if (!window_)
                 return reportSdlFailure();
@@ -299,6 +301,7 @@ class Desktop {
         }
         const float density = SDL_GetWindowPixelDensity(window_);
         const float scale = SDL_GetWindowDisplayScale(window_);
+        windowSize_.refresh(window_, scale);
         const bool light = portalLight_.value_or(SDL_GetSystemTheme() == SDL_SYSTEM_THEME_LIGHT);
         auto& appearance = timeline_.appearance();
         appearance.setDesktop(light, density > 0 ? scale / density : 0.f);
@@ -697,6 +700,7 @@ class Desktop {
     DesktopTray tray_;
     std::optional<bool> portalLight_;
     SDL_Window* window_{};
+    DesktopWindowSize windowSize_;
     std::unique_ptr<TimelineRenderer> renderer_;
     HardwareTimeline timeline_;
     TitleBar titleBar_;
