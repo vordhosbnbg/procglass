@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: read
+  packages: read
 
 defaults:
   run:
@@ -20,29 +21,22 @@ jobs:
   release-build:
     name: Clang Release and CTest
     runs-on: ubuntu-24.04
-    container: archlinux:base-devel
+    container: &arch_ci
+      image: ghcr.io/vordhosbnbg/procglass-build@sha256:6d4dd4b4c87a44067197e7a5d9a329e0f31aa7d733c9d85828acbbeef0d4f792
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
     timeout-minutes: 25
     outputs:
       version-tag: ${{ steps.tag.outputs.name }}
     steps:
-      - name: Install build dependencies
-        run: >-
-          pacman -Syu --noconfirm --needed git python clang cmake ninja pkgconf librsvg shaderc
-          vulkan-headers vulkan-icd-loader libglvnd zstd glib2 dbus wayland wayland-protocols
-          libxkbcommon libdecor libx11 libxext libxcursor libxfixes libxi libxrandr libxss libxtst
       - name: Check out the revision and pinned submodules
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           submodules: recursive
           persist-credentials: false
-      - name: Configure
-        run: cmake --preset linux-clang-release
-      - name: Build
-        run: cmake --build --preset linux-clang-release
-      - name: Test
-        run: |
-          ctest --preset linux-clang-release
-          python -B tests/ReleasePipelineTest.py
+      - name: Build and test Clang Release
+        run: bash tools/ci/buildRelease.sh
       - name: Select the release or rehearsal version
         id: tag
         if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
@@ -61,53 +55,18 @@ jobs:
     needs: release-build
     if: needs.release-build.outputs.version-tag != ''
     runs-on: ubuntu-24.04
-    container: archlinux:base-devel
+    container: *arch_ci
     timeout-minutes: 30
     env:
       TAG: ${{ needs.release-build.outputs.version-tag }}
     steps:
-      - name: Install source staging dependencies
-        run: pacman -Syu --noconfirm --needed git python zstd
       - name: Check out the tag and pinned submodules
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           submodules: recursive
           persist-credentials: false
-      - name: Verify the tag and stage the pinned archive
-        run: |
-          stage="$GITHUB_WORKSPACE/build/arch-stage"
-          useradd --create-home package-builder
-          python tools/prepareArchPackage.py --tag "$TAG" --output "$stage"
-          chown -R package-builder: "$stage"
-      - name: Install recipe dependencies and build offline from the staged archive
-        working-directory: build/arch-stage
-        run: |
-          runuser -u package-builder -- makepkg --printsrcinfo > package.srcinfo
-          mapfile -t dependencies < <(awk -F ' = ' '/^[[:space:]]*(make)?depends = / {print $2}' package.srcinfo | sort -u)
-          pacman -S --noconfirm --needed "${dependencies[@]}"
-          runuser -u package-builder -- makepkg --noconfirm --check
-      - name: Check installed packages and prepare release assets
-        working-directory: build/arch-stage
-        run: |
-          version=${TAG#v}
-          desktop="procglass-$version-1-x86_64.pkg.tar.zst"
-          collector="procglass-collector-$version-1-x86_64.pkg.tar.zst"
-          pacman -U --noconfirm "$desktop" "$collector"
-          test "$(procglass --version | cut -d ' ' -f 2)" = "$version"
-          procglass --replay | grep -Fx 'Replay CPU mean 50.0%, coverage 3000 / 4000 ms'
-          test "$(/usr/lib/procglass/procglass-collector --version)" = "ProcGlass collector $version"
-          systemd-analyze verify procglass-collector.socket procglass-collector.service
-          for executable in /usr/bin/procglass /usr/lib/procglass/procglass-collector; do
-            readelf --wide --sections "$executable" > sections.txt
-            if grep -Eq '\.symtab|\.debug_' sections.txt; then exit 1; fi
-            grep -q '\.dynsym' sections.txt
-            grep -q '\.rela.dyn' sections.txt
-            grep -q '\.eh_frame ' sections.txt
-          done
-          mkdir ../release
-          cp "$desktop" "$collector" "procglass-$version.tar.zst" ../release/
-          cd ../release
-          LC_ALL=C bash -c 'sha256sum -- *.tar.zst > SHA256SUMS'
+      - name: Build and inspect both Arch packages
+        run: bash tools/ci/buildArchPackages.sh "$TAG"
       - name: Store verified release assets
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
