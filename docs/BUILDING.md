@@ -1,0 +1,66 @@
+# Build and develop ProcGlass
+
+## Requirements
+
+The desktop build uses CMake 3.28 or newer, Ninja, Clang with a C++23 standard library that supports `std::expected`, Vulkan headers and loader, `glslc`, `rsvg-convert`, Zstandard, and development packages for GLib/GIO and the SDL desktop backends. The desktop window requires a working Vulkan driver. CMake reports the SDL backends it enables.
+
+On Arch Linux, install the following build dependencies for Wayland and X11.
+
+```sh
+sudo pacman -S --needed base-devel clang cmake ninja pkgconf \
+  vulkan-headers vulkan-icd-loader shaderc librsvg zstd glib2 dbus libglvnd \
+  wayland wayland-protocols libxkbcommon libdecor \
+  libx11 libxext libxcursor libxfixes libxi libxrandr libxss libxtst
+```
+
+The BPF helper has separate build and kernel requirements. [Build the collector](BPF-COLLECTOR.md)
+
+## Build and test
+
+Use the recursive clone in the [README](../README.md#try-it) for a new checkout. Run `git submodule update --init --recursive` after a plain clone or after pulling changes to dependency pins. Configure and build work offline once the pinned sources and system libraries are present. [Dependency pins and licenses](DEPENDENCIES.md)
+
+```sh
+cmake --preset linux-clang-debug
+cmake --build --preset linux-clang-debug
+ctest --preset linux-clang-debug
+```
+
+Use `linux-clang-release` for performance measurements. Each preset has a separate directory under `build/`. Reserve `linux-clang-package` for packaging validation and release builds. [Packaging](PACKAGING.md)
+
+After a Release build, run `cmake --install build/linux-clang-release --prefix "$HOME/.local"` to install the desktop executable, launcher, icon, and license notices for your user. The launcher expects the installation’s `bin` directory on the desktop session’s `PATH`.
+
+## Headless builds and checks
+
+Use a separate build directory to work on the history or Linux collection libraries without fetching the desktop dependencies.
+
+```sh
+cmake -S . -B build/headless -G Ninja -DPROCGLASS_BUILD_APP=OFF
+cmake --build build/headless
+ctest --test-dir build/headless --output-on-failure
+```
+
+The desktop executable also provides display-free commands.
+
+| Command | Result |
+| --- | --- |
+| `procglass --help` | Available launch modes and options. |
+| `procglass --version` | ProcGlass, SDL, and Dear ImGui versions. |
+| `procglass --replay` | Deterministic check reporting 50.0% mean CPU over 3000 of 4000 ms. One second has no reading. |
+| `procglass --sample` | Live one-second Linux CPU check using two aggregate readings from `/proc/stat`. Idle and I/O-wait count as idle for this measure, and guest ticks are included in user and nice. |
+
+## Frame diagnostics
+
+Run with `PROCGLASS_TRACE_FRAMES=1` and save stderr. Trace records include sample arrivals, visible state, capture range, window submissions and paint attempts, including retries. Run `python3 tools/summarizeFrameWork.py frames.log` to group work by wake cause and inspect chart preparation, layout, uploads, ImGui allocations, submissions, and presentations. On Wayland, the summary also shows confirmed presentations, discards, and frame spacing when available. `damage_rects` counts the rectangles sent on a partial presentation. Set `PROCGLASS_FULL_WINDOW_DAMAGE=1` for a full-window reference run. Leave tracing off for CPU timing runs. [Rendering measurement method](performance/chart-rendering.md#workload)
+
+## Source layout
+
+| Location | Responsibility |
+| --- | --- |
+| `src/core/` | Portable intervals, bounded history, and range summaries. |
+| `src/collect/linux/` | Linux device and workload counters and their interpretation. |
+| `src/app/` | Desktop lifecycle, Plasma tray, and timeline renderer. |
+| `tests/` | Production library checks and headless executable replay. |
+| `cmake/` | Dependency targets and build options. |
+| `external/` | Pinned dependency submodules. |
+
+[Contributor guidance](../AGENTS.md) · [Development roadmap](ROADMAP.md)
