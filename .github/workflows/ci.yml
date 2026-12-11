@@ -47,7 +47,7 @@ jobs:
 
   windows-desktop:
     name: Windows desktop, MSI and portable ZIP
-    runs-on: windows-2025
+    runs-on: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.PROCGLASS_SIGNING_RUNNER || 'windows-2025' }}
     timeout-minutes: 30
     steps:
       - name: Check out the revision and pinned submodules
@@ -78,7 +78,20 @@ jobs:
         run: ./tools/ci/stageWix.ps1
       - name: Build, test and verify the desktop packages
         shell: pwsh
+        env:
+          PROCGLASS_SIGNING_RUNNER: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.PROCGLASS_SIGNING_RUNNER || '' }}
+          PROCGLASS_SIGNING_THUMBPRINT: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.PROCGLASS_SIGNING_THUMBPRINT || '' }}
+          PROCGLASS_TIMESTAMP_URL: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.PROCGLASS_TIMESTAMP_URL || '' }}
         run: |
+          if ($env:PROCGLASS_SIGNING_RUNNER -or $env:PROCGLASS_SIGNING_THUMBPRINT -or $env:PROCGLASS_TIMESTAMP_URL) {
+              if (!$env:PROCGLASS_SIGNING_RUNNER -or !$env:PROCGLASS_SIGNING_THUMBPRINT -or !$env:PROCGLASS_TIMESTAMP_URL) {
+                  throw 'Configure the signing runner, certificate thumbprint and timestamp URL together'
+              }
+              $version = Select-String -LiteralPath CMakeLists.txt -Pattern '^project\(ProcGlass VERSION (\d+\.\d+\.\d+) '
+              if (!$version -or $env:GITHUB_REF_NAME -cne "v$($version.Matches[0].Groups[1].Value)") {
+                  throw 'The signing tag must match the CMake version'
+              }
+          }
           $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
           $installation = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           if (!$installation) { throw 'MSVC C++ desktop tools were not found' }
@@ -121,6 +134,8 @@ jobs:
           path: ${{ runner.temp }}/windows-release
       - name: Check both packages, replay, live sampling and per-user installation
         shell: pwsh
+        env:
+          PROCGLASS_SIGNING_THUMBPRINT: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.PROCGLASS_SIGNING_THUMBPRINT || '' }}
         run: |
           $version = Select-String -LiteralPath CMakeLists.txt -Pattern '^project\(ProcGlass VERSION (\d+\.\d+\.\d+) '
           if (!$version) { throw 'Missing CMake version' }

@@ -6,6 +6,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'windowsSigning.ps1')
 $package = "procglass-$Version-windows-x64"
 $archive = Join-Path $DistDir "$package.zip"
 $msi = (Resolve-Path -LiteralPath (Join-Path $DistDir "$package.msi")).Path
@@ -17,6 +18,7 @@ foreach ($file in @($msi, $archive)) {
         throw "Windows checksum or release name does not match the manifest for $file"
     }
 }
+Assert-ProcGlassSignature $msi
 $installer = New-Object -ComObject WindowsInstaller.Installer
 $database = $installer.OpenDatabase($msi, 0)
 $view = $database.OpenView("SELECT ``Value`` FROM ``Property`` WHERE ``Property`` = 'ProductVersion'")
@@ -31,6 +33,7 @@ try {
     Expand-Archive -LiteralPath $archive -DestinationPath $fixture
     $tree = Join-Path $fixture $package
     $exe = Join-Path $tree 'procglass.exe'
+    Assert-ProcGlassSignature $exe
     if ((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -ne $Version) {
         throw 'Archived executable version does not match the ZIP'
     }

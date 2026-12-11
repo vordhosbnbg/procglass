@@ -18,6 +18,8 @@ In 0.14.4, CPack builds the MSI and ZIP from one staging directory. Native Windo
 
 Version 0.14.5 adds an offline upgrade test to the Windows build job. Native Clang Release passed 27/27. The temporary baseline installer used version 0.0.0 and the same payload. Both startup choices survived the upgrade, downgrade rejection and removal checks passed, and only the real MSI, ZIP and manifest reached the distribution directory. This fixture covers installer behavior without launching the desktop. R-075 records the separate running upgrade between two application versions.
 
+In 0.14.6 [optional signing](PACKAGING.md#sign-the-windows-packages) covers the shared executable and MSI. Windows Clang Release passed 27/27 and all four unsigned installation and upgrade cycles passed. With a nonexistent thumbprint, SignTool failed and CPack produced no packages. An incomplete configuration and an unsigned package with a required signer were also rejected. No trusted signing certificate was available to exercise successful timestamping or the signing runner.
+
 ### R-011 · Arm a bounded high-resolution Linux capture
 
 **Depends on** R-005, R-008. **Area** Tracing. Decide which additional detail is affordable during a bounded recording.

@@ -65,6 +65,14 @@ CPack stages the desktop once. Its pre-build script passes those exact files to 
 
 The build script verifies the two checksums in `build/windows-distribution/SHA256SUMS.windows`, MSI architecture and version, archived executable, notices, replay and live CPU sampling. For LLVM-MinGW use `windows-clang-package` and pass `-BuildDir build/windows-clang-package` to the script. To create only a local ZIP without WiX, use `cpack --config build/windows-msvc-package/CPackConfig.cmake -C Release -D CPACK_PROCGLASS_ZIP_ONLY=ON`.
 
+## Sign the Windows packages
+
+Signing is optional. For a signed build, put the Windows SDK's [SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool) on PATH. Set `PROCGLASS_SIGNING_THUMBPRINT` to the 40 hexadecimal digits identifying a trusted code-signing certificate in the current user's store, and `PROCGLASS_TIMESTAMP_URL` to the provider's RFC 3161 server. The private key must be available to the signing account. Timestamping requires network access.
+
+The package script signs the staged executable before either package is created, then signs the finished MSI. It uses SHA-256 for file and timestamp digests. Both signatures must be trusted, timestamped and match the configured signer. An incomplete signing configuration or failed signature stops packaging. The ZIP is covered by its checksum and contains the signed executable.
+
+For version tag pushes, set the two values above as repository variables and set `PROCGLASS_SIGNING_RUNNER` to the label of a trusted disposable Windows runner with that certificate, Explorer-independent installer support and the build prerequisites. Restrict signing runner access to trusted release workflows and protect version tags. Keep private keys out of the repo and workflow inputs. The fresh runner checks both signatures again. With all three variables unset the build is unsigned. Branch builds and manual rehearsals use ordinary hosted runners without signing.
+
 ## Verify the Windows installer
 
 CI passes `-TestUpgrade` to `buildWindowsPackage.ps1` on a disposable Windows runner. The test builds a temporary MSI with product version 0.0.0 from the same payload, upgrades to the real MSI, tests downgrade rejection and removes the installation. The fixture stays outside the distribution directory.
