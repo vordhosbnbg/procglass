@@ -44,9 +44,9 @@ makepkg --syncdeps --check
 
 ## Publish a release
 
-Every branch and tag push runs the ordinary Clang Release build and CTest. Push a `vMAJOR.MINOR.PATCH` tag for a commit with the corresponding CMake version to publish a release. CI builds one Arch package from the pinned source archive and checks both installed binaries. The release includes the package, the complete source archive, and `SHA256SUMS`. The notes cover the commits since the preceding published version on that tag’s history, or the full history for the initial release.
+Every branch and tag push tests Linux and Windows and builds the Windows ZIP. Push a `vMAJOR.MINOR.PATCH` tag for a commit with the corresponding CMake version to publish a release. CI builds one Arch package from the pinned source archive and checks both installed binaries. The release job verifies both platform manifests and uploads the Arch package, Windows x64 ZIP, complete source archive, and a combined `SHA256SUMS`. It checks all four uploaded digests before publishing. The notes cover the commits since the preceding published version on that tag’s history, or the full history for the initial release.
 
-Use `gh workflow run ci.yml --ref BRANCH -f version_tag=vVERSION` to rehearse the release checks against a branch. Use the CMake version at that revision. The run builds and stores the release assets as a workflow artifact. GitHub Release publication runs only on a pushed version tag.
+Use `gh workflow run ci.yml --ref BRANCH -f version_tag=vVERSION` to rehearse the release checks against a branch. Use the CMake version at that revision. The run stores `arch-release` and `windows-release` artifacts and checks their combined manifest. GitHub Release publication runs only on a pushed version tag.
 
 ## Build the Windows x64 ZIP
 

@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
-from publishRelease import checksum, git, publish, releaseNotes, previousTag, verifyVersion
+from publishRelease import checksum, git, publish, releaseAssets, releaseNotes, previousTag, verifyVersion
 
 
 class ReleasePipelineTest(unittest.TestCase):
@@ -60,14 +60,39 @@ class ReleasePipelineTest(unittest.TestCase):
         self.assertIn("Merge feature", notes)
         self.assertIn("/compare/v1.0.0...v1.1.0", notes)
 
+    def stageArtifacts(self):
+        artifacts = self.root / "artifacts"
+        arch = artifacts / "arch"
+        windows = artifacts / "windows"
+        arch.mkdir(parents=True)
+        windows.mkdir()
+        for name in ("procglass-1.0.0-1-x86_64.pkg.tar.zst", "procglass-1.0.0.tar.zst"):
+            (arch / name).write_text(name)
+        (arch / "SHA256SUMS").write_text("".join(f"{checksum(file)}  {file.name}\n"
+                                                for file in sorted(arch.iterdir())))
+        package = windows / "procglass-1.0.0-windows-x64.zip"
+        package.write_bytes(b"test zip")
+        (windows / "SHA256SUMS.windows").write_bytes(f"{checksum(package)}  {package.name}\r\n".encode())
+        return artifacts
+
+    def testRejectIncompleteOrCorruptedPackages(self):
+        artifacts = self.stageArtifacts()
+        package = artifacts / "windows" / "procglass-1.0.0-windows-x64.zip"
+        package.unlink()
+        with self.assertRaises(FileNotFoundError):
+            releaseAssets(artifacts, "1.0.0")
+        package.write_bytes(b"unexpected content")
+        with self.assertRaisesRegex(ValueError, "SHA256SUMS.windows"):
+            releaseAssets(artifacts, "1.0.0")
+        package.write_bytes(b"test zip")
+        (artifacts / "arch" / "SHA256SUMS").write_bytes(b"")
+        with self.assertRaisesRegex(ValueError, "SHA256SUMS"):
+            releaseAssets(artifacts, "1.0.0")
+        self.assertFalse((artifacts / "SHA256SUMS").exists())
+
     def testPartialUploadAndPublishedRerun(self):
         head = git(self.root, "rev-parse", "HEAD").decode().strip()
-        artifacts = self.root / "artifacts"
-        artifacts.mkdir()
-        for name in ("procglass-1.0.0-1-x86_64.pkg.tar.zst", "procglass-1.0.0.tar.zst"):
-            (artifacts / name).write_text(name)
-        (artifacts / "SHA256SUMS").write_text("".join(f"{checksum(file)}  {file.name}\n"
-                                                     for file in sorted(artifacts.iterdir())))
+        artifacts = self.stageArtifacts()
 
         releases = []
         mutations = []
@@ -100,7 +125,12 @@ class ReleasePipelineTest(unittest.TestCase):
                 self.assertTrue(releases[0]["draft"])
                 files = list(map(Path, args[args.index("--clobber") + 1:]))
                 self.assertCountEqual([file.name for file in files],
-                                      ["procglass-1.0.0-1-x86_64.pkg.tar.zst", "procglass-1.0.0.tar.zst", "SHA256SUMS"])
+                                      ["procglass-1.0.0-1-x86_64.pkg.tar.zst", "procglass-1.0.0.tar.zst",
+                                       "procglass-1.0.0-windows-x64.zip", "SHA256SUMS"])
+                expected = sorted(file.name for file in files if file.name != "SHA256SUMS")
+                hashes = {file.name: checksum(file) for file in files}
+                self.assertEqual((artifacts / "SHA256SUMS").read_bytes(),
+                                 "".join(f"{hashes[name]}  {name}\n" for name in expected).encode())
                 uploaded[:] = [{"name": file.name, "digest": f"sha256:{checksum(file)}", "state": "uploaded"}
                                for file in files]
                 if interrupted:

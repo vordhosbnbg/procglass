@@ -24,7 +24,9 @@ Native Clang/Ninja Debug and Release passed 25/25, including zero first-party al
 
 **Accept when** a fresh recursive checkout builds offline after documented prerequisites, a clean Windows installation runs replay and live capture, native lifecycle and performance checks are recorded, and both operating systems pass their relevant CTest presets. This completes the Windows support group R-068 through R-074 once R-073's capability qualification also passes.
 
-Version 0.13.23 adds versioned native GUI ZIP presets for MSVC and LLVM-MinGW. The local LLVM-MinGW package build passed 25/25 and produced a 2.82 MiB ZIP. File properties and the version command agreed. Replay and machine CPU sampling ran from an extracted directory with spaces. PE imports showed no compiler, SDL or Vulkan DLL dependency beyond Windows components. The hosted desktop job stages the checksum-pinned LunarG SDK and builds and verifies the MSVC package. Hosted results and installation on a separate clean Windows image are pending.
+Version 0.13.23 adds versioned native GUI ZIP presets for MSVC and LLVM-MinGW. The local LLVM-MinGW package build passed 25/25 and produced a 2.82 MiB ZIP. File properties and the version command agreed. Replay and machine CPU sampling ran from an extracted directory with spaces. PE imports showed no compiler, SDL or Vulkan DLL dependency beyond Windows components. The [hosted desktop job](https://github.com/vordhosbnbg/procglass/actions/runs/48885112308) staged the checksum-pinned LunarG SDK and verified the MSVC package.
+
+Version 0.13.26 includes the verified Windows ZIP in the tag workflow with the Arch package and pinned source archive. All three Python release fixtures passed locally, including missing and modified inputs, CRLF handling, the combined manifest and interrupted upload recovery. Native Clang Release passed 26/26 and the extracted ZIP passed version, sample, replay and notice checks. The workflow rehearsal checks both manifests without publishing. A separate clean Windows desktop with Vulkan remains untested.
 
 ### R-071 · Record native Windows hardware and process history
 
