@@ -9,7 +9,6 @@
 
 #include <atomic>
 #include <bit>
-#include <cmath>
 #include <mutex>
 #include <system_error>
 #include <thread>
@@ -19,9 +18,6 @@ using namespace std::chrono_literals;
 namespace {
 ClockReading midpoint(ClockReading begin, ClockReading end) {
     return {begin.boot + (end.boot - begin.boot) / 2, begin.awake + (end.awake - begin.awake) / 2};
-}
-bool remainedAwake(ClockReading begin, ClockReading end) {
-    return std::abs(((end.boot - begin.boot) - (end.awake - begin.awake)).count()) <= 2;
 }
 struct Workloads {
     ProcessScan scan;

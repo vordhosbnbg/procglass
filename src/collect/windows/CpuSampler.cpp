@@ -1,6 +1,6 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
-#include "collect/windows/CpuSampler.hpp"
+#include "collect/windows/CpuContinuity.hpp"
 #include "collect/windows/PerformanceQuery.hpp"
 #include "core/CpuStackHistory.hpp"
 #include <pdh.h>
@@ -13,8 +13,7 @@
 #include <string_view>
 
 namespace procglass::windows {
-namespace {
-std::optional<unsigned> cpuPosition(std::wstring_view name) {
+std::optional<unsigned> detail::cpuPosition(std::wstring_view name) {
     const auto comma = name.find(L',');
     if (comma == name.npos)
         return {};
@@ -35,6 +34,33 @@ std::optional<unsigned> cpuPosition(std::wstring_view name) {
     return *group * 64 + *cpu;
 }
 
+bool detail::CpuContinuity::accept(CpuSource source, unsigned online, const LogicalCpuCounters& readings) {
+    const bool baseline = source_ == CpuSource::unavailable;
+    bool valid = source != CpuSource::unavailable && online && (baseline || (source == source_ && online == online_));
+    if (source == CpuSource::performanceCounters) {
+        unsigned count{};
+        for (std::size_t i = 0; i < readings.size(); ++i) {
+            if (!readings[i])
+                continue;
+            ++count;
+            if (!baseline &&
+                (i >= previous_.size() || !previous_[i] || readings[i]->busyTicks < previous_[i]->busyTicks ||
+                 readings[i]->idleTicks < previous_[i]->idleTicks))
+                valid = false;
+        }
+        valid &= count == online;
+    }
+    // Omit this observation. The next complete reading establishes a new baseline.
+    source_ = valid ? source : CpuSource::unavailable;
+    online_ = online;
+    if (valid && source == CpuSource::performanceCounters)
+        previous_.assign(readings.begin(), readings.end());
+    else
+        previous_.clear();
+    return valid;
+}
+
+namespace {
 bool add(std::uint64_t& total, std::uint64_t value) {
     if (value > std::numeric_limits<std::uint64_t>::max() - total)
         return false;
@@ -52,8 +78,7 @@ struct CpuSampler::State {
     std::array<detail::CounterArray, 3> raw;
     LogicalCpuCounters logical;
     std::vector<unsigned char> seen;
-    CpuSource source{CpuSource::unavailable};
-    bool sampled{};
+    detail::CpuContinuity continuity;
     State() {
         if (!query)
             return;
@@ -68,7 +93,7 @@ struct CpuSampler::State {
                 break;
             }
     }
-    bool readPerformance(CpuCounters& aggregate, LogicalCpuCounters* output) {
+    bool readPerformance(CpuCounters& aggregate, unsigned expected) {
         if (!query.collect())
             return false;
         std::fill(logical.begin(), logical.end(), std::nullopt);
@@ -79,7 +104,9 @@ struct CpuSampler::State {
             if (!readings)
                 return false;
             for (const auto& item : *readings) {
-                const auto position = cpuPosition(item.szName);
+                if (!item.szName)
+                    return false;
+                const auto position = detail::cpuPosition(item.szName);
                 if (!position)
                     continue; // Exclude per-group and machine _Total instances.
                 if (logical.size() <= *position) {
@@ -104,7 +131,7 @@ struct CpuSampler::State {
                     complete = false;
             }
         }
-        unsigned online = 0;
+        unsigned online{};
         aggregate = {};
         for (unsigned i = 0; i < logical.size(); ++i) {
             if (!seen[i]) {
@@ -116,25 +143,21 @@ struct CpuSampler::State {
                 complete = false;
             ++online;
         }
-        const auto expected = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
-        if (!complete || !expected || online != expected)
-            return false;
-        if (output)
-            output->assign(logical.begin(), logical.end());
-        return true;
+        return complete && online == expected;
     }
 };
 
 CpuSampler::CpuSampler() : state_(std::make_unique<State>()) {}
 CpuSampler::~CpuSampler() = default;
 CpuSource CpuSampler::source() const {
-    return state_->source;
+    return state_->continuity.source();
 }
 bool CpuSampler::read(CpuCounters& aggregate, LogicalCpuCounters* logical) {
     if (logical)
         logical->clear();
     auto next = CpuSource::unavailable;
-    if (state_->readPerformance(aggregate, logical))
+    const auto online = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+    if (state_->readPerformance(aggregate, online))
         next = CpuSource::performanceCounters;
     else if (GetActiveProcessorGroupCount() == 1) {
         FILETIME idle{}, kernel{}, user{};
@@ -146,12 +169,11 @@ bool CpuSampler::read(CpuCounters& aggregate, LogicalCpuCounters* logical) {
             }
         }
     }
-    if (next != CpuSource::performanceCounters && logical)
-        logical->clear();
-    const bool changed = state_->sampled && state_->source != CpuSource::unavailable && next != state_->source;
-    state_->source = next;
-    state_->sampled = true;
-    return next != CpuSource::unavailable && !changed;
+    if (!state_->continuity.accept(next, online, state_->logical))
+        return false;
+    if (next == CpuSource::performanceCounters && logical)
+        logical->assign(state_->logical.begin(), state_->logical.end());
+    return true;
 }
 
 std::optional<MemoryReading> readMemory() {

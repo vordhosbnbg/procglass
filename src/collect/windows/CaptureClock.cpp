@@ -3,6 +3,7 @@
 #include "collect/windows/CaptureClock.hpp"
 #include <windows.h>
 
+#include <cstdlib>
 #include <realtimeapiset.h>
 
 namespace procglass::windows {
@@ -18,6 +19,10 @@ NativeClock readClock() {
     return {first + (last - first) / 2, awake};
 }
 } // namespace
+bool remainedAwake(ClockReading begin, ClockReading end) {
+    return end.boot >= begin.boot && end.awake >= begin.awake &&
+           std::abs(((end.boot - begin.boot) - (end.awake - begin.awake)).count()) <= 2;
+}
 CaptureClock::CaptureClock() {
     const auto origin = readClock();
     bootOrigin_ = origin.boot;

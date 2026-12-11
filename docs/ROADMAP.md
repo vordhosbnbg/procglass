@@ -54,6 +54,7 @@ Version 0.13.18 connects the live readers to a Windows worker with a waitable ti
 
 The [source probe](performance/attribution.md#windows-process-source) supports a 500 ms process cadence as the initial Windows setting. Native Clang/Ninja Debug and Release passed 16/16, including an idle-reader fixture that observed later hardware and process samples, independently retained the older view and interrupted a long timer during shutdown. The portable fixtures cover ring eviction and simulated suspend gaps. Native resume, desktop integration and closed-window build measurements remain pending.
 
+Version 0.13.27 discards CPU observations when an individual logical timer regresses or the active positions change, even if both machine totals still increase. The previous logical readings are bounded by the same 8,192 positions. Native Clang Debug and Release passed 27/27, including sparse counters spanning two groups, missing readings, source changes, masked resets, and a simulated 150 ms sleep within the ordinary sampling tolerance. The live hardware fixture still reported zero warmed allocations. The fixture injects paired clock readings. Physical suspend, hotplug and hosts above 64 logical CPUs remain unverified.
 
 ### R-072 · Deliver the native Windows tray and timeline lifecycle
 

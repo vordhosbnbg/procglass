@@ -5,6 +5,7 @@ namespace procglass::windows {
 struct ClockReading {
     Milliseconds boot, awake;
 };
+[[nodiscard]] bool remainedAwake(ClockReading begin, ClockReading end);
 class CaptureClock {
   public:
     CaptureClock();
