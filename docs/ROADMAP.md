@@ -20,6 +20,8 @@ In 0.13.1, the image definition and rebuild workflow passed shell syntax checks 
 
 A local OCI registry round trip verified the push digest and pulled the same `linux/amd64` image back by digest. `actionlint` accepted the proposed shared container configuration for the two jobs. The GitHub default branch still predates the workflows, so the first hosted dispatch and GHCR digest remain pending.
 
+A Docker daemon with an empty image store pulled that digest from the local registry. Two separate containers with networking disabled and fresh checkouts of `8b84f11` each passed 27/27 CTest checks. The `v0.13.1` package rehearsal installed both packages, checked the units and ELF sections, and verified the source and package checksums. The rollout and rollback procedure is recorded in the [package guide](PACKAGING.md#rebuild-the-arch-ci-image).
+
 ### R-011 · Arm a bounded high-resolution Linux capture
 
 **Depends on** R-005, R-008. **Area** Tracing. Decide which additional detail is affordable during a bounded recording.
