@@ -27,12 +27,42 @@ if ($UpgradeFixture) {
 $license = Get-Content -LiteralPath (Join-Path $payloadPath 'licenses/LICENSE') -Raw
 $rtf = $license.Replace('\', '\\').Replace('{', '\{').Replace('}', '\}') -replace '\r?\n', '\par '
 $licensePath = Join-Path ([System.IO.Path]::GetTempPath()) "ProcGlass-$([guid]::NewGuid()).rtf"
+$banner = [IO.Path]::ChangeExtension($licensePath, 'banner.bmp')
+$dialog = [IO.Path]::ChangeExtension($licensePath, 'dialog.bmp')
+
+function Write-WizardBitmap([string]$path, [int]$height) {
+    # WixUI reserves a white background for its text and places the navigation buttons below the image.
+    $bitmap = [Drawing.Bitmap]::new(493, $height, [Drawing.Imaging.PixelFormat]::Format24bppRgb)
+    $canvas = $panel = $null
+    try {
+        $canvas = [Drawing.Graphics]::FromImage($bitmap)
+        $canvas.Clear([Drawing.Color]::White)
+        $canvas.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+        if ($height -eq 58) {
+            $canvas.DrawImage($logo, 439, 7, 44, 44)
+        } else {
+            $panel = [Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(12, 40, 45))
+            $canvas.FillRectangle($panel, 0, 0, 158, $height)
+            $canvas.DrawImage($logo, 23, 48, 112, 112)
+        }
+        $bitmap.Save($path, [Drawing.Imaging.ImageFormat]::Bmp)
+    } finally {
+        if ($panel) { $panel.Dispose() }
+        if ($canvas) { $canvas.Dispose() }
+        $bitmap.Dispose()
+    }
+}
+
+$logo = [Drawing.Image]::FromFile((Join-Path $BuildDir 'generated/icons/icon-256.png'))
 try {
+    Write-WizardBitmap $banner 58
+    Write-WizardBitmap $dialog 312
     "{\rtf1\ansi\deff0{\fonttbl{\f0 Segoe UI;}}\f0\fs18 $rtf}" | Set-Content -LiteralPath $licensePath -Encoding ascii
     & $wix build $source -arch x64 -ext $ui -d "Version=$version" -d "Payload=$payloadPath" `
-        -d "Icon=$icon" -d "License=$licensePath" -pdbtype none -wx -o $msi
+        -d "Icon=$icon" -d "License=$licensePath" -d "Banner=$banner" -d "Dialog=$dialog" -pdbtype none -wx -o $msi
     if ($LASTEXITCODE) { throw "WiX build failed with exit code $LASTEXITCODE" }
     if (!$UpgradeFixture) { Set-ProcGlassSignature $msi }
 } finally {
-    Remove-Item -LiteralPath $licensePath -ErrorAction SilentlyContinue
+    $logo.Dispose()
+    Remove-Item -LiteralPath $licensePath, $banner, $dialog -ErrorAction SilentlyContinue
 }

@@ -20,6 +20,8 @@ Version 0.14.5 adds an offline upgrade test to the Windows build job. Native Cla
 
 In 0.14.6 [optional signing](PACKAGING.md#sign-the-windows-packages) covers the shared executable and MSI. Windows Clang Release passed 27/27 and all four unsigned installation and upgrade cycles passed. With a nonexistent thumbprint, SignTool failed and CPack produced no packages. An incomplete configuration and an unsigned package with a required signer were also rejected. No trusted signing certificate was available to exercise successful timestamping or the signing runner.
 
+Version 0.14.7 uses the desktop icon in both WiX wizard layouts. On Windows 11 the 0.14.6 wizard showed the MIT license, required monitor, optional sign-in feature off by default and final review page. The 0.14.7 welcome and license pages showed the new artwork clear of the text. Both previews were canceled before installation. Windows Clang Release passed 27/27. Silent installation, shortcut checks and removal passed with each startup choice.
+
 ### R-011 · Arm a bounded high-resolution Linux capture
 
 **Depends on** R-005, R-008. **Area** Tracing. Decide which additional detail is affordable during a bounded recording.
