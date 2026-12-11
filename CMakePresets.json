@@ -79,6 +79,16 @@
       "name": "windows-clang-ui-release",
       "inherits": "windows-clang-headless-release",
       "cacheVariables": { "PROCGLASS_BUILD_UI": "ON" }
+    },
+    {
+      "name": "windows-clang-debug",
+      "inherits": "windows-clang-ui-debug",
+      "cacheVariables": { "PROCGLASS_BUILD_APP": "ON" }
+    },
+    {
+      "name": "windows-clang-release",
+      "inherits": "windows-clang-ui-release",
+      "cacheVariables": { "PROCGLASS_BUILD_APP": "ON" }
     }
   ],
   "buildPresets": [
@@ -90,7 +100,9 @@
     { "name": "windows-msvc-headless-debug", "configurePreset": "windows-msvc-headless", "configuration": "Debug" },
     { "name": "windows-msvc-headless-release", "configurePreset": "windows-msvc-headless", "configuration": "Release" },
     { "name": "windows-clang-ui-debug", "configurePreset": "windows-clang-ui-debug" },
-    { "name": "windows-clang-ui-release", "configurePreset": "windows-clang-ui-release" }
+    { "name": "windows-clang-ui-release", "configurePreset": "windows-clang-ui-release" },
+    { "name": "windows-clang-debug", "configurePreset": "windows-clang-debug" },
+    { "name": "windows-clang-release", "configurePreset": "windows-clang-release" }
   ],
   "testPresets": [
     { "name": "linux-clang-debug", "configurePreset": "linux-clang-debug", "output": { "outputOnFailure": true } },
@@ -101,6 +113,8 @@
     { "name": "windows-msvc-headless-debug", "configurePreset": "windows-msvc-headless", "configuration": "Debug", "output": { "outputOnFailure": true } },
     { "name": "windows-msvc-headless-release", "configurePreset": "windows-msvc-headless", "configuration": "Release", "output": { "outputOnFailure": true } },
     { "name": "windows-clang-ui-debug", "configurePreset": "windows-clang-ui-debug", "output": { "outputOnFailure": true } },
-    { "name": "windows-clang-ui-release", "configurePreset": "windows-clang-ui-release", "output": { "outputOnFailure": true } }
+    { "name": "windows-clang-ui-release", "configurePreset": "windows-clang-ui-release", "output": { "outputOnFailure": true } },
+    { "name": "windows-clang-debug", "configurePreset": "windows-clang-debug", "output": { "outputOnFailure": true } },
+    { "name": "windows-clang-release", "configurePreset": "windows-clang-release", "output": { "outputOnFailure": true } }
   ]
 }

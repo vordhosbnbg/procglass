@@ -47,11 +47,22 @@ cmake --build --preset windows-clang-headless-debug
 ctest --preset windows-clang-headless-debug
 ```
 
-Use `windows-clang-headless-release` for the equivalent optimized checks. These presets currently build the shared history, capture conversion, replay and chart preparation libraries; native Windows desktop integration is tracked separately in R-072 of the [roadmap](ROADMAP.md).
+Use `windows-clang-headless-release` for the equivalent optimized checks. These presets build portable libraries, native Windows collectors and headless fixtures.
 
 From an x64 Visual Studio Developer PowerShell with MSVC, Ninja and CMake on `PATH`, run the same fixtures through `cmake --preset windows-msvc-headless`, `cmake --build --preset windows-msvc-headless-debug` and `ctest --preset windows-msvc-headless-debug`. Substitute `release` in the build and test commands for the optimized configuration. CI discovers the installed C++ desktop toolchain with `vswhere` and initializes its developer shell before building; the preset is independent of the Visual Studio IDE version. Native desktop checks remain separate.
 
 For the display-free SDL/ImGui UI fixtures on Windows, initialize the pinned submodules and install the Vulkan SDK, then use `windows-clang-ui-debug` or `windows-clang-ui-release` for configure, build and CTest. These presets enable `PROCGLASS_BUILD_UI` while leaving the desktop executable off. Font compression builds from the pinned Zstandard source; the native icon build tool uses Windows software rendering. They require neither pkg-config, GLib nor a Unix SVG tool. The ordinary headless presets still skip the UI dependencies.
+
+The Windows 11 x64 desktop build also needs `glslc` from the Vulkan SDK on `PATH`. Use a native LLVM-MinGW shell with CMake and Ninja. Initialize the submodules before configuring.
+
+```powershell
+cmake --preset windows-clang-release
+cmake --build --preset windows-clang-release
+ctest --preset windows-clang-release
+./build/windows-clang-release/procglass.exe --show-window --tray-replay
+```
+
+Use `windows-clang-debug` for the equivalent debug build. Launch without arguments to capture CPU, physical RAM, disk, network and Windows process CPU and working sets. ProcGlass saves desktop preferences to `%LOCALAPPDATA%\ProcGlass\settings.ini`. Native qualification is listed in R-071 and R-072 of the [roadmap](ROADMAP.md).
 
 The desktop executable also provides display-free commands.
 
@@ -60,7 +71,7 @@ The desktop executable also provides display-free commands.
 | `procglass --help` | Available launch modes and options. |
 | `procglass --version` | ProcGlass, SDL, and Dear ImGui versions. |
 | `procglass --replay` | Deterministic check reporting 50.0% mean CPU over 3000 of 4000 ms. One second has no reading. |
-| `procglass --sample` | Live one-second Linux CPU check using two aggregate readings from `/proc/stat`. Idle and I/O-wait count as idle for this measure, and guest ticks are included in user and nice. |
+| `procglass --sample` | Live one-second CPU check. Linux uses aggregate `/proc/stat` readings. Windows uses the native machine CPU counters. |
 
 ## Frame diagnostics
 

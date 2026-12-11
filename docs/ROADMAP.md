@@ -59,6 +59,10 @@ Version 0.13.19 separates desktop event waits, deadlines and theme observation f
 
 Version 0.13.20 adds the Windows preference store in the user's Local AppData directory. It supports the existing graph keys and escapes, bounds reads to 4 MiB, and flushes and replaces the file through a temporary sibling path. Native Clang/Ninja Debug and Release passed 17/17 with the shared round-trip fixture, including a Unicode directory, escaped device IDs, invalid values and an explicitly empty chart layout. The executable has yet to connect this backend.
 
+Version 0.13.21 builds the same timeline controller and Vulkan renderer on Windows. The native shell tray checks registration before allowing a hidden startup, restores icons on the Explorer broadcast and routes input to the controller. Windows uses SDL hit testing for window movement and display refresh deadlines for frame pacing. `--show-window` overrides the startup preference for one launch. Native Clang/Ninja Debug and Release passed 25/25, including CLI replay. The live `--sample` command also passed.
+
+On Windows 11 x64 with the GeForce RTX 3080 Ti, the real tray registered before any renderer existed. Both the replay and live Vulkan windows rendered at the host's 200% Windows scale. Escape closed replay to the tray and released the renderer. The submission count stayed at 126 while replay history continued past 38 seconds. Live capture showed CPU and physical RAM, and the trace recorded 107 process samples in a recent workload frame. Ctrl+Q exited the live app. Tray-click reopening, the actual Explorer restart, and physical display/DPI changes remain unverified.
+
 
 ### R-011 · Arm a bounded high-resolution Linux capture
 

@@ -1,0 +1,335 @@
+#include "app/WindowsTray.hpp"
+#include "app/TrayGraph.hpp"
+#include "app/TrayReadings.hpp"
+#include "collect/windows/NativeHandle.hpp"
+
+#include <shellapi.h>
+
+#include <SDL3/SDL_events.h>
+
+#include <array>
+#include <cstdio>
+
+namespace procglass {
+namespace {
+constexpr wchar_t trayClass[] = L"ProcGlass.NotificationArea";
+constexpr UINT notifyMessage = WM_APP + 1;
+constexpr int iconExtent = 32;
+constexpr UINT openCommand = 1, quitCommand = 2;
+struct DestroyOwnedIcon {
+    void operator()(HICON handle) const noexcept {
+        DestroyIcon(handle);
+    }
+};
+using Icon = std::unique_ptr<std::remove_pointer_t<HICON>, DestroyOwnedIcon>;
+
+Icon graphIcon(const TrayGraph& graph) {
+    BITMAPINFO description{};
+    description.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    description.bmiHeader.biWidth = iconExtent;
+    description.bmiHeader.biHeight = -iconExtent; // Top-down BGRA for the icon DIB.
+    description.bmiHeader.biPlanes = 1;
+    description.bmiHeader.biBitCount = 32;
+    void* bits{};
+    const auto color = CreateDIBSection(nullptr, &description, DIB_RGB_COLORS, &bits, nullptr, 0);
+    const std::array<std::uint32_t, iconExtent> zeros{};
+    const auto mask = CreateBitmap(iconExtent, iconExtent, 1, 1, zeros.data());
+    Icon icon;
+    if (color && mask && bits) {
+        auto* pixel = static_cast<std::uint32_t*>(bits);
+        for (const auto& argb : graph.pixels())
+            *pixel++ = (std::uint32_t{argb[0]} << 24) | (std::uint32_t{argb[1]} << 16) | (std::uint32_t{argb[2]} << 8) |
+                       argb[3];
+        ICONINFO info{TRUE, 0, 0, mask, color};
+        icon.reset(CreateIconIndirect(&info));
+    }
+    if (mask)
+        DeleteObject(mask);
+    if (color)
+        DeleteObject(color);
+    return icon;
+}
+
+void appendTooltip(std::array<wchar_t, 128>& buffer, std::string_view text) {
+    const auto end = std::ranges::find(buffer, L'\0');
+    const auto spare = buffer.end() - end - 1;
+    if (spare <= 0 || text.empty())
+        return;
+    std::array<wchar_t, 128> wide{};
+    const int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()),
+                                          wide.data(), static_cast<int>(wide.size()));
+    if (count > 0 && count <= spare)
+        std::copy_n(wide.begin(), count, end);
+}
+} // namespace
+
+struct WindowsTray::State {
+    struct Item {
+        GraphRow row;
+        std::optional<TrayGraph> graph;
+        Icon icon;
+        HoverContributors ranking;
+        std::array<wchar_t, 128> tooltip{};
+        UINT id{};
+        bool registered{}, iconDirty{true}, tooltipDirty{};
+    };
+    TrayHandler handler;
+    void* context;
+    HINSTANCE instance{GetModuleHandleW(nullptr)};
+    HWND window{};
+    UINT taskbarCreated{};
+    Uint32 actionEvent{};
+    std::vector<Item> items;
+    Milliseconds nextTooltips{}, nextRegistration{};
+    bool light{}, hardware{}, ownsClass{};
+
+    [[nodiscard]] bool available() const {
+        return std::ranges::any_of(items, &Item::registered);
+    }
+    [[nodiscard]] HICON currentIcon(const Item& item) const {
+        if (item.icon)
+            return item.icon.get();
+        if (auto resource = LoadIconW(instance, MAKEINTRESOURCEW(101)))
+            return resource;
+        return LoadIconW(nullptr, MAKEINTRESOURCEW(32512)); // IDI_APPLICATION
+    }
+    [[nodiscard]] NOTIFYICONDATAW data(const Item& item) const {
+        NOTIFYICONDATAW notification{};
+        notification.cbSize = sizeof(notification);
+        notification.hWnd = window;
+        notification.uID = item.id;
+        notification.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+        notification.uCallbackMessage = notifyMessage;
+        notification.hIcon = currentIcon(item);
+        std::ranges::copy(item.tooltip, notification.szTip);
+        return notification;
+    }
+    void add(Item& item) const {
+        if (item.graph && !item.icon)
+            item.icon = graphIcon(*item.graph);
+        auto notification = data(item);
+        item.registered = Shell_NotifyIconW(NIM_ADD, &notification) != FALSE;
+        if (item.registered) {
+            notification.uVersion = NOTIFYICON_VERSION_4;
+            if (!Shell_NotifyIconW(NIM_SETVERSION, &notification)) {
+                Shell_NotifyIconW(NIM_DELETE, &notification);
+                item.registered = false;
+            }
+        }
+    }
+    void remove(Item& item) const {
+        if (item.registered) {
+            auto notification = data(item);
+            Shell_NotifyIconW(NIM_DELETE, &notification);
+            item.registered = false;
+        }
+    }
+    void post(TrayAction action) const {
+        SDL_Event event{};
+        event.type = actionEvent;
+        event.user.code = static_cast<Sint32>(action);
+        SDL_PushEvent(&event);
+    }
+    void menu(Item& item) const {
+        HMENU popup = CreatePopupMenu();
+        if (!popup)
+            return;
+        AppendMenuW(popup, MF_STRING, openCommand, L"Open ProcGlass");
+        AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(popup, MF_STRING, quitCommand, L"Quit");
+        POINT anchor{};
+        NOTIFYICONIDENTIFIER identifier{sizeof(NOTIFYICONIDENTIFIER), window, item.id, {}};
+        RECT area{};
+        if (SUCCEEDED(Shell_NotifyIconGetRect(&identifier, &area)))
+            anchor = {area.left, area.top};
+        else
+            GetCursorPos(&anchor);
+        SetForegroundWindow(window);
+        const auto command = TrackPopupMenu(popup, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, anchor.x, anchor.y,
+                                            0, window, nullptr);
+        DestroyMenu(popup);
+        PostMessageW(window, WM_NULL, 0, 0);
+        auto notification = data(item);
+        Shell_NotifyIconW(NIM_SETFOCUS, &notification);
+        if (command == openCommand)
+            post(TrayAction::open);
+        else if (command == quitCommand)
+            post(TrayAction::quit);
+    }
+    static LRESULT CALLBACK dispatch(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
+        if (message == WM_NCCREATE) {
+            const auto* request = reinterpret_cast<const CREATESTRUCTW*>(lParam);
+            SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(request->lpCreateParams));
+        }
+        auto* self = reinterpret_cast<State*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+        if (!self)
+            return DefWindowProcW(window, message, wParam, lParam);
+        if (message == self->taskbarCreated) {
+            for (auto& item : self->items)
+                self->add(item);
+            if (!self->available())
+                self->post(TrayAction::hostLost);
+            return 0;
+        }
+        if (message == notifyMessage) {
+            const auto item = std::ranges::find(self->items, HIWORD(lParam), &Item::id);
+            if (item == self->items.end())
+                return 0;
+            const auto action = LOWORD(lParam);
+            if (action == WM_LBUTTONUP || action == NIN_KEYSELECT)
+                self->post(TrayAction::toggleWindow);
+            else if (action == WM_CONTEXTMENU)
+                self->menu(*item);
+            return 0;
+        }
+        return DefWindowProcW(window, message, wParam, lParam);
+    }
+};
+
+WindowsTray::WindowsTray(TrayHandler handler, void* context) : state_(std::make_unique<State>(handler, context)) {}
+WindowsTray::~WindowsTray() {
+    stop();
+}
+bool WindowsTray::start() {
+    auto& state = *state_;
+    if (state.window)
+        return available();
+    state.actionEvent = SDL_RegisterEvents(1);
+    state.taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
+    if (!state.actionEvent || !state.taskbarCreated)
+        return false;
+    WNDCLASSEXW description{};
+    description.cbSize = sizeof(description);
+    description.hInstance = state.instance;
+    description.lpszClassName = trayClass;
+    description.lpfnWndProc = State::dispatch;
+    state.ownsClass = RegisterClassExW(&description) != 0;
+    if (!state.ownsClass && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
+        return false;
+    // Explorer broadcasts TaskbarCreated to top-level windows. This window stays hidden.
+    state.window = CreateWindowExW(WS_EX_TOOLWINDOW, trayClass, nullptr, WS_POPUP, 0, 0, 0, 0, nullptr, nullptr,
+                                   state.instance, &state);
+    if (state.window)
+        for (auto& item : state.items)
+            state.add(item);
+    return available();
+}
+void WindowsTray::stop() {
+    auto& state = *state_;
+    for (auto& item : state.items)
+        state.remove(item);
+    state.items.clear();
+    if (state.window)
+        DestroyWindow(std::exchange(state.window, nullptr));
+    if (std::exchange(state.ownsClass, false))
+        UnregisterClassW(trayClass, state.instance);
+}
+bool WindowsTray::available() const {
+    return state_->available();
+}
+bool WindowsTray::needsHardware() const {
+    return state_->hardware;
+}
+bool WindowsTray::handleEvent(const SDL_Event& event) {
+    if (!state_->actionEvent || event.type != state_->actionEvent)
+        return false;
+    state_->handler(state_->context, static_cast<TrayAction>(event.user.code));
+    return true;
+}
+void WindowsTray::configure(const DesktopPreferences& preferences, const DeviceNames& devices, unsigned adapter) {
+    auto& state = *state_;
+    const auto graphs = resolveGraphs(preferences.graphs, devices, adapter);
+    std::vector<State::Item> next;
+    next.reserve(graphs.count + 1);
+    state.hardware = false;
+    for (unsigned i = 0; i < graphs.count; ++i) {
+        const auto row = graphs.rows[i];
+        const auto spec = preferences.graphs.rows ? (*preferences.graphs.rows)[i] : GraphSpec{row.resource, {}};
+        if (!preferences.trayEnabled(spec.resource, spec.device))
+            continue;
+        auto& item = next.emplace_back();
+        item.row = row;
+        item.graph.emplace(iconExtent, row.resource, state.light);
+        appendTooltip(item.tooltip, resourceLabel(row.resource));
+        state.hardware |= row.resource != Resource::cpu;
+    }
+    if (next.empty())
+        appendTooltip(next.emplace_back().tooltip, "ProcGlass");
+    for (auto& item : state.items)
+        state.remove(item);
+    state.items.swap(next);
+    for (unsigned i = 0; i < state.items.size(); ++i) {
+        auto& item = state.items[i];
+        item.id = i + 1;
+        if (state.window)
+            state.add(item);
+    }
+    state.nextTooltips = {};
+}
+void WindowsTray::setLightTheme(bool light) {
+    auto& state = *state_;
+    if (std::exchange(state.light, light) == light)
+        return;
+    for (auto& item : state.items)
+        if (item.graph) {
+            item.graph->setLightTheme(light);
+            item.iconDirty = true;
+        }
+}
+bool WindowsTray::tooltipsDue(Milliseconds end, bool refresh) const {
+    return available() && (refresh || end >= state_->nextTooltips);
+}
+void WindowsTray::refreshTooltips(const CpuHistory& cpu, const HardwareHistory& hardware, Milliseconds end,
+                                  const WorkloadHistory* workloads, unsigned count) {
+    state_->nextTooltips = end + 1s;
+    for (auto& item : state_->items) {
+        if (!item.graph)
+            continue;
+        std::array<wchar_t, 128> text{};
+        const auto reading = latestReading(cpu, hardware, item.row, end);
+        appendTooltip(text, resourceLabel(item.row.resource));
+        appendTooltip(text, " ");
+        appendTooltip(text, formatValue(reading.value, reading.unit).data());
+        if (workloads && count && std::isfinite(reading.value))
+            if (const auto* ranked = trayContributors(item.ranking, *workloads,
+                                                      {.resource = item.row.resource, .device = item.row.slot}, end))
+                for (const auto& contributor : ranked->rows(count)) {
+                    const auto name = workloads->metadata(contributor.subject.slot).name();
+                    if (name.size() <= 60) {
+                        appendTooltip(text, "\n");
+                        appendTooltip(text, name);
+                    }
+                }
+        if (text != item.tooltip) {
+            item.tooltip = text;
+            item.tooltipDirty = true;
+        }
+    }
+}
+void WindowsTray::update(const CpuHistory& cpu, const HardwareHistory& hardware, Milliseconds end) {
+    auto& state = *state_;
+    if (!state.window)
+        return;
+    const bool wasAvailable = available();
+    const bool retry = end >= state.nextRegistration;
+    if (retry)
+        state.nextRegistration = end + 5s;
+    for (auto& item : state.items) {
+        const bool changed =
+            item.graph && (item.row.resource == Resource::cpu ? item.graph->advance(cpu, end)
+                                                              : item.graph->advance(hardware, item.row, end));
+        if (item.graph && (changed || item.iconDirty))
+            if (auto refreshed = graphIcon(*item.graph))
+                item.icon = std::move(refreshed);
+        if (!item.registered && retry)
+            state.add(item);
+        else if (item.registered && (changed || item.iconDirty || item.tooltipDirty)) {
+            auto notification = state.data(item);
+            item.registered = Shell_NotifyIconW(NIM_MODIFY, &notification) != FALSE;
+        }
+        item.iconDirty = item.tooltipDirty = false;
+    }
+    if (wasAvailable && !available())
+        state.post(TrayAction::hostLost);
+}
+} // namespace procglass

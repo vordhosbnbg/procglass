@@ -1,7 +1,10 @@
 #pragma once
 
 #include "app/ChartLayer.hpp"
+#include "app/DisplayFrameClock.hpp"
+#ifndef _WIN32
 #include "app/PresentationTrace.hpp"
+#endif
 #include "app/ScrollDamage.hpp"
 #include "app/Swapchain.hpp"
 #include "app/VulkanCharts.hpp"
@@ -14,7 +17,6 @@
 #include <string_view>
 
 namespace procglass {
-class WaylandFrameClock;
 class TimelineRenderer {
   public:
     TimelineRenderer() = default;
@@ -30,7 +32,7 @@ class TimelineRenderer {
     ChartLayer& layer() {
         return *layer_;
     }
-    bool present(WaylandFrameClock* clock = nullptr);
+    bool present(DisplayFrameClock* clock = nullptr);
     bool needsRebuild() const {
         return rebuild_;
     }
@@ -61,7 +63,9 @@ class TimelineRenderer {
     bool retainedFrame_{};
     ScrollDamage damage_;
     bool incrementalPresent_{}, previousScroll_{};
+#ifndef _WIN32
     std::unique_ptr<PresentationTrace> presentationTrace_;
+#endif
     bool sdlBackend_{};
     bool gpuBackend_{};
     bool rebuild_{}, relayout_{};

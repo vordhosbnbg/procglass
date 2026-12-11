@@ -1,17 +1,15 @@
 #include "app/Desktop.hpp"
 #include "app/DesktopLoop.hpp"
+#include "app/DesktopPlatform.hpp"
+#include "app/DisplayFrameClock.hpp"
 #include "app/FrameWork.hpp"
 #include "app/HardwareTimeline.hpp"
-#include "app/PlasmaTray.hpp"
 #include "app/TimelineRenderer.hpp"
 #include "app/TitleBar.hpp"
-#include "app/WaylandFrameClock.hpp"
 #include "app/WindowIcon.hpp"
-#include "app/WindowMove.hpp"
 #include "collect/CaptureSchedule.hpp"
 #include "collect/HardwareReplay.hpp"
 #include "collect/WorkloadReplay.hpp"
-#include "collect/linux/CpuRecorder.hpp"
 #include "core/WorkloadHistory.hpp"
 #include <imgui_impl_sdl3.h>
 #include <imgui_internal.h>
@@ -93,27 +91,34 @@ class Desktop {
         renderer_.reset();
         windowMove_.reset();
         SDL_DestroyWindow(window_);
+        stopTray(tray_);
         SDL_Quit();
     }
-    int run() {
+    int run(bool showWindow) {
         savedPreferences_ = loadPreferences(settingsPath_);
         timeline_.setPreferences(savedPreferences_);
-        const char* trace = std::getenv("PROCGLASS_TRACE_FRAMES");
-        traceFrames_ = trace && std::string_view(trace) == "1";
+        const char* traceSetting = std::getenv("PROCGLASS_TRACE_FRAMES");
+        traceFrames_ = traceSetting && std::string_view(traceSetting) == "1";
         SDL_SetAppMetadata("ProcGlass", PROCGLASS_VERSION, "org.procglass.ProcGlass");
         SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
         SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+        if (!initializeDesktopEvents()) {
+            reportSdlFailure();
+            return 1;
+        }
+        if (SDL_WasInit(SDL_INIT_VIDEO))
+            timeline_.appearance().setDesktop(SDL_GetSystemTheme() == SDL_SYSTEM_THEME_LIGHT,
+                                              timeline_.appearance().scale());
         if (source_ != DesktopSource::replay) {
             if (source_ == DesktopSource::workloads)
-                workloads_ = std::make_unique<WorkloadHistory>(workloadOptions_.fast ? WorkloadHistory::fastFrameLimit
-                                                                                     : WorkloadHistory::frameLimit);
-            auto result = CpuRecorder::start(bool(workloads_), savedPreferences_.graphs, workloadOptions_);
+                workloads_ = std::make_unique<WorkloadHistory>(processFrameCapacity(workloadOptions_));
+            auto result = startDesktopRecorder(bool(workloads_), savedPreferences_.graphs, workloadOptions_);
             if (!result) {
                 std::fprintf(stderr, "ProcGlass recorder: %s\n", result.error().c_str());
                 return 1;
             }
             recorder_ = std::move(*result);
-            loop_.watchRecorder(recorder_->notificationFd());
+            loop_.watchRecorder(recorderNotification(*recorder_));
         } else {
             replay_ = std::make_unique<CpuCapture>(replayDevices(), ReplayCpuReading::ticksPerSecond);
             replayTracking_ = resolveGraphs(savedPreferences_.graphs, replay_->snapshot().devices).tracking;
@@ -129,7 +134,9 @@ class Desktop {
         configureTray();
         const bool trayAvailable = tray_.start();
         updateTray();
-        if ((!trayAvailable || !savedPreferences_.startMinimizedInTray) && !openWindow())
+        if (traceFrames_)
+            trace(trayAvailable ? "tray-start" : "tray-unavailable");
+        if ((showWindow || !trayAvailable || !savedPreferences_.startMinimizedInTray) && !openWindow())
             return 1;
         return loop_.run() && !failed_ ? 0 : 1;
     }
@@ -229,7 +236,7 @@ class Desktop {
 
     bool openWindow() {
         if (!window_) {
-            if (!SDL_Init(SDL_INIT_VIDEO))
+            if (!SDL_WasInit(SDL_INIT_VIDEO) && !SDL_Init(SDL_INIT_VIDEO))
                 return reportSdlFailure();
             window_ = SDL_CreateWindow(
                 source_ != DesktopSource::replay ? "ProcGlass — Live hardware history" : "ProcGlass — Hardware replay",
@@ -237,7 +244,7 @@ class Desktop {
                 SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_BORDERLESS | SDL_WINDOW_HIGH_PIXEL_DENSITY);
             if (!window_)
                 return reportSdlFailure();
-            windowMove_ = std::make_unique<WindowMove>(window_);
+            windowMove_ = std::make_unique<DesktopWindowMove>(window_);
             customBar_ = SDL_SetWindowHitTest(
                 window_,
                 [](SDL_Window* w, const SDL_Point* p, void* data) {
@@ -333,8 +340,21 @@ class Desktop {
     }
 
     void pumpEvents(unsigned causes = 0) {
+        if (pumping_) {
+            pendingCauses_ |= causes;
+            return;
+        }
+        pumping_ = true;
+        struct PumpGuard {
+            bool& active;
+            ~PumpGuard() {
+                active = false;
+            }
+        } guard{pumping_};
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
+            if (handleTrayEvent(tray_, event))
+                continue;
             if (renderer_ && ImGui_ImplSDL3_ProcessEvent(&event)) {
                 if (event.type >= SDL_EVENT_MOUSE_MOTION && event.type <= SDL_EVENT_MOUSE_WHEEL)
                     causes |= pointerInput;
@@ -379,11 +399,16 @@ class Desktop {
             case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
             case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
             case SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED:
-                refreshAppearance();
+                if (window_)
+                    refreshAppearance();
+                else if (event.type == SDL_EVENT_SYSTEM_THEME_CHANGED)
+                    applyDesktopTheme(SDL_GetSystemTheme() == SDL_SYSTEM_THEME_LIGHT);
                 causes |= windowChange;
                 break;
             }
         }
+        if (!window_)
+            return;
         // Wayland reports compositor minimization as occlusion and restoration as exposure.
         // Take the final flags after draining events; an expose can also accompany a hidden resize.
         const auto flags = SDL_GetWindowFlags(window_);
@@ -438,6 +463,8 @@ class Desktop {
             renderer_.reset();
             timeline_.releaseHardwarePlots();
             releaseRenderer_ = false;
+            if (traceFrames_)
+                trace("renderer-released");
         }
         // A Wayland callback drives the next commit. A missed acquisition has no
         // commit to carry a callback. Retry it on the display clock as on other backends.
@@ -579,8 +606,10 @@ class Desktop {
                 }
             }
             savedPreferences_ = preferences;
-            if (!savePreferences(settingsPath_, savedPreferences_))
-                std::fprintf(stderr, "ProcGlass could not save %s\n", settingsPath_.c_str());
+            if (!savePreferences(settingsPath_, savedPreferences_)) {
+                const auto utf8Path = settingsPath_.u8string();
+                std::fprintf(stderr, "ProcGlass could not save %s\n", reinterpret_cast<const char*>(utf8Path.c_str()));
+            }
         }
         tray_.setLightTheme(timeline_.appearance().light());
         if (trayChanged)
@@ -647,7 +676,7 @@ class Desktop {
     DesktopLoop loop_;
     CpuSnapshot snapshot_;
     std::unique_ptr<WorkloadHistory> workloads_;
-    std::unique_ptr<CpuRecorder> recorder_;
+    std::unique_ptr<DesktopRecorder> recorder_;
     std::unique_ptr<CpuCapture> replay_;
     std::unique_ptr<WorkloadReplay> workloadReplay_;
     SamplingInterval samplingInterval_;
@@ -656,27 +685,28 @@ class Desktop {
     std::int64_t replayOriginUs_{};
     Milliseconds replayThermalAt_{};
     unsigned trayAdapter_{missingDevice};
-    PlasmaTray tray_;
+    DesktopTray tray_;
     std::optional<bool> portalLight_;
     SDL_Window* window_{};
     std::unique_ptr<TimelineRenderer> renderer_;
     HardwareTimeline timeline_;
     TitleBar titleBar_;
-    std::unique_ptr<WindowMove> windowMove_;
+    std::unique_ptr<DesktopWindowMove> windowMove_;
     bool customBar_{};
-    WaylandFrameClock frameClock_;
+    DisplayFrameClock frameClock_;
     std::int64_t refreshUs_{16667}, nextFrameUs_{};
     unsigned pendingCauses_{};
     bool visible_{};
     bool failed_{};
     bool traceFrames_{};
+    bool pumping_{};
     bool releaseRenderer_{}, retryPresentation_{};
     std::uint64_t submittedBeforeClose_{};
 };
 } // namespace
 
-int runDesktop(DesktopSource source, WorkloadOptions options) {
-    return Desktop{source, options}.run();
+int runDesktop(DesktopSource source, WorkloadOptions options, bool showWindow) {
+    return std::make_unique<Desktop>(source, options)->run(showWindow);
 }
 
 } // namespace procglass

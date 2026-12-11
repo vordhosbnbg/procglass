@@ -3,5 +3,5 @@
 
 namespace procglass {
 enum class DesktopSource { live, workloads, replay };
-int runDesktop(DesktopSource source, WorkloadOptions options = {});
+int runDesktop(DesktopSource source, WorkloadOptions options = {}, bool showWindow = false);
 } // namespace procglass

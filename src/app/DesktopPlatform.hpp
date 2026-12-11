@@ -1,0 +1,73 @@
+#pragma once
+#include "collect/linux/WorkloadOptions.hpp"
+#include "core/WorkloadHistory.hpp"
+
+#if defined(_WIN32)
+#include "app/WindowsTray.hpp"
+#include "collect/windows/Recorder.hpp"
+
+#include <SDL3/SDL.h>
+
+namespace procglass {
+using DesktopRecorder = windows::Recorder;
+using DesktopTray = WindowsTray;
+class TitleBar;
+
+class DesktopWindowMove {
+  public:
+    explicit DesktopWindowMove(SDL_Window*) {}
+    bool available() const {
+        return false;
+    }
+    bool handle(const SDL_Event&, const TitleBar&, bool) {
+        return false;
+    }
+};
+
+inline bool initializeDesktopEvents() {
+    // SDL's Win32 event pump dispatches the hidden tray window too.
+    return SDL_Init(SDL_INIT_VIDEO);
+}
+inline auto startDesktopRecorder(bool workloads, const GraphLayout& graphs, WorkloadOptions) {
+    return DesktopRecorder::start(workloads, graphs);
+}
+inline auto recorderNotification(const DesktopRecorder& recorder) {
+    return reinterpret_cast<std::intptr_t>(recorder.notification());
+}
+inline auto processFrameCapacity(WorkloadOptions) {
+    return DesktopRecorder::processFrames;
+}
+inline bool handleTrayEvent(DesktopTray& tray, const SDL_Event& event) {
+    return tray.handleEvent(event);
+}
+inline void stopTray(DesktopTray& tray) {
+    tray.stop();
+}
+} // namespace procglass
+#else
+#include "app/PlasmaTray.hpp"
+#include "app/WindowMove.hpp"
+#include "collect/linux/CpuRecorder.hpp"
+
+namespace procglass {
+using DesktopRecorder = CpuRecorder;
+using DesktopTray = PlasmaTray;
+using DesktopWindowMove = WindowMove;
+inline bool initializeDesktopEvents() {
+    return true; // GLib drives the native tray before SDL video is needed.
+}
+inline auto startDesktopRecorder(bool workloads, const GraphLayout& graphs, WorkloadOptions options) {
+    return DesktopRecorder::start(workloads, graphs, options);
+}
+inline std::intptr_t recorderNotification(const DesktopRecorder& recorder) {
+    return recorder.notificationFd();
+}
+inline auto processFrameCapacity(WorkloadOptions options) {
+    return options.fast ? WorkloadHistory::fastFrameLimit : WorkloadHistory::frameLimit;
+}
+inline bool handleTrayEvent(DesktopTray&, const SDL_Event&) {
+    return false;
+}
+inline void stopTray(DesktopTray&) {}
+} // namespace procglass
+#endif

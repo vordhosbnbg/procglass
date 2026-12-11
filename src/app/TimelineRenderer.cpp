@@ -2,7 +2,6 @@
 #include "app/FrameWork.hpp"
 #include "app/PresentDamage.hpp"
 #include "app/Typography.hpp"
-#include "app/WaylandFrameClock.hpp"
 
 #include <SDL3/SDL_vulkan.h>
 #include <imgui_impl_sdl3.h>
@@ -124,8 +123,12 @@ bool TimelineRenderer::chooseDevice() {
 
 bool TimelineRenderer::initialize(SDL_Window* window, bool traceFrames) {
     window_ = window;
+#ifndef _WIN32
     if (traceFrames)
         presentationTrace_ = std::make_unique<PresentationTrace>(window);
+#else
+    (void)traceFrames;
+#endif
     auto getProc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(SDL_Vulkan_GetVkGetInstanceProcAddr());
     if (!getProc)
         return false;
@@ -224,7 +227,7 @@ bool TimelineRenderer::beginMotion() {
     return true;
 }
 
-bool TimelineRenderer::present(WaylandFrameClock* clock) {
+bool TimelineRenderer::present(DisplayFrameClock* clock) {
     // Only consecutive eligible frames share the same static pixels. A failed
     // attempt, recreated swapchain or non-scroll paint forces full damage.
     const bool previousScroll = std::exchange(previousScroll_, false);
@@ -326,9 +329,11 @@ bool TimelineRenderer::present(WaylandFrameClock* clock) {
     const bool partial = previousScroll && region.rectangleCount;
     if (partial)
         present.pNext = &regions;
+#ifndef _WIN32
     const auto* work = FrameWork::current;
     if (work && presentationTrace_)
         presentationTrace_->request(work->startedUs);
+#endif
     if (clock)
         clock->request();
     const auto result = vkQueuePresentKHR(queue_, &present);
@@ -340,8 +345,11 @@ bool TimelineRenderer::present(WaylandFrameClock* clock) {
             ++FrameWork::current->presents;
             if (partial)
                 FrameWork::current->damageRects = region.rectangleCount;
-        } else if (presentationTrace_)
+        }
+#ifndef _WIN32
+        else if (presentationTrace_)
             presentationTrace_->cancel(work->startedUs);
+#endif
     }
     target_.next = (target_.next + 1) % target_.acquired.size();
     rebuild_ = acquired == VK_SUBOPTIMAL_KHR || result == VK_SUBOPTIMAL_KHR || result == VK_ERROR_OUT_OF_DATE_KHR;

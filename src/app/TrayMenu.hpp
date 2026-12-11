@@ -1,11 +1,9 @@
 #pragma once
 
+#include "app/TrayAction.hpp"
 #include <gio/gio.h>
 
 namespace procglass {
-enum class TrayAction { open, toggleWindow, quit, hostLost };
-using TrayHandler = void (*)(void*, TrayAction);
-
 class TrayMenu {
   public:
     TrayMenu(TrayHandler handler, void* context) : handler_(handler), context_(context) {}

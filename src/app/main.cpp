@@ -1,6 +1,10 @@
 #include "app/Desktop.hpp"
+#ifdef _WIN32
+#include "collect/windows/CpuSampler.hpp"
+#else
 #include "collect/linux/CollectorProtocol.hpp"
 #include "collect/linux/SystemCpu.hpp"
+#endif
 #include "core/CpuHistory.hpp"
 
 #include <SDL3/SDL_version.h>
@@ -17,7 +21,12 @@ namespace {
 using namespace std::chrono_literals;
 
 void printUsage(std::ostream& out) {
-    out << "Usage: procglass [OPTION [SOCKET]]\n"
+    out << "Usage: procglass [--show-window] [OPTION]\n"
+#ifdef _WIN32
+           "  By default, record system hardware and sample process CPU and RAM every 500 ms.\n"
+           "  --no-workloads   Record hardware history only\n"
+           "  --workloads   Record hardware and process history\n"
+#else
            "  By default, use 100 ms BPF workload capture or four-second procfs sampling.\n"
            "  --no-workloads   Record hardware history only\n"
            "  --workloads   Use four-second procfs workload sampling\n"
@@ -26,9 +35,11 @@ void printUsage(std::ostream& out) {
            "  --workloads-bpf [SOCKET]   Request BPF CPU, membership and RSS every 100 ms with procfs fallback\n"
            "  --workloads-bpf-strict [SOCKET]   Request CPU-only BPF snapshots without procfs fallback\n"
            "  --workloads-bpf-events [SOCKET]   Request experimental scheduler event accounting\n"
-           "  --tray-replay  Show the Plasma tray and window with deterministic hardware activity\n"
+#endif
+           "  --show-window  Open the timeline at startup\n"
+           "  --tray-replay  Show deterministic hardware activity in the tray and timeline\n"
            "  --replay   Summarize four seconds of synthetic CPU history\n"
-           "  --sample   Measure system CPU usage over one second on Linux\n";
+           "  --sample   Measure system CPU usage over one second\n";
 }
 
 int replayHistory() {
@@ -51,6 +62,20 @@ int replayHistory() {
 }
 
 int sampleCpu() {
+#ifdef _WIN32
+    procglass::windows::CpuSampler sampler;
+    procglass::CpuCounters first{}, last{};
+    if (!sampler.read(first)) {
+        std::cerr << "System CPU counters unavailable\n";
+        return 1;
+    }
+    std::this_thread::sleep_for(1s);
+    if (!sampler.read(last)) {
+        std::cerr << "System CPU counters unavailable or changed\n";
+        return 1;
+    }
+    const auto busy = procglass::cpuBusyFraction(first, last);
+#else
     const auto before = procglass::readSystemCpu();
     if (!before) {
         std::cerr << before.error() << '\n';
@@ -63,6 +88,7 @@ int sampleCpu() {
         return 1;
     }
     const auto busy = procglass::cpuBusyFraction(*before, *after);
+#endif
     if (!busy) {
         std::cerr << "No comparable CPU counter interval\n";
         return 1;
@@ -73,18 +99,31 @@ int sampleCpu() {
 } // namespace
 
 int main(int argc, char** argv) {
+    const bool showWindow = argc > 1 && std::string_view(argv[1]) == "--show-window";
+    if (showWindow) {
+        --argc;
+        ++argv;
+    }
+    const auto desktop = [showWindow](procglass::DesktopSource source, procglass::WorkloadOptions options = {}) {
+        return procglass::runDesktop(source, options, showWindow);
+    };
     if (argc == 1)
-        return procglass::runDesktop(procglass::DesktopSource::workloads,
-                                     {.fast = true,
-                                      .collectorSocket = procglass::collector::systemSocket,
-                                      .kernelMembership = true,
-                                      .kernelResident = true,
-                                      .alternateCollectorSocket = procglass::collector::developmentSocket});
+#ifdef _WIN32
+        return desktop(procglass::DesktopSource::workloads);
+#else
+        return desktop(procglass::DesktopSource::workloads,
+                       {.fast = true,
+                        .collectorSocket = procglass::collector::systemSocket,
+                        .kernelMembership = true,
+                        .kernelResident = true,
+                        .alternateCollectorSocket = procglass::collector::developmentSocket});
+#endif
     if (argc == 2 && std::string_view(argv[1]) == "--help") {
         printUsage(std::cout);
         return 0;
     }
     const std::string_view command(argv[1]);
+#ifndef _WIN32
     const bool events = command == "--workloads-bpf-events";
     if ((argc == 2 || argc == 3) && (events || command == "--workloads-bpf" || command == "--workloads-bpf-strict")) {
         const std::string_view path =
@@ -94,25 +133,27 @@ int main(int argc, char** argv) {
             return 2;
         }
         const bool interactive = command == "--workloads-bpf";
-        return procglass::runDesktop(procglass::DesktopSource::workloads, {.fast = true,
-                                                                           .collectorSocket = path,
-                                                                           .fallback = interactive,
-                                                                           .kernelMembership = interactive || events,
-                                                                           .kernelResident = interactive,
-                                                                           .schedulerEvents = events});
+        return desktop(procglass::DesktopSource::workloads, {.fast = true,
+                                                             .collectorSocket = path,
+                                                             .fallback = interactive,
+                                                             .kernelMembership = interactive || events,
+                                                             .kernelResident = interactive,
+                                                             .schedulerEvents = events});
     }
+#endif
     if (argc == 2) {
         if (command == "--no-workloads")
-            return procglass::runDesktop(procglass::DesktopSource::live);
+            return desktop(procglass::DesktopSource::live);
         if (command == "--workloads")
-            return procglass::runDesktop(procglass::DesktopSource::workloads);
+            return desktop(procglass::DesktopSource::workloads);
+#ifndef _WIN32
         if (command == "--workloads-procfs-100ms")
-            return procglass::runDesktop(procglass::DesktopSource::workloads, {.fast = true, .collectorSocket = {}});
+            return desktop(procglass::DesktopSource::workloads, {.fast = true, .collectorSocket = {}});
         if (command == "--workloads-procfs-cpu-100ms")
-            return procglass::runDesktop(procglass::DesktopSource::workloads,
-                                         {.fast = true, .collectorSocket = {}, .cpuOnly = true});
+            return desktop(procglass::DesktopSource::workloads, {.fast = true, .collectorSocket = {}, .cpuOnly = true});
+#endif
         if (command == "--tray-replay") {
-            return procglass::runDesktop(procglass::DesktopSource::replay);
+            return desktop(procglass::DesktopSource::replay);
         }
         if (command == "--replay") {
             return replayHistory();

@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.28)
-project(ProcGlass VERSION 0.13.20 LANGUAGES C CXX)
+project(ProcGlass VERSION 0.13.21 LANGUAGES C CXX)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
-option(PROCGLASS_BUILD_APP "Build the Linux executable and its desktop dependencies" ON)
+option(PROCGLASS_BUILD_APP "Build the executable and its desktop dependencies" ON)
 option(PROCGLASS_BUILD_UI "Build the desktop UI dependencies and display-free UI fixtures" ${PROCGLASS_BUILD_APP})
 option(PROCGLASS_BUILD_COLLECTOR "Build the optional Linux BPF workload collector" OFF)
 option(PROCGLASS_STAGE_PACKAGES "Stage a stripped installation of both executables in the build tree" OFF)
@@ -72,41 +72,54 @@ if(PROCGLASS_BUILD_UI)
 endif()
 
 if(PROCGLASS_BUILD_APP)
-    if(NOT TARGET procglass_linux)
-        message(FATAL_ERROR "The desktop executable currently targets Linux. Use -DPROCGLASS_BUILD_APP=OFF for core tests.")
+    if(NOT (TARGET procglass_linux OR TARGET procglass_windows))
+        message(FATAL_ERROR "The desktop executable targets Linux and Windows. Use -DPROCGLASS_BUILD_APP=OFF for core tests.")
     endif()
     if(NOT PROCGLASS_BUILD_UI)
         message(FATAL_ERROR "The desktop executable requires PROCGLASS_BUILD_UI=ON")
     endif()
-    find_package(PkgConfig REQUIRED)
-    pkg_check_modules(Plasma REQUIRED IMPORTED_TARGET gio-unix-2.0 wayland-client x11)
-    add_executable(procglass src/app/main.cpp src/app/Desktop.cpp src/app/DesktopPreferences.cpp src/app/TitleBar.cpp src/app/WindowMove.cpp src/app/WindowIcon.cpp src/app/WaylandEventSource.cpp src/app/PlasmaTray.cpp src/app/TrayMenu.cpp
-        src/app/WaylandFrameClock.cpp src/app/PresentationTrace.cpp src/app/VulkanCharts.cpp src/app/VulkanGrid.cpp src/app/VulkanMarks.cpp src/app/VulkanStack.cpp src/app/VulkanWorkload.cpp src/app/ChartPipeline.cpp src/app/DeviceBuffer.cpp src/app/VulkanUi.cpp src/app/DrawPlan.cpp src/app/CachedDrawing.cpp src/app/TimelineRenderer.cpp src/app/Swapchain.cpp src/app/HardwareTimeline.cpp src/app/PeakLabels.cpp src/app/ChartGlyphs.cpp src/app/Staircase.cpp src/app/GraphEditor.cpp src/app/CpuStackView.cpp src/app/TooltipText.cpp src/app/IntervalInspector.cpp src/app/WorkloadInspector.cpp src/app/ContributorView.cpp src/app/WorkloadTrackView.cpp src/app/SettingsDialog.cpp src/app/Appearance.cpp)
-    target_sources(procglass PRIVATE src/app/PresentDamage.cpp src/app/DesktopLoopLinux.cpp)
-    find_program(waylandScanner wayland-scanner REQUIRED)
-    set(protocolDir "${CMAKE_CURRENT_BINARY_DIR}/generated/protocols")
-    set(xdgShell "${PROJECT_SOURCE_DIR}/external/SDL/wayland-protocols/xdg-shell.xml")
-    add_custom_command(OUTPUT "${protocolDir}/xdg-shell-client-protocol.h"
-        COMMAND "${CMAKE_COMMAND}" -E make_directory "${protocolDir}"
-        COMMAND "${waylandScanner}" client-header "${xdgShell}" "${protocolDir}/xdg-shell-client-protocol.h"
-        DEPENDS "${xdgShell}" VERBATIM)
-    target_sources(procglass PRIVATE "${protocolDir}/xdg-shell-client-protocol.h")
-    pkg_get_variable(waylandProtocols wayland-protocols pkgdatadir)
-    find_file(presentationXml presentation-time.xml PATHS "${waylandProtocols}/stable/presentation-time" REQUIRED)
-    add_custom_command(OUTPUT "${protocolDir}/presentation-time-client-protocol.h" "${protocolDir}/presentation-time.c"
-        COMMAND "${CMAKE_COMMAND}" -E make_directory "${protocolDir}"
-        COMMAND "${waylandScanner}" client-header "${presentationXml}" "${protocolDir}/presentation-time-client-protocol.h"
-        COMMAND "${waylandScanner}" private-code "${presentationXml}" "${protocolDir}/presentation-time.c"
-        DEPENDS "${presentationXml}" VERBATIM)
-    target_sources(procglass PRIVATE "${protocolDir}/presentation-time-client-protocol.h" "${protocolDir}/presentation-time.c")
-    target_include_directories(procglass PRIVATE "${protocolDir}")
-    find_program(rsvgConvert rsvg-convert REQUIRED)
+    add_executable(procglass src/app/main.cpp src/app/Desktop.cpp src/app/TitleBar.cpp src/app/WindowIcon.cpp
+        src/app/VulkanCharts.cpp src/app/VulkanGrid.cpp src/app/VulkanMarks.cpp src/app/VulkanStack.cpp src/app/VulkanWorkload.cpp src/app/ChartPipeline.cpp src/app/DeviceBuffer.cpp src/app/VulkanUi.cpp src/app/DrawPlan.cpp src/app/CachedDrawing.cpp src/app/TimelineRenderer.cpp src/app/Swapchain.cpp src/app/HardwareTimeline.cpp src/app/PeakLabels.cpp src/app/ChartGlyphs.cpp src/app/Staircase.cpp src/app/GraphEditor.cpp src/app/CpuStackView.cpp src/app/TooltipText.cpp src/app/IntervalInspector.cpp src/app/WorkloadInspector.cpp src/app/ContributorView.cpp src/app/WorkloadTrackView.cpp src/app/SettingsDialog.cpp src/app/Appearance.cpp)
+    target_sources(procglass PRIVATE src/app/PresentDamage.cpp)
+    if(WIN32)
+        target_sources(procglass PRIVATE src/app/DesktopLoopWindows.cpp src/app/WindowsTray.cpp src/app/DesktopPreferencesWindows.cpp)
+        target_link_libraries(procglass PRIVATE procglass_windows shell32 ole32 uuid)
+        target_compile_definitions(procglass PRIVATE _WIN32_WINNT=0x0A00 NOMINMAX WIN32_LEAN_AND_MEAN)
+        set(iconRenderer "$<TARGET_FILE:procglass_icon_renderer>")
+        set(iconToolArgs "-DnativeRenderer=ON")
+        set(iconToolDependency procglass_icon_renderer)
+    else()
+        find_package(PkgConfig REQUIRED)
+        pkg_check_modules(Plasma REQUIRED IMPORTED_TARGET gio-unix-2.0 wayland-client x11)
+        target_sources(procglass PRIVATE src/app/DesktopLoopLinux.cpp src/app/DesktopPreferences.cpp src/app/WindowMove.cpp
+            src/app/WaylandEventSource.cpp src/app/PlasmaTray.cpp src/app/TrayMenu.cpp src/app/WaylandFrameClock.cpp src/app/PresentationTrace.cpp)
+        target_link_libraries(procglass PRIVATE procglass_linux PkgConfig::Plasma)
+        find_program(waylandScanner wayland-scanner REQUIRED)
+        set(protocolDir "${CMAKE_CURRENT_BINARY_DIR}/generated/protocols")
+        set(xdgShell "${PROJECT_SOURCE_DIR}/external/SDL/wayland-protocols/xdg-shell.xml")
+        add_custom_command(OUTPUT "${protocolDir}/xdg-shell-client-protocol.h"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${protocolDir}"
+            COMMAND "${waylandScanner}" client-header "${xdgShell}" "${protocolDir}/xdg-shell-client-protocol.h"
+            DEPENDS "${xdgShell}" VERBATIM)
+        target_sources(procglass PRIVATE "${protocolDir}/xdg-shell-client-protocol.h")
+        pkg_get_variable(waylandProtocols wayland-protocols pkgdatadir)
+        find_file(presentationXml presentation-time.xml PATHS "${waylandProtocols}/stable/presentation-time" REQUIRED)
+        add_custom_command(OUTPUT "${protocolDir}/presentation-time-client-protocol.h" "${protocolDir}/presentation-time.c"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${protocolDir}"
+            COMMAND "${waylandScanner}" client-header "${presentationXml}" "${protocolDir}/presentation-time-client-protocol.h"
+            COMMAND "${waylandScanner}" private-code "${presentationXml}" "${protocolDir}/presentation-time.c"
+            DEPENDS "${presentationXml}" VERBATIM)
+        target_sources(procglass PRIVATE "${protocolDir}/presentation-time-client-protocol.h" "${protocolDir}/presentation-time.c")
+        target_include_directories(procglass PRIVATE "${protocolDir}")
+        find_program(rsvgConvert rsvg-convert REQUIRED)
+        set(iconRenderer "${rsvgConvert}")
+    endif()
     set(iconMaster "${PROJECT_SOURCE_DIR}/assets/org.procglass.ProcGlass.svg")
     set(iconDir "${CMAKE_CURRENT_BINARY_DIR}/generated/icons")
     add_custom_command(OUTPUT "${iconDir}/WindowIconData.inc"
-        COMMAND "${CMAKE_COMMAND}" "-Drenderer=${rsvgConvert}" "-Dsource=${iconMaster}" "-DoutputDir=${iconDir}"
+        COMMAND "${CMAKE_COMMAND}" "-Drenderer=${iconRenderer}" ${iconToolArgs} "-Dsource=${iconMaster}" "-DoutputDir=${iconDir}"
                 -P "${PROJECT_SOURCE_DIR}/cmake/PackIcon.cmake"
-        DEPENDS "${iconMaster}" cmake/PackIcon.cmake VERBATIM)
+        DEPENDS "${iconMaster}" cmake/PackIcon.cmake ${iconToolDependency} VERBATIM)
     target_sources(procglass PRIVATE "${iconDir}/WindowIconData.inc")
     find_program(glslc glslc REQUIRED)
     set(shaderDir "${CMAKE_CURRENT_BINARY_DIR}/generated/shaders")
@@ -126,16 +139,18 @@ if(PROCGLASS_BUILD_APP)
     endforeach()
     target_include_directories(procglass PRIVATE "${shaderDir}")
     target_include_directories(procglass PRIVATE "${iconDir}")
-    target_link_libraries(procglass PRIVATE procglass_core procglass_linux procglass_fonts procglass_presentation PkgConfig::Plasma)
+    target_link_libraries(procglass PRIVATE procglass_core procglass_fonts procglass_presentation)
     target_compile_definitions(procglass PRIVATE PROCGLASS_VERSION="${PROJECT_VERSION}")
     configureProcGlassTarget(procglass)
 
     include(GNUInstallDirs)
     install(TARGETS procglass RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT Desktop)
-    install(FILES assets/org.procglass.ProcGlass.desktop DESTINATION "${CMAKE_INSTALL_DATADIR}/applications"
-        COMPONENT Desktop)
-    install(FILES "${iconMaster}" DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps"
-        COMPONENT Desktop)
+    if(NOT WIN32)
+        install(FILES assets/org.procglass.ProcGlass.desktop DESTINATION "${CMAKE_INSTALL_DATADIR}/applications"
+            COMPONENT Desktop)
+        install(FILES "${iconMaster}" DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps"
+            COMPONENT Desktop)
+    endif()
     set(licenseDir "${CMAKE_INSTALL_DATADIR}/licenses/procglass")
     install(FILES LICENSE "${CMAKE_CURRENT_BINARY_DIR}/licenses/inter.txt" "${CMAKE_CURRENT_BINARY_DIR}/licenses/hack.txt"
             DESTINATION "${licenseDir}" COMPONENT Desktop)
@@ -330,19 +345,21 @@ if(BUILD_TESTING)
 
     endif()
     if(TARGET procglass)
-        add_executable(procglass_desktop_preferences_test tests/DesktopPreferencesTest.cpp src/app/DesktopPreferences.cpp)
-        target_include_directories(procglass_desktop_preferences_test PRIVATE src)
-        target_link_libraries(procglass_desktop_preferences_test PRIVATE PkgConfig::Plasma)
-        configureProcGlassTarget(procglass_desktop_preferences_test)
-        add_test(NAME app.desktop-preferences COMMAND procglass_desktop_preferences_test)
-        pkg_check_modules(WaylandServer QUIET IMPORTED_TARGET wayland-server)
-        if(TARGET PkgConfig::WaylandServer)
-            add_executable(procglass_wayland_events_test tests/WaylandEventSourceTest.cpp src/app/WaylandEventSource.cpp)
-            target_include_directories(procglass_wayland_events_test PRIVATE src)
-            target_link_libraries(procglass_wayland_events_test PRIVATE PkgConfig::Plasma PkgConfig::WaylandServer)
-            configureProcGlassTarget(procglass_wayland_events_test)
-            add_test(NAME app.wayland-events COMMAND procglass_wayland_events_test)
-            set_tests_properties(app.wayland-events PROPERTIES TIMEOUT 5)
+        if(NOT WIN32)
+            add_executable(procglass_desktop_preferences_test tests/DesktopPreferencesTest.cpp src/app/DesktopPreferences.cpp)
+            target_include_directories(procglass_desktop_preferences_test PRIVATE src)
+            target_link_libraries(procglass_desktop_preferences_test PRIVATE PkgConfig::Plasma)
+            configureProcGlassTarget(procglass_desktop_preferences_test)
+            add_test(NAME app.desktop-preferences COMMAND procglass_desktop_preferences_test)
+            pkg_check_modules(WaylandServer QUIET IMPORTED_TARGET wayland-server)
+            if(TARGET PkgConfig::WaylandServer)
+                add_executable(procglass_wayland_events_test tests/WaylandEventSourceTest.cpp src/app/WaylandEventSource.cpp)
+                target_include_directories(procglass_wayland_events_test PRIVATE src)
+                target_link_libraries(procglass_wayland_events_test PRIVATE PkgConfig::Plasma PkgConfig::WaylandServer)
+                configureProcGlassTarget(procglass_wayland_events_test)
+                add_test(NAME app.wayland-events COMMAND procglass_wayland_events_test)
+                set_tests_properties(app.wayland-events PROPERTIES TIMEOUT 5)
+            endif()
         endif()
         add_executable(procglass_hardware_plot_probe EXCLUDE_FROM_ALL tools/hardwarePlotProbe.cpp)
         target_link_libraries(procglass_hardware_plot_probe PRIVATE procglass_presentation)
