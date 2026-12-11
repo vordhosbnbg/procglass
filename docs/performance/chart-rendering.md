@@ -664,3 +664,62 @@ Separate native probes measured two 12-second intervals per version at 119.85 Hz
 Acquisition, submission and presentation together accounted for **174.2 µs**, or **68%** of the remaining CPU time in 0.10.0. That includes Vulkan driver and Wayland presentation work on the render thread. The 240 much costlier frames with a numerical readout change averaged **391.9 µs**, versus **242.7 µs** across the 2,396 scroll-only frames with unchanged values. Each group includes caption changes. [Interactive stage and function breakdown](callgrind-0.10.0.html)
 
 The 119.85 Hz Callgrind pair collected only inside animation-only paints. Instructions per presentation call fell from **302,185 to 135,287** across 1,109 and 1,102 calls, a **55.2% reduction**. In 0.10.0, NVIDIA libraries accounted for about 44,167 exclusive instructions per call. Among ProcGlass routines, draw-plan construction, cached command preparation and overlay queuing remain visible. At inclusive cost, `VulkanUi::describe` averaged 13,686 instructions per presentation call, `CachedDrawing::prepare` averaged 13,173 and `VulkanMarks::queue` averaged 9,565 across all marks. Callgrind measures user-space instructions. The stage timings above also account for CPU consumed in kernel calls on the render thread.
+
+## Partial window damage on physical KWin
+
+ProcGlass 0.12.18 was compared against its full-window presentation path on
+KWin 6.8.4 with an RTX 3080 Ti and NVIDIA driver 620.85.02. The physical HDMI
+output stayed at 3840 × 2160 and 119.88 Hz with HDR enabled. Both modes used
+the Clang Release executable, the 1200 × 820 logical six-chart overview, a
+30-second viewport, animations enabled and 100 ms hardware sampling with
+workload capture disabled. Each mode warmed for at least 31 seconds, then
+ran two six-second measurements at 2× and 1.25×. The order was reversed
+between scales. The full-window reference disabled incremental present
+with `PROCGLASS_FULL_WINDOW_DAMAGE=1`.
+
+| Display scale | Mean KWin repaint area per pass, full → partial | KWin GPU ms/s, full → partial | P95 interval, full / partial |
+| --- | ---: | ---: | ---: |
+| 2× | 7.22 → 5.46 million pixels (24% lower) | 80.4 → 61.6 ms (23% lower) | 8.397–8.417 / 8.409–8.423 ms |
+| 1.25× | 6.73 → 5.75 million pixels (15% lower) | 78.5 → 69.9 ms (11% lower) | 8.411–8.422 / 8.382–8.406 ms |
+
+A temporary KWin effect passed the paint through, counted the union of
+rectangles in the device repaint region and bracketed the scene call
+with an asynchronous OpenGL elapsed-time query. The repaint region
+includes buffer repair and other desktop damage. GPU time covers KWin's
+scene paint, including any visible desktop activity, and excludes ProcGlass
+Vulkan rendering and later work such as scanout. GPU clocks and desktop
+activity varied between windows. The area reduction was observed at both
+scales, and GPU-time savings are specific to these runs.
+
+Across 5,752 presentation feedback records in the measured windows, no
+frames were discarded and no spacing exceeded 12.5 ms. Partial damage
+was used on about 75% of live frames at both scales. In the shorter
+preliminary comparison one 1.25× partial frame reached 16.639 ms. The
+gap did not recur in the warmed comparison.
+
+An independent physical HDR check compared each composed app rectangle
+against a full scene repaint of the same latched window contents. All
+44 RGB comparisons matched exactly at the readback precision, including
+the replay's peak exits and time-ruler crossings, hover entry and exit,
+resize, and a live change to 1.25×. Hardware publication, pointer input
+and window-change paints used full damage in the trace. Parked and
+minimized windows submitted zero frames in 1.1-second sample spans and
+resumed on return to live or restoration. The display configuration was
+restored after each run.
+
+The Wayland validation-layer traces showed partial-only buffer damage at
+both scales and whole-window damage in the reference mode. A private
+Wayland run filtered the optional device extension from enumeration and
+the application continued presenting full frames. An X11 run also
+presented full frames. Clang Debug and Release each passed 27/27,
+including fractional pixel rounding, invalid extents, observation
+crossings and fresh-publication fallback.
+
+Raw comparisons, protocol logs and temporary measurement code are under
+`build/profiles/present-damage-0.12.18/`.
+
+A native SDL EGL window retained the full-surface workaround even with
+the Vulkan opt-in property present. The separate Plasma tray smoke
+test timed out waiting for restoration by tray activation in 0.12.17
+and in both 0.12.18 modes. Native KWin minimize and restore and
+ProcGlass's sampling and presentation behavior were verified separately.
