@@ -39,10 +39,13 @@
     {
       "name": "windows-msvc-headless",
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
-      "generator": "Visual Studio 17 2022",
-      "architecture": "x64",
+      "generator": "Ninja Multi-Config",
       "binaryDir": "${sourceDir}/build/${presetName}",
-      "cacheVariables": { "PROCGLASS_BUILD_APP": "OFF" }
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "cl",
+        "CMAKE_CXX_COMPILER": "cl",
+        "PROCGLASS_BUILD_APP": "OFF"
+      }
     },
     {
       "name": "windows-clang-headless",

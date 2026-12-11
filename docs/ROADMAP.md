@@ -40,6 +40,8 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 In 0.13.8 the workload observation values, attribution conversion, scheduling, capture status and replay moved into the shared headless library. Both native Windows Clang presets passed 11/11, including workload ranking, retained attribution and workload plots. The existing Linux replay and grouping semantics are preserved at this boundary; Windows grouping and capability adaptation remain to be implemented. Hosted Linux and MSVC verification is pending.
 
+The first hosted MSVC attempt stopped at configuration because the Windows runner did not expose a Visual Studio 2022 instance. In 0.13.9, the MSVC preset uses Ninja Multi-Config and CI discovers the installed C++ desktop toolchain through `vswhere`. Native MSVC correctness remains pending until those jobs execute the fixtures.
+
 
 ### R-011 · Arm a bounded high-resolution Linux capture
 

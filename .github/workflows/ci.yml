@@ -31,12 +31,19 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-      - name: Configure native Windows headless libraries
-        run: cmake --preset windows-msvc-headless
-      - name: Build and test
+      - name: Configure, build and test native Windows libraries
+        shell: pwsh
         run: |
+          $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
+          $installation = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$installation) { throw 'MSVC C++ desktop tools were not found' }
+          & "$installation/Common7/Tools/Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          cmake --preset windows-msvc-headless
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build --preset windows-msvc-headless-${{ matrix.configuration }}
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ctest --preset windows-msvc-headless-${{ matrix.configuration }}
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
   release-build:
     name: Clang Release and CTest
