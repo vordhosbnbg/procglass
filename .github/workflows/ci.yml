@@ -66,7 +66,11 @@ jobs:
           submodules: recursive
           persist-credentials: false
       - name: Build and inspect both Arch packages
-        run: bash tools/ci/buildArchPackages.sh "$TAG"
+        run: |
+          GIT_CONFIG_COUNT=2 \
+          GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$PWD" \
+          GIT_CONFIG_KEY_1=safe.directory GIT_CONFIG_VALUE_1="$PWD/*" \
+            bash tools/ci/buildArchPackages.sh "$TAG"
       - name: Store verified release assets
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
