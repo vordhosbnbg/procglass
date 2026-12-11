@@ -6,6 +6,14 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
+### R-067 · Share a digest-pinned Arch build image across CI
+
+**Depends on** R-064, R-065 and R-066. Define one x86-64 image based on `archlinux:base-devel` and publish it to the GitHub Container Registry. Include the tools and system dependencies for Clang Release, CTest, source staging, `makepkg`, and package inspection. Use the same committed `sha256` image reference in the `release-build` and `arch-package` jobs. Move distribution package installation and upgrades into the image build. Check the tagged recipe's dependencies and install the locally built packages for smoke tests in the package job.
+
+Rebuild the image weekly and on manual dispatch. Give registry write access to the image publication job and grant the two consuming jobs pull access. Publish the candidate digest after the image passes its checks. Document how to advance the shared pin and restore the previous digest if a toolchain or dependency update breaks CI.
+
+**Accept when** a fresh runner pulls the pinned digest for both jobs. The ordinary push job passes Clang Release and CTest, and a version-tag rehearsal builds and inspects both Arch packages from the pinned source archive without fetching distribution dependencies during either build job. Exercise the scheduled rebuild workflow through manual dispatch and verify that a published candidate can be adopted by updating the pin. [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry) · [Current workflow](../.github/workflows/ci.yml)
+
 ## In progress
 
 ### R-011 · Arm a bounded high-resolution Linux capture
