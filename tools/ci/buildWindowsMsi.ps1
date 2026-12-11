@@ -1,0 +1,27 @@
+param(
+    [Parameter(Mandatory)][string]$Payload,
+    [Parameter(Mandatory)][string]$BuildDir,
+    [Parameter(Mandatory)][string]$DistDir,
+    [string]$WixDir = 'build/tools/wix-5.0.2'
+)
+
+$ErrorActionPreference = 'Stop'
+$payloadPath = (Resolve-Path -LiteralPath $Payload).Path
+$icon = (Resolve-Path -LiteralPath (Join-Path $BuildDir 'generated/icons/ProcGlass.ico')).Path
+$version = (Get-Item -LiteralPath (Join-Path $payloadPath 'procglass.exe')).VersionInfo.ProductVersion
+if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected a versioned ProcGlass executable' }
+$wix = Join-Path $WixDir 'cli/tools/net6.0/any/wix.exe'
+$ui = Join-Path $WixDir 'ui/wixext5/WixToolset.UI.wixext.dll'
+$source = Join-Path $PSScriptRoot '../../packaging/windows/ProcGlass.wxs'
+$msi = Join-Path $DistDir "procglass-$version-windows-x64.msi"
+$license = Get-Content -LiteralPath (Join-Path $payloadPath 'licenses/LICENSE') -Raw
+$rtf = $license.Replace('\', '\\').Replace('{', '\{').Replace('}', '\}') -replace '\r?\n', '\par '
+$licensePath = Join-Path ([System.IO.Path]::GetTempPath()) "ProcGlass-$([guid]::NewGuid()).rtf"
+try {
+    "{\rtf1\ansi\deff0{\fonttbl{\f0 Segoe UI;}}\f0\fs18 $rtf}" | Set-Content -LiteralPath $licensePath -Encoding ascii
+    & $wix build $source -arch x64 -ext $ui -d "Version=$version" -d "Payload=$payloadPath" `
+        -d "Icon=$icon" -d "License=$licensePath" -pdbtype none -wx -o $msi
+    if ($LASTEXITCODE) { throw "WiX build failed with exit code $LASTEXITCODE" }
+} finally {
+    Remove-Item -LiteralPath $licensePath -ErrorAction SilentlyContinue
+}

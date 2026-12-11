@@ -1,6 +1,8 @@
 # ProcGlass on Windows
 
-Extract the ZIP on Windows 11 x64 and open `procglass.exe`. Use a Vulkan-capable graphics driver for the timeline. ProcGlass runs as your user and starts recording as soon as it launches.
+On Windows 11 x64, run the MSI to install ProcGlass for your account. Open ProcGlass from the Start menu. Setup places the files under `%LOCALAPPDATA%\Programs\ProcGlass`. The optional **Launch at sign-in** feature is off by default. To remove the installation, use Windows Settings → Apps → Installed apps.
+
+For portable use, extract the ZIP and open `procglass.exe`. Both versions use a Vulkan-capable graphics driver for the timeline. ProcGlass runs as your user and starts recording as soon as it launches.
 
 Click a ProcGlass graph in the Windows notification area to open or hide the timeline. If Windows places the icons in its notification overflow, open the overflow from the taskbar. Use the tray context menu or Ctrl+Q from the timeline to quit. Closing the timeline normally sends the app back to the tray, where it continues recording.
 

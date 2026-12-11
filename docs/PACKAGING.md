@@ -65,6 +65,18 @@ CI downloads the ZIP and its checksum onto a second Windows runner without stagi
 
 For local LLVM-MinGW builds, use `windows-clang-package` and pass `-BuildDir build/windows-clang-package` to the verification script.
 
+## Build the Windows installer
+
+Use 64-bit PowerShell 7 and an x64 .NET runtime (tested with .NET 10). Before working offline, run `./tools/ci/stageWix.ps1` once. It checks the SHA-256 digests of the [WiX CLI](https://www.nuget.org/packages/wix/5.0.2) and [WiX UI](https://www.nuget.org/packages/WixToolset.UI.wixext/5.0.2) and extracts both into the build tree. Neither tool is required on the user's machine.
+
+After building the ZIP, extract it to a new directory. Pass the directory containing `procglass.exe` as `$payload`.
+
+```powershell
+./tools/ci/buildWindowsMsi.ps1 -Payload $payload -BuildDir build/windows-msvc-package -DistDir build/windows-distribution
+```
+
+In a disposable Windows profile, run `./tools/ci/testWindowsInstall.ps1 -Msi $msi -Payload $payload` with the path to the MSI. This installs and uninstalls the product twice. The fixture refuses to replace an existing installation or shortcuts.
+
 ## Rebuild the Arch CI image
 
 The image workflow builds `ci/arch/Dockerfile` on Mondays and accepts manual runs with `gh workflow run arch-image.yml`. It updates the Arch packages, runs the Release and package checks with networking disabled, and reports the published image digest in the job summary. The registry tag identifies the workflow run and attempt so older digests remain available. [Image workflow](../.github/workflows/arch-image.yml)

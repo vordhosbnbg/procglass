@@ -22,6 +22,8 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 In 0.14.1 the hidden tray window accepts a [Restart Manager query](https://learn.microsoft.com/en-us/windows/win32/rstmgr/guidelines-for-applications) and requests normal desktop shutdown only after confirmation. On 2026-12-12, `windows-clang-debug` and `windows-clang-release` each passed 27/27 including a canceled and a confirmed request to the fixture's own window. An actual Windows Installer upgrade remains to be tested.
 
+Version 0.14.2 adds the [WiX package](PACKAGING.md#build-the-windows-installer) and native install fixture. On Windows 11 the Clang Release suite passed 27/27. With HTTP and HTTPS proxies pointing to an unused port, the staged WiX tools built an MSI from an extracted ZIP with spaces in the path. Silent per-user installation and removal passed with startup both off and on. The fixture matched all nine installed files against the ZIP, checked the per-user registration and shortcut targets, then verified removal. Interactive setup and upgrades are still untested.
+
 ### R-011 · Arm a bounded high-resolution Linux capture
 
 **Depends on** R-005, R-008. **Area** Tracing. Decide which additional detail is affordable during a bounded recording.
