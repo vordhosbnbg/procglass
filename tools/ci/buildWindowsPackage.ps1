@@ -1,7 +1,8 @@
 param(
     [string]$BuildDir = 'build/windows-msvc-package',
     [string]$DistDir = 'build/windows-distribution',
-    [string]$Configuration = 'Release'
+    [string]$Configuration = 'Release',
+    [switch]$TestUpgrade
 )
 
 $ErrorActionPreference = 'Stop'
@@ -19,4 +20,6 @@ $manifest = foreach ($name in @("$package.msi", "$package.zip")) {
     "$digest  $name"
 }
 $manifest | Set-Content -LiteralPath (Join-Path $distPath 'SHA256SUMS.windows') -Encoding ascii
-& (Join-Path $PSScriptRoot 'testWindowsPackage.ps1') -Version $version -DistDir $distPath
+$checks = @{}
+if ($TestUpgrade) { $checks.UpgradeBuildDir = $buildPath }
+& (Join-Path $PSScriptRoot 'testWindowsPackage.ps1') -Version $version -DistDir $distPath @checks

@@ -16,6 +16,8 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 In 0.14.4, CPack builds the MSI and ZIP from one staging directory. Native Windows Clang Release passed 27/27. With only Windows directories on PATH, both silent install cycles, replay and live sampling passed. Corrupting either package caused verification to stop before extraction. A ZIP-only CPack run also succeeded. The three release pipeline fixtures passed, covering both missing and altered Windows assets, combined checksums, interrupted upload recovery and all five uploaded digests. Hosted package checks and rehearsal remain pending.
 
+Version 0.14.5 adds an offline upgrade test to the Windows build job. Native Clang Release passed 27/27. The temporary baseline installer used version 0.0.0 and the same payload. Both startup choices survived the upgrade, downgrade rejection and removal checks passed, and only the real MSI, ZIP and manifest reached the distribution directory. This fixture covers installer behavior without launching the desktop. R-075 records the separate running upgrade between two application versions.
+
 ### R-011 · Arm a bounded high-resolution Linux capture
 
 **Depends on** R-005, R-008. **Area** Tracing. Decide which additional detail is affordable during a bounded recording.

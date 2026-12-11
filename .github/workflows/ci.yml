@@ -92,7 +92,7 @@ jobs:
           ctest --preset windows-msvc-package
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Select-String -Path build/windows-msvc-package/Testing/Temporary/LastTest.log -Pattern '^Native '
-          ./tools/ci/buildWindowsPackage.ps1
+          ./tools/ci/buildWindowsPackage.ps1 -TestUpgrade
       - name: Store the verified Windows packages
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:

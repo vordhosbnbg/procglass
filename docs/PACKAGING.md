@@ -67,6 +67,8 @@ The build script verifies the two checksums in `build/windows-distribution/SHA25
 
 ## Verify the Windows installer
 
+CI passes `-TestUpgrade` to `buildWindowsPackage.ps1` on a disposable Windows runner. The test builds a temporary MSI with product version 0.0.0 from the same payload, upgrades to the real MSI, tests downgrade rejection and removes the installation. The fixture stays outside the distribution directory.
+
 CI downloads both files and their manifest onto a fresh runner without compiler or SDK setup. It limits PATH to Windows system directories, verifies the packages and tests installation with and without launch at sign-in. To check a downloaded `windows-release` artifact locally without installing, run `./tools/ci/testWindowsPackage.ps1 -DistDir PATH -Version VERSION` on the directory containing both packages and the manifest. Use the numeric version without a leading `v`.
 
 In a disposable Windows profile, add `-TestInstall` to test installation and removal. For upgrades extract the ZIP, then run `./tools/ci/testWindowsInstall.ps1 -Msi $msi -Payload $payload -PreviousMsi $older` with the paths to both installers and the directory containing the extracted `procglass.exe`. The test requires unused installation, shortcut and preferences paths. On an interactive desktop with Explorer, also pass `-RunTray` to exercise Restart Manager with the older application running.

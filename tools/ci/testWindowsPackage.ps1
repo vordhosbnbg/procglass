@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory)][string]$DistDir,
     [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version,
-    [switch]$TestInstall
+    [switch]$TestInstall,
+    [string]$UpgradeBuildDir
 )
 
 $ErrorActionPreference = 'Stop'
@@ -60,8 +61,14 @@ try {
         }
         Write-Output $output.Trim()
     }
-    if ($TestInstall) {
-        & (Join-Path $PSScriptRoot 'testWindowsInstall.ps1') -Msi $msi -Payload $tree
+    if ($TestInstall -or $UpgradeBuildDir) {
+        $previous = @{}
+        if ($UpgradeBuildDir) {
+            & (Join-Path $PSScriptRoot 'buildWindowsMsi.ps1') -Payload $tree -BuildDir $UpgradeBuildDir `
+                -DistDir $fixture -UpgradeFixture
+            $previous.PreviousMsi = Join-Path $fixture 'upgrade-fixture.msi'
+        }
+        & (Join-Path $PSScriptRoot 'testWindowsInstall.ps1') -Msi $msi -Payload $tree @previous
     }
 } finally {
     $resolved = [System.IO.Path]::GetFullPath($fixture)
