@@ -22,6 +22,8 @@ The [0.13.26 rehearsal](https://github.com/vordhosbnbg/procglass/actions/runs/48
 
 Version 0.13.31 adds an independent Windows package job that downloads the build artifact and repeats display-free launch checks without the development shell or SDK setup. The release workflow requires this job. Local Clang Release passed 27/27 and both packaging and standalone verification passed with the correct manifest. A deliberately incorrect digest was rejected before extraction.
 
+Version 0.13.32 adds a [Windows desktop measurement probe](performance/windows.md#desktop). The production executable and probe share the same compiled desktop objects. The probe generates motion inside its own SDL queue and is excluded from installation. Native Clang Debug and Release each passed 27/27. The Release probe queued 2,687 motion events in 90 seconds at 1,800 × 1,200 physical pixels. The ZIP passed unpacked version, replay and CPU checks after the build split.
+
 ### R-072 · Deliver the native Windows tray and timeline lifecycle
 
 **Depends on** R-068. Isolate platform event waits, tray transport, preferences, window movement, display pacing and presentation diagnostics. Retain the shared SDL/ImGui/Vulkan renderer and Linux Plasma path. Bring up deterministic Windows replay before connecting live capture.

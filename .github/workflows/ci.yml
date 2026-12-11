@@ -84,6 +84,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build --preset windows-msvc-package
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build --preset windows-msvc-package --target procglass_sampler_probe procglass_windows_scrub_probe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ctest --preset windows-msvc-package
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Select-String -Path build/windows-msvc-package/Testing/Temporary/LastTest.log -Pattern '^Native '

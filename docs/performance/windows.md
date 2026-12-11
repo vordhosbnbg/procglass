@@ -29,3 +29,16 @@ Two paired runs reversed the order of the absent and sampler modes. After three 
 | Recorder only | 7.80, 3.90 | 38.67, 38.58 | 9.77, 7.25 | 40.32, 40.18 | 11.20, 10.77 |
 
 Both observations preserved full aggregate CPU coverage over the measured archive (23,406 and 22,907 ms). Of 47 and 46 process frames, 21 and 20 contained Clang processes with CPU readings. The maximum summed Clang CPU was 8.03 and 8.06 cores, respectively. Up to 16 matching processes appeared in a frame, including compiler drivers. These figures describe observable processes. Workers that finish between samples may be missed. The small build-time differences do not establish an overhead estimate.
+
+## Desktop
+
+Use the same parallel build as above. The Windows desktop probe links the production desktop objects with a separate entry point. Close any running live session first. Each mode opens the live timeline for 90 seconds. The scrub mode queues SDL mouse motion across the CPU plot at a nominal 30 Hz, with a four-second round trip. Events stay in the app. CPU measurements include the probe timer and exclude Explorer and the compositor.
+
+```powershell
+cmake --preset windows-clang-release
+cmake --build --preset windows-clang-release --target procglass procglass_windows_scrub_probe
+./build/windows-clang-release/procglass_windows_scrub_probe.exe visible
+./build/windows-clang-release/procglass_windows_scrub_probe.exe scrub
+```
+
+For tray measurements launch the ordinary executable without arguments. Measure before the first open, launch it again to open the timeline, then close it with Escape and measure the hidden process. Set `PROCGLASS_TRACE_FRAMES=1` only for separate submission diagnostics. On Windows, direct stderr to a file handle when tracing. A slow pipe reader can substantially change frame pacing.
