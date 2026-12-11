@@ -1,4 +1,4 @@
-#include "collect/linux/WorkloadReplay.hpp"
+#include "collect/WorkloadReplay.hpp"
 #include <cmath>
 #include <cstdio>
 

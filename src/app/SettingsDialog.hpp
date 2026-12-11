@@ -1,7 +1,7 @@
 #pragma once
 #include "app/Appearance.hpp"
 #include "app/DesktopPreferences.hpp"
-#include "collect/linux/WorkloadCaptureStatus.hpp"
+#include "collect/WorkloadCaptureStatus.hpp"
 #include "core/SamplingInterval.hpp"
 #include <optional>
 #include <utility>

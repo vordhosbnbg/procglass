@@ -8,10 +8,10 @@
 #include "app/WaylandFrameClock.hpp"
 #include "app/WindowIcon.hpp"
 #include "app/WindowMove.hpp"
+#include "collect/CaptureSchedule.hpp"
 #include "collect/HardwareReplay.hpp"
-#include "collect/linux/CaptureSchedule.hpp"
+#include "collect/WorkloadReplay.hpp"
 #include "collect/linux/CpuRecorder.hpp"
-#include "collect/linux/WorkloadReplay.hpp"
 #include "core/WorkloadHistory.hpp"
 #include <imgui_impl_sdl3.h>
 #include <imgui_internal.h>

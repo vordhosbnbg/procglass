@@ -1,5 +1,5 @@
 #include "collect/linux/CpuRecorder.hpp"
-#include "collect/linux/CaptureSchedule.hpp"
+#include "collect/CaptureSchedule.hpp"
 #include "collect/linux/CollectorProtocol.hpp"
 #include "core/WorkloadHistory.hpp"
 

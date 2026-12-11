@@ -49,6 +49,8 @@ ctest --preset windows-clang-headless-debug
 
 Use `windows-clang-headless-release` for the equivalent optimized checks. These presets currently build the shared history, capture conversion, replay and chart preparation libraries; native Windows desktop integration is tracked separately in R-072 of the [roadmap](ROADMAP.md).
 
+Visual Studio 2022 with its C++ desktop workload can run the same fixtures through `cmake --preset windows-msvc-headless`, `cmake --build --preset windows-msvc-headless-debug` and `ctest --preset windows-msvc-headless-debug`. Substitute `release` in the build and test commands for the optimized configuration. Hosted CI exercises both MSVC configurations; native desktop checks remain separate.
+
 The desktop executable also provides display-free commands.
 
 | Command | Result |

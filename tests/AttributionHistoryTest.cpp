@@ -1,4 +1,4 @@
-#include "collect/linux/AttributionCapture.hpp"
+#include "collect/AttributionCapture.hpp"
 #include "core/WorkloadRanking.hpp"
 #include <cmath>
 #include <cstdio>

@@ -1,8 +1,8 @@
 #pragma once
 
 #include "collect/CpuCapture.hpp"
+#include "collect/WorkloadCaptureStatus.hpp"
 #include "collect/linux/HardwareSampler.hpp"
-#include "collect/linux/WorkloadCaptureStatus.hpp"
 #include "collect/linux/WorkloadOptions.hpp"
 #include "core/CpuHistory.hpp"
 #include "core/CpuStackHistory.hpp"

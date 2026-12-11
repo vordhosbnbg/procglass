@@ -18,6 +18,26 @@ defaults:
     shell: bash
 
 jobs:
+  windows-headless:
+    name: Windows MSVC ${{ matrix.configuration }}
+    runs-on: windows-2025
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        configuration: [debug, release]
+    steps:
+      - name: Check out shared libraries and fixtures
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Configure native Windows headless libraries
+        run: cmake --preset windows-msvc-headless
+      - name: Build and test
+        run: |
+          cmake --build --preset windows-msvc-headless-${{ matrix.configuration }}
+          ctest --preset windows-msvc-headless-${{ matrix.configuration }}
+
   release-build:
     name: Clang Release and CTest
     runs-on: ubuntu-24.04

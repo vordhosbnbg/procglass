@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core/ProcessKey.hpp"
+#include "collect/WorkloadValues.hpp"
 #include <chrono>
 #include <optional>
 #include <span>
@@ -16,26 +16,10 @@ struct ProcessStat {
     std::int64_t residentPages{};
     std::string_view command; // Borrowed from the stat row.
 };
-struct ProcessIo {
-    std::uint64_t readBytes{}, writtenBytes{};
-};
 [[nodiscard]] std::optional<ProcessStat> parseProcessStat(std::string_view row);
 [[nodiscard]] std::optional<ProcessIo> parseProcessIo(std::string_view rows);
 [[nodiscard]] std::string_view unifiedCgroup(std::string_view rows);
 
-struct ProcessObservation {
-    ProcessKey key;
-    std::uint32_t parent{}, group{}, session{};
-    std::int64_t terminal{};
-    std::uint64_t cpuTicks{};
-    std::optional<std::uint64_t> residentBytes;
-    std::optional<ProcessIo> io;
-    std::string command, executable, arguments, cgroup;
-    bool executableClipped{}, argumentsClipped{};
-    std::optional<std::uint64_t> cpuNanoseconds;
-    std::uint64_t cgroupId{};
-    std::optional<std::chrono::milliseconds> invocationObserved;
-};
 [[nodiscard]] bool readProcessInvocation(ProcessKey key, bool readMembership, ProcessObservation& target,
                                          const char* procRoot = "/proc");
 struct ScanCoverage {
@@ -46,7 +30,7 @@ enum class ProcessRead { all, cpuOnly };
 
 class ProcessScan {
   public:
-    static constexpr unsigned limit = 2048;
+    static constexpr unsigned limit = ProcessObservation::limit;
     explicit ProcessScan(const char* root = "/proc");
     [[nodiscard]] bool sample(ProcessRead read = ProcessRead::all);
     [[nodiscard]] std::span<const ProcessObservation> processes() const {

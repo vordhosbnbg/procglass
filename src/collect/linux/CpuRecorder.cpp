@@ -1,7 +1,9 @@
 #include "collect/linux/CpuRecorder.hpp"
+#include "collect/CaptureSchedule.hpp"
 #include "collect/linux/BackgroundReads.hpp"
-#include "collect/linux/CaptureSchedule.hpp"
+#include "collect/linux/CgroupScan.hpp"
 #include "collect/linux/CollectorClient.hpp"
+#include "collect/linux/ProcessScan.hpp"
 #include "collect/linux/SystemCpu.hpp"
 
 #include <cerrno>

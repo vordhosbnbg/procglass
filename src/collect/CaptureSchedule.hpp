@@ -1,5 +1,5 @@
 #pragma once
-#include "collect/linux/AttributionCapture.hpp"
+#include "collect/AttributionCapture.hpp"
 #include "core/SamplingInterval.hpp"
 
 namespace procglass {

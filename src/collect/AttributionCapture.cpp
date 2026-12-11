@@ -1,4 +1,4 @@
-#include "collect/linux/AttributionCapture.hpp"
+#include "collect/AttributionCapture.hpp"
 #include <cmath>
 
 namespace procglass {
@@ -42,11 +42,11 @@ AttributionCapture::AttributionCapture(long cpuTicksPerSecond, unsigned capacity
                              : capacity),
       ticks_(cpuTicksPerSecond) {
     for (auto* v : {&previousProcesses_, &currentProcesses_})
-        v->reserve(ProcessScan::limit);
+        v->reserve(ProcessObservation::limit);
     for (auto* v : {&previousGroups_, &currentGroups_})
-        v->reserve(CgroupScan::limit);
-    processNodes_.reserve(ProcessScan::limit);
-    groupNodes_.reserve(CgroupScan::limit);
+        v->reserve(CgroupObservation::limit);
+    processNodes_.reserve(ProcessObservation::limit);
+    groupNodes_.reserve(CgroupObservation::limit);
 }
 
 SubjectSlot AttributionCapture::processIdentity(std::size_t index, unsigned depth) {
@@ -134,7 +134,8 @@ void AttributionCapture::processSamples(const AttributionInput& input, double se
     processNodes_.clear();
     currentProcesses_.clear();
     if (input.coverage.processScan)
-        for (const auto& p : input.processes.first(std::min<std::size_t>(input.processes.size(), ProcessScan::limit)))
+        for (const auto& p :
+             input.processes.first(std::min<std::size_t>(input.processes.size(), ProcessObservation::limit)))
             processNodes_.push_back({&p});
     std::ranges::sort(processNodes_, {}, [](const ProcessNode& n) { return n.observation->key; });
     const bool scheduler = input.coverage.source == WorkloadCounterSource::scheduler;
@@ -273,7 +274,7 @@ void AttributionCapture::groupSamples(const ServiceAttributionInput& input, doub
     groupNodes_.clear();
     currentGroups_.clear();
     if (input.coverage.groupScan)
-        for (const auto& g : input.groups.first(std::min<std::size_t>(input.groups.size(), CgroupScan::limit)))
+        for (const auto& g : input.groups.first(std::min<std::size_t>(input.groups.size(), CgroupObservation::limit)))
             groupNodes_.push_back({&g, -1, {}, {}, false});
     std::ranges::sort(groupNodes_, {}, [](const GroupNode& n) { return n.observation->id; });
     for (std::size_t i = 0; i < groupNodes_.size(); ++i) {
@@ -377,8 +378,8 @@ void AttributionCapture::observe(Milliseconds boot, Milliseconds awake, const At
                             continuous(elapsed, awake - awake_, input.period);
     history_.beginFrame(contiguous ? boot_ : boot, boot);
     history_.coverage() = input.coverage;
-    if (input.processes.size() > ProcessScan::limit)
-        history_.coverage().omitted += input.processes.size() - ProcessScan::limit;
+    if (input.processes.size() > ProcessObservation::limit)
+        history_.coverage().omitted += input.processes.size() - ProcessObservation::limit;
     std::erase_if(knownProcesses_, [&](const auto& p) { return !history_.contains(p.second); });
     const double seconds = contiguous ? elapsed.count() / 1000.0 : 0;
     processSamples(input, seconds);
@@ -398,8 +399,8 @@ void AttributionCapture::observeServices(Milliseconds boot, Milliseconds awake, 
     const bool contiguous = serviceBoot_ >= 0ms && continuous(elapsed, awake - serviceAwake_, input.period);
     history_.beginFrame(contiguous ? serviceBoot_ : boot, boot, SubjectKind::cgroup);
     history_.coverage() = input.coverage;
-    if (input.groups.size() > CgroupScan::limit)
-        history_.coverage().omitted += input.groups.size() - CgroupScan::limit;
+    if (input.groups.size() > CgroupObservation::limit)
+        history_.coverage().omitted += input.groups.size() - CgroupObservation::limit;
     std::erase_if(knownGroups_, [&](const auto& p) { return !history_.contains(p.second); });
     const auto seconds = contiguous ? elapsed.count() / 1000. : 0.;
     groupSamples(input, seconds);

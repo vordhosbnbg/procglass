@@ -1,6 +1,6 @@
 #pragma once
-#include "collect/linux/AttributionCapture.hpp"
-#include "collect/linux/HardwareSampler.hpp"
+#include "collect/AttributionCapture.hpp"
+#include "collect/CounterValues.hpp"
 
 namespace procglass {
 class WorkloadReplay {

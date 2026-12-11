@@ -6,12 +6,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
-### R-070 · Establish platform-neutral workload identity and capabilities
-
-**Depends on** R-068. Separate collection source/status and observed grouping from Linux procfs, BPF and cgroup implementation details. Retain process lifetime identity, historical metadata and explicit coverage. Keep the existing Linux attribution rules and make Windows path labels and process ancestry defensible.
-
-**Accept when** shared workload fixtures run on Windows and Linux, PID reuse and delayed publication remain correct, and unsupported attribution never appears as measured zero or a fabricated service group.
-
 ### R-071 · Record native Windows hardware and process history
 
 **Depends on** R-069 and R-070. Add Windows CPU, RAM, disk and network collectors and process CPU/RAM attribution. Use bounded reusable buffers, stable device identities, coalesced notifications and a suspend-aware capture clock. Benchmark process capture cadence before selecting defaults. Keep ordinary monitoring read-only and unprivileged.
@@ -38,13 +32,13 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## In progress
 
-### R-069 · Normalize portable counter units and availability
+### R-070 · Establish platform-neutral workload identity and capabilities
 
-**Depends on** R-068. Express hardware transfers in bytes at the platform boundary and distinguish unavailable memory fields from measured zero. Preserve Linux rate, reset and device-generation behavior. Add Windows headless Debug and Release presets and move platform-independent presentation checks outside the Linux desktop build.
+**Depends on** R-068. Separate collection source/status and observed grouping from Linux procfs, BPF and cgroup implementation details. Retain process lifetime identity, historical metadata and explicit coverage. Keep the existing Linux attribution rules and make Windows path labels and process ancestry defensible.
 
-**Accept when** portable capture fixtures pass on native Windows and Linux, missing fields remain uncovered, and equivalent byte counters yield the same throughput at each supported cadence. Both routine Linux presets retain their existing checks.
+**Accept when** shared workload fixtures run on Windows and Linux, PID reuse and delayed publication remain correct, and unsupported attribution never appears as measured zero or a fabricated service group.
 
-On 2026-12-11, both native Windows headless presets passed 8/8 with Clang 23.1.4. The Linux reader now rejects sector-to-byte overflow. Replay keeps its prior quantization, and missing anonymous residency leaves that metric uncovered without losing physical RAM. Shared tray, hardware-plot and timeline preparation tests now run independently of the desktop. The first Linux Release run passed the byte-counter and capture checks but exposed a device-discovery fixture still asserting raw sectors (27/28 passed). The fixture now asserts normalized bytes; Linux Debug/Release verification is pending.
+In 0.13.8 the workload observation values, attribution conversion, scheduling, capture status and replay moved into the shared headless library. Both native Windows Clang presets passed 11/11, including workload ranking, retained attribution and workload plots. The existing Linux replay and grouping semantics are preserved at this boundary; Windows grouping and capability adaptation remain to be implemented. Hosted Linux and MSVC verification is pending.
 
 
 ### R-011 · Arm a bounded high-resolution Linux capture
@@ -90,6 +84,15 @@ R-064 covers the native Arch package. R-065 establishes the hosted Release build
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-069 · Normalize portable counter units and availability
+
+**Depends on** R-068. Express hardware transfers in bytes at the platform boundary and distinguish unavailable memory fields from measured zero. Preserve Linux rate, reset and device-generation behavior. Add Windows headless Debug and Release presets and move platform-independent presentation checks outside the Linux desktop build.
+
+**Accept when** portable capture fixtures pass on native Windows and Linux, missing fields remain uncovered, and equivalent byte counters yield the same throughput at each supported cadence. Both routine Linux presets retain their existing checks.
+
+On 2026-12-11, both native Windows headless presets passed 8/8 with Clang 23.1.4. The Linux reader now rejects sector-to-byte overflow. Replay keeps its prior quantization, and missing anonymous residency leaves that metric uncovered without losing physical RAM. Shared tray, hardware-plot and timeline preparation tests now run independently of the desktop. The first Linux Release run passed the byte-counter and capture checks but exposed a device-discovery fixture still asserting raw sectors (27/28 passed). The fixture now asserts normalized bytes. At `b51604b`, [hosted Linux Debug and Release](https://github.com/vordhosbnbg/procglass/actions/runs/48869385076) each passed 28/28. R-069 is complete in 0.13.7.
+
 
 ### R-068 · Extract shared capture conversion and replay
 

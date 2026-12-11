@@ -1,6 +1,5 @@
 #pragma once
-#include "collect/linux/CgroupScan.hpp"
-#include "collect/linux/GpuSampler.hpp"
+#include "collect/WorkloadValues.hpp"
 #include "core/WorkloadHistory.hpp"
 #include <unordered_map>
 

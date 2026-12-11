@@ -1,6 +1,6 @@
 #include "core/WorkloadRanking.hpp"
 #include "collect/HardwareReplay.hpp"
-#include "collect/linux/WorkloadReplay.hpp"
+#include "collect/WorkloadReplay.hpp"
 #include "core/WorkloadTracks.hpp"
 #include <cmath>
 
