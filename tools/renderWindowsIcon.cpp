@@ -9,9 +9,13 @@
 #include <windows.h>
 #include <wrl/client.h>
 
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cwchar>
+#include <filesystem>
+#include <fstream>
+#include <vector>
 
 namespace {
 using Microsoft::WRL::ComPtr;
@@ -131,11 +135,68 @@ HRESULT renderIcon(const wchar_t* source, const wchar_t* output, unsigned size) 
         return status;
     return writePng(output, size, mapping.pixels);
 }
+
+bool packIcon(const std::filesystem::path& directory) {
+    constexpr std::array sizes{16u, 32u, 48u, 128u, 256u};
+    std::array<std::vector<char>, sizes.size()> images;
+    for (std::size_t i = 0; i < sizes.size(); ++i) {
+        std::ifstream png(directory / ("icon-" + std::to_string(sizes[i]) + ".png"), std::ios::binary | std::ios::ate);
+        const auto length = png.tellg();
+        if (length <= 0 || length > 1024 * 1024)
+            return false;
+        auto& bytes = images[i];
+        bytes.resize(static_cast<std::size_t>(length));
+        png.seekg(0);
+        if (!png.read(bytes.data(), static_cast<std::streamsize>(bytes.size())))
+            return false;
+    }
+
+    const auto path = directory / "ProcGlass.ico";
+    std::ofstream output(path, std::ios::binary | std::ios::trunc);
+    auto littleEndian = [&](unsigned value, unsigned bytes) {
+        for (unsigned i = 0; i < bytes; ++i) {
+            output.put(static_cast<char>(value & 0xFF));
+            value >>= 8;
+        }
+    };
+    littleEndian(0, 2); // Reserved
+    littleEndian(1, 2); // Icon file
+    littleEndian(static_cast<unsigned>(sizes.size()), 2);
+    unsigned offset = 6 + 16 * static_cast<unsigned>(sizes.size());
+    for (std::size_t i = 0; i < sizes.size(); ++i) {
+        littleEndian(sizes[i], 1); // The ICO format represents 256 with zero.
+        littleEndian(sizes[i], 1);
+        littleEndian(0, 2);  // No indexed palette. Reserved byte is also zero.
+        littleEndian(1, 2);  // Planes
+        littleEndian(32, 2); // Bits per pixel
+        const auto size = static_cast<unsigned>(images[i].size());
+        littleEndian(size, 4);
+        littleEndian(offset, 4);
+        offset += size;
+    }
+    for (const auto& png : images)
+        output.write(png.data(), static_cast<std::streamsize>(png.size()));
+    output.close();
+    if (!output)
+        return false;
+    const auto largest = static_cast<int>(sizes.back());
+    auto icon = static_cast<HICON>(LoadImageW(nullptr, path.c_str(), IMAGE_ICON, largest, largest, LR_LOADFROMFILE));
+    if (!icon)
+        return false;
+    DestroyIcon(icon);
+    return true;
+}
 } // namespace
 
 int wmain(int argc, wchar_t** argv) {
+    if (argc == 3 && std::wcscmp(argv[1], L"--ico") == 0) {
+        if (packIcon(argv[2]))
+            return 0;
+        std::fputs("Could not pack or load the Windows icon\n", stderr);
+        return 1;
+    }
     if (argc != 4) {
-        std::fputs("Usage: procglass_icon_renderer SOURCE OUTPUT SIZE\n", stderr);
+        std::fputs("Usage: procglass_icon_renderer SOURCE OUTPUT SIZE | --ico DIRECTORY\n", stderr);
         return 2;
     }
     wchar_t* end{};

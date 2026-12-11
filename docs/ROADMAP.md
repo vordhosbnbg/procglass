@@ -63,6 +63,8 @@ Version 0.13.21 builds the same timeline controller and Vulkan renderer on Windo
 
 On Windows 11 x64 with the GeForce RTX 3080 Ti, the real tray registered before any renderer existed. Both the replay and live Vulkan windows rendered at the host's 200% Windows scale. Escape closed replay to the tray and released the renderer. The submission count stayed at 126 while replay history continued past 38 seconds. Live capture showed CPU and physical RAM, and the trace recorded 107 process samples in a recent workload frame. Ctrl+Q exited the live app. Tray-click reopening, the actual Explorer restart, and physical display/DPI changes remain unverified.
 
+Version 0.13.22 embeds the native icon, a per-monitor DPI manifest and file/product version metadata from CMake. The asset fixture loads the generated five-size icon with Windows, and Windows file properties report 0.13.22. The native Debug suite passed 25/25.
+
 
 ### R-011 · Arm a bounded high-resolution Linux capture
 

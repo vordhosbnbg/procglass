@@ -2,7 +2,7 @@
 add_executable(procglass_icon_renderer tools/renderWindowsIcon.cpp)
 configureProcGlassTarget(procglass_icon_renderer)
 target_compile_definitions(procglass_icon_renderer PRIVATE _WIN32_WINNT=0x0A00 NTDDI_VERSION=0x0A000003)
-target_link_libraries(procglass_icon_renderer PRIVATE d3d11 d2d1 windowscodecs ole32 shlwapi uuid)
+target_link_libraries(procglass_icon_renderer PRIVATE d3d11 d2d1 windowscodecs ole32 shlwapi user32 uuid)
 if(MINGW)
     target_link_options(procglass_icon_renderer PRIVATE -municode)
 endif()
