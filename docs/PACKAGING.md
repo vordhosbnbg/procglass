@@ -75,7 +75,9 @@ After building the ZIP, extract it to a new directory. Pass the directory contai
 ./tools/ci/buildWindowsMsi.ps1 -Payload $payload -BuildDir build/windows-msvc-package -DistDir build/windows-distribution
 ```
 
-In a disposable Windows profile, run `./tools/ci/testWindowsInstall.ps1 -Msi $msi -Payload $payload` with the path to the MSI. This installs and uninstalls the product twice. The fixture refuses to replace an existing installation or shortcuts.
+In a disposable Windows profile, run `./tools/ci/testWindowsInstall.ps1 -Msi $msi -Payload $payload` with the path to the MSI. This installs and uninstalls the product twice. The fixture refuses to replace an existing installation or shortcuts. Add `-PreviousMsi $older` to test upgrades and downgrade rejection with a temporary preferences file. This requires an unused preferences directory. On an interactive desktop with Explorer, also pass `-RunTray` to exercise Restart Manager with the older application running.
+
+For unattended installation, use `msiexec /i "PATH.msi" /qn /norestart` as the intended user. Append `ADDLOCAL=Monitor,Startup` for a new installation with automatic startup. Use the same install command without feature overrides to upgrade, or `msiexec /x "PATH.msi" /qn /norestart` to remove it.
 
 ## Rebuild the Arch CI image
 

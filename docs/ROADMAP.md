@@ -14,16 +14,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## In progress
 
-### R-075 · Install and upgrade ProcGlass per user on Windows
-
-**Depends on** R-074. Build a WiX MSI from the versioned Windows desktop payload with a Start menu shortcut and optional launch at sign-in.
-
-**Accept when** a native installation, running upgrade, downgrade rejection and removal are verified. Preserve preferences and the startup choice across upgrades. Test with and without startup enabled.
-
-In 0.14.1 the hidden tray window accepts a [Restart Manager query](https://learn.microsoft.com/en-us/windows/win32/rstmgr/guidelines-for-applications) and requests normal desktop shutdown only after confirmation. On 2026-12-12, `windows-clang-debug` and `windows-clang-release` each passed 27/27 including a canceled and a confirmed request to the fixture's own window. An actual Windows Installer upgrade remains to be tested.
-
-Version 0.14.2 adds the [WiX package](PACKAGING.md#build-the-windows-installer) and native install fixture. On Windows 11 the Clang Release suite passed 27/27. With HTTP and HTTPS proxies pointing to an unused port, the staged WiX tools built an MSI from an extracted ZIP with spaces in the path. Silent per-user installation and removal passed with startup both off and on. The fixture matched all nine installed files against the ZIP, checked the per-user registration and shortcut targets, then verified removal. Interactive setup and upgrades are still untested.
-
 ### R-011 · Arm a bounded high-resolution Linux capture
 
 **Depends on** R-005, R-008. **Area** Tracing. Decide which additional detail is affordable during a bounded recording.
@@ -67,6 +57,18 @@ R-064 covers the native Arch package. R-065 establishes the hosted Release build
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-075 · Install and upgrade ProcGlass per user on Windows
+
+**Depends on** R-074. Build a WiX MSI from the versioned Windows desktop payload with a Start menu shortcut and optional launch at sign-in.
+
+**Accept when** a native installation, running upgrade, downgrade rejection and removal are verified. Preserve preferences and the startup choice across upgrades. Test with and without startup enabled.
+
+In 0.14.1 the hidden tray window accepts a [Restart Manager query](https://learn.microsoft.com/en-us/windows/win32/rstmgr/guidelines-for-applications) and requests normal desktop shutdown only after confirmation. On 2026-12-12, `windows-clang-debug` and `windows-clang-release` each passed 27/27 including a canceled and a confirmed request to the fixture's own window. An actual Windows Installer upgrade remains to be tested.
+
+Version 0.14.2 adds the [WiX package](PACKAGING.md#build-the-windows-installer) and native install fixture. On Windows 11 the Clang Release suite passed 27/27. With HTTP and HTTPS proxies pointing to an unused port, the staged WiX tools built an MSI from an extracted ZIP with spaces in the path. Silent per-user installation and removal passed with startup both off and on. The fixture matched all nine installed files against the ZIP, checked the per-user registration and shortcut targets, then verified removal. Interactive setup and upgrades are still untested.
+
+R-075 completed in 0.14.3. Windows 11 Clang Release passed 27/27 and the ZIP passed its version, notice, replay and CPU checks. Native silent upgrades from 0.14.2 exited the running installed tray with code zero, retained the exact preferences file, matched all installed bytes to the new ZIP and kept the selected sign-in behavior in both configurations. Windows Installer rejected the older version with the authored downgrade message. Removal left no registered product, installer markers, application directory or shortcuts. The wizard and a real sign-out were not exercised.
 
 ### R-074 · Build, distribute and qualify Windows releases
 

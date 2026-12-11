@@ -4,6 +4,8 @@ On Windows 11 x64, run the MSI to install ProcGlass for your account. Open ProcG
 
 For portable use, extract the ZIP and open `procglass.exe`. Both versions use a Vulkan-capable graphics driver for the timeline. ProcGlass runs as your user and starts recording as soon as it launches.
 
+Run a newer MSI to upgrade. Setup can close a running installed copy, ending its in-memory recording. The upgrade keeps your preferences and launch-at-sign-in choice. Open ProcGlass again after setup. Uninstalling removes the shortcuts and installed files while keeping your settings.
+
 Click a ProcGlass graph in the Windows notification area to open or hide the timeline. If Windows places the icons in its notification overflow, open the overflow from the taskbar. Use the tray context menu or Ctrl+Q from the timeline to quit. Closing the timeline normally sends the app back to the tray, where it continues recording.
 
 You can also open `procglass.exe` again to bring back the running timeline with its recorded history. Live monitoring and `--tray-replay` each have their own instance per Windows login session.
