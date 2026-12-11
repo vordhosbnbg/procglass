@@ -2,7 +2,7 @@
 
 [![Linux and Windows CI](https://github.com/vordhosbnbg/procglass/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/vordhosbnbg/procglass/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush)
 
-ProcGlass is a process and system monitor for Linux with a native Windows 11 preview. See the last 30 seconds in your system tray, then open the timeline to find out what was behind a spike.
+ProcGlass is a process and system monitor for Linux and Windows 11 x64. See the last 30 seconds in your system tray, then open the timeline to find out what was behind a spike.
 
 [Build and try ProcGlass](#try-it)
 
@@ -20,7 +20,7 @@ ProcGlass is a process and system monitor for Linux with a native Windows 11 pre
 
 ## Try it
 
-**Windows 11 x64** · Extract the portable ZIP and run `procglass.exe`. The timeline requires a Vulkan driver. The `windows-release` artifact in successful [CI builds](https://github.com/vordhosbnbg/procglass/actions/workflows/ci.yml?query=branch%3Amain) contains the preview. [Windows guide and supported counters](docs/WINDOWS.md) · [Build the ZIP](docs/PACKAGING.md#build-the-windows-x64-zip)
+**Windows 11 x64** · Download the `windows-release` artifact from a successful [CI build](https://github.com/vordhosbnbg/procglass/actions/workflows/ci.yml?query=branch%3Amain). Extract the portable ZIP inside and run `procglass.exe`. The timeline requires a Vulkan driver. [Windows guide and supported counters](docs/WINDOWS.md) · [Build the ZIP](docs/PACKAGING.md#build-the-windows-x64-zip)
 
 **Linux** · KDE Plasma on Arch Linux with a Vulkan driver is the primary tested setup. Install the build requirements before running the example. [Linux build requirements](docs/BUILDING.md#requirements)
 

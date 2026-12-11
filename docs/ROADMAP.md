@@ -8,24 +8,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## In progress
 
-### R-074 · Build, distribute and qualify Windows releases
-
-**Depends on** R-071 and R-072. Add native Windows CI, offline build instructions and a versioned distribution with required dependencies, icons and notices. Qualify the R-005 workload matrix and preserve routine Linux Debug/Release correctness.
-
-**Accept when** a fresh recursive checkout builds offline after documented prerequisites, a clean Windows installation runs replay and live capture, native lifecycle and performance checks are recorded, and both operating systems pass their relevant CTest presets. This completes the Windows support group R-068 through R-074 once R-073's capability qualification also passes.
-
-Version 0.13.23 adds versioned native GUI ZIP presets for MSVC and LLVM-MinGW. The local LLVM-MinGW package build passed 25/25 and produced a 2.82 MiB ZIP. File properties and the version command agreed. Replay and machine CPU sampling ran from an extracted directory with spaces. PE imports showed no compiler, SDL or Vulkan DLL dependency beyond Windows components. The [hosted desktop job](https://github.com/vordhosbnbg/procglass/actions/runs/48885112308) staged the checksum-pinned LunarG SDK and verified the MSVC package.
-
-Version 0.13.26 includes the verified Windows ZIP in the tag workflow with the Arch package and pinned source archive. All three Python release fixtures passed locally, including missing and modified inputs, CRLF handling, the combined manifest and interrupted upload recovery. Native Clang Release passed 26/26 and the extracted ZIP passed version, sample, replay and notice checks. The workflow rehearsal checks both manifests without publishing. A separate clean Windows desktop with Vulkan remains untested.
-
-The [0.13.26 rehearsal](https://github.com/vordhosbnbg/procglass/actions/runs/48891361898) passed Linux Debug and Release, both Windows headless configurations, the MSVC desktop package, the Arch package and the three combined checksums. No tag or release was created. The downloaded ZIP matched the rehearsal digest. From a fresh directory with only Windows directories on PATH and no Vulkan SDK environment variable, the MSVC build rendered both live and replay windows on this Windows 11 desktop. The live trace included 105 process rows and both apps quit normally. This host has development tools installed.
-
-Version 0.13.31 adds an independent Windows package job that downloads the build artifact and repeats display-free launch checks without the development shell or SDK setup. The release workflow requires this job. Local Clang Release passed 27/27 and both packaging and standalone verification passed with the correct manifest. A deliberately incorrect digest was rejected before extraction.
-
-Version 0.13.32 adds a [Windows desktop measurement probe](performance/windows.md#desktop). The production executable and probe share the same compiled desktop objects. The probe generates motion inside its own SDL queue and is excluded from installation. Native Clang Debug and Release each passed 27/27. The Release probe queued 2,687 motion events in 90 seconds at 1,800 × 1,200 physical pixels. The ZIP passed unpacked version, replay and CPU checks after the build split.
-
-At `c100bbf`, the [Windows baseline](performance/windows.md) includes all six R-005 workloads, parallel build results, frame diagnostics and the limits of CPU and GPU accounting. Longer tray observations measured 17.57 CPU ms/s and 50.61 MiB before opening, then 15.22 CPU ms/s and 97.44 MiB after hiding. Six hidden WDDM samples reported 0.00% to two decimal places. Exact scheduler wakeups remain unavailable.
-
 ### R-011 · Arm a bounded high-resolution Linux capture
 
 **Depends on** R-005, R-008. **Area** Tracing. Decide which additional detail is affordable during a bounded recording.
@@ -69,6 +51,28 @@ R-064 covers the native Arch package. R-065 establishes the hosted Release build
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-074 · Build, distribute and qualify Windows releases
+
+**Depends on** R-071 and R-072. Add native Windows CI, offline build instructions and a versioned distribution with required dependencies, icons and notices. Qualify the R-005 workload matrix and preserve routine Linux Debug/Release correctness.
+
+**Accept when** a fresh recursive checkout builds offline after documented prerequisites, a clean Windows installation runs replay and live capture, native lifecycle and performance checks are recorded, and both operating systems pass their relevant CTest presets. This completes the Windows support group R-068 through R-074 once R-073's capability qualification also passes.
+
+Version 0.13.23 adds versioned native GUI ZIP presets for MSVC and LLVM-MinGW. The local LLVM-MinGW package build passed 25/25 and produced a 2.82 MiB ZIP. File properties and the version command agreed. Replay and machine CPU sampling ran from an extracted directory with spaces. PE imports showed no compiler, SDL or Vulkan DLL dependency beyond Windows components. The [hosted desktop job](https://github.com/vordhosbnbg/procglass/actions/runs/48885112308) staged the checksum-pinned LunarG SDK and verified the MSVC package.
+
+Version 0.13.26 includes the verified Windows ZIP in the tag workflow with the Arch package and pinned source archive. All three Python release fixtures passed locally, including missing and modified inputs, CRLF handling, the combined manifest and interrupted upload recovery. Native Clang Release passed 26/26 and the extracted ZIP passed version, sample, replay and notice checks. The workflow rehearsal checks both manifests without publishing. A separate clean Windows desktop with Vulkan remains untested.
+
+The [0.13.26 rehearsal](https://github.com/vordhosbnbg/procglass/actions/runs/48891361898) passed Linux Debug and Release, both Windows headless configurations, the MSVC desktop package, the Arch package and the three combined checksums. No tag or release was created. The downloaded ZIP matched the rehearsal digest. From a fresh directory with only Windows directories on PATH and no Vulkan SDK environment variable, the MSVC build rendered both live and replay windows on this Windows 11 desktop. The live trace included 105 process rows and both apps quit normally. This host has development tools installed.
+
+Version 0.13.31 adds an independent Windows package job that downloads the build artifact and repeats display-free launch checks without the development shell or SDK setup. The release workflow requires this job. Local Clang Release passed 27/27 and both packaging and standalone verification passed with the correct manifest. A deliberately incorrect digest was rejected before extraction.
+
+Version 0.13.32 adds a [Windows desktop measurement probe](performance/windows.md#desktop). The production executable and probe share the same compiled desktop objects. The probe generates motion inside its own SDL queue and is excluded from installation. Native Clang Debug and Release each passed 27/27. The Release probe queued 2,687 motion events in 90 seconds at 1,800 × 1,200 physical pixels. The ZIP passed unpacked version, replay and CPU checks after the build split.
+
+At `c100bbf`, the [Windows baseline](performance/windows.md) includes all six R-005 workloads, parallel build results, frame diagnostics and the limits of CPU and GPU accounting. Longer tray observations measured 17.57 CPU ms/s and 50.61 MiB before opening, then 15.22 CPU ms/s and 97.44 MiB after hiding. Six hidden WDDM samples reported 0.00% to two decimal places. Exact scheduler wakeups remain unavailable.
+
+R-068 through R-074 complete the native Windows support group in 0.14.0. On 2026-12-11, [CI at `c100bbf`](https://github.com/vordhosbnbg/procglass/actions/runs/48894442755) passed Linux Clang Debug and Release, both Windows MSVC headless configurations and Windows desktop CTest. A [fresh Windows runner](https://github.com/vordhosbnbg/procglass/actions/runs/48894442755/job/150371266106) verified the downloaded ZIP's checksum, version, notices, replay and live CPU sampling without staging the SDK. Vulkan live and replay windows were exercised separately on the Windows 11 desktop. The fresh runner did not exercise a GPU.
+
+The hosted desktop build used a fresh recursive checkout. A separate clean source export of `c100bbf` and all seven pinned submodules built with `windows-clang-package`, passed 27/27 and produced a verified ZIP. Git was restricted to local files and HTTP and HTTPS proxies were set to unreachable addresses for that build. The host retained network access. At 0.14.0, local `windows-clang-debug` and `windows-clang-release` each passed 27/27, the interactive Release shell check passed and the extracted package passed version, notice, replay and live CPU checks. All three release pipeline fixtures passed. See R-071 through R-073 for hardware and lifecycle limits.
 
 ### R-072 · Deliver the native Windows tray and timeline lifecycle
 
