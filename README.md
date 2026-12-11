@@ -34,12 +34,24 @@ Open the timeline from the tray if ProcGlass starts there. Launch without `--tra
 
 The Arch x86-64 package bundles the app and its socket-activated BPF helper. ProcGlass uses the helper for 100 ms workload capture on supported kernels and falls back to four-second procfs scans when it’s unavailable. [Build the Arch package](docs/PACKAGING.md#build-the-arch-package-locally)
 
+## Performance at 500 ms
+
+The test compared a 500 ms ProcGlass benchmark build with KDE System Monitor’s History page at its stock 500 ms cadence on the same 4K Plasma desktop. ProcGlass ran with animations off and all six tray graphs enabled.
+
+| Metric | ProcGlass | KDE History |
+| --- | ---: | ---: |
+| Monitor and collector CPU | 3.43% | 3.91% |
+| CPU including KWin and Plasma | 8.37% | 7.35% |
+| App VRAM | 41 MiB | 93–94 MiB |
+| Timed app GPU actions | 2.59 ms/s | 41.07 ms/s |
+
+CPU percentages are relative to one logical core. GPU timings cover actions within each app’s scheduled GPU context in one short trace per app. [Full benchmark and methodology](docs/performance/kde-system-monitor.md#cadence-controlled-follow-up)
+
 ## Documentation
 
 - Learn the controls and see what each metric measures. [User guide](docs/USER-GUIDE.md)
 - Build, test, install, or work on the headless libraries. [Developer setup](docs/BUILDING.md)
 - See what’s shipped and what’s planned. [Roadmap](docs/ROADMAP.md)
 - Explore the cost of live scrolling and sampling. [Rendering measurements](docs/performance/chart-rendering.md) · [Capture measurements](docs/performance/attribution.md)
-- Compare CPU and GPU use on the same Plasma desktop. [KDE System Monitor comparison](docs/performance/kde-system-monitor.md)
 
 [MIT license](LICENSE)
