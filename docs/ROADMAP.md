@@ -57,6 +57,8 @@ In 0.13.11, `PROCGLASS_BUILD_UI` separates display-free SDL/ImGui fixtures from 
 
 Version 0.13.19 separates desktop event waits, deadlines and theme observation from the controller. Linux retains its GLib sources and watches the native Wayland or X11 connection. The Windows loop waits for Win32 messages, recorder readiness and the next pending replay or animation deadline. Native Clang/Ninja UI Debug and Release passed 23/23, including a native event loop fixture without a window. The Windows executable, tray and preference store are still pending.
 
+Version 0.13.20 adds the Windows preference store in the user's Local AppData directory. It supports the existing graph keys and escapes, bounds reads to 4 MiB, and flushes and replaces the file through a temporary sibling path. Native Clang/Ninja Debug and Release passed 17/17 with the shared round-trip fixture, including a Unicode directory, escaped device IDs, invalid values and an explicitly empty chart layout. The executable has yet to connect this backend.
+
 
 ### R-011 · Arm a bounded high-resolution Linux capture
 

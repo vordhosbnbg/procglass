@@ -1,4 +1,5 @@
 #include "app/DesktopPreferences.hpp"
+#include "app/DesktopPreferencesFormat.hpp"
 #include <glib.h>
 
 namespace procglass {
@@ -11,23 +12,8 @@ std::optional<std::vector<GraphSpec>> readGraphList(GKeyFile* file, const char* 
     if (error)
         return std::nullopt;
     std::vector<GraphSpec> target;
-    for (std::size_t i = 0; i < count && target.size() < limit; ++i) {
-        const std::string_view text(rows[i]);
-        const auto sep = text.find('=');
-        const auto label = text.substr(0, sep);
-        const auto id = sep == text.npos ? std::string_view{} : text.substr(sep + 1);
-        if (id.size() > 8192)
-            continue;
-        for (auto resource : defaultGraphOrder) {
-            if (label != resourceLabel(resource) ||
-                (!id.empty() && (resource == Resource::cpu || resource == Resource::memory)))
-                continue;
-            GraphSpec spec{resource, std::string(id)};
-            if (std::ranges::find(target, spec) == target.end())
-                target.push_back(std::move(spec));
-            break;
-        }
-    }
+    for (std::size_t i = 0; i < count && target.size() < limit; ++i)
+        detail::appendGraphSpec(target, rows[i]);
     return target;
 }
 

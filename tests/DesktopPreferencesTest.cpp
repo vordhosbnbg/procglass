@@ -1,20 +1,24 @@
 #include "app/DesktopPreferences.hpp"
-#include <cstdlib>
 #include <fstream>
+#include <random>
 
 using namespace procglass;
 int main() {
-    char dir[] = "/tmp/procglass-preferences-XXXXXX";
-    if (!mkdtemp(dir))
+    namespace fs = std::filesystem;
+    std::random_device random;
+    const auto root = fs::temp_directory_path() / ("procglass-preferences-" + std::to_string(random()));
+    if (!fs::create_directory(root))
         return 1;
+    const auto path = root / fs::path{u8"ProcGlass 設定"} / "settings.ini";
     struct Fixture {
-        std::filesystem::path root;
+        fs::path root, file;
         ~Fixture() {
             std::error_code error;
-            std::filesystem::remove_all(root, error);
+            fs::remove(file, error);
+            fs::remove(file.parent_path(), error);
+            fs::remove(root, error);
         }
-    } fixture{dir};
-    const auto path = fixture.root / "procglass" / "settings.ini";
+    } fixture{root, path};
     if (loadPreferences(path) != DesktopPreferences{} || std::filesystem::exists(path))
         return 1;
     for (bool close : {false, true})
@@ -24,8 +28,10 @@ int main() {
                 return 1;
         }
     DesktopPreferences custom;
-    custom.graphs.rows.emplace(std::initializer_list<GraphSpec>{
-        {Resource::network, "a;b=1"}, {Resource::memory, {}}, {Resource::disk, "disk-a"}});
+    custom.graphs.rows.emplace(std::initializer_list<GraphSpec>{{Resource::network, "a;b=1"},
+                                                                {Resource::memory, {}},
+                                                                {Resource::disk, "disk-a"},
+                                                                {Resource::disk, "windows-disk:device\\path"}});
     if (!savePreferences(path, custom) || loadPreferences(path) != custom)
         return 1;
     if (!custom.trayEnabled(Resource::disk, "disk-a"))

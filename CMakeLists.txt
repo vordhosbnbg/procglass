@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(ProcGlass VERSION 0.13.19 LANGUAGES C CXX)
+project(ProcGlass VERSION 0.13.20 LANGUAGES C CXX)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 option(PROCGLASS_BUILD_APP "Build the Linux executable and its desktop dependencies" ON)
@@ -161,6 +161,11 @@ endif()
 
 if(BUILD_TESTING)
     if(TARGET procglass_windows)
+        add_executable(procglass_desktop_preferences_test tests/DesktopPreferencesTest.cpp src/app/DesktopPreferencesWindows.cpp)
+        target_include_directories(procglass_desktop_preferences_test PRIVATE src)
+        target_link_libraries(procglass_desktop_preferences_test PRIVATE shell32 ole32 uuid)
+        configureProcGlassTarget(procglass_desktop_preferences_test)
+        add_test(NAME app.desktop-preferences COMMAND procglass_desktop_preferences_test)
         add_executable(procglass_windows_counters_test tests/WindowsCountersTest.cpp)
         target_link_libraries(procglass_windows_counters_test PRIVATE procglass_windows)
         configureProcGlassTarget(procglass_windows_counters_test)
