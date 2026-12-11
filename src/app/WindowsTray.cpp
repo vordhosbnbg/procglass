@@ -13,6 +13,7 @@
 namespace procglass {
 namespace {
 constexpr wchar_t trayClass[] = L"ProcGlass.NotificationArea";
+constexpr wchar_t activationName[] = L"org.procglass.ProcGlass.OpenTimeline.v1";
 constexpr UINT notifyMessage = WM_APP + 1;
 constexpr int iconExtent = 32;
 constexpr UINT openCommand = 1, quitCommand = 2;
@@ -76,8 +77,11 @@ struct WindowsTray::State {
     TrayHandler handler;
     void* context;
     HINSTANCE instance{GetModuleHandleW(nullptr)};
+    windows::detail::NativeHandle sessionLock;
+    std::wstring sessionName;
     HWND window{};
     UINT taskbarCreated{};
+    UINT activation{};
     Uint32 actionEvent{};
     std::vector<Item> items;
     Milliseconds nextTooltips{}, nextRegistration{};
@@ -171,6 +175,10 @@ struct WindowsTray::State {
                 self->post(TrayAction::hostLost);
             return 0;
         }
+        if (self->activation && message == self->activation) {
+            self->post(TrayAction::open);
+            return 0;
+        }
         if (message == notifyMessage) {
             const auto item = std::ranges::find(self->items, HIWORD(lParam), &Item::id);
             if (item == self->items.end())
@@ -190,6 +198,32 @@ WindowsTray::WindowsTray(TrayHandler handler, void* context) : state_(std::make_
 WindowsTray::~WindowsTray() {
     stop();
 }
+DesktopInstance WindowsTray::claimInstance(std::wstring sessionName) {
+    auto& state = *state_;
+    state.sessionName = std::move(sessionName);
+    state.activation = RegisterWindowMessageW(activationName);
+    if (!state.activation)
+        return DesktopInstance::unavailable;
+    const auto mutex = std::wstring(L"Local\\") + state.sessionName;
+    const auto deadline = GetTickCount64() + 3000;
+    do {
+        const auto candidate = CreateMutexW(nullptr, FALSE, mutex.c_str());
+        const auto status = GetLastError();
+        auto lock = windows::detail::ownHandle(candidate);
+        if (!lock)
+            return DesktopInstance::unavailable;
+        if (status != ERROR_ALREADY_EXISTS) {
+            state.sessionLock = std::move(lock);
+            return DesktopInstance::primary;
+        }
+        lock.reset();
+        if (const auto running = FindWindowW(trayClass, state.sessionName.c_str());
+            running && PostMessageW(running, state.activation, 0, 0))
+            return DesktopInstance::activated;
+        Sleep(25);
+    } while (GetTickCount64() < deadline);
+    return DesktopInstance::unavailable;
+}
 bool WindowsTray::start() {
     auto& state = *state_;
     if (state.window)
@@ -207,8 +241,8 @@ bool WindowsTray::start() {
     if (!state.ownsClass && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
         return false;
     // Explorer broadcasts TaskbarCreated to top-level windows. This window stays hidden.
-    state.window = CreateWindowExW(WS_EX_TOOLWINDOW, trayClass, nullptr, WS_POPUP, 0, 0, 0, 0, nullptr, nullptr,
-                                   state.instance, &state);
+    state.window = CreateWindowExW(WS_EX_TOOLWINDOW, trayClass, state.sessionName.c_str(), WS_POPUP, 0, 0, 0, 0,
+                                   nullptr, nullptr, state.instance, &state);
     if (state.window)
         for (auto& item : state.items)
             state.add(item);

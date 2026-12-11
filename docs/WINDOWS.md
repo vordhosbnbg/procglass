@@ -4,6 +4,8 @@ Extract the ZIP on Windows 11 x64 and open `procglass.exe`. Use a Vulkan-capable
 
 Click a ProcGlass graph in the Windows notification area to open or hide the timeline. If Windows places the icons in its notification overflow, open the overflow from the taskbar. Use the tray context menu or Ctrl+Q from the timeline to quit. Closing the timeline normally sends the app back to the tray, where it continues recording.
 
+You can also open `procglass.exe` again to bring back the running timeline with its recorded history. Live monitoring and `--tray-replay` each have their own instance per Windows login session.
+
 Use the timeline settings to choose graphs and change close and startup behavior. Preferences are stored in `%LOCALAPPDATA%\ProcGlass\settings.ini`.
 
 The Windows port records machine CPU, physical RAM, physical disk transfers and network interface traffic. It records process CPU and working sets for processes it can read and reports missed rows. Short-lived processes can finish between samples. Command lines, process ancestry, and process disk attribution are outside the scope of the Windows process source.

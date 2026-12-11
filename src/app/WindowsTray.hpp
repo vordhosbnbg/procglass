@@ -3,6 +3,7 @@
 #include "app/TrayAction.hpp"
 #include "core/CpuHistory.hpp"
 #include <memory>
+#include <string>
 
 union SDL_Event;
 
@@ -14,6 +15,7 @@ class WindowsTray {
     ~WindowsTray();
     WindowsTray(const WindowsTray&) = delete;
     WindowsTray& operator=(const WindowsTray&) = delete;
+    [[nodiscard]] DesktopInstance claimInstance(std::wstring sessionName);
     [[nodiscard]] bool start();
     void stop();
     [[nodiscard]] bool available() const;

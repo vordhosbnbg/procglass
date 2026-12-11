@@ -28,6 +28,9 @@ inline bool initializeDesktopEvents() {
     // SDL's Win32 event pump dispatches the hidden tray window too.
     return SDL_Init(SDL_INIT_VIDEO);
 }
+inline DesktopInstance claimDesktopInstance(DesktopTray& tray, bool replay) {
+    return tray.claimInstance(replay ? L"org.procglass.ProcGlass.Replay" : L"org.procglass.ProcGlass.Live");
+}
 inline auto startDesktopRecorder(bool workloads, const GraphLayout& graphs, WorkloadOptions) {
     return DesktopRecorder::start(workloads, graphs);
 }
@@ -55,6 +58,9 @@ using DesktopTray = PlasmaTray;
 using DesktopWindowMove = WindowMove;
 inline bool initializeDesktopEvents() {
     return true; // GLib drives the native tray before SDL video is needed.
+}
+inline DesktopInstance claimDesktopInstance(DesktopTray&, bool) {
+    return DesktopInstance::primary;
 }
 inline auto startDesktopRecorder(bool workloads, const GraphLayout& graphs, WorkloadOptions options) {
     return DesktopRecorder::start(workloads, graphs, options);

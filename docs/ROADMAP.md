@@ -71,6 +71,7 @@ On Windows 11 x64 with the GeForce RTX 3080 Ti, the real tray registered before 
 
 Version 0.13.22 embeds the native icon, a per-monitor DPI manifest and file/product version metadata from CMake. The asset fixture loads the generated five-size icon with Windows, and Windows file properties report 0.13.22. The native Debug suite passed 25/25.
 
+Version 0.13.25 reopens an existing Windows timeline on a second launch. A session-local mutex and a message to the hidden tray window keep replay and live capture independent. Native Clang Debug and Release passed 26/26, including repeated activation without a shell icon and a fresh claim after shutdown. On Windows 11 the original replay process stayed at 6,958 frames with its renderer released while capture advanced for over 12 seconds. Relaunch restored rendering in that process and Ctrl+Q exited. An extracted Release ZIP also started live capture with no renderer, recorded through an 11.12 s eight-way build, and showed the timeline on relaunch in the same process with 106 process rows in the latest observed frame. This tests launch activation separately from actual tray clicks and Explorer restarts.
 
 ### R-011 · Arm a bounded high-resolution Linux capture
 

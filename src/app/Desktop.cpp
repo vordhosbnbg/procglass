@@ -95,6 +95,15 @@ class Desktop {
         SDL_Quit();
     }
     int run(bool showWindow) {
+        switch (claimDesktopInstance(tray_, source_ == DesktopSource::replay)) {
+        case DesktopInstance::activated:
+            return 0;
+        case DesktopInstance::unavailable:
+            std::fputs("ProcGlass could not start or activate this desktop session\n", stderr);
+            return 1;
+        case DesktopInstance::primary:
+            break;
+        }
         savedPreferences_ = loadPreferences(settingsPath_);
         timeline_.setPreferences(savedPreferences_);
         const char* traceSetting = std::getenv("PROCGLASS_TRACE_FRAMES");
