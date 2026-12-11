@@ -55,8 +55,8 @@ int main() {
     tracked.interfaces.set(0);
     IoCounters block, network;
     sampler.read(tracked, block, network);
-    if (!block[1] || !network[0] || block[1]->read != 42 || block[1]->written != 13 || network[0]->read != 1024 ||
-        network[0]->written != 4096)
+    if (!block[1] || !network[0] || block[1]->read != 42 * 512 || block[1]->written != 13 * 512 ||
+        network[0]->read != 1024 || network[0]->written != 4096)
         return 1;
     tracked.interfaces.reset();
     std::ofstream(disk / "diskseq") << "16\n";

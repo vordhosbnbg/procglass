@@ -44,7 +44,7 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 **Accept when** portable capture fixtures pass on native Windows and Linux, missing fields remain uncovered, and equivalent byte counters yield the same throughput at each supported cadence. Both routine Linux presets retain their existing checks.
 
-On 2026-12-11, both native Windows headless presets passed 8/8 with Clang 23.1.4. The Linux reader now rejects sector-to-byte overflow. Replay keeps its prior quantization, and missing anonymous residency leaves that metric uncovered without losing physical RAM. Shared tray, hardware-plot and timeline preparation tests now run independently of the desktop. Linux verification of this increment is pending.
+On 2026-12-11, both native Windows headless presets passed 8/8 with Clang 23.1.4. The Linux reader now rejects sector-to-byte overflow. Replay keeps its prior quantization, and missing anonymous residency leaves that metric uncovered without losing physical RAM. Shared tray, hardware-plot and timeline preparation tests now run independently of the desktop. The first Linux Release run passed the byte-counter and capture checks but exposed a device-discovery fixture still asserting raw sectors (27/28 passed). The fixture now asserts normalized bytes; Linux Debug/Release verification is pending.
 
 
 ### R-011 · Arm a bounded high-resolution Linux capture
