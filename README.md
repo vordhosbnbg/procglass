@@ -45,11 +45,11 @@ The window uses bundled Inter for controls and labels and Hack for measurements,
 
 In **Settings → Hardware sampling interval**, choose 0.1–1.0 seconds in tenths or 1–10 seconds in whole seconds. The default is 0.1 seconds. Changes apply immediately to hardware charts and the tray for the current session. By default, ProcGlass requests process CPU, cgroup membership and, on supported kernels, RSS from the [BPF helper](docs/BPF-COLLECTOR.md) every 100 ms. RSS supplies RAM contributors in the overview and tray. Service counters are read every 500 ms. Without a working helper, process and service scans run every four seconds. Use `--workloads` to force four-second sampling or `--no-workloads` for hardware history only. On supported NVIDIA devices they fetch buffered per-process GPU utilization every second and snapshot per-process VRAM every two seconds. Utilization keeps the driver’s observation times. Aggregate GPU and VRAM use the hardware sampling interval.
 
-Open **Settings → Workload capture** to see the active source, process sampling interval, and any collector failure. **Collector setup** gives the systemd and group steps for enabling fast capture. [Collector setup and fallback](docs/BPF-COLLECTOR.md#systemd-deployment)
+Open **Settings → Workload capture** to see the active source, process sampling interval, and any collector failure. [Collector setup and fallback](docs/BPF-COLLECTOR.md#systemd-deployment)
 
 ## Install on Arch Linux
 
-Arch Linux x86-64 release builds include the desktop package and an optional, socket-activated workload collector. [Arch package downloads, verification, and setup](docs/PACKAGING.md#install-on-arch-linux-x86-64)
+The Arch Linux x86-64 `procglass` package includes the desktop and its BPF workload collector. Opening ProcGlass from an active local login starts the helper through systemd and enables 100 ms workload capture on supported kernels. [Arch package downloads and verification](docs/PACKAGING.md#install-on-arch-linux-x86-64)
 
 ## Build on Linux
 

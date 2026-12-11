@@ -1,0 +1,29 @@
+post_install() {
+    if [[ -d /run/systemd/system ]]; then
+        # Pacman's sysusers hook runs later in the transaction.
+        systemd-sysusers /usr/lib/sysusers.d/procglass-collector.conf
+        systemctl --system daemon-reload
+        systemctl --system enable --now procglass-collector.socket
+    else
+        systemctl --root=/ enable procglass-collector.socket
+    fi
+}
+
+post_upgrade() {
+    # Older installs had no desktop package script to enable the socket.
+    if [[ $(vercmp "$2" 0.13.4-1) -lt 0 ]]; then
+        post_install
+    elif [[ -d /run/systemd/system ]] && systemctl --system is-active --quiet procglass-collector.service; then
+        systemctl --system daemon-reload
+        systemctl --system try-restart procglass-collector.service
+    fi
+}
+
+pre_remove() {
+    if [[ -d /run/systemd/system ]]; then
+        systemctl --system disable --now procglass-collector.socket
+        systemctl --system stop procglass-collector.service
+    else
+        systemctl --root=/ disable procglass-collector.socket
+    fi
+}

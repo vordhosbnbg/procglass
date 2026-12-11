@@ -70,8 +70,8 @@ void drawWorkloadCapture(WorkloadCaptureStatus capture) {
             "Collector socket unavailable. Check that the helper is installed and the socket unit is active.");
         break;
     case CollectorIssue::accessDenied:
-        ImGui::TextWrapped("Collector access denied. Check your procglass-monitor group membership or the UID "
-                           "authorized by a manual helper.");
+        ImGui::TextWrapped("Collector access denied. Check the socket permissions or the UID authorized by a manual "
+                           "helper.");
         break;
     case CollectorIssue::inactiveSocket:
         ImGui::TextWrapped(
@@ -88,7 +88,8 @@ void drawWorkloadCapture(WorkloadCaptureStatus capture) {
         ImGui::TextWrapped("The collector sent an invalid reply. Check that the app and helper versions match.");
         break;
     case CollectorIssue::disconnected:
-        ImGui::TextWrapped("The collector closed the connection. Check the helper log if this persists.");
+        ImGui::TextWrapped("The collector closed the connection. Check that you have an active local login or belong "
+                           "to the procglass-monitor group, and check the helper log if this persists.");
         break;
     case CollectorIssue::systemError:
         ImGui::TextWrapped("Collector reported %s (%d).", std::strerror(capture.systemError), capture.systemError);
@@ -96,10 +97,10 @@ void drawWorkloadCapture(WorkloadCaptureStatus capture) {
     }
     ImGui::PopStyleColor();
     if (ImGui::CollapsingHeader("Collector setup")) {
-        ImGui::TextWrapped("Install the optional procglass-collector package. Add your login user to the "
-                           "procglass-monitor group, then sign out and back in.");
-        ImGui::TextWrapped("Enable procglass-collector.socket with systemctl enable --now. For diagnostics, run "
-                           "journalctl -u procglass-collector.service.");
+        ImGui::TextWrapped("On Arch Linux, the procglass package includes the helper and enables its systemd socket. "
+                           "Launch ProcGlass from an active local login to start fast capture automatically.");
+        ImGui::TextWrapped("Check systemctl status procglass-collector.socket and "
+                           "journalctl -u procglass-collector.service for diagnostics.");
         if (capture.mode == WorkloadCaptureMode::off || capture.mode == WorkloadCaptureMode::procfs)
             ImGui::TextWrapped("Launch ProcGlass without options to use automatic collector selection.");
     }

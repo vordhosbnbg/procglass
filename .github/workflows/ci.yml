@@ -51,7 +51,7 @@ jobs:
           fi
 
   arch-package:
-    name: Build and verify Arch packages
+    name: Build and verify the Arch package
     needs: release-build
     if: needs.release-build.outputs.version-tag != ''
     runs-on: ubuntu-24.04
@@ -65,7 +65,7 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
-      - name: Build and inspect both Arch packages
+      - name: Build and inspect the Arch package
         run: |
           GIT_CONFIG_COUNT=2 \
           GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$PWD" \

@@ -10,6 +10,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <grp.h>
+#include <limits.h>
 #include <optional>
 #include <poll.h>
 #include <signal.h>
@@ -19,8 +21,10 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <systemd/sd-login.h>
 #include <unistd.h>
 #include <utility>
+#include <vector>
 
 namespace procglass::collector {
 namespace {
@@ -114,12 +118,31 @@ struct DevSocket {
     }
 };
 
-bool authorized(int client, std::optional<uid_t> developmentUid) {
+bool inMonitorGroup(int client, gid_t primary, gid_t monitorGroup) {
+    if (primary == monitorGroup)
+        return true;
+    std::array<gid_t, 16> groups;
+    socklen_t size = sizeof(groups);
+    if (getsockopt(client, SOL_SOCKET, SO_PEERGROUPS, groups.data(), &size) == 0)
+        return std::ranges::contains(std::span(groups).first(size / sizeof(gid_t)), monitorGroup);
+    if (errno != ERANGE || size > NGROUPS_MAX * sizeof(gid_t) || size % sizeof(gid_t) != 0)
+        return false;
+    std::vector<gid_t> extraGroups(size / sizeof(gid_t));
+    return getsockopt(client, SOL_SOCKET, SO_PEERGROUPS, extraGroups.data(), &size) == 0 &&
+           std::ranges::contains(std::span(extraGroups).first(size / sizeof(gid_t)), monitorGroup);
+}
+
+bool authorized(int client, std::optional<uid_t> developmentUid, std::optional<gid_t> monitorGroup) {
     ucred peer{};
     socklen_t size = sizeof(peer);
-    // The deployed listener also enforces its filesystem group and mode when the client connects.
-    return getsockopt(client, SOL_SOCKET, SO_PEERCRED, &peer, &size) == 0 && size == sizeof(peer) &&
-           peer.uid != static_cast<uid_t>(-1) && peer.pid > 0 && (!developmentUid || peer.uid == *developmentUid);
+    if (getsockopt(client, SOL_SOCKET, SO_PEERCRED, &peer, &size) < 0 || size != sizeof(peer) ||
+        peer.uid == static_cast<uid_t>(-1) || peer.pid <= 0)
+        return false;
+    if (developmentUid)
+        return peer.uid == *developmentUid;
+    // KDE can launch the desktop from a user-manager scope outside the login session's cgroup.
+    return peer.uid == 0 || sd_uid_get_seats(peer.uid, 1, nullptr) > 0 ||
+           (monitorGroup && inMonitorGroup(client, peer.gid, *monitorGroup));
 }
 
 template <typename Number> std::optional<Number> parseNumber(const char* text) {
@@ -159,6 +182,8 @@ std::expected<File, int> activatedSocket() {
 }
 
 int serve(int listener, std::optional<uid_t> uid, auto& backend, int signals) {
+    const auto* group = uid ? nullptr : getgrnam("procglass-monitor");
+    const auto monitorGroup = group ? std::optional(group->gr_gid) : std::nullopt;
     std::array<ProcessCounters, recordLimit> records{};
     std::array<File, 8> clients;
     for (;;) {
@@ -202,15 +227,19 @@ int serve(int listener, std::optional<uid_t> uid, auto& backend, int signals) {
                     client.reset();
             }
         }
-        if (pollItems[1].revents & POLLIN) {
-            File client{accept4(listener, nullptr, nullptr, SOCK_CLOEXEC | SOCK_NONBLOCK)};
-            if (client && authorized(client.get(), uid))
-                for (auto& slot : clients)
-                    if (!slot) {
-                        slot = std::move(client);
-                        break;
-                    }
-        }
+        if (!(pollItems[1].revents & POLLIN))
+            continue;
+        File client{accept4(listener, nullptr, nullptr, SOCK_CLOEXEC | SOCK_NONBLOCK)};
+        if (!client || !authorized(client.get(), uid, monitorGroup))
+            continue;
+        const auto slot = std::ranges::find_if(clients, [](const File& slot) { return !slot; });
+        if (slot == clients.end())
+            continue;
+        if constexpr (requires { backend.attach(); })
+            if (!uid)
+                if (const auto loaded = backend.attach(); !loaded)
+                    return report("load the bundled BPF task iterator", loaded.error());
+        *slot = std::move(client);
     }
 }
 
@@ -276,8 +305,9 @@ int main(int argc, char** argv) {
         return serve(endpoint.listener.get(), uid, backend, signals.get());
     }
     TaskIterator iterator;
-    if (auto result = iterator.attach(); !result)
-        return report("load the bundled BPF task iterator", result.error());
+    if (!systemd)
+        if (auto result = iterator.attach(); !result)
+            return report("load the bundled BPF task iterator", result.error());
     std::fprintf(stderr, "procglass-collector: listening on %s\n", systemd ? systemSocket : developmentSocket);
     return serve(systemd ? inherited.get() : endpoint.listener.get(), uid, iterator, signals.get());
 }

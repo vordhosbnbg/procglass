@@ -64,8 +64,7 @@ class ReleasePipelineTest(unittest.TestCase):
         head = git(self.root, "rev-parse", "HEAD").decode().strip()
         artifacts = self.root / "artifacts"
         artifacts.mkdir()
-        for name in ("procglass-1.0.0-1-x86_64.pkg.tar.zst", "procglass-collector-1.0.0-1-x86_64.pkg.tar.zst",
-                     "procglass-1.0.0.tar.zst"):
+        for name in ("procglass-1.0.0-1-x86_64.pkg.tar.zst", "procglass-1.0.0.tar.zst"):
             (artifacts / name).write_text(name)
         (artifacts / "SHA256SUMS").write_text("".join(f"{checksum(file)}  {file.name}\n"
                                                      for file in sorted(artifacts.iterdir())))
@@ -100,7 +99,8 @@ class ReleasePipelineTest(unittest.TestCase):
             elif args[1] == "upload":
                 self.assertTrue(releases[0]["draft"])
                 files = list(map(Path, args[args.index("--clobber") + 1:]))
-                self.assertEqual(len(files), 4)
+                self.assertCountEqual([file.name for file in files],
+                                      ["procglass-1.0.0-1-x86_64.pkg.tar.zst", "procglass-1.0.0.tar.zst", "SHA256SUMS"])
                 uploaded[:] = [{"name": file.name, "digest": f"sha256:{checksum(file)}", "state": "uploaded"}
                                for file in files]
                 if interrupted:

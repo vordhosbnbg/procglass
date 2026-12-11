@@ -1,43 +1,39 @@
-pkgbase=procglass
-pkgname=(procglass procglass-collector)
+pkgname=procglass
 pkgver=@PROJECT_VERSION@
 pkgrel=1
+pkgdesc='Lightweight Linux process and hardware timeline'
 arch=(x86_64)
 url=https://github.com/vordhosbnbg/procglass
-license=(MIT)
+license=(MIT Zlib OFL-1.1 Bitstream-Vera BSD-2-Clause LGPL-2.1-only)
+depends=(glibc libgcc libstdc++ glib2 wayland libx11 libxext libxcursor libxfixes libxi
+         libxrandr libxss libxtst libxkbcommon vulkan-icd-loader hicolor-icon-theme zstd
+         libelf zlib systemd systemd-libs)
 makedepends=(clang lld cmake ninja pkgconf librsvg shaderc vulkan-headers vulkan-icd-loader libglvnd
              glib2 dbus wayland wayland-protocols libxkbcommon libdecor libx11 libxext
              libxcursor libxfixes libxi libxrandr libxss libxtst libelf zlib zstd)
+optdepends=('vulkan-driver: Vulkan driver for the desktop window'
+            'libdecor: Wayland window decorations when the compositor needs them')
+provides=("procglass-collector=$pkgver")
+conflicts=(procglass-collector)
+replaces=(procglass-collector)
+install=procglass.install
 options=(!strip !debug !lto)
-source=("$pkgbase-$pkgver.tar.zst" procglass-collector.install)
+source=("$pkgname-$pkgver.tar.zst" procglass.install)
 sha256sums=('@SOURCE_SHA256@' '@INSTALL_SHA256@')
 
 build() {
-    cd "$srcdir/$pkgbase-$pkgver" || return
+    cd "$srcdir/$pkgname-$pkgver" || return
     cmake --preset linux-clang-package
     cmake --build --preset linux-clang-package
 }
 
 check() {
-    cd "$srcdir/$pkgbase-$pkgver" || return
+    cd "$srcdir/$pkgname-$pkgver" || return
     ctest --preset linux-clang-package
 }
 
-package_procglass() {
-    pkgdesc='Lightweight Linux process and hardware timeline'
-    depends=(glibc libgcc libstdc++ glib2 wayland libx11 libxext libxcursor libxfixes libxi
-             libxrandr libxss libxtst libxkbcommon vulkan-icd-loader hicolor-icon-theme zstd)
-    optdepends=('procglass-collector: fast workload capture with the optional BPF helper'
-                'vulkan-driver: Vulkan driver for the desktop window'
-                'libdecor: Wayland window decorations when the compositor needs them')
-    license=(MIT Zlib OFL-1.1 Bitstream-Vera)
-    cp -a "$srcdir/$pkgbase-$pkgver/build/linux-clang-package/stage/desktop/." "$pkgdir/"
-}
-
-package_procglass-collector() {
-    pkgdesc='Socket-activated BPF workload collector for ProcGlass'
-    depends=(glibc libgcc libstdc++ libelf zlib systemd)
-    license=(MIT BSD-2-Clause LGPL-2.1-only)
-    install=procglass-collector.install
-    cp -a "$srcdir/$pkgbase-$pkgver/build/linux-clang-package/stage/collector/." "$pkgdir/"
+package() {
+    local stage="$srcdir/$pkgname-$pkgver/build/linux-clang-package/stage"
+    cp -a "$stage/desktop/." "$pkgdir/"
+    cp -a "$stage/collector/." "$pkgdir/"
 }

@@ -28,17 +28,11 @@ Download the `procglass` package from the release. Save `SHA256SUMS` with the fi
 sudo pacman -U ./procglass-VERSION-1-x86_64.pkg.tar.zst
 ```
 
-For 100 ms workload capture, install the optional collector and enable its socket once. Sign out of the desktop and back in after joining the group. ProcGlass shows the effective backend in **Settings → Workload capture**. [BPF kernel requirements and service diagnostics](BPF-COLLECTOR.md#systemd-deployment)
+The package installs both executables and enables the system socket. Launch ProcGlass from your active local login and systemd starts the helper on the first connection. ProcGlass uses four-second procfs captures if fast capture is unavailable and shows the effective backend in **Settings → Workload capture**. [BPF kernel requirements and service diagnostics](BPF-COLLECTOR.md#systemd-deployment)
 
-```sh
-sudo pacman -U ./procglass-collector-VERSION-1-x86_64.pkg.tar.zst
-sudo usermod -aG procglass-monitor "$USER"
-sudo systemctl enable --now procglass-collector.socket
-```
+When upgrading an earlier split release, accept removal of the old `procglass-collector` package if pacman prompts. The upgrade enables the socket. Subsequent upgrades preserve the socket's enablement setting and restart an active helper to load its new executable.
 
-The socket starts the helper when an authorized client connects. Stopping both the service and socket, or removing the collector package, lets the desktop return to four-second procfs captures. Pacman upgrades keep the socket setting and restart an active helper to load its new executable.
-
-## Build the Arch packages locally
+## Build the Arch package locally
 
 Start from the release commit with recursive submodules initialized. The version supplied to the staging tool must match the CMake project version. The tool archives the committed project and each pinned submodule and uses the resulting checksums in the `PKGBUILD`. Run `makepkg` as a regular user. It can install build dependencies with `--syncdeps` before building and checking the local archive.
 
@@ -50,7 +44,7 @@ makepkg --syncdeps --check
 
 ## Publish a release
 
-Every branch and tag push runs the ordinary Clang Release build and CTest. Push a `vMAJOR.MINOR.PATCH` tag for a commit with the corresponding CMake version to publish a release. CI builds the two Arch packages from the pinned source archive and checks the installed binaries. The release includes the packages, the complete source archive, and `SHA256SUMS`. The notes cover the commits since the preceding published version on that tag’s history, or the full history for the initial release.
+Every branch and tag push runs the ordinary Clang Release build and CTest. Push a `vMAJOR.MINOR.PATCH` tag for a commit with the corresponding CMake version to publish a release. CI builds one Arch package from the pinned source archive and checks both installed binaries. The release includes the package, the complete source archive, and `SHA256SUMS`. The notes cover the commits since the preceding published version on that tag’s history, or the full history for the initial release.
 
 Use `gh workflow run ci.yml --ref BRANCH -f version_tag=vVERSION` to rehearse the release checks against a branch. Use the CMake version at that revision. The run builds and stores the release assets as a workflow artifact. GitHub Release publication runs only on a pushed version tag.
 

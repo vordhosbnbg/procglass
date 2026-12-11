@@ -61,7 +61,7 @@ def prepare(root: Path, version: str, output: Path) -> None:
         subprocess.run(["tar", "--sort=name", "--format=gnu", f"--mtime=@{epoch}", "--owner=0", "--group=0",
                         "--numeric-owner", "--zstd", "-cf", tmpArchive, "-C", stage, name], check=True)
         arch = stage / name / "packaging" / "arch"
-        script = arch / "procglass-collector.install"
+        script = arch / "procglass.install"
         recipe = (arch / "PKGBUILD.in").read_text()
         recipe = recipe.replace("@PROJECT_VERSION@", version).replace("@SOURCE_SHA256@", checksum(tmpArchive))
         recipe = recipe.replace("@INSTALL_SHA256@", checksum(script))

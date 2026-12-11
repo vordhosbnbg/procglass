@@ -19,14 +19,18 @@ fi
 runuser -u package-builder -- makepkg --noconfirm --check
 
 version=${tag#v}
-desktop="procglass-$version-1-x86_64.pkg.tar.zst"
-collector="procglass-collector-$version-1-x86_64.pkg.tar.zst"
-pacman -U --noconfirm "$desktop" "$collector"
+package="procglass-$version-1-x86_64.pkg.tar.zst"
+packages=(*.pkg.tar.zst)
+test "${#packages[@]}" -eq 1
+test "${packages[0]}" = "$package"
+pacman -U --noconfirm "$package"
 test "$(procglass --version | cut -d ' ' -f 2)" = "$version"
 procglass --replay | grep -Fx 'Replay CPU mean 50.0%, coverage 3000 / 4000 ms'
 test "$(/usr/lib/procglass/procglass-collector --version)" = "ProcGlass collector $version"
 systemd-analyze verify procglass-collector.socket procglass-collector.service
+systemctl --root=/ is-enabled --quiet procglass-collector.socket
 for executable in /usr/bin/procglass /usr/lib/procglass/procglass-collector; do
+    test "$(pacman -Qqo "$executable")" = procglass
     readelf --wide --sections "$executable" > sections.txt
     if grep -Eq '\.symtab|\.debug_' sections.txt; then exit 1; fi
     grep -q '\.dynsym' sections.txt
@@ -35,7 +39,7 @@ for executable in /usr/bin/procglass /usr/lib/procglass/procglass-collector; do
 done
 
 mkdir ../release
-cp "$desktop" "$collector" "procglass-$version.tar.zst" ../release/
+cp "$package" "procglass-$version.tar.zst" ../release/
 cd ../release
 export LC_ALL=C
 sha256sum -- *.tar.zst > SHA256SUMS

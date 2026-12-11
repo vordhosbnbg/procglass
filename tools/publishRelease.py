@@ -61,8 +61,7 @@ def remoteCommit(repo: str, tag: str) -> str:
 
 
 def releaseAssets(folder: Path, version: str) -> dict[str, str]:
-    required = {f"procglass-{version}-1-x86_64.pkg.tar.zst", f"procglass-collector-{version}-1-x86_64.pkg.tar.zst",
-                f"procglass-{version}.tar.zst"}
+    required = {f"procglass-{version}-1-x86_64.pkg.tar.zst", f"procglass-{version}.tar.zst"}
     sums = folder / "SHA256SUMS"
     actual = {name: checksum(folder / name) for name in sorted(required)}
     expectedSums = "".join(f"{digest}  {name}\n" for name, digest in actual.items())

@@ -4,7 +4,7 @@ endif()
 
 include(GNUInstallDirs)
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(CollectorSystem REQUIRED IMPORTED_TARGET libelf zlib)
+pkg_check_modules(CollectorSystem REQUIRED IMPORTED_TARGET libelf zlib libsystemd)
 find_program(collectorMake NAMES gmake make REQUIRED)
 find_program(collectorClang NAMES clang REQUIRED)
 
