@@ -22,6 +22,8 @@ In 0.14.6 [optional signing](PACKAGING.md#sign-the-windows-packages) covers the 
 
 Version 0.14.7 uses the desktop icon in both WiX wizard layouts. On Windows 11 the 0.14.6 wizard showed the MIT license, required monitor, optional sign-in feature off by default and final review page. The 0.14.7 welcome and license pages showed the new artwork clear of the text. Both previews were canceled before installation. Windows Clang Release passed 27/27. Silent installation, shortcut checks and removal passed with each startup choice.
 
+Version 0.14.8 accepts a separately provisioned WiX CLI and matching UI extension. With Git restricted to files and HTTP and HTTPS proxies pointing to an unused port, a clean `windows-clang-package` build of 0.14.7 passed 27/27 and all four installer cycles. The same preset passed those checks at 0.14.8 with both paths supplied from a separate staging directory containing spaces. Providing only one path failed before packaging. Both tests used WiX 5.0.2. Other tool versions remain unqualified.
+
 ### R-011 · Arm a bounded high-resolution Linux capture
 
 **Depends on** R-005, R-008. **Area** Tracing. Decide which additional detail is affordable during a bounded recording.

@@ -54,6 +54,8 @@ Initialize the pinned submodules. Use 64-bit PowerShell 7 in a Visual Studio x64
 
 Run `./tools/ci/stageWix.ps1` once before working offline. It checks the SHA-256 digests of the [WiX CLI](https://www.nuget.org/packages/wix/5.0.2) and [WiX UI](https://www.nuget.org/packages/WixToolset.UI.wixext/5.0.2) and extracts both into the build tree. Neither WiX nor .NET is required on the user's machine.
 
+The reproducible CI baseline uses WiX 5.0.2, which is past its [community support window](https://docs.firegiant.com/wix/). To supply a separately maintained toolchain, skip staging and set `PROCGLASS_WIX_EXECUTABLE` and `PROCGLASS_WIX_UI_EXTENSION` to the absolute paths of `wix.exe` and its matching `WixToolset.UI.wixext.dll`. The same pair builds the real package and the upgrade fixture. Review the [upstream terms](https://docs.firegiant.com/wix/osmf/) when provisioning newer versions. The scripts do not accept licenses. Qualify changes with the installation checks below.
+
 ```powershell
 cmake --preset windows-msvc-package
 cmake --build --preset windows-msvc-package

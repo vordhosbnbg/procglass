@@ -13,8 +13,17 @@ $icon = (Resolve-Path -LiteralPath (Join-Path $BuildDir 'generated/icons/ProcGla
 $exe = Join-Path $payloadPath 'procglass.exe'
 $version = (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected a versioned ProcGlass executable' }
-$wix = Join-Path $WixDir 'cli/tools/net6.0/any/wix.exe'
-$ui = Join-Path $WixDir 'ui/wixext5/WixToolset.UI.wixext.dll'
+$wix = $env:PROCGLASS_WIX_EXECUTABLE
+$ui = $env:PROCGLASS_WIX_UI_EXTENSION
+if (!$wix -and !$ui) {
+    $wix = Join-Path $WixDir 'cli/tools/net6.0/any/wix.exe'
+    $ui = Join-Path $WixDir 'ui/wixext5/WixToolset.UI.wixext.dll'
+} elseif (!$wix -or !$ui -or ![IO.Path]::IsPathFullyQualified($wix) -or ![IO.Path]::IsPathFullyQualified($ui)) {
+    throw 'Set both PROCGLASS_WIX_EXECUTABLE and PROCGLASS_WIX_UI_EXTENSION to absolute paths'
+}
+if (!(Test-Path -LiteralPath $wix -PathType Leaf) -or !(Test-Path -LiteralPath $ui -PathType Leaf)) {
+    throw 'Missing WiX tools. Run tools/ci/stageWix.ps1 or provision the CLI and matching UI extension.'
+}
 $source = Join-Path $PSScriptRoot '../../packaging/windows/ProcGlass.wxs'
 $msi = Join-Path $DistDir "procglass-$version-windows-x64.msi"
 if ($UpgradeFixture) {

@@ -75,7 +75,10 @@ jobs:
           (Join-Path $sdk 'Bin') | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Stage the pinned WiX packaging tools
         shell: pwsh
-        run: ./tools/ci/stageWix.ps1
+        run: |
+          if (!$env:PROCGLASS_WIX_EXECUTABLE -and !$env:PROCGLASS_WIX_UI_EXTENSION) {
+              ./tools/ci/stageWix.ps1
+          }
       - name: Build, test and verify the desktop packages
         shell: pwsh
         env:
