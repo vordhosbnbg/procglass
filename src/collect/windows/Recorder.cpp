@@ -1,0 +1,216 @@
+#include "collect/windows/Recorder.hpp"
+#include "collect/CaptureSchedule.hpp"
+#include "collect/windows/CaptureClock.hpp"
+#include "collect/windows/CpuSampler.hpp"
+#include "collect/windows/IoSampler.hpp"
+#include "collect/windows/NativeHandle.hpp"
+#include "collect/windows/ProcessScan.hpp"
+
+#include <atomic>
+#include <bit>
+#include <cmath>
+#include <mutex>
+#include <system_error>
+#include <thread>
+
+namespace procglass::windows {
+using namespace std::chrono_literals;
+namespace {
+ClockReading midpoint(ClockReading begin, ClockReading end) {
+    return {begin.boot + (end.boot - begin.boot) / 2, begin.awake + (end.awake - begin.awake) / 2};
+}
+bool remainedAwake(ClockReading begin, ClockReading end) {
+    return std::abs(((end.boot - begin.boot) - (end.awake - begin.awake)).count()) <= 2;
+}
+struct Workloads {
+    ProcessScan scan;
+    AttributionCapture capture{CpuSampler::ticksPerSecond, Recorder::processFrames,
+                               ProcessGrouping::explicitBoundaries};
+};
+} // namespace
+
+struct Recorder::State {
+    detail::NativeHandle control, timer, ready;
+    std::atomic<int> step;
+    std::mutex mutex;
+    DeviceNames catalog;
+    IoSampler io{catalog};
+    CpuSampler cpu;
+    CpuCapture capture{catalog, CpuSampler::ticksPerSecond};
+    CaptureClock clock;
+    TrackingSources requested;
+    std::optional<TrackingSources> inFlight;
+    unsigned primaryDisk{missingDevice}, primaryInterface{missingDevice};
+    std::unique_ptr<Workloads> work;
+    bool failed{};
+    std::thread worker;
+
+    State(bool workloads, const GraphLayout& layout, SamplingInterval interval)
+        : step(interval.step()), requested(resolveGraphs(layout, catalog).tracking) {
+        const auto defaults = resolveGraphs({}, catalog);
+        for (const auto& row : std::span(defaults.rows).first(defaults.count)) {
+            if (row.resource == Resource::disk)
+                primaryDisk = row.slot;
+            if (row.resource == Resource::network)
+                primaryInterface = row.slot;
+        }
+        if (workloads)
+            work = std::make_unique<Workloads>();
+    }
+
+    bool waitUntil(Milliseconds deadline) {
+        // Relative deadlines leave the timer asleep during suspend. The clock still records the elapsed gap.
+        const auto delay = std::max(deadline - clock.now().boot, 0ms);
+        if (delay == 0ms)
+            return true;
+        LARGE_INTEGER relative{};
+        relative.QuadPart = -delay.count() * 10000;
+        if (!SetWaitableTimer(timer.get(), &relative, 0, nullptr, nullptr, FALSE))
+            return false;
+        const HANDLE events[]{control.get(), timer.get()};
+        const auto result = WaitForMultipleObjects(static_cast<DWORD>(std::size(events)), events, FALSE, INFINITE);
+        return result == WAIT_OBJECT_0 || result == WAIT_OBJECT_0 + 1;
+    }
+    void sampleHardware(SamplingInterval interval, LogicalCpuCounters& logical) {
+        TrackingSources sources;
+        {
+            std::lock_guard lock(mutex);
+            sources = requested;
+            inFlight = sources;
+        }
+        const auto before = clock.now();
+        CpuCounters aggregate{};
+        logical.clear();
+        const bool observedCpu = cpu.read(aggregate, sources.cpuDetails ? &logical : nullptr);
+        HardwareReading hardware;
+        if (sources.ram)
+            hardware.memory = readMemory();
+        io.read(sources, hardware.disks, hardware.interfaces);
+        if (primaryDisk < hardware.disks.size())
+            hardware.disk = hardware.disks[primaryDisk];
+        if (primaryInterface < hardware.interfaces.size())
+            hardware.network = hardware.interfaces[primaryInterface];
+        const auto after = clock.now();
+        const bool valid = remainedAwake(before, after);
+        const auto at = valid ? midpoint(before, after) : after;
+        std::lock_guard lock(mutex);
+        if (!valid)
+            hardware = {};
+        hardware.retainSources(*inFlight, primaryDisk, primaryInterface);
+        if (!inFlight->cpuDetails || !valid)
+            logical.clear();
+        capture.observe(at.boot, at.awake, observedCpu && valid ? std::optional{aggregate} : std::nullopt, hardware,
+                        interval, logical);
+        inFlight.reset();
+        if (work)
+            work->capture.advance(at.boot);
+    }
+    void sampleProcesses() {
+        const auto before = clock.now();
+        const bool sampled = work->scan.sample();
+        const auto after = clock.now();
+        const bool usable = sampled && remainedAwake(before, after);
+        const auto at = usable ? midpoint(before, after) : after;
+        AttributionInput input{work->scan.processes(), work->scan.coverage().work};
+        input.period = processPeriod;
+        input.coverage.processScan = usable;
+        if (!usable)
+            input.processes = {};
+        std::lock_guard lock(mutex);
+        if (!input.processes.empty())
+            work->capture.reserveProcessSamples(std::bit_ceil(input.processes.size()));
+        work->capture.observe(at.boot, at.awake, input);
+    }
+    void collect() {
+        CaptureSchedule schedule{bool(work), processPeriod, std::nullopt};
+        LogicalCpuCounters logical;
+        for (;;) {
+            const auto requestedStep = step.load();
+            if (requestedStep == 0)
+                return;
+            const SamplingInterval interval{requestedStep};
+            const auto now = clock.now();
+            schedule.setInterval(interval, now.boot);
+            const auto due = schedule.takeDue(now.boot);
+            if (due.hardware)
+                sampleHardware(interval, logical);
+            if (due.workloads)
+                sampleProcesses();
+            if (due.hardware || due.workloads) {
+                std::lock_guard lock(mutex);
+                SetEvent(ready.get());
+            }
+            if (!waitUntil(schedule.nextDeadline()))
+                break;
+        }
+        std::lock_guard lock(mutex);
+        failed = true;
+        SetEvent(ready.get());
+    }
+};
+
+Recorder::Recorder(bool workloads, const GraphLayout& layout, SamplingInterval interval)
+    : state_(std::make_unique<State>(workloads, layout, interval)) {}
+std::expected<std::unique_ptr<Recorder>, std::string> Recorder::start(bool workloads, const GraphLayout& layout,
+                                                                      SamplingInterval interval) {
+    try {
+        auto recorder = std::unique_ptr<Recorder>(new Recorder(workloads, layout, interval));
+        auto& state = *recorder->state_;
+        state.control = detail::ownHandle(CreateEventW(nullptr, FALSE, FALSE, nullptr));
+        state.ready = detail::ownHandle(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+        state.timer = detail::ownHandle(CreateWaitableTimerW(nullptr, FALSE, nullptr));
+        if (!state.control || !state.ready || !state.timer)
+            return std::unexpected("Cannot create Windows recorder events or waitable timer");
+        state.worker = std::thread(&State::collect, &state);
+        return recorder;
+    } catch (const std::system_error& error) {
+        return std::unexpected(std::string(error.what()));
+    }
+}
+Recorder::~Recorder() {
+    if (state_->worker.joinable()) {
+        state_->step.store(0);
+        SetEvent(state_->control.get());
+        state_->worker.join();
+    }
+}
+const DeviceNames& Recorder::devices() const {
+    return state_->catalog;
+}
+void* Recorder::notification() const {
+    return state_->ready.get();
+}
+WorkloadCaptureStatus Recorder::workloadCaptureStatus() const {
+    return state_->work ? WorkloadCaptureStatus{WorkloadCaptureMode::windows, CollectorIssue::none,
+                                                static_cast<std::uint16_t>(processPeriod.count())}
+                        : WorkloadCaptureStatus{};
+}
+void Recorder::setSamplingInterval(SamplingInterval interval) {
+    if (state_->step.exchange(interval.step()) != interval.step())
+        SetEvent(state_->control.get());
+}
+void Recorder::setGraphLayout(const GraphLayout& layout) {
+    const auto sources = resolveGraphs(layout, state_->catalog).tracking;
+    std::lock_guard lock(state_->mutex);
+    if (sources == state_->requested)
+        return;
+    state_->capture.retainSources(sources);
+    if (state_->inFlight)
+        state_->inFlight->intersect(sources);
+    state_->requested = sources;
+}
+bool Recorder::readLatest(CpuSnapshot& destination, bool includeHardware, WorkloadHistory* workloads,
+                          bool includeTrayHardware) {
+    std::lock_guard lock(state_->mutex);
+    ResetEvent(state_->ready.get());
+    state_->capture.snapshot().publishTo(destination, includeHardware, includeTrayHardware);
+    if (workloads && state_->work && workloads->publicationId() != state_->work->capture.history().publicationId())
+        state_->work->capture.history().publishTo(*workloads);
+    return !state_->failed;
+}
+void Recorder::inspectWorkloads(void* context, void (*inspect)(void*, const WorkloadHistory&)) {
+    std::lock_guard lock(state_->mutex);
+    if (state_->work)
+        inspect(context, state_->work->capture.history());
+}
+} // namespace procglass::windows

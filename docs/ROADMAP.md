@@ -42,6 +42,10 @@ Native Clang/Ninja Debug and Release passed 15/15. A live child fixture recorded
 
 Hosted MSVC Release passed at `0175e20`. Its Debug fixture failed during the process test without identifying the failed check. In 0.13.17 the scan keeps constructed string slots in both buffers and swaps only executable metadata for retained identities, avoiding debug iterator bookkeeping on repeated scans. The fixture prints details for a failure in the allocation check.
 
+Version 0.13.18 connects the live readers to a Windows worker with a waitable timer, a control event and one coalescing update event. It samples hardware and processes on independent deadlines, brackets reads with the suspend-aware clock and publishes into reader-owned storage. It prepares no sample buffers when no reading is due. The process archive reserves numeric storage when the observed population reaches a new power-of-two bucket. The 601-frame archive retains at most 2,048 process samples per frame, about 47 MiB of producer samples at capacity with a separate budget for each reader. The catalog and retained strings remain independently bounded.
+
+The [source probe](performance/attribution.md#windows-process-source) supports a 500 ms process cadence as the initial Windows setting. Native Clang/Ninja Debug and Release passed 16/16, including an idle-reader fixture that observed later hardware and process samples, independently retained the older view and interrupted a long timer during shutdown. The portable fixtures cover ring eviction and simulated suspend gaps. Native resume, desktop integration and closed-window build measurements remain pending.
+
 
 ### R-072 · Deliver the native Windows tray and timeline lifecycle
 

@@ -101,6 +101,8 @@ class WorkloadHistory {
     [[nodiscard]] std::uint64_t publicationId() const {
         return publicationId_;
     }
+    // Prepare numeric storage once at a process-count high-water mark.
+    void reserveProcessSamples(std::size_t count);
     void advance(Milliseconds time);
     void beginFrame(Milliseconds begin, Milliseconds end, SubjectKind kind = SubjectKind::process);
     // A created subject must receive an observation in the current frame.
@@ -142,6 +144,8 @@ class WorkloadHistory {
   private:
     struct FrameSeries {
         std::vector<WorkFrame> frames;
+        std::size_t sampleCapacity{};
+        void reserveSamples(std::size_t count);
         std::size_t first{}, count{}, current{};
         std::uint64_t revision{};
         [[nodiscard]] const WorkFrame& frame(std::size_t chronological) const {

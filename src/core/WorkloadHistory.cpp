@@ -54,7 +54,12 @@ WorkloadHistory::WorkloadHistory(unsigned capacity, unsigned serviceCapacity)
     free_.reserve(catalogLimit);
 }
 unsigned WorkloadHistory::FrameSeries::publishTo(FrameSeries& destination) const {
-    destination.frames.resize(frames.size());
+    if (destination.frames.size() != frames.size()) {
+        destination.frames.resize(frames.size());
+        destination.sampleCapacity = 0;
+    }
+    if (sampleCapacity)
+        destination.reserveSamples(sampleCapacity);
     unsigned copied = 0;
     auto i = first;
     for (std::size_t n = 0; n < count; ++n) {
@@ -80,6 +85,16 @@ unsigned WorkloadHistory::FrameSeries::publishTo(FrameSeries& destination) const
     destination.current = current;
     destination.revision = revision;
     return copied;
+}
+void WorkloadHistory::FrameSeries::reserveSamples(std::size_t count) {
+    if (count <= sampleCapacity)
+        return;
+    for (auto& frame : frames)
+        frame.samples.reserve(count);
+    sampleCapacity = count;
+}
+void WorkloadHistory::reserveProcessSamples(std::size_t count) {
+    processes_.reserveSamples(std::min<std::size_t>(count, samplesPerFrame));
 }
 void WorkloadHistory::DeviceSeries::publishTo(DeviceSeries& destination) const {
     const auto retained = frames.intervals();

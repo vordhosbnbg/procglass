@@ -34,6 +34,9 @@ class AttributionCapture {
     explicit AttributionCapture(long cpuTicksPerSecond, unsigned capacity = WorkloadHistory::frameLimit,
                                 ProcessGrouping grouping = ProcessGrouping::posix);
     void observe(Milliseconds boot, Milliseconds awake, const AttributionInput& input);
+    void reserveProcessSamples(std::size_t count) {
+        history_.reserveProcessSamples(count);
+    }
     void observeServices(Milliseconds boot, Milliseconds awake, const ServiceAttributionInput& input);
     void observeClients(Resource resource, std::size_t device, Microseconds time,
                         std::span<const GpuClientAmount> clients, bool available, bool complete, unsigned omitted);

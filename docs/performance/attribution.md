@@ -1,4 +1,20 @@
-# Linux attribution source comparison
+# Attribution source comparison
+
+## Windows process source
+
+Measured on 2026-12-11 on Windows 11 x64 with 12 logical CPUs and Clang 23.1.4 Release, using the limited query and synchronization process reader from 0.13.16. Two runs at each cadence alternated from fastest to slowest and back. The probe warmed the scan three times, then observed each cadence for 12 seconds on a normally active desktop. About 95–99 of 195–199 processes were observed without elevation.
+
+| Scan cadence | Samples per run | Process CPU ms/s, two runs | Median scan wall time | p95 scan wall time |
+| --- | ---: | ---: | ---: | ---: |
+| 100 ms | 120 | 0.00, 7.81 | 1.30–1.35 ms | 1.44–1.48 ms |
+| 500 ms | 24 | 0.00, 0.00 | 1.39–1.43 ms | 1.57–1.61 ms |
+| 1 s | 12 | 1.30, 0.00 | 1.30–1.34 ms | 1.54–3.37 ms |
+
+Process CPU comes from the kernel's process timing counters. The short windows quantize small readings, and CPU consumed outside the probe is excluded. Zero in the table is a below-resolution reading. Scan wall time is independently measured across each enumeration. The resident recorder starts at 500 ms to reduce the number of process scans fivefold from 100 ms while still observing work twice as often as 1 s. The probe excludes the cost of hardware collection, history publication and visible rendering. Process lifetimes contained between scan times can be missed.
+
+Build with `cmake --build --preset windows-clang-headless-release --target procglass_windows_process_probe`. Run `build/windows-clang-headless-release/procglass_windows_process_probe.exe 500` for one run.
+
+## Linux process and service sources
 
 Measured 2026-12-07 on the [CPU baseline host](cpu-baseline.md) with the 0.3.1 Release probe, outside the desktop process. Both readers ran as the logged-in user. Each made ten observations at one-second intervals. Three rounds alternated the order of the readers. The first observation warmed the reusable storage. Each timing window covered 8.15 seconds and eight further scans. These are source costs before retention, grouping and rendering.
 

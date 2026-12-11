@@ -11,10 +11,13 @@ struct SamplesDue {
 class CaptureSchedule {
   public:
     explicit CaptureSchedule(bool workloads, std::optional<Milliseconds> period = AttributionCapture::cadence,
-                             Milliseconds servicePeriod = AttributionCapture::cadence, bool gpuClients = false)
+                             std::optional<Milliseconds> servicePeriod = AttributionCapture::cadence,
+                             bool gpuClients = false)
         : workloadsEnabled_(workloads), gpuClients_(workloads && gpuClients), workloadPeriod_(period),
-          servicePeriod_(servicePeriod), gpuUsagePeriod_(gpuUsagePeriod(servicePeriod)),
-          gpuMemoryPeriod_(gpuMemoryPeriod(servicePeriod)), nextGpuMemory_(gpuMemoryOffset(servicePeriod)) {}
+          servicePeriod_(servicePeriod),
+          gpuUsagePeriod_(gpuUsagePeriod(servicePeriod.value_or(AttributionCapture::cadence))),
+          gpuMemoryPeriod_(gpuMemoryPeriod(servicePeriod.value_or(AttributionCapture::cadence))),
+          nextGpuMemory_(gpuMemoryOffset(servicePeriod.value_or(AttributionCapture::cadence))) {}
     void setInterval(SamplingInterval interval, Milliseconds now) {
         if (interval != interval_) {
             interval_ = interval;
@@ -30,13 +33,19 @@ class CaptureSchedule {
             next = std::max(now, next - old + period + phaseChange);
             old = period;
         };
-        const auto memoryPhaseChange = gpuMemoryOffset(period) - gpuMemoryOffset(servicePeriod_);
-        retime(nextService_, servicePeriod_, period);
+        const auto memoryPhaseChange =
+            gpuMemoryOffset(period) - gpuMemoryOffset(servicePeriod_.value_or(AttributionCapture::cadence));
+        if (servicePeriod_)
+            retime(nextService_, *servicePeriod_, period);
+        else {
+            nextService_ = now;
+            servicePeriod_ = period;
+        }
         retime(nextGpuUsage_, gpuUsagePeriod_, gpuUsagePeriod(period));
         retime(nextGpuMemory_, gpuMemoryPeriod_, gpuMemoryPeriod(period), memoryPhaseChange);
     }
     [[nodiscard]] Milliseconds nextDeadline() const {
-        auto next = workloadsEnabled_ ? std::min(nextHardware_, nextService_) : nextHardware_;
+        auto next = workloadsEnabled_ && servicePeriod_ ? std::min(nextHardware_, nextService_) : nextHardware_;
         if (workloadsEnabled_ && workloadPeriod_)
             next = std::min(next, nextWorkload_);
         return gpuClients_ ? std::min({next, nextGpuUsage_, nextGpuMemory_}) : next;
@@ -56,7 +65,8 @@ class CaptureSchedule {
         if (workloadsEnabled_) {
             if (workloadPeriod_)
                 due.workloads = take(nextWorkload_, *workloadPeriod_);
-            due.services = take(nextService_, servicePeriod_);
+            if (servicePeriod_)
+                due.services = take(nextService_, *servicePeriod_);
         }
         if (gpuClients_) {
             due.gpuUsage = take(nextGpuUsage_, gpuUsagePeriod_);
@@ -78,8 +88,8 @@ class CaptureSchedule {
 
     SamplingInterval interval_;
     bool workloadsEnabled_, gpuClients_;
-    std::optional<Milliseconds> workloadPeriod_;
-    Milliseconds servicePeriod_, gpuUsagePeriod_, gpuMemoryPeriod_;
+    std::optional<Milliseconds> workloadPeriod_, servicePeriod_;
+    Milliseconds gpuUsagePeriod_, gpuMemoryPeriod_;
     std::optional<Milliseconds> lastHardware_;
     Milliseconds nextHardware_{}, nextWorkload_{}, nextService_{};
     Milliseconds nextGpuUsage_{}, nextGpuMemory_{};
