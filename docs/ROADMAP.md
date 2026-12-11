@@ -8,16 +8,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## In progress
 
-### R-073 · Qualify Windows GPU sources and optional detail
-
-**Depends on** R-071 and R-072. Evaluate WDDM GPU utilization and adapter/process memory sources, units, permissions and cost. Distinguish shared memory and engine scope. Keep unsupported devices and temperature sources explicit. Record a bounded ETW design for future detailed capture without requiring it for ordinary monitoring.
-
-**Accept when** supported GPU readings pass burst/idle and missing-source checks against an independent reference, unresolved clients retain honest coverage, and unsupported capability behavior is verified. Record outstanding hardware limits rather than claiming universal parity.
-
-Version 0.13.24 enables adapter GPU busy and dedicated VRAM where the installed Windows NVIDIA DCH driver supplies NVML. The selector uses stable GPU UUIDs. The sampler reads selected sources only. Missing readings remain gaps, and the graph editor reports when GPU and VRAM are unavailable. Windows GPU clients, shared memory, other vendor adapters and temperatures remain unmeasured.
-
-Native Clang/Ninja Debug and Release passed 25/25, including zero first-party allocations across 16 warmed GPU reads and checks that disabled or unavailable slots stay unmeasured. On RTX 3080 Ti with WDDM driver 616.64, a 4.5-second D3D11 compute workload with a 64 MiB structured buffer brought the NVML median from 28% to 31%, then to 12% after exit. The WDDM busiest matched engine rose from about 23% to 27%, then fell to about 11%. Dedicated memory rose by about 64 MiB at both sources and fell after exit. NVML reported about 7.4 MiB less than WDDM at matched observations. The two sources need not agree on instantaneous utilization. NVML query pairs took 18–45 µs during this run. Saturation, mixed adapters, and native driver loss remain unverified. [Optional ETW design](architecture/0005-windows-optional-tracing.md)
-
 ### R-074 · Build, distribute and qualify Windows releases
 
 **Depends on** R-071 and R-072. Add native Windows CI, offline build instructions and a versioned distribution with required dependencies, icons and notices. Qualify the R-005 workload matrix and preserve routine Linux Debug/Release correctness.
@@ -91,6 +81,18 @@ R-064 covers the native Arch package. R-065 establishes the hosted Release build
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-073 · Qualify Windows GPU sources and optional detail
+
+**Depends on** R-071 and R-072. Evaluate WDDM GPU utilization and adapter/process memory sources, units, permissions and cost. Distinguish shared memory and engine scope. Keep unsupported devices and temperature sources explicit. Record a bounded ETW design for future detailed capture without requiring it for ordinary monitoring.
+
+**Accept when** supported GPU readings pass burst/idle and missing-source checks against an independent reference, unresolved clients retain honest coverage, and unsupported capability behavior is verified. Record outstanding hardware limits rather than claiming universal parity.
+
+Version 0.13.24 enables adapter GPU busy and dedicated VRAM where the installed Windows NVIDIA DCH driver supplies NVML. The selector uses stable GPU UUIDs. The sampler reads selected sources only. Missing readings remain gaps, and the graph editor reports when GPU and VRAM are unavailable. Windows GPU clients, shared memory, other vendor adapters and temperatures remain unmeasured.
+
+Native Clang/Ninja Debug and Release passed 25/25, including zero first-party allocations across 16 warmed GPU reads and checks that disabled or unavailable slots stay unmeasured. On RTX 3080 Ti with WDDM driver 616.64, a 4.5-second D3D11 compute workload with a 64 MiB structured buffer brought the NVML median from 28% to 31%, then to 12% after exit. The WDDM busiest matched engine rose from about 23% to 27%, then fell to about 11%. Dedicated memory rose by about 64 MiB at both sources and fell after exit. NVML reported about 7.4 MiB less than WDDM at matched observations. The two sources need not agree on instantaneous utilization. NVML query pairs took 18–45 µs during this run. Saturation, mixed adapters, and native driver loss remain unverified. [Optional ETW design](architecture/0005-windows-optional-tracing.md)
+
+R-073 qualification completed for the supported NVIDIA path. On 2026-12-11 the [hosted MSVC desktop job](https://github.com/vordhosbnbg/procglass/actions/runs/48891336030/job/150358372677) passed 26/26 and explicitly reported zero NVML adapters. With every slot requested the fixture observed no finite GPU readings or VRAM totals and zero warmed allocations. Local hardware exercised the supported path above. Windows publishes no client observations for these metrics, so an adapter total cannot be assigned to a process. WDDM engine counters remain an independent comparison source. Summing engines can count concurrent work more than once, and shared memory is outside the dedicated-memory series.
 
 ### R-071 · Record native Windows hardware and process history
 
