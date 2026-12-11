@@ -1,0 +1,64 @@
+name: Rebuild Arch CI image
+
+on:
+  schedule:
+    - cron: '29 4 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: procglass-arch-ci-image
+  cancel-in-progress: false
+
+jobs:
+  publish-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Check out the revision and pinned submodules
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Build the Arch image
+        id: image
+        shell: bash
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}-build:arch-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          docker build --pull --platform linux/amd64 --tag "$image" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" ci/arch
+          printf 'name=%s\n' "$image" >> "$GITHUB_OUTPUT"
+      - name: Test Release and Arch packaging without network access
+        shell: bash
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+        run: |
+          docker run --rm --network none \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/work" --workdir /work \
+            "$IMAGE" bash -euo pipefail -c '
+              git config --global --add safe.directory /work
+              git config --global --add safe.directory "/work/*"
+              bash tools/ci/buildRelease.sh
+              version=$(./build/linux-clang-release/procglass --version | cut -d " " -f 2)
+              bash tools/ci/buildArchPackages.sh "v$version"
+            '
+      - name: Publish the verified image and report its digest
+        shell: bash
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          docker push "$IMAGE"
+          reference=$(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE")
+          if [[ $reference != "${IMAGE%:*}"@sha256:* || ! ${reference##*@} =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            printf 'Unexpected published image reference %s\n' "$reference" >&2
+            exit 1
+          fi
+          printf 'Verified Arch CI image\n\n`%s`\n' "$reference" | tee -a "$GITHUB_STEP_SUMMARY"

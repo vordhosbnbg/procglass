@@ -1,6 +1,13 @@
 name: Linux Release
 
-on: push
+on:
+  push:
+  workflow_dispatch:
+    inputs:
+      version_tag:
+        description: Release version to rehearse (vMAJOR.MINOR.PATCH)
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -36,14 +43,17 @@ jobs:
         run: |
           ctest --preset linux-clang-release
           python -B tests/ReleasePipelineTest.py
-      - name: Select version tags
+      - name: Select the release or rehearsal version
         id: tag
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ inputs.version_tag || github.ref_name }}
         run: |
           if [[ $TAG =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
             printf 'name=%s\n' "$TAG" >> "$GITHUB_OUTPUT"
+          elif [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
+            printf 'Expected a vMAJOR.MINOR.PATCH version for the rehearsal\n' >&2
+            exit 1
           fi
 
   arch-package:
@@ -109,6 +119,7 @@ jobs:
   publish:
     name: Publish GitHub release
     needs: [release-build, arch-package]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     concurrency:

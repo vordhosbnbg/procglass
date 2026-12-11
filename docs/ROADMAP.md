@@ -6,6 +6,8 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
+## In progress
+
 ### R-067 · Share a digest-pinned Arch build image across CI
 
 **Depends on** R-064, R-065 and R-066. Define one x86-64 image based on `archlinux:base-devel` and publish it to the GitHub Container Registry. Include the tools and system dependencies for Clang Release, CTest, source staging, `makepkg`, and package inspection. Use the same committed `sha256` image reference in the `release-build` and `arch-package` jobs. Move distribution package installation and upgrades into the image build. Check the tagged recipe's dependencies and install the locally built packages for smoke tests in the package job.
@@ -14,7 +16,7 @@ Rebuild the image weekly and on manual dispatch. Give registry write access to t
 
 **Accept when** a fresh runner pulls the pinned digest for both jobs. The ordinary push job passes Clang Release and CTest, and a version-tag rehearsal builds and inspects both Arch packages from the pinned source archive without fetching distribution dependencies during either build job. Exercise the scheduled rebuild workflow through manual dispatch and verify that a published candidate can be adopted by updating the pin. [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry) · [Current workflow](../.github/workflows/ci.yml)
 
-## In progress
+In 0.13.1, the image definition and rebuild workflow passed shell syntax checks and `actionlint`. Docker built the image in an Arch guest. With networking disabled inside the build container, both Clang presets passed 27/27, both Arch packages built and installed, and release asset checksums matched. The `v0.13.0` rehearsal enabled SDL Wayland and X11. The shared digest and hosted runs await the first GHCR publication. [Image rebuild](PACKAGING.md#rebuild-the-arch-ci-image)
 
 ### R-011 · Arm a bounded high-resolution Linux capture
 

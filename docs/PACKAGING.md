@@ -51,3 +51,9 @@ makepkg --syncdeps --check
 ## Publish a release
 
 Every branch and tag push runs the ordinary Clang Release build and CTest. Push a `vMAJOR.MINOR.PATCH` tag for a commit with the corresponding CMake version to publish a release. CI builds the two Arch packages from the pinned source archive and checks the installed binaries. The release includes the packages, the complete source archive, and `SHA256SUMS`. The notes cover the commits since the preceding published version on that tag’s history, or the full history for the initial release.
+
+Use `gh workflow run ci.yml --ref BRANCH -f version_tag=vVERSION` to rehearse the release checks against a branch. Use the CMake version at that revision. The run builds and stores the release assets as a workflow artifact. GitHub Release publication runs only on a pushed version tag.
+
+## Rebuild the Arch CI image
+
+The image workflow builds `ci/arch/Dockerfile` on Mondays and accepts manual runs with `gh workflow run arch-image.yml`. It updates the Arch packages, runs the Release and package checks with networking disabled, and reports the published image digest in the job summary. The registry tag identifies the workflow run and attempt so older digests remain available. [Image workflow](../.github/workflows/arch-image.yml)
