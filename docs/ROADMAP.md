@@ -1,6 +1,6 @@
 # ProcGlass roadmap
 
-Updated 2026-12-11. The default executable records a CPU tray graph and synchronized CPU, RAM, disk, network and per-adapter GPU and VRAM history for the Vulkan timeline. Default workload capture uses the 100 ms BPF iterator when available and four-second procfs otherwise. The desktop also supports deterministic replay. [Build and run](../README.md) · [Ownership decision](architecture/0001-history-and-presentation.md)
+Updated 2026-12-11. The Linux and Windows desktops record synchronized CPU, RAM, disk, network and supported GPU and VRAM history for the tray and Vulkan timeline. Linux uses the 100 ms BPF iterator when available and four-second procfs otherwise. Windows samples process CPU and working sets every 500 ms. Both support deterministic replay. [Build and run](../README.md) · [Ownership decision](architecture/0001-history-and-presentation.md)
 
 Stable IDs survive reordering. **Pending** items describe the implementation path. **Exploration** items preserve a question, its prerequisites, and the evidence needed to adopt a solution. Move an item to **In progress** when work begins and to **Done** after its acceptance checks pass. Record the date, preset, checks run, and outstanding platform limits. Keep long results in a linked report when needed. Run `python3 tools/checkRoadmap.py` after moving or adding items.
 
@@ -23,6 +23,8 @@ The [0.13.26 rehearsal](https://github.com/vordhosbnbg/procglass/actions/runs/48
 Version 0.13.31 adds an independent Windows package job that downloads the build artifact and repeats display-free launch checks without the development shell or SDK setup. The release workflow requires this job. Local Clang Release passed 27/27 and both packaging and standalone verification passed with the correct manifest. A deliberately incorrect digest was rejected before extraction.
 
 Version 0.13.32 adds a [Windows desktop measurement probe](performance/windows.md#desktop). The production executable and probe share the same compiled desktop objects. The probe generates motion inside its own SDL queue and is excluded from installation. Native Clang Debug and Release each passed 27/27. The Release probe queued 2,687 motion events in 90 seconds at 1,800 × 1,200 physical pixels. The ZIP passed unpacked version, replay and CPU checks after the build split.
+
+At `c100bbf`, the [Windows baseline](performance/windows.md) includes all six R-005 workloads, parallel build results, frame diagnostics and the limits of CPU and GPU accounting. Longer tray observations measured 17.57 CPU ms/s and 50.61 MiB before opening, then 15.22 CPU ms/s and 97.44 MiB after hiding. Six hidden WDDM samples reported 0.00% to two decimal places. Exact scheduler wakeups remain unavailable.
 
 ### R-011 · Arm a bounded high-resolution Linux capture
 

@@ -20,4 +20,6 @@ Keep platform event handling and tray transports behind desktop interfaces. Linu
 
 Initial Windows qualification targets Windows 11 x64. Live CPU, RAM, disk, network and process CPU/RAM are required. GPU/VRAM are capability-driven and require source-specific fidelity checks. Detailed tracing remains a separately bounded optional recorder with explicit loss and permissions; ordinary monitoring must work without it.
 
+Windows owns one live session and one replay session per login. A second launch requests the existing timeline through its hidden window, preserving the recording and selection. The instance lock lasts until the desktop shuts down. During temporary shell loss, use the existing sample wakes to retry registration and open the timeline after five seconds without controls. Preserve the logical client size across DPI changes. The app and the Windows workload probe link the same desktop objects, keeping synthetic motion and benchmark timing out of the shipped executable.
+
 Keep display-free UI fixtures independently buildable through `PROCGLASS_BUILD_UI`. Windows builds font compression/decompression from a pinned Zstandard submodule and rasterizes the checked-in SVG through a native software-rendering host tool. Linux retains its current system tools. Asset generation does not initialize the desktop renderer or change its lazy-device lifecycle.

@@ -2,7 +2,9 @@
 
 ## Requirements
 
-The desktop build uses CMake 3.28 or newer, Ninja, Clang with a C++23 standard library that supports `std::expected`, Vulkan headers and loader, `glslc`, `rsvg-convert`, Zstandard, and development packages for GLib/GIO and the SDL desktop backends. The desktop window requires a working Vulkan driver. CMake reports the SDL backends it enables.
+For Windows 11 x64, see [native builds and checks](#headless-builds-and-checks) and [building the portable ZIP](PACKAGING.md#build-the-windows-x64-zip).
+
+The Linux desktop build uses CMake 3.28 or newer, Ninja, Clang with a C++23 standard library that supports `std::expected`, Vulkan headers and loader, `glslc`, `rsvg-convert`, Zstandard, and development packages for GLib/GIO and the SDL desktop backends. The desktop window requires a working Vulkan driver. CMake reports the SDL backends it enables.
 
 On Arch Linux, install the following build dependencies for Wayland and X11.
 

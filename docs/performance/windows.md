@@ -42,3 +42,27 @@ cmake --build --preset windows-clang-release --target procglass procglass_window
 ```
 
 For tray measurements launch the ordinary executable without arguments. Measure before the first open, launch it again to open the timeline, then close it with Escape and measure the hidden process. Set `PROCGLASS_TRACE_FRAMES=1` only for separate submission diagnostics. On Windows, direct stderr to a file handle when tracing. A slow pipe reader can substantially change frame pacing.
+
+The two tray runs used `149cec4` with six default tray graphs. They shared a process across cold, open and hidden states. The two visible modes used `3a8cedc` with the corrected high-DPI startup size of 1,800 × 1,200 physical pixels and a 30-second history view. For each visible mode, one process warmed up for 32 seconds, then ran two eight-second idle observations, each immediately followed by the same eight-job build used for the recorder. The scrub run queued 2,687 motion events over 90 seconds. Frame tracing was off during timing.
+
+| Mode | Idle CPU ms/s | Idle working set MiB | Build CPU ms/s | Build working set MiB | Build seconds |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Tray before opening | Below resolution twice | 48.00, 48.14 | 4.51, 13.93 | 48.08, 49.82 | 10.40, 11.22 |
+| Tray after hiding | Below resolution twice | 97.93, 98.19 | 7.01, 3.07 | 98.12, 98.22 | 11.14, 10.19 |
+| Visible idle | 93.70, 101.42 | 162.51, 165.84 | 179.27, 154.64 | 165.78, 165.89 | 10.63, 10.61 |
+| Scrubbing | 138.43, 44.88 | 204.02, 204.17 | 151.01, 44.52 | 204.05, 203.31 | 10.76, 10.53 |
+
+The short tray observations recorded no processor time increment, despite continuing sampler and shell work. Windows accounted for CPU in 15.625 ms steps in this run. The spread between scrubbing observations is large. These runs cannot establish a relative speed advantage or a tight CPU budget. The hidden process retained roughly 50 MiB more working set than the unopened tray, including loaded Vulkan and vendor modules. The original Plasma CPU-only memory budget does not describe this collector or desktop.
+
+In separate diagnostics the cold tray and the hidden renderer submitted zero frames. From seconds 32 through 40 of the scrub trace, the app submitted 960 frames including 239 paint attempts with pointer input and recorded zero ImGui allocations. Live and replay from the MSVC 0.13.26 ZIP each submitted 960 frames from seconds 4 through 12 at the earlier 900 × 600 physical size. Submission counts do not measure compositor presentation. Six one-second WDDM samples during warm-up gave median busiest process engine usage of 2.38% visible and 6.72% scrubbing. The first visible reading included startup work.
+
+### Longer tray observations
+
+To resolve the short idle samples, a second live process at `c100bbf` stayed in the tray through a clean package build. During a 30-second segment of the eight-job build the app used 30.18 CPU ms/s. After the build it ran for 40 seconds without a window, opened and closed to the tray, then ran for another 40 seconds. These are single observations with tracing disabled. The [process cycle counter](https://learn.microsoft.com/en-us/windows/win32/api/realtimeapiset/nf-realtimeapiset-queryprocesscycletime) provides a second measure of work independent of the processor-time increments.
+
+| State | Idle CPU ms/s | Million cycles/s | Working set MiB |
+| --- | ---: | ---: | ---: |
+| Before first open | 17.57 | 31.64 | 50.61 |
+| After hiding | 15.22 | 27.60 | 97.44 |
+
+Use the longer observations as a reference when testing future changes. Both states retained 14 WDDM engine counter instances. Across six additional one-second observations while hidden, the busiest instance reported 0.00% to two decimal places. Exact scheduler wakeups remain unmeasured.
