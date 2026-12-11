@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <functional>
 namespace procglass {
-// Relative to one boot. An exec keeps this identity; a reused PID starts a new lifetime.
+// Backend process-start token, scoped to one capture. Exec preserves it; PID reuse starts a new lifetime.
 struct ProcessKey {
     std::uint32_t pid{};
     std::uint64_t started{};

@@ -3,7 +3,7 @@
 #include <cstdint>
 
 namespace procglass {
-enum class WorkloadCaptureMode : std::uint8_t { off, replay, procfs, fallback, bpf, scheduler, waiting };
+enum class WorkloadCaptureMode : std::uint8_t { off, replay, procfs, fallback, bpf, scheduler, waiting, windows };
 enum class CollectorIssue : std::uint8_t {
     none,
     missingSocket,

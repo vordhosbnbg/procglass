@@ -98,8 +98,16 @@ void WorkloadInspector::drawIdentity(const WorkloadHistory& history, SubjectSlot
     }
 }
 void WorkloadInspector::draw(const WorkloadHistory& history, TimeRange selection) {
-    bool changed = ImGui::Checkbox("Cgroups", &groups_);
-    ImGui::SameLine();
+    const bool windows = history.frameCount() &&
+                         history.frame(history.frameCount() - 1).coverage.source == WorkloadCounterSource::windows;
+    bool changed = false;
+    if (windows) {
+        changed = groups_;
+        groups_ = false;
+    } else {
+        changed = ImGui::Checkbox("Cgroups", &groups_);
+        ImGui::SameLine();
+    }
     ImGui::SetNextItemWidth(-1);
     changed |= ImGui::InputTextWithHint("##Workload filter", "Filter by executable, PID or unit", filter_.data(),
                                         filter_.size());
@@ -202,9 +210,14 @@ void WorkloadInspector::draw(const WorkloadHistory& history, TimeRange selection
     // A recreated context learns its scroll bounds after its first layout.
     revealSelection_ = revealSelection_ && ImGui::IsWindowAppearing();
     const auto& c = frame->coverage;
-    ImGui::TextWrapped("Observed %zu matching %s. Missed %u. Unavailable I/O for %u. Omitted %u.", rows_.size(),
-                       groups_ ? "cgroups" : "processes", groups_ ? c.missedGroups : c.missedProcesses,
-                       groups_ ? c.missingGroupIo : c.missingTaskIo, c.omitted);
+    if (windows) {
+        ImGui::TextWrapped("Observed %zu matching processes. Missed %u. Omitted %u.", rows_.size(), c.missedProcesses,
+                           c.omitted);
+        ImGui::TextDisabled("Process disk and service attribution are not recorded.");
+    } else
+        ImGui::TextWrapped("Observed %zu matching %s. Missed %u. Unavailable I/O for %u. Omitted %u.", rows_.size(),
+                           groups_ ? "cgroups" : "processes", groups_ ? c.missedGroups : c.missedProcesses,
+                           groups_ ? c.missingGroupIo : c.missingTaskIo, c.omitted);
     if (c.skew)
         ImGui::TextDisabled("%u counter discrepancies", c.skew);
     if (c.source == WorkloadCounterSource::bpf)
@@ -219,8 +232,9 @@ void WorkloadInspector::draw(const WorkloadHistory& history, TimeRange selection
         ImGui::TextDisabled("%u processes awaiting invocation metadata", c.unlabeledTasks);
     if (c.source == WorkloadCounterSource::missing)
         ImGui::TextDisabled("Workload collector disconnected or late.");
-    if (!c.processScan || !c.groupScan)
+    if (!c.processScan || (!windows && !c.groupScan))
         ImGui::TextUnformatted("One or more sources were unavailable during this scan.");
-    ImGui::TextWrapped("Workers that start and exit between scans may appear only in a cgroup total.");
+    ImGui::TextWrapped(windows ? "Processes that start and exit between samples may be absent from this capture."
+                               : "Workers that start and exit between scans may appear only in a cgroup total.");
 }
 } // namespace procglass

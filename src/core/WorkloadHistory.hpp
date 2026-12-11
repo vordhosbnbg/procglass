@@ -74,7 +74,7 @@ struct DeviceWorkObservation {
     const DeviceWorkFrame* reading{};
     const DeviceWorkFrame* next{};
 };
-enum class WorkloadCounterSource { procfs, bpf, missing, scheduler };
+enum class WorkloadCounterSource { procfs, bpf, missing, scheduler, windows };
 struct WorkCoverage {
     unsigned missedProcesses{}, missedGroups{}, missingTaskIo{}, missingGroupIo{}, omitted{}, skew{};
     bool processScan{}, groupScan{};

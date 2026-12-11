@@ -4,6 +4,7 @@
 #include <unordered_map>
 
 namespace procglass {
+enum class ProcessGrouping { posix, explicitBoundaries };
 struct DiskStamp {
     std::uint64_t identity{}, generation{};
     bool operator==(const DiskStamp&) const = default;
@@ -30,7 +31,8 @@ class AttributionCapture {
   public:
     static constexpr Milliseconds cadence = std::chrono::seconds(4);
     static constexpr Milliseconds fastServiceCadence = std::chrono::milliseconds(500);
-    explicit AttributionCapture(long cpuTicksPerSecond, unsigned capacity = WorkloadHistory::frameLimit);
+    explicit AttributionCapture(long cpuTicksPerSecond, unsigned capacity = WorkloadHistory::frameLimit,
+                                ProcessGrouping grouping = ProcessGrouping::posix);
     void observe(Milliseconds boot, Milliseconds awake, const AttributionInput& input);
     void observeServices(Milliseconds boot, Milliseconds awake, const ServiceAttributionInput& input);
     void observeClients(Resource resource, std::size_t device, Microseconds time,
@@ -98,6 +100,7 @@ class AttributionCapture {
     WorkloadCounterSource source_{WorkloadCounterSource::procfs};
     bool previousLoss_{};
     long ticks_;
+    ProcessGrouping grouping_;
     Milliseconds boot_{-1}, awake_{-1};
     Milliseconds serviceBoot_{-1}, serviceAwake_{-1};
 };

@@ -50,6 +50,9 @@ void drawWorkloadCapture(WorkloadCaptureStatus capture) {
     case WorkloadCaptureMode::waiting:
         source = "Waiting for the BPF collector";
         break;
+    case WorkloadCaptureMode::windows:
+        source = "Windows process counters";
+        break;
     }
     ImGui::TextWrapped("%s", source);
     if (capture.processIntervalMs >= 1000)
@@ -57,7 +60,7 @@ void drawWorkloadCapture(WorkloadCaptureStatus capture) {
     else if (capture.processIntervalMs)
         ImGui::Text("Process sampling every %u ms", unsigned(capture.processIntervalMs));
 
-    if (capture.mode == WorkloadCaptureMode::replay)
+    if (capture.mode == WorkloadCaptureMode::replay || capture.mode == WorkloadCaptureMode::windows)
         return;
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
     switch (capture.issue) {

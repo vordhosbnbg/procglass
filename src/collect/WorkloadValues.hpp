@@ -1,6 +1,7 @@
 #pragma once
 #include "core/GraphLayout.hpp"
 #include "core/ProcessKey.hpp"
+#include "core/WorkloadHistory.hpp"
 
 namespace procglass {
 struct ProcessIo {
@@ -14,11 +15,14 @@ struct ProcessObservation {
     std::uint64_t cpuTicks{};
     std::optional<std::uint64_t> residentBytes;
     std::optional<ProcessIo> io;
+    // UTF-8. Windows readers normalize executable separators to '/', leaving arguments unchanged.
     std::string command, executable, arguments, cgroup;
     bool executableClipped{}, argumentsClipped{};
     std::optional<std::uint64_t> cpuNanoseconds;
     std::uint64_t cgroupId{};
     std::optional<std::chrono::milliseconds> invocationObserved;
+    // Explicit policy inputs for platforms without POSIX sessions or process groups.
+    std::optional<LaneBoundary> laneBoundary;
 };
 struct TrackedDisk {
     unsigned slot{};

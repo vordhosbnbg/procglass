@@ -42,6 +42,8 @@ In 0.13.8 the workload observation values, attribution conversion, scheduling, c
 
 The first hosted MSVC attempt stopped at configuration because the Windows runner did not expose a Visual Studio 2022 instance. In 0.13.9, the MSVC preset uses Ninja Multi-Config and CI discovers the installed C++ desktop toolchain through `vswhere`. Native MSVC correctness remains pending until those jobs execute the fixtures.
 
+At `46421e7`, both hosted Linux presets passed 28/28. After developer-shell discovery was corrected, the [MSVC Debug and Release jobs](https://github.com/vordhosbnbg/procglass/actions/runs/48871548029) each passed the 11 shared fixtures. In 0.13.10, explicit process grouping, Windows source/status labels and an opaque process-start token contract are covered by a normalized workload fixture. Native Clang Debug and Release each passed 12/12; the fixture covers 100 ns CPU units, independent application lanes, PID reuse, missing disk attribution, suspend gaps and an owned reader surviving eviction. The shared inspector omits cgroup controls for this source and describes its recorded scope. Linux and MSVC verification of this new fixture is pending.
+
 
 ### R-011 · Arm a bounded high-resolution Linux capture
 

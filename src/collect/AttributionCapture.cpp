@@ -36,11 +36,11 @@ void setInvocation(SubjectInfo& subject, InvocationText text, std::optional<Mill
     subject.invocationObserved = observed;
 }
 } // namespace
-AttributionCapture::AttributionCapture(long cpuTicksPerSecond, unsigned capacity)
+AttributionCapture::AttributionCapture(long cpuTicksPerSecond, unsigned capacity, ProcessGrouping grouping)
     : history_(capacity, capacity == WorkloadHistory::fastFrameLimit
                              ? 1 + WorkloadHistory::retention / fastServiceCadence
                              : capacity),
-      ticks_(cpuTicksPerSecond) {
+      ticks_(cpuTicksPerSecond), grouping_(grouping) {
     for (auto* v : {&previousProcesses_, &currentProcesses_})
         v->reserve(ProcessObservation::limit);
     for (auto* v : {&previousGroups_, &currentGroups_})
@@ -73,7 +73,9 @@ SubjectSlot AttributionCapture::processIdentity(std::size_t index, unsigned dept
         reparented = old.reparented || (!pending && old.parentPid != p.parent) ||
                      (old.parent != noSubject && parentObserved &&
                       history_.metadata(old.parent).process != parentNode->observation->key);
-        if (!resolving && old.groupId == p.cgroupId && old.command == invocation.command &&
+        const bool sameBoundary =
+            grouping_ == ProcessGrouping::posix || !p.laneBoundary || old.boundary == *p.laneBoundary;
+        if (!resolving && sameBoundary && old.groupId == p.cgroupId && old.command == invocation.command &&
             old.executable == invocation.executable && old.arguments == invocation.arguments && old.cgroup == cgroup &&
             old.executableClipped == invocation.executableClipped &&
             old.argumentsClipped == invocation.argumentsClipped &&
@@ -97,7 +99,9 @@ SubjectSlot AttributionCapture::processIdentity(std::size_t index, unsigned dept
         if (parentObserved && parentNode->observation->key.started <= p.key.started && p.parent != p.key.pid) {
             parent = processIdentity(parentNode - processNodes_.begin(), depth + 1);
             if (parent != noSubject) {
-                if (p.parent == 1 || p.cgroup != parentNode->observation->cgroup)
+                if (grouping_ == ProcessGrouping::explicitBoundaries)
+                    boundary = p.laneBoundary.value_or(LaneBoundary::inherited);
+                else if (p.parent == 1 || p.cgroup != parentNode->observation->cgroup)
                     boundary = LaneBoundary::unit;
                 else if (p.terminal && p.parent == p.session)
                     boundary = LaneBoundary::terminalSession;

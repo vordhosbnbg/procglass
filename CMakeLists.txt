@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(ProcGlass VERSION 0.13.9 LANGUAGES C CXX)
+project(ProcGlass VERSION 0.13.10 LANGUAGES C CXX)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 option(PROCGLASS_BUILD_APP "Build the Linux executable and its desktop dependencies" ON)
@@ -190,6 +190,11 @@ if(BUILD_TESTING)
     target_link_libraries(procglass_attribution_history_test PRIVATE procglass_capture)
     configureProcGlassTarget(procglass_attribution_history_test)
     add_test(NAME capture.attribution-history COMMAND procglass_attribution_history_test)
+
+    add_executable(procglass_normalized_workload_test tests/NormalizedWorkloadTest.cpp)
+    target_link_libraries(procglass_normalized_workload_test PRIVATE procglass_capture)
+    configureProcGlassTarget(procglass_normalized_workload_test)
+    add_test(NAME capture.normalized-workload COMMAND procglass_normalized_workload_test)
 
     add_executable(procglass_workload_plot_test tests/WorkloadPlotTest.cpp)
     target_link_libraries(procglass_workload_plot_test PRIVATE procglass_presentation procglass_capture)
