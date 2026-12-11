@@ -58,6 +58,6 @@ Use `gh workflow run ci.yml --ref BRANCH -f version_tag=vVERSION` to rehearse th
 
 The image workflow builds `ci/arch/Dockerfile` on Mondays and accepts manual runs with `gh workflow run arch-image.yml`. It updates the Arch packages, runs the Release and package checks with networking disabled, and reports the published image digest in the job summary. The registry tag identifies the workflow run and attempt so older digests remain available. [Image workflow](../.github/workflows/arch-image.yml)
 
-For the first rollout, land and run the rebuild workflow before switching CI to the image. Once a candidate passes, use its full `ghcr.io/…@sha256:…` reference for the shared container in `ci.yml`. Commit the pin, check the Release job on push, then dispatch a package rehearsal for the CMake version at that revision. [CI workflow](../.github/workflows/ci.yml)
+To adopt a candidate, copy its full `ghcr.io/…@sha256:…` reference into `jobs.release-build.container.image` in `ci.yml`. The Arch package job uses the same container definition. Commit the pin, check the Release job on push, then dispatch a package rehearsal for the CMake version at that revision. [CI workflow](../.github/workflows/ci.yml)
 
 To roll back a later refresh, restore the previous digest in the same file and run the Release check and package rehearsal again. Keep the corresponding registry version available while a supported branch or release tag references it.

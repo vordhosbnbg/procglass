@@ -8,20 +8,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## In progress
 
-### R-067 · Share a digest-pinned Arch build image across CI
-
-**Depends on** R-064, R-065 and R-066. Define one x86-64 image based on `archlinux:base-devel` and publish it to the GitHub Container Registry. Include the tools and system dependencies for Clang Release, CTest, source staging, `makepkg`, and package inspection. Use the same committed `sha256` image reference in the `release-build` and `arch-package` jobs. Move distribution package installation and upgrades into the image build. Check the tagged recipe's dependencies and install the locally built packages for smoke tests in the package job.
-
-Rebuild the image weekly and on manual dispatch. Give registry write access to the image publication job and grant the two consuming jobs pull access. Publish the candidate digest after the image passes its checks. Document how to advance the shared pin and restore the previous digest if a toolchain or dependency update breaks CI.
-
-**Accept when** a fresh runner pulls the pinned digest for both jobs. The ordinary push job passes Clang Release and CTest, and a version-tag rehearsal builds and inspects both Arch packages from the pinned source archive without fetching distribution dependencies during either build job. Exercise the scheduled rebuild workflow through manual dispatch and verify that a published candidate can be adopted by updating the pin. [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry) · [Current workflow](../.github/workflows/ci.yml)
-
-In 0.13.1, the image definition and rebuild workflow passed shell syntax checks and `actionlint`. Docker built the image in an Arch guest. With networking disabled inside the build container, both Clang presets passed 27/27, both Arch packages built and installed, and release asset checksums matched. The `v0.13.0` rehearsal enabled SDL Wayland and X11. The shared digest and hosted runs await the first GHCR publication. [Image rebuild](PACKAGING.md#rebuild-the-arch-ci-image)
-
-A local OCI registry round trip verified the push digest and pulled the same `linux/amd64` image back by digest. `actionlint` accepted the proposed shared container configuration for the two jobs. The GitHub default branch still predates the workflows, so the first hosted dispatch and GHCR digest remain pending.
-
-A Docker daemon with an empty image store pulled that digest from the local registry. Two separate containers with networking disabled and fresh checkouts of `8b84f11` each passed 27/27 CTest checks. The `v0.13.1` package rehearsal installed both packages, checked the units and ELF sections, and verified the source and package checksums. The rollout and rollback procedure is recorded in the [package guide](PACKAGING.md#rebuild-the-arch-ci-image).
-
 ### R-011 · Arm a bounded high-resolution Linux capture
 
 **Depends on** R-005, R-008. **Area** Tracing. Decide which additional detail is affordable during a bounded recording.
@@ -66,6 +52,24 @@ R-064 covers the first native Arch packages. R-065 establishes the hosted Releas
 
 ## Done
 
+### R-067 · Share a digest-pinned Arch build image across CI
+
+**Depends on** R-064, R-065 and R-066. Define one x86-64 image based on `archlinux:base-devel` and publish it to the GitHub Container Registry. Include the tools and system dependencies for Clang Release, CTest, source staging, `makepkg`, and package inspection. Use the same committed `sha256` image reference in the `release-build` and `arch-package` jobs. Move distribution package installation and upgrades into the image build. Check the tagged recipe's dependencies and install the locally built packages for smoke tests in the package job.
+
+Rebuild the image weekly and on manual dispatch. Give registry write access to the image publication job and grant the two consuming jobs pull access. Publish the candidate digest after the image passes its checks. Document how to advance the shared pin and restore the previous digest if a toolchain or dependency update breaks CI.
+
+**Accept when** a fresh runner pulls the pinned digest for both jobs. The ordinary push job passes Clang Release and CTest, and a version-tag rehearsal builds and inspects both Arch packages from the pinned source archive without fetching distribution dependencies during either build job. Exercise the scheduled rebuild workflow through manual dispatch and verify that a published candidate can be adopted by updating the pin. [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry) · [Current workflow](../.github/workflows/ci.yml)
+
+In 0.13.1, the image definition and rebuild workflow passed shell syntax checks and `actionlint`. Docker built the image in an Arch guest. With networking disabled inside the build container, both Clang presets passed 27/27, both Arch packages built and installed, and release asset checksums matched. The `v0.13.0` rehearsal enabled SDL Wayland and X11. [Image rebuild](PACKAGING.md#rebuild-the-arch-ci-image)
+
+A local OCI registry round trip verified the push digest and pulled the same `linux/amd64` image back by digest. `actionlint` accepted the shared container configuration for the two jobs.
+
+A Docker daemon with an empty image store pulled that digest from the local registry. Two separate containers with networking disabled and fresh checkouts of `8b84f11` each passed 27/27 CTest checks. The `v0.13.1` package rehearsal installed both packages, checked the units and ELF sections, and verified the source and package checksums. The rollout and rollback procedure is recorded in the [package guide](PACKAGING.md#rebuild-the-arch-ci-image).
+
+On 2026-12-11, the manually dispatched hosted rebuild passed 27/27 in both presets with container networking disabled and published `ghcr.io/vordhosbnbg/procglass-build@sha256:6d4dd4b4c87a44067197e7a5d9a329e0f31aa7d733c9d85828acbbeef0d4f792`. Commit `b18c52a` adopted the digest for both jobs in 0.13.2. The ordinary push pulled it on a fresh runner and passed 27/27. [Image publication](https://github.com/vordhosbnbg/procglass/actions/runs/48763595560) · [Pinned push](https://github.com/vordhosbnbg/procglass/actions/runs/48765161192)
+
+The first hosted package rehearsal exposed Git's ownership check for the runner-mounted checkout. Commit `a9ad1cd` scoped the package step's trusted paths to the checkout and its contents in 0.13.3. On the corrected push and `v0.13.3` rehearsal, each fresh runner confirmed the same GHCR digest. Release and package CTest each passed 27/27. The package job installed both local archives, checked the units and ELF sections, and uploaded both packages and the source archive. The downloaded artifacts matched `SHA256SUMS`, and the rehearsal skipped GitHub Release publication. The hosted logs confirmed package read access for both consumers and package write access for the image publisher. [Verified push](https://github.com/vordhosbnbg/procglass/actions/runs/48766293672) · [Verified package rehearsal](https://github.com/vordhosbnbg/procglass/actions/runs/48766337903)
+
 **0.13.0** completed the Arch packaging and release automation group (R-061 through R-066) on 2026-12-11.
 
 ### R-061 · Show workload capture status and collector setup in Settings
@@ -106,7 +110,7 @@ Implemented the split recipe and the collector package lifecycle in 0.12.22. The
 
 **Accept when** an ordinary push runs the Release build and tests and a failure fails the check. Ordinary pushes run the Release check. Package construction and publication run only for version tags. [GitHub Actions triggers](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onpushbranchestagsbranches-ignoretags-ignore)
 
-The read-only Release job’s configure, build and test commands passed offline in the clean Arch guest, with 27/27 CTest checks and both release fixtures passing. `actionlint` passed for the push and tag jobs. The hosted trigger awaits a repository push. [Workflow](../.github/workflows/ci.yml)
+The read-only Release job’s configure, build and test commands passed offline in the clean Arch guest, with 27/27 CTest checks and both release fixtures passing. `actionlint` passed for the push and tag jobs. The first hosted push also passed, followed by the digest-pinned push in R-067. [Initial hosted run](https://github.com/vordhosbnbg/procglass/actions/runs/48763555496) · [Workflow](../.github/workflows/ci.yml)
 
 ### R-066 · Publish Arch packages and changelogs from release tags
 
