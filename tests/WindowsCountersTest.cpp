@@ -3,7 +3,14 @@
 #include "collect/CpuCapture.hpp"
 #include "collect/windows/CaptureClock.hpp"
 #include "collect/windows/CpuSampler.hpp"
+#include "collect/windows/IoSampler.hpp"
+#include <winsock2.h>
+#include <ws2ipdef.h>
+
 #include <windows.h>
+
+#include <iphlpapi.h>
+#include <netioapi.h>
 
 #include <atomic>
 #include <cmath>
@@ -37,6 +44,77 @@ void operator delete(void* memory, std::size_t) noexcept {
 void operator delete[](void* memory, std::size_t) noexcept {
     ::operator delete(memory);
 }
+
+namespace {
+bool checkIo() {
+    using namespace procglass;
+    DeviceNames devices;
+    windows::IoSampler sampler(devices);
+    if (devices.disks.size() > DeviceNames::maxIoDevices || devices.interfaces.size() > DeviceNames::maxIoDevices)
+        return false;
+    for (const auto* sources : {&devices.disks, &devices.interfaces})
+        for (std::size_t i = 0; i < sources->size(); ++i) {
+            if ((*sources)[i].name.empty() || (*sources)[i].id.empty())
+                return false;
+            for (std::size_t j = 0; j < i; ++j)
+                if ((*sources)[i].id == (*sources)[j].id)
+                    return false;
+        }
+    IoCounters disks, interfaces;
+    disks.fill(DeviceCounters{1, 2, 3});
+    interfaces.fill(DeviceCounters{1, 2, 3});
+    TrackingSources selected;
+    allocations = 0;
+    countAllocations = true;
+    sampler.read(selected, disks, interfaces);
+    countAllocations = false;
+    if (allocations != 0)
+        return false;
+    for (std::size_t i = 0; i < disks.size(); ++i)
+        if (disks[i] || interfaces[i])
+            return false;
+
+    selected.disks.set();
+    selected.interfaces.set();
+    for (unsigned i = 0; i < 3; ++i)
+        sampler.read(selected, disks, interfaces);
+    allocations = 0;
+    countAllocations = true;
+    for (unsigned i = 0; i < 16; ++i)
+        sampler.read(selected, disks, interfaces);
+    countAllocations = false;
+    if (allocations != 0)
+        return false;
+    unsigned measuredDisks{}, measuredInterfaces{};
+    for (std::size_t i = 0; i < disks.size(); ++i) {
+        if ((i >= devices.disks.size() && disks[i]) || (i >= devices.interfaces.size() && interfaces[i]))
+            return false;
+        measuredDisks += disks[i].has_value();
+        measuredInterfaces += interfaces[i].has_value();
+        if (interfaces[i]) {
+            MIB_IF_ROW2 reference{};
+            reference.InterfaceLuid.Value = interfaces[i]->identity;
+            if (GetIfEntry2(&reference) != NO_ERROR || reference.InOctets < interfaces[i]->read ||
+                reference.OutOctets < interfaces[i]->written)
+                return false;
+        }
+    }
+    selected.disks.reset();
+    selected.interfaces.reset();
+    selected.disks[0] = selected.interfaces[0] = true;
+    sampler.read(selected, disks, interfaces);
+    for (std::size_t i = 1; i < disks.size(); ++i)
+        if (disks[i] || interfaces[i])
+            return false;
+    const auto coverage = sampler.coverage();
+    std::printf("Native I/O: disk counters=%u, network discovery=%u, measured=%u/%zu disks and %u/%zu interfaces, "
+                "omitted=%u/%u, warm allocations=%u\n",
+                coverage.diskCountersAvailable, coverage.interfacesDiscovered, measuredDisks, devices.disks.size(),
+                measuredInterfaces, devices.interfaces.size(), coverage.omittedDisks, coverage.omittedInterfaces,
+                allocations.load());
+    return true;
+}
+} // namespace
 
 int main() {
     using namespace procglass;
@@ -102,4 +180,6 @@ int main() {
         return 1;
     std::printf("Native CPU source=%u, online=%lu, logical width=%zu, warm allocations=%u\n",
                 static_cast<unsigned>(source), online, logical.size(), allocations.load());
+    if (!checkIo())
+        return 1;
 }

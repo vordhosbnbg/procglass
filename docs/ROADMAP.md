@@ -30,6 +30,10 @@ In 0.13.12, the Windows collector library reads aggregate and per-core cumulativ
 
 Native Clang/Ninja Debug and Release each passed 14/14. On the local 12-logical-CPU host, a matched aggregate snapshot exactly agreed with `GetSystemTimes` for busy and idle ticks. Sixteen warmed CPU/RAM read pairs allocated zero first-party C++ buffers. Raw PDH arrays grow on discovery with a 1 MiB cap per counter; logical positions are capped at 8,192. At `b77ac7f`, hosted Linux Debug/Release passed 29/29, while MSVC rejected including `realtimeapiset.h` before `windows.h`. Version 0.13.13 corrects that SDK include order; native Clang Debug/Release retained 14/14. Native hosts above 64 CPUs, native suspend/resume, resident publication, I/O and process acquisition remain unverified or not yet implemented.
 
+In 0.13.14, Windows I/O uses PDH physical-disk cumulative bytes and IP Helper interface octets. Startup discovery retains at most 32 disks and 32 interfaces, reports discovery/counter availability and omitted devices, and prefers the system disk and active hardware interfaces. PnP instance validation protects disk-number reuse, a rebind changes generation and drops the stale batch, and interface GUIDs resolve current LUIDs. Discovery metadata is separate from the recurring numeric scan; each raw PDH array retains at most 1 MiB. New devices outside the startup catalog require restart until discovery refresh is implemented.
+
+Native Clang/Ninja Debug and Release passed 14/14, including source-mask and empty-selection checks, interface byte comparisons against a direct query, and zero first-party C++ allocations in an initial empty read and 16 warmed full reads. The local host reported 3/3 physical disks and 4/16 up interfaces. Native unplug/replug, disabled performance providers, and hosts above the discovery limit remain unverified; missing readings remain uncovered. Process acquisition and resident publication are next.
+
 
 ### R-072 · Deliver the native Windows tray and timeline lifecycle
 

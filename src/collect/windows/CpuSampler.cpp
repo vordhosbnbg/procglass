@@ -1,6 +1,7 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include "collect/windows/CpuSampler.hpp"
+#include "collect/windows/PerformanceQuery.hpp"
 #include "core/CpuStackHistory.hpp"
 #include <pdh.h>
 #include <pdhmsg.h>
@@ -13,10 +14,6 @@
 
 namespace procglass::windows {
 namespace {
-bool validStatus(DWORD status) {
-    return status == PDH_CSTATUS_VALID_DATA || status == PDH_CSTATUS_NEW_DATA;
-}
-
 std::optional<unsigned> cpuPosition(std::wstring_view name) {
     const auto comma = name.find(L',');
     if (comma == name.npos)
@@ -51,35 +48,14 @@ std::uint64_t ticks(FILETIME value) {
 } // namespace
 
 struct CpuSampler::State {
-    // Reused arrays grow on counter discovery, retaining no more than 1 MiB per counter.
-    struct RawArray {
-        static constexpr DWORD byteLimit = 1024 * 1024;
-        std::vector<std::max_align_t> storage;
-        PDH_HCOUNTER counter{};
-        bool read(DWORD& count) {
-            DWORD bytes = static_cast<DWORD>(storage.size() * sizeof(std::max_align_t));
-            auto result = PdhGetRawCounterArrayW(counter, &bytes, &count, data());
-            if (result == static_cast<PDH_STATUS>(PDH_MORE_DATA) && bytes && bytes <= byteLimit) {
-                const auto capacity = std::min<DWORD>(std::bit_ceil(bytes), byteLimit);
-                storage.resize((capacity + sizeof(std::max_align_t) - 1) / sizeof(std::max_align_t));
-                bytes = static_cast<DWORD>(storage.size() * sizeof(std::max_align_t));
-                result = PdhGetRawCounterArrayW(counter, &bytes, &count, data());
-            }
-            return result == ERROR_SUCCESS &&
-                   count <= storage.size() * sizeof(std::max_align_t) / sizeof(PDH_RAW_COUNTER_ITEM_W);
-        }
-        PDH_RAW_COUNTER_ITEM_W* data() {
-            return storage.empty() ? nullptr : reinterpret_cast<PDH_RAW_COUNTER_ITEM_W*>(storage.data());
-        }
-    };
-    PDH_HQUERY query{};
-    std::array<RawArray, 3> raw;
+    detail::PerformanceQuery query;
+    std::array<detail::CounterArray, 3> raw;
     LogicalCpuCounters logical;
     std::vector<unsigned char> seen;
     CpuSource source{CpuSource::unavailable};
     bool sampled{};
     State() {
-        if (PdhOpenQueryW(nullptr, 0, &query) != ERROR_SUCCESS)
+        if (!query)
             return;
         constexpr const wchar_t* paths[]{
             L"\\Processor Information(*)\\% Processor Time",
@@ -87,27 +63,22 @@ struct CpuSampler::State {
             L"\\Processor Information(*)\\% Privileged Time",
         };
         for (unsigned i = 0; i < raw.size(); ++i)
-            if (PdhAddEnglishCounterW(query, paths[i], 0, &raw[i].counter) != ERROR_SUCCESS) {
-                PdhCloseQuery(query);
-                query = nullptr;
+            if (!query.add(paths[i], raw[i].counter)) {
+                query.close();
                 break;
             }
     }
-    ~State() {
-        if (query)
-            PdhCloseQuery(query);
-    }
     bool readPerformance(CpuCounters& aggregate, LogicalCpuCounters* output) {
-        if (!query || PdhCollectQueryData(query) != ERROR_SUCCESS)
+        if (!query.collect())
             return false;
         std::fill(logical.begin(), logical.end(), std::nullopt);
         std::fill(seen.begin(), seen.end(), 0);
         bool complete = true;
         for (unsigned field = 0; field < raw.size(); ++field) {
-            DWORD count{};
-            if (!raw[field].read(count))
+            const auto readings = raw[field].read();
+            if (!readings)
                 return false;
-            for (const auto& item : std::span(raw[field].data(), count)) {
+            for (const auto& item : *readings) {
                 const auto position = cpuPosition(item.szName);
                 if (!position)
                     continue; // Exclude per-group and machine _Total instances.
@@ -116,7 +87,8 @@ struct CpuSampler::State {
                     seen.resize(*position + 1);
                 }
                 const auto bit = static_cast<unsigned char>(1 << field);
-                if (!validStatus(item.RawValue.CStatus) || item.RawValue.FirstValue < 0 || (seen[*position] & bit)) {
+                if (!detail::validCounter(item.RawValue.CStatus) || item.RawValue.FirstValue < 0 ||
+                    (seen[*position] & bit)) {
                     complete = false;
                     continue;
                 }
