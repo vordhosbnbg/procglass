@@ -1,8 +1,8 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include "collect/windows/CaptureClock.hpp"
-#include <realtimeapiset.h>
 #include <windows.h>
+#include <realtimeapiset.h>
 
 namespace procglass::windows {
 namespace {
