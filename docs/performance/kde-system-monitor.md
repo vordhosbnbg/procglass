@@ -4,6 +4,29 @@ ProcGlass 0.13.4 used 13.03% of one logical CPU with its six-graph overview foll
 
 In the tray, ProcGlass and its helper used 5.24% of one CPU compared with 6.68% for KDE System Monitor minimized. Plasma and KWin together used 4.70% with the six ProcGlass tray graphs, compared with 2.20% with KDE minimized. The sum across those four processes was 9.93% for ProcGlass in the tray and 8.88% for KDE minimized.
 
+## Cadence-controlled follow-up
+
+The 120 Hz run measures ProcGlass's default live experience. To compare monitoring overhead at slower refresh rates, the follow-up disabled ProcGlass animations and repeated the CPU measurements on the same display and window geometry. ProcGlass kept all six tray graphs. KDE kept its stock History page. KSystemStats 6.8.4 uses a 500 ms timer, and a D-Bus subscription measured a median of 499 ms between its aggregate CPU readings. [KSystemStats 6.8.4 sensor loop](https://github.com/KDE/ksystemstats/blob/v6.8.4/src/daemon.cpp#L37-L54)
+
+The released hardware slider controls the hardware readings. A trace confirmed that it leaves BPF workload capture at 100 ms and that workload publications still cause visible frames. Two benchmark-only Release builds changed the BPF and service cadences to 1 s and 500 ms, respectively. Their hardware sliders were set to the same intervals. Traces confirmed the hardware, BPF, and service cadences with animations off. Driver-specific GPU process and disk temperature cadences kept their normal settings.
+
+| Visible view | Hardware | BPF process / service | Monitor + collector CPU | KWin CPU | Plasma CPU | Sum of tracked CPU | Monitor framebuffer |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| ProcGlass stock settings dialog, animations off | 1 s | 100 ms / 500 ms | 5.55% | 4.06% | 1.07% | 10.69% | 41 MiB |
+| ProcGlass benchmark build, animations off | 1 s | 1 s / 1 s | 2.30% | 2.76% | 1.05% | 6.12% | 41 MiB |
+| ProcGlass benchmark build, animations off | 500 ms | 500 ms / 500 ms | 3.43% | 3.26% | 1.68% | 8.37% | 41 MiB |
+| KDE History | 500 ms sensor loop | — | 3.91% | 3.11% | 0.33% | 7.35% | 93–94 MiB |
+
+CPU values are means of two 14-second runs, in percent of one logical CPU. The initial runs reversed the order of the ProcGlass and KDE conditions. The 500 ms ProcGlass pair followed separately. The desktop baseline for KWin and Plasma together was 2.02%. At the closest sensor cadence, ProcGlass and its collector used less CPU. Including Plasma's tray work and KWin gives KDE History the lower combined total. The one-second ProcGlass build used 1.67% for the monitor and collector after it closed to the tray, with 4.64% across the four tracked processes. Raw logs are under `build/fair-comparison/`.
+
+Separate Nsight Graphics captures used the same window and display settings for the two benchmark builds and KDE History. The results count overlapping timed app actions once, then also report the part of that time within the app's scheduled GPU context. GPU clocks were unaltered. These are single, short captures of the app graphics queues. KWin's composition is outside those queues. The profiler reported dropped periodic counter samples, and the table uses action and context timestamps. [Nsight Graphics GPU Trace](https://docs.nvidia.com/nsight-graphics/UserGuide/gpu-trace-ui.html)
+
+| Visible view | Trace duration | Presented frames | App GPU action time | Within the app's scheduled GPU context |
+| --- | ---: | ---: | ---: | ---: |
+| ProcGlass benchmark build at 1 s, animations off | 6.31 s | 24 | 1.33 ms/s | 1.33 ms/s |
+| ProcGlass benchmark build at 500 ms, animations off | 7.00 s | 46 | 2.59 ms/s | 2.59 ms/s |
+| KDE History at its stock cadence | 7.00 s | 80 | 74.78 ms/s | 41.07 ms/s |
+
 ## CPU and framebuffer memory
 
 CPU values are the mean of two 14-second runs. A value of 100% corresponds to one logical CPU. The framebuffer column covers the monitor process only and uses the NVIDIA driver's reported per-process allocation.
