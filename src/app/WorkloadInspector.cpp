@@ -214,6 +214,9 @@ void WorkloadInspector::draw(const WorkloadHistory& history, TimeRange selection
         ImGui::TextWrapped("Observed %zu matching processes. Missed %u. Omitted %u.", rows_.size(), c.missedProcesses,
                            c.omitted);
         ImGui::TextDisabled("Process disk and service attribution are not recorded.");
+        ImGui::TextDisabled("Independent process lanes; command lines and ancestry are not recorded.");
+        if (c.missingTaskMemory)
+            ImGui::TextDisabled("%u unavailable process working sets", c.missingTaskMemory);
     } else
         ImGui::TextWrapped("Observed %zu matching %s. Missed %u. Unavailable I/O for %u. Omitted %u.", rows_.size(),
                            groups_ ? "cgroups" : "processes", groups_ ? c.missedGroups : c.missedProcesses,
@@ -228,7 +231,9 @@ void WorkloadInspector::draw(const WorkloadHistory& history, TimeRange selection
         ImGui::TextDisabled("%u unresolved cgroup memberships", c.unresolvedMembership);
     if (c.migratingTasks)
         ImGui::TextDisabled("Service split unknown for %u migrated processes", c.migratingTasks);
-    if (c.unlabeledTasks)
+    if (windows && c.unlabeledTasks)
+        ImGui::TextDisabled("%u processes with unavailable executable names", c.unlabeledTasks);
+    else if (c.unlabeledTasks)
         ImGui::TextDisabled("%u processes awaiting invocation metadata", c.unlabeledTasks);
     if (c.source == WorkloadCounterSource::missing)
         ImGui::TextDisabled("Workload collector disconnected or late.");

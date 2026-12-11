@@ -36,6 +36,10 @@ Native Clang/Ninja Debug and Release passed 14/14, including source-mask and emp
 
 At `b5031e8`, hosted MSVC Debug/Release passed 14/14 and Linux Debug/Release passed 29/29. MSVC compilation of 0.13.14 then identified an indirect-header dependency for `StringFromGUID2`; 0.13.15 includes its defining `combaseapi.h` explicitly. The native hardware-counter fixture passed after that correction.
 
+In 0.13.16, the unprivileged Windows process scan reads lifetime, cumulative CPU and working set through a handle to the same process. It keeps at most 2,048 process rows and uses a fixed 64 KiB PID enumeration buffer plus one 64 KiB UTF-16 image buffer. Reused PIDs start new lifetimes. Executable text is read on discovery and bounded to 63 name bytes and 512 path bytes without splitting UTF-8 characters. The scan records independent process lanes and reports inaccessible processes, omitted rows, and unavailable working sets. Short-lived workers between observations, ancestry, command lines and process disk attribution are outside this source's coverage.
+
+Native Clang/Ninja Debug and Release passed 15/15. A live child fixture recorded CPU and working set, checked the creation time against the owning process handle, and disappeared after exit. The local fixture observed 100–104 of 200–204 enumerated processes without elevation. Three successive stable samples allocated zero first-party C++ buffers. The shared normalized workload fixture covers PID reuse. Native PID reuse is not forced by the Windows fixture.
+
 
 ### R-072 · Deliver the native Windows tray and timeline lifecycle
 

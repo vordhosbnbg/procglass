@@ -80,6 +80,7 @@ struct WorkCoverage {
     bool processScan{}, groupScan{};
     WorkloadCounterSource source{WorkloadCounterSource::procfs};
     unsigned missingTaskCpu{}, unresolvedMembership{}, migratingTasks{}, unlabeledTasks{};
+    unsigned missingTaskMemory{};
 };
 struct WorkFrame {
     std::uint64_t id{};
