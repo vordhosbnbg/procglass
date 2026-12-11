@@ -8,6 +8,7 @@
 #include "app/HardwarePlot.hpp"
 #include "app/IntervalInspector.hpp"
 #include "app/PeakLabels.hpp"
+#include "app/ScrollDamage.hpp"
 #include "app/SettingsDialog.hpp"
 #include "app/WorkloadInspector.hpp"
 
@@ -22,7 +23,8 @@ class HardwareTimeline {
     bool drawMotion(const HardwareHistory& history, Milliseconds captured, double now, ChartPainter& painter,
                     ChartLayer& layer, const WorkloadHistory* workloads = nullptr,
                     const CpuStackHistory* stacks = nullptr, std::optional<ImVec2> pointer = {},
-                    const DeviceNames* publishedDevices = nullptr, bool samePublication = false);
+                    const DeviceNames* publishedDevices = nullptr, bool samePublication = false,
+                    ScrollDamage* damage = nullptr);
     bool pinUnchanged(const HardwareHistory& history, Milliseconds captured, const DeviceNames& devices,
                       const WorkloadHistory* workloads, const CpuStackHistory* stacks);
     Appearance& appearance() {

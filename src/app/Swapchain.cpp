@@ -30,13 +30,14 @@ void Swapchain::destroy(VkDevice device) {
 }
 
 bool Swapchain::create(VkPhysicalDevice gpu, VkDevice device, uint32_t family, VkSurfaceKHR surface,
-                       VkSurfaceFormatKHR format, VkExtent2D requested) {
+                       VkSurfaceFormatKHR format, VkExtent2D requested, bool completeImage) {
     VkSurfaceCapabilitiesKHR caps{};
     if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu, surface, &caps) != VK_SUCCESS ||
         vkDeviceWaitIdle(device) != VK_SUCCESS)
         return false;
     destroy(device);
     extent = caps.currentExtent;
+    transform = caps.currentTransform;
     if (extent.width == std::numeric_limits<uint32_t>::max()) {
         extent.width = std::clamp(requested.width, caps.minImageExtent.width, caps.maxImageExtent.width);
         extent.height = std::clamp(requested.height, caps.minImageExtent.height, caps.maxImageExtent.height);
@@ -54,11 +55,11 @@ bool Swapchain::create(VkPhysicalDevice gpu, VkDevice device, uint32_t family, V
     info.imageExtent = extent;
     info.imageArrayLayers = 1;
     info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-    info.preTransform = caps.currentTransform;
+    info.preTransform = transform;
     info.compositeAlpha =
         static_cast<VkCompositeAlphaFlagBitsKHR>(caps.supportedCompositeAlpha & -caps.supportedCompositeAlpha);
     info.presentMode = VK_PRESENT_MODE_FIFO_KHR;
-    info.clipped = VK_TRUE;
+    info.clipped = completeImage ? VK_FALSE : VK_TRUE;
     if (vkCreateSwapchainKHR(device, &info, nullptr, &handle) != VK_SUCCESS)
         return false;
     uint32_t count = 0;

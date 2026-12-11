@@ -1405,11 +1405,12 @@ bool liveObservationCrossing() {
     full(50100ms, 8.1);
     const auto motion = [&](double now, bool expectReuse, bool samePublication = true) {
         FrameWork work{};
+        ScrollDamage damage;
         FrameWork::current = &work;
-        bool ok =
-            timeline.drawMotion(history, 50100ms, now, painter, layer, nullptr, nullptr, {}, nullptr, samePublication);
+        const bool ok = timeline.drawMotion(history, 50100ms, now, painter, layer, nullptr, nullptr, {}, nullptr,
+                                            samePublication, &damage);
         FrameWork::current = nullptr;
-        return ok && (work.rowReuses > 0) == expectReuse;
+        return ok && (work.rowReuses > 0) == expectReuse && (damage.count != 0) == expectReuse;
     };
     if (!motion(8.13, false) || !motion(8.14, true))
         return false;

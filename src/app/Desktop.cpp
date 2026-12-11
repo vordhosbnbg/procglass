@@ -592,7 +592,7 @@ class Desktop {
                      "number_bytes=%zu plot_buffer_maps=%u peak_rankings=%u peak_formats=%u peak_measures=%u "
                      "peak_placements=%u glyph_runs=%u peak_cache_bytes=%zu grid_meshes=%u grid_bytes=%zu "
                      "overlay_meshes=%u overlay_bytes=%zu command_reuses=%u command_records=%u parameter_bytes=%zu "
-                     "row_reuses=%u\n",
+                     "row_reuses=%u damage_rects=%u\n",
                      start, g_get_monotonic_time() - start, causes, timeline_.displayedRange().begin != range.begin,
                      work.plotScans, work.tessellations, work.chartVertices, work.layouts, work.geometryBytes,
                      allocations() - before, work.submissions, work.presents, work.scalarReadings, work.peakReadings,
@@ -600,7 +600,8 @@ class Desktop {
                      timeline_.displayedRange().end.count(), snapshot_.end.count(), work.windowBytes, work.numberBytes,
                      work.plotBufferMaps, work.peakRankings, work.peakFormats, work.peakMeasures, work.peakPlacements,
                      work.glyphRuns, work.peakCacheBytes, work.gridMeshes, work.gridBytes, work.overlayMeshes,
-                     work.overlayBytes, work.commandReuses, work.commandRecords, work.parameterBytes, work.rowReuses);
+                     work.overlayBytes, work.commandReuses, work.commandRecords, work.parameterBytes, work.rowReuses,
+                     work.damageRects);
     }
 
     void paint(unsigned causes) {
@@ -621,10 +622,12 @@ class Desktop {
                                    &snapshot_.stacks))
             return;
         const auto pointer = settled && (causes & pointerInput) ? queuedPointer(context) : std::nullopt;
+        auto* damage = causes == animationTick && noInput && !retryPresentation_ ? renderer_->scrollDamage() : nullptr;
         if (settled && (noInput || pointer) && renderer_->beginMotion() &&
             timeline_.drawMotion(snapshot_.hardware, captured, g_get_monotonic_time() / 1000000., renderer_->charts(),
                                  renderer_->layer(), workloadHistory(), &snapshot_.stacks, pointer,
-                                 (causes & dataChanges) ? &snapshot_.devices : nullptr, !(causes & dataChanges))) {
+                                 (causes & dataChanges) ? &snapshot_.devices : nullptr, !(causes & dataChanges),
+                                 damage)) {
             if (pointer) {
                 context.InputEventsTrail.resize(0);
                 ImGui::UpdateInputEvents(false);

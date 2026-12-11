@@ -2,6 +2,7 @@
 
 #include "app/ChartLayer.hpp"
 #include "app/PresentationTrace.hpp"
+#include "app/ScrollDamage.hpp"
 #include "app/Swapchain.hpp"
 #include "app/VulkanCharts.hpp"
 #include "app/VulkanUi.hpp"
@@ -23,6 +24,9 @@ class TimelineRenderer {
     bool initialize(SDL_Window* window, bool traceFrames);
     std::expected<bool, std::string_view> beginFrame();
     bool beginMotion();
+    ScrollDamage* scrollDamage() {
+        return incrementalPresent_ && target_.transform == VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR ? &damage_ : nullptr;
+    }
     ChartLayer& layer() {
         return *layer_;
     }
@@ -55,6 +59,8 @@ class TimelineRenderer {
     std::unique_ptr<ChartLayer> layer_;
     std::unique_ptr<VulkanUi> ui_;
     bool retainedFrame_{};
+    ScrollDamage damage_;
+    bool incrementalPresent_{}, previousScroll_{};
     std::unique_ptr<PresentationTrace> presentationTrace_;
     bool sdlBackend_{};
     bool gpuBackend_{};

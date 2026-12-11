@@ -1,4 +1,6 @@
 #include "app/DrawPlan.hpp"
+#include "app/PresentDamage.hpp"
+#include <limits>
 #include <type_traits>
 
 using procglass::DrawPlan;
@@ -75,11 +77,31 @@ bool fractionalViewport(DrawPlan& plan) {
     return append(DrawPlan::Clip::chart) == 1410 && append(DrawPlan::Clip::imgui) == 1409;
 }
 
+bool fractionalDamage() {
+    ImDrawData data;
+    data.DisplayPos = {20, 10};
+    data.DisplaySize = {1129, 600};
+    data.FramebufferScale = {1411.f / 1129, 1.25f};
+    constexpr VkExtent2D extent{1411, 750};
+    std::array logical{ImVec4{20.5f, 10.9f, 81.1f, 16.8f}, ImVec4{19, 600, 1151, 611}, ImVec4{5, -12, 10, 0}};
+    std::array<VkRectLayerKHR, 3> pixels;
+    const auto convert = [&](VkExtent2D size) { return procglass::framebufferDamage(logical, data, size, pixels); };
+    if (convert(extent) != 2 || pixels[0].offset.x != 0 || pixels[0].offset.y != 1 || pixels[0].extent.width != 77 ||
+        pixels[0].extent.height != 8 || pixels[0].layer != 0 || pixels[1].offset.x != 0 || pixels[1].offset.y != 737 ||
+        pixels[1].extent.width != 1411 || pixels[1].extent.height != 13)
+        return false;
+    if (convert({1410, 750}) || procglass::framebufferDamage(logical, data, extent, std::span(pixels).first(2)))
+        return false;
+    logical[2].x = std::numeric_limits<float>::quiet_NaN();
+    return convert(extent) == 0;
+}
+
 } // namespace
 int main() {
     ImDrawData data;
     data.DisplaySize = {800, 600};
     data.FramebufferScale = {1.25f, 1.25f};
     DrawPlan plan;
-    return movedReadout(plan, data) && wrappedSeries(plan, data) && fractionalViewport(plan) ? 0 : 1;
+    return movedReadout(plan, data) && wrappedSeries(plan, data) && fractionalViewport(plan) && fractionalDamage() ? 0
+                                                                                                                   : 1;
 }

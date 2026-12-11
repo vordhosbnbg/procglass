@@ -83,6 +83,8 @@ Hovering CPU, RAM or Disk contributors shades the scan interval on that chart. P
 
 For frame diagnostics, launch the desktop with `PROCGLASS_TRACE_FRAMES=1`. Standard error records sample arrivals and successful window submissions with monotonic timestamps, the visible state, and the selected capture range. Each `procglass work` record describes a paint attempt, including work spent on a retry or a second layout pass. Summarize a trace with `python3 tools/summarizeFrameWork.py frames.log`. The table groups attempts by wake cause and reports median chart scans, tessellated series, chart vertices, layout passes and whole-window geometry upload bytes. Its final three columns total ImGui allocations, Vulkan submissions and accepted presentation requests. On Wayland, the summary also reports compositor-confirmed presentations, discards and median frame spacing when available. Leave tracing disabled for CPU timing runs. [Chart rendering baseline](docs/performance/chart-rendering.md)
 
+On supported Wayland Vulkan drivers, `damage_rects` in the frame trace counts the rectangles sent on a partial presentation. Set `PROCGLASS_FULL_WINDOW_DAMAGE=1` for a full-window reference run.
+
 ## Source layout
 
 | Location | Responsibility |

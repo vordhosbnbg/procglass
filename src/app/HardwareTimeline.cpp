@@ -417,7 +417,7 @@ Milliseconds HardwareTimeline::timeToObservationEdge(const HardwareHistory& hist
 bool HardwareTimeline::drawMotion(const HardwareHistory& history, Milliseconds captured, double now,
                                   ChartPainter& painter, ChartLayer& layer, const WorkloadHistory* workloads,
                                   const CpuStackHistory* stacks, std::optional<ImVec2> pointer,
-                                  const DeviceNames* publishedDevices, bool samePublication) {
+                                  const DeviceNames* publishedDevices, bool samePublication, ScrollDamage* damage) {
     if (!motion_.count || (motion_.stacked && !stacks) || (publishedDevices && *publishedDevices != layoutDevices_))
         return false;
     const auto selection = view_.selection();
@@ -529,6 +529,23 @@ bool HardwareTimeline::drawMotion(const HardwareHistory& history, Milliseconds c
     if (texture != ImGui::GetIO().Fonts->TexData)
         return false;
     const bool moved = range.begin != displayedRange_.begin || range.end != displayedRange_.end;
+    if (damage && moved && reuse && !numbersChanged && !layer.tooltip && !editing_ && !grab_ && !settings_.open() &&
+        !settings_.moving() && !appearance_.moving() && !inspectorOpacity_.moving() && !reservedLines_.moving() &&
+        !stackMix_.moving()) {
+        // Cover old and new plot positions, including stroke overhang. The ruler and footer are single lines.
+        constexpr float guard = 4;
+        for (const auto& pane : std::span(motion_.rows).first(motion_.count))
+            damage->bounds[damage->count++] = {pane.min.x - guard, pane.min.y - guard, pane.max.x + guard,
+                                               pane.max.y + guard};
+        const auto* viewport = ImGui::GetMainViewport();
+        const auto textBand = [&](float y) {
+            damage->bounds[damage->count++] = {viewport->Pos.x, y - guard, viewport->Pos.x + viewport->Size.x,
+                                               y + motion_.line + guard};
+        };
+        if (motion_.ticks)
+            textBand(motion_.tickY);
+        textBand(motion_.footer.y);
+    }
     displayedRange_ = range;
     if (view_.following() || animating()) {
         pinnedRows_ = 0;

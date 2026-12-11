@@ -6,6 +6,8 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
+## In progress
+
 ### R-060 · Present partial window damage during live scrolling
 
 **Depends on** R-042 and R-046. On Wayland, enable `VK_KHR_incremental_present` when supported and give Vulkan bounded damage rectangles for retained, scroll-only live frames. Include the whole moving plots, their clipped annotations and the time ruler and footer where they change. Convert from logical coordinates to framebuffer pixels with outward rounding and clip to the swapchain extent. Keep the complete swapchain image valid and keep submitting at display cadence between 100 ms samples. Use full-window damage for the first frame, layout, sample, and overlay changes, resize, scale change, swapchain recreation, and whenever the previous presentation or damage coverage is uncertain. Use full-window damage on other backends and drivers without the extension.
@@ -18,7 +20,7 @@ The pinned SDL Wayland frame callback adds a full-surface damage request as an N
 
 **Physical pacing, 2026-12-11 · 0.12.17 Release prototype.** At 3840 × 2160 and 119.88 Hz on KWin 6.8.4 with HDR enabled, the prototype alternated full and partial damage at 2× and 1.25×. Animations were on, hardware sampling ran every 100 ms, and workload collection was off. At each scale the partial-damage mode presented 959 frames across two four-second windows, with zero discards and no gaps over 12.5 ms. The p95 interval was 8.412–8.424 ms for partial damage and 8.403–8.415 ms for full damage. A separate Wayland trace confirmed 125 partial-only commits at 2× and 126 at 1.25×, each with eight in-bounds rectangles. Fallback commits carried a single full-surface request. Physical compositor cost and matched-pixel checks remain open for the implementation. Raw comparisons are under `build/profiles/present-damage-0.12.17/physical/` and `physical-wire/`.
 
-## In progress
+**Implementation, 2026-12-11 · 0.12.18.** The renderer opts in per Vulkan window once the device enables incremental present. It rounds damage out to whole framebuffer pixels and requires consecutive eligible frames. Clang Debug and Release each passed 27/27, including fractional extents, observation crossings and fresh publication fallback. On the physical display, the Release build sent partial damage on about 75% of live frames in both scales and the full-window reference sent none. Across two six-second windows per mode and scale, p95 presentation spacing stayed between 8.397 and 8.419 ms with zero discards. One partial-damage interval at 1.25× reached 16.639 ms. The separate validation-layer trace confirmed native partial-only commits at both scales. A warmed physical compositor comparison, matched pixels, and lifecycle qualification remain open. Raw traces are under `build/profiles/present-damage-0.12.18/`.
 
 ### R-011 · Arm a bounded high-resolution Linux capture
 

@@ -20,4 +20,6 @@ The Linux desktop links against the host GLib/GIO session-bus API and Wayland/X1
 
 Use `git clone --recurse-submodules` for a new checkout or `git submodule update --init --recursive` from an existing one. Git fetches the pinned revisions. CMake builds from those local trees and can configure offline. A core-only build with `PROCGLASS_BUILD_APP=OFF` can skip submodule initialization.
 
+The desktop build generates a local copy of one SDL Wayland source file. Vulkan windows using incremental present opt in to skipping SDL’s extra full-window damage request. EGL windows retain the viewport workaround. Recheck the callback and protocol trace when updating the SDL pin. [Build integration](../cmake/SdlWaylandDamage.cmake)
+
 To update a dependency, fetch the chosen upstream tag or commit inside its submodule, check it out, and stage the submodule path in ProcGlass. Update the corresponding link above, retain upstream notices, and run a clean configure/build/CTest cycle. Include the staged revision and documentation in the same commit. SDL changes also need a native Plasma check of tray activation, icon updates, idle wakeups, and window lifecycle. Distribution work must carry the applicable notices into the package.

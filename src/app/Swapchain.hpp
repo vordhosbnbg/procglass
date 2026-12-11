@@ -22,11 +22,12 @@ class Swapchain {
   public:
     // The device is idle whenever these resources are replaced or released.
     bool create(VkPhysicalDevice gpu, VkDevice device, uint32_t family, VkSurfaceKHR surface, VkSurfaceFormatKHR format,
-                VkExtent2D requested);
+                VkExtent2D requested, bool completeImage);
     void destroy(VkDevice device);
     VkSwapchainKHR handle{};
     VkRenderPass pass{};
     VkExtent2D extent{};
+    VkSurfaceTransformFlagBitsKHR transform{};
     std::vector<FrameResources> frames;
     std::vector<VkSemaphore> acquired;
     uint32_t next{};

@@ -18,6 +18,7 @@ foreach(feature AUDIO CAMERA DIALOG GPU HAPTIC HIDAPI JOYSTICK RENDER SENSOR TES
     set(SDL_${feature} OFF CACHE BOOL "" FORCE)
 endforeach()
 add_subdirectory("${externalDir}/SDL" "${PROJECT_BINARY_DIR}/vendor/SDL" EXCLUDE_FROM_ALL)
+include("${CMAKE_CURRENT_LIST_DIR}/SdlWaylandDamage.cmake")
 
 set(imguiDir "${externalDir}/imgui")
 add_library(procglass_imgui STATIC

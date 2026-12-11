@@ -1,5 +1,6 @@
 #include "app/TimelineRenderer.hpp"
 #include "app/FrameWork.hpp"
+#include "app/PresentDamage.hpp"
 #include "app/Typography.hpp"
 #include "app/WaylandFrameClock.hpp"
 
@@ -8,10 +9,26 @@
 
 #include <cstdio>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 namespace procglass {
 namespace {
+// Read by the bundled SDL Wayland frame callback.
+constexpr char sdlPresentDamage[] = "procglass.window.vulkan.present_damage";
+
+bool supportsIncrementalPresent(VkPhysicalDevice gpu) {
+    uint32_t count = 0;
+    if (vkEnumerateDeviceExtensionProperties(gpu, nullptr, &count, nullptr) != VK_SUCCESS || !count)
+        return false;
+    std::vector<VkExtensionProperties> extensions(count);
+    if (vkEnumerateDeviceExtensionProperties(gpu, nullptr, &count, extensions.data()) != VK_SUCCESS)
+        return false;
+    return std::ranges::any_of(std::span(extensions).first(count), [](const auto& extension) {
+        return std::strcmp(extension.extensionName, VK_KHR_INCREMENTAL_PRESENT_EXTENSION_NAME) == 0;
+    });
+}
+
 bool checked(VkResult result, const char* operation) {
     if (result == VK_SUCCESS)
         return true;
@@ -20,6 +37,8 @@ bool checked(VkResult result, const char* operation) {
 }
 } // namespace
 TimelineRenderer::~TimelineRenderer() {
+    if (incrementalPresent_)
+        SDL_ClearProperty(SDL_GetWindowProperties(window_), sdlPresentDamage);
     if (device_)
         vkDeviceWaitIdle(device_);
     ui_.reset();
@@ -43,6 +62,10 @@ TimelineRenderer::~TimelineRenderer() {
 }
 
 bool TimelineRenderer::chooseDevice() {
+    const auto* driver = SDL_GetCurrentVideoDriver();
+    const auto* forceFull = SDL_getenv("PROCGLASS_FULL_WINDOW_DAMAGE");
+    const bool wantIncremental =
+        driver && std::strcmp(driver, "wayland") == 0 && !(forceFull && std::strcmp(forceFull, "1") == 0);
     uint32_t count = 0;
     if (vkEnumeratePhysicalDevices(instance_, &count, nullptr) != VK_SUCCESS)
         return false;
@@ -54,6 +77,7 @@ bool TimelineRenderer::chooseDevice() {
         vkGetPhysicalDeviceQueueFamilyProperties(gpu, &families, nullptr);
         std::vector<VkQueueFamilyProperties> props(families);
         vkGetPhysicalDeviceQueueFamilyProperties(gpu, &families, props.data());
+        const bool incremental = wantIncremental && supportsIncrementalPresent(gpu);
         for (uint32_t i = 0; i < families; ++i) {
             VkBool32 supported = false;
             if (!(props[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) ||
@@ -65,19 +89,27 @@ bool TimelineRenderer::chooseDevice() {
             queueInfo.queueFamilyIndex = i;
             queueInfo.queueCount = 1;
             queueInfo.pQueuePriorities = &priority;
-            const char* extension = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+            constexpr const char* extensions[]{VK_KHR_SWAPCHAIN_EXTENSION_NAME,
+                                               VK_KHR_INCREMENTAL_PRESENT_EXTENSION_NAME};
             VkPhysicalDeviceFeatures available{}, enabled{};
             vkGetPhysicalDeviceFeatures(gpu, &available);
             enabled.drawIndirectFirstInstance = available.drawIndirectFirstInstance;
             VkDeviceCreateInfo info{};
             info.pEnabledFeatures = &enabled;
             info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-            info.enabledExtensionCount = 1;
-            info.ppEnabledExtensionNames = &extension;
+            info.enabledExtensionCount = incremental ? 2 : 1;
+            info.ppEnabledExtensionNames = extensions;
             info.queueCreateInfoCount = 1;
             info.pQueueCreateInfos = &queueInfo;
-            if (vkCreateDevice(gpu, &info, nullptr, &device_) != VK_SUCCESS)
+            auto result = vkCreateDevice(gpu, &info, nullptr, &device_);
+            if (incremental && result != VK_SUCCESS) {
+                info.enabledExtensionCount = 1;
+                result = vkCreateDevice(gpu, &info, nullptr, &device_);
+            }
+            if (result != VK_SUCCESS)
                 continue;
+            incrementalPresent_ = info.enabledExtensionCount == 2 &&
+                                  SDL_SetBooleanProperty(SDL_GetWindowProperties(window_), sdlPresentDamage, true);
             indirect_ = enabled.drawIndirectFirstInstance;
             physical_ = gpu;
             family_ = i;
@@ -117,7 +149,7 @@ bool TimelineRenderer::initialize(SDL_Window* window, bool traceFrames) {
     if (!SDL_GetWindowSizeInPixels(window, &width, &height) || width <= 0 || height <= 0)
         return false;
     if (!target_.create(physical_, device_, family_, surface_, format_,
-                        {static_cast<uint32_t>(width), static_cast<uint32_t>(height)}) ||
+                        {static_cast<uint32_t>(width), static_cast<uint32_t>(height)}, incrementalPresent_) ||
         !target_.handle)
         return false;
     IMGUI_CHECKVERSION();
@@ -152,6 +184,8 @@ bool TimelineRenderer::initialize(SDL_Window* window, bool traceFrames) {
 }
 
 std::expected<bool, std::string_view> TimelineRenderer::beginFrame() {
+    damage_.count = 0;
+    previousScroll_ = false;
     int width{}, height{};
     if (!SDL_GetWindowSizeInPixels(window_, &width, &height))
         return std::unexpected(SDL_GetError());
@@ -160,7 +194,7 @@ std::expected<bool, std::string_view> TimelineRenderer::beginFrame() {
     if (rebuild_ || static_cast<uint32_t>(width) != target_.extent.width ||
         static_cast<uint32_t>(height) != target_.extent.height) {
         if (!target_.create(physical_, device_, family_, surface_, format_,
-                            {static_cast<uint32_t>(width), static_cast<uint32_t>(height)}))
+                            {static_cast<uint32_t>(width), static_cast<uint32_t>(height)}, incrementalPresent_))
             return std::unexpected("Unable to recreate the Vulkan swapchain");
         if (!target_.handle)
             return false;
@@ -179,6 +213,7 @@ std::expected<bool, std::string_view> TimelineRenderer::beginFrame() {
 }
 
 bool TimelineRenderer::beginMotion() {
+    damage_.count = 0;
     auto* data = ImGui::GetDrawData();
     int width{}, height{};
     if (!layer_->attached() || relayout_ || rebuild_ || !data || !SDL_GetWindowSizeInPixels(window_, &width, &height) ||
@@ -190,6 +225,9 @@ bool TimelineRenderer::beginMotion() {
 }
 
 bool TimelineRenderer::present(WaylandFrameClock* clock) {
+    // Only consecutive eligible frames share the same static pixels. A failed
+    // attempt, recreated swapchain or non-scroll paint forces full damage.
+    const bool previousScroll = std::exchange(previousScroll_, false);
     if (!retainedFrame_)
         ImGui::Render();
     if (!charts_.atlasCurrent()) {
@@ -279,18 +317,30 @@ bool TimelineRenderer::present(WaylandFrameClock* clock) {
     present.swapchainCount = 1;
     present.pSwapchains = &target_.handle;
     present.pImageIndices = &imageIndex;
+    std::array<VkRectLayerKHR, ScrollDamage::capacity> rectangles;
+    VkPresentRegionKHR region{};
+    if (retainedFrame_ && acquired == VK_SUCCESS && damage_.count)
+        region.rectangleCount = framebufferDamage(damage_.rectangles(), *data, target_.extent, rectangles);
+    region.pRectangles = rectangles.data();
+    const VkPresentRegionsKHR regions{VK_STRUCTURE_TYPE_PRESENT_REGIONS_KHR, nullptr, 1, &region};
+    const bool partial = previousScroll && region.rectangleCount;
+    if (partial)
+        present.pNext = &regions;
     const auto* work = FrameWork::current;
     if (work && presentationTrace_)
         presentationTrace_->request(work->startedUs);
     if (clock)
         clock->request();
     const auto result = vkQueuePresentKHR(queue_, &present);
+    previousScroll_ = region.rectangleCount && result == VK_SUCCESS;
     if (clock && result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR)
         clock->cancel();
     if (FrameWork::current) {
-        if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR)
+        if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR) {
             ++FrameWork::current->presents;
-        else if (presentationTrace_)
+            if (partial)
+                FrameWork::current->damageRects = region.rectangleCount;
+        } else if (presentationTrace_)
             presentationTrace_->cancel(work->startedUs);
     }
     target_.next = (target_.next + 1) % target_.acquired.size();
