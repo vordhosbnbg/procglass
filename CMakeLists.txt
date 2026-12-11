@@ -1,11 +1,22 @@
 cmake_minimum_required(VERSION 3.28)
-project(ProcGlass VERSION 0.12.20 LANGUAGES C CXX)
+project(ProcGlass VERSION 0.12.21 LANGUAGES C CXX)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 option(PROCGLASS_BUILD_APP "Build the Linux executable and its desktop dependencies" ON)
 option(PROCGLASS_BUILD_COLLECTOR "Build the optional Linux BPF workload collector" OFF)
 option(PROCGLASS_STAGE_PACKAGES "Stage a stripped installation of both executables in the build tree" OFF)
+option(PROCGLASS_OPTIMIZE_PACKAGE_SIZE "Discard unused code and data and use ThinLTO for the collector" OFF)
 include(CTest)
+
+if(PROCGLASS_OPTIMIZE_PACKAGE_SIZE)
+    if(NOT CMAKE_C_COMPILER_ID STREQUAL "Clang" OR NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+        message(FATAL_ERROR "Package size optimization requires Clang")
+    endif()
+    find_program(procglassLld NAMES ld.lld REQUIRED)
+    set(packageCompileOptions -ffunction-sections -fdata-sections)
+    add_compile_options(${packageCompileOptions})
+    add_link_options("-fuse-ld=${procglassLld}" -Wl,--gc-sections)
+endif()
 
 function(configureProcGlassTarget target)
     target_compile_features(${target} PUBLIC cxx_std_23)

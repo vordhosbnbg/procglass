@@ -14,7 +14,13 @@ if(NOT EXISTS "${libbpfSource}/src/Makefile")
 endif()
 
 set(collectorBuild "${CMAKE_CURRENT_BINARY_DIR}/collector")
-set(libbpfBuild "${collectorBuild}/libbpf")
+if(PROCGLASS_OPTIMIZE_PACKAGE_SIZE)
+    set(libbpfBuild "${collectorBuild}/libbpf-thinlto")
+    string(JOIN " " libbpfSizeOptions ${packageCompileOptions} -flto=thin)
+else()
+    set(libbpfBuild "${collectorBuild}/libbpf")
+    set(libbpfSizeOptions "")
+endif()
 set(libbpfHeaders "${libbpfBuild}/include")
 file(MAKE_DIRECTORY "${libbpfHeaders}")
 file(GLOB libbpfInputs CONFIGURE_DEPENDS "${libbpfSource}/src/*" "${libbpfSource}/include/*/*.h"
@@ -23,7 +29,7 @@ set(libbpfArchive "${libbpfBuild}/obj/libbpf.a")
 add_custom_command(OUTPUT "${libbpfArchive}" "${libbpfHeaders}/bpf/bpf_helpers.h"
     COMMAND "${CMAKE_COMMAND}" -E env "PKG_CONFIG=${PKG_CONFIG_EXECUTABLE}"
         "${collectorMake}" -C "${libbpfSource}/src" "CC=${CMAKE_C_COMPILER}" "AR=${CMAKE_AR}"
-        BUILD_STATIC_ONLY=1 "OBJDIR=${libbpfBuild}/obj" "INCLUDEDIR=${libbpfHeaders}"
+        "EXTRA_CFLAGS=${libbpfSizeOptions}" BUILD_STATIC_ONLY=1 "OBJDIR=${libbpfBuild}/obj" "INCLUDEDIR=${libbpfHeaders}"
         all install_headers
     DEPENDS ${libbpfInputs}
     VERBATIM)
@@ -59,6 +65,10 @@ target_include_directories(procglass-collector SYSTEM PRIVATE "${libbpfHeaders}"
 target_link_libraries(procglass-collector PRIVATE procglass_linux "${libbpfArchive}" PkgConfig::CollectorSystem)
 target_compile_definitions(procglass-collector PRIVATE PROCGLASS_VERSION="${PROJECT_VERSION}")
 configureProcGlassTarget(procglass-collector)
+if(PROCGLASS_OPTIMIZE_PACKAGE_SIZE)
+    target_compile_options(procglass-collector PRIVATE -flto=thin)
+    target_link_options(procglass-collector PRIVATE -flto=thin)
+endif()
 
 configure_file("${PROJECT_SOURCE_DIR}/packaging/systemd/procglass-collector.service.in"
     "${collectorBuild}/procglass-collector.service" @ONLY)

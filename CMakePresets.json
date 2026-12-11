@@ -32,7 +32,8 @@
         "CMAKE_INSTALL_LIBDIR": "lib",
         "CMAKE_INSTALL_LIBEXECDIR": "lib/procglass",
         "PROCGLASS_BUILD_COLLECTOR": "ON",
-        "PROCGLASS_STAGE_PACKAGES": "ON"
+        "PROCGLASS_STAGE_PACKAGES": "ON",
+        "PROCGLASS_OPTIMIZE_PACKAGE_SIZE": "ON"
       }
     }
   ],

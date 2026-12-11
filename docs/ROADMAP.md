@@ -8,12 +8,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 R-061 through R-066 form the Arch packaging and release automation group.
 
-### R-063 · Reduce shipped binary size beyond stripping
-
-**Depends on** R-005, R-060 and R-062. Measure executable bytes, loadable sections and resulting package sizes for the desktop and collector. Record a matched ordinary Release baseline before and after stripping so that ELF metadata savings are visible separately from code and data reductions. Attribute the largest remaining sections and evaluate dead-section elimination, Clang link-time optimization, unused vendor features, and embedded assets where the measurements identify a useful target.
-
-**Accept when** the release records a measured size reduction beyond stripping and explains the trade-offs and options tried. Qualify changes with comparable builds and check native Wayland and X11 startup, tray-only CPU and memory, smooth 120 Hz live scrolling, and the optional 100 ms collector. Keep the functionality and licenses required by the shipped packages.
-
 ### R-064 · Build native Arch Linux desktop and collector packages
 
 **Depends on** R-048, R-061, R-062 and R-063. Add a versioned `PKGBUILD` that builds separate `procglass` and `procglass-collector` packages for Arch Linux x86-64 from the same tagged source using the packaging preset. Declare runtime and build dependencies. Install the desktop entry, icons and notices with the app, and the helper, systemd socket and service, sysusers definition and notices with the optional collector. Provide a pinned source input with all submodule contents needed for an offline build. Document the one-time authorization and socket enablement steps.
@@ -51,6 +45,14 @@ Implemented the status and setup section in 0.12.19. Both Clang presets passed 2
 **Accept when** a clean checkout with pinned submodules can build and stage both packages offline after system build dependencies are installed. Inspect staged ELF sections, run version and replay checks against the staged desktop, and exercise the staged collector on a supported test kernel. Run the relevant CTest suites and confirm that the Debug and ordinary Release presets still support development and profiling. [CMake install stripping](https://cmake.org/cmake/help/latest/manual/cmake.1.html#cmdoption-cmake-install-strip)
 
 Implemented stripped staging in 0.12.20. The package preset passed 27/27. The staged versions and desktop replay ran, and ELF inspection confirmed `.dynsym`, `.rela.dyn` and `.eh_frame` with ordinary symbols and debug sections removed. Clean Arch build and supported kernel execution remain with R-064.
+
+### R-063 · Reduce shipped binary size beyond stripping
+
+**Depends on** R-005, R-060 and R-062. Measure executable bytes, loadable sections and resulting package sizes for the desktop and collector. Record a matched ordinary Release baseline before and after stripping so that ELF metadata savings are visible separately from code and data reductions. Attribute the largest remaining sections and evaluate dead-section elimination, Clang link-time optimization, unused vendor features, and embedded assets where the measurements identify a useful target.
+
+**Accept when** the release records a measured size reduction beyond stripping and explains the trade-offs and options tried. Qualify changes with comparable builds and check native Wayland and X11 startup, tray-only CPU and memory, smooth 120 Hz live scrolling, and the optional 100 ms collector. Keep the functionality and licenses required by the shipped packages.
+
+Implemented size reductions in 0.12.21. Relative to stripped Release, the desktop shrank 14.6% and the collector 15.7%. All three Clang presets passed 27/27. Physical Wayland stayed at 120 Hz, with matching 100 ms BPF sample counts. Xwayland and Xvfb started with the X11 backend. Clean Arch package sizes and packaged collector qualification remain with R-064. [Measurements](performance/packaging.md)
 
 ### R-011 · Arm a bounded high-resolution Linux capture
 
