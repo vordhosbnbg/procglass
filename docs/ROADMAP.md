@@ -55,6 +55,8 @@ The [source probe](performance/attribution.md#windows-process-source) supports a
 
 In 0.13.11, `PROCGLASS_BUILD_UI` separates display-free SDL/ImGui fixtures from the desktop executable. Windows uses pinned Zstandard font tools and a native Direct2D/WIC software icon renderer. Clang/Ninja Debug passed 19/19. The interaction fixture initially exceeded Windows default stack capacity: its main frame was 1,229,112 bytes. Four large timeline fixtures now have explicit heap owners allocated at setup; the suite passes without changing executable stack limits. The native Release UI preset also passed 19/19. Native replay window/tray lifecycle and hosted verification of this increment remain pending.
 
+Version 0.13.19 separates desktop event waits, deadlines and theme observation from the controller. Linux retains its GLib sources and watches the native Wayland or X11 connection. The Windows loop waits for Win32 messages, recorder readiness and the next pending replay or animation deadline. Native Clang/Ninja UI Debug and Release passed 23/23, including a native event loop fixture without a window. The Windows executable, tray and preference store are still pending.
+
 
 ### R-011 · Arm a bounded high-resolution Linux capture
 

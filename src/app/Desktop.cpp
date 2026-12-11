@@ -1,10 +1,10 @@
 #include "app/Desktop.hpp"
+#include "app/DesktopLoop.hpp"
 #include "app/FrameWork.hpp"
 #include "app/HardwareTimeline.hpp"
 #include "app/PlasmaTray.hpp"
 #include "app/TimelineRenderer.hpp"
 #include "app/TitleBar.hpp"
-#include "app/WaylandEventSource.hpp"
 #include "app/WaylandFrameClock.hpp"
 #include "app/WindowIcon.hpp"
 #include "app/WindowMove.hpp"
@@ -17,13 +17,12 @@
 #include <imgui_internal.h>
 
 #include <SDL3/SDL.h>
-#include <X11/Xlib.h>
-#include <glib-unix.h>
 
 #include <array>
 #include <chrono>
 #include <cinttypes>
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <string_view>
 #include <vector>
@@ -31,11 +30,6 @@
 namespace procglass {
 namespace {
 using namespace std::chrono_literals;
-constexpr char desktopPortal[] = "org.freedesktop.portal.Desktop";
-constexpr char portalPath[] = "/org/freedesktop/portal/desktop";
-constexpr char portalSettings[] = "org.freedesktop.portal.Settings";
-constexpr char portalAppearance[] = "org.freedesktop.appearance";
-constexpr char portalColorScheme[] = "color-scheme";
 enum FrameCause : unsigned {
     hardwareChange = 1,
     workloadChange = 2,
@@ -69,46 +63,42 @@ bool keysRequireLayout(const ImGuiIO& io, bool panning, bool zooming) {
     }
     return false;
 }
-GSource* deadlineSource(GSourceFunc function, void* data) {
-    static GSourceFuncs callbacks{nullptr, nullptr, [](GSource*, GSourceFunc cb, gpointer arg) {return cb(arg); },
-                                  nullptr, nullptr, nullptr};
-    auto* source = g_source_new(&callbacks, sizeof(GSource));
-    g_source_set_callback(source, function, data, nullptr);
-    g_source_attach(source, nullptr);
-    return source;
-}
-
 class Desktop {
   public:
     explicit Desktop(DesktopSource source, WorkloadOptions options)
-        : source_(source), workloadOptions_(options), loop_(g_main_loop_new(nullptr, false)),
+        : source_(source), workloadOptions_(options),
+          loop_({
+              this,
+              [](void* data) { static_cast<Desktop*>(data)->collectorReady(); },
+              [](void* data) { static_cast<Desktop*>(data)->advanceReplay(); },
+              [](void* data) {
+                  auto& self = *static_cast<Desktop*>(data);
+                  self.pumpEvents(self.needsMotion() ? animationTick : 0u);
+              },
+              [](void* data, bool failed) {
+                  auto& self = *static_cast<Desktop*>(data);
+                  if (failed) {
+                      self.failed_ = true;
+                      self.loop_.quit();
+                  } else
+                      self.pumpEvents();
+              },
+              [](void* data, bool light) { static_cast<Desktop*>(data)->applyDesktopTheme(light); },
+          }),
           tray_(onTrayAction, this) {}
     ~Desktop() {
-        g_clear_object(&themePortal_);
+        loop_.disconnect();
         frameClock_.cancel();
-        if (animationSource_) {
-            g_source_destroy(animationSource_);
-            g_source_unref(animationSource_);
-        }
-        if (sampleSource_)
-            g_source_remove(sampleSource_);
-        if (replaySource_) {
-            g_source_destroy(replaySource_);
-            g_source_unref(replaySource_);
-        }
-        if (displaySource_)
-            g_source_remove(displaySource_);
         recorder_.reset();
         renderer_.reset();
         windowMove_.reset();
         SDL_DestroyWindow(window_);
         SDL_Quit();
-        g_main_loop_unref(loop_);
     }
     int run() {
         savedPreferences_ = loadPreferences(settingsPath_);
         timeline_.setPreferences(savedPreferences_);
-        const char* trace = g_getenv("PROCGLASS_TRACE_FRAMES");
+        const char* trace = std::getenv("PROCGLASS_TRACE_FRAMES");
         traceFrames_ = trace && std::string_view(trace) == "1";
         SDL_SetAppMetadata("ProcGlass", PROCGLASS_VERSION, "org.procglass.ProcGlass");
         SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
@@ -123,69 +113,57 @@ class Desktop {
                 return 1;
             }
             recorder_ = std::move(*result);
-            sampleSource_ = g_unix_fd_add(
-                recorder_->notificationFd(), G_IO_IN,
-                [](gint, GIOCondition, gpointer data) -> gboolean {
-                    auto& self = *static_cast<Desktop*>(data);
-                    const auto previousEnd = self.snapshot_.end;
-                    if (!self.recorder_->readLatest(self.snapshot_, self.visible_,
-                                                    self.visible_ ? self.workloads_.get() : nullptr,
-                                                    self.tray_.needsHardware())) {
-                        std::fputs("CPU recorder stopped unexpectedly\n", stderr);
-                        self.failed_ = true;
-                        g_main_loop_quit(self.loop_);
-                    } else
-                        self.updateViews(self.snapshot_.end != previousEnd);
-                    return G_SOURCE_CONTINUE;
-                },
-                this);
+            loop_.watchRecorder(recorder_->notificationFd());
         } else {
             replay_ = std::make_unique<CpuCapture>(replayDevices(), ReplayCpuReading::ticksPerSecond);
             replayTracking_ = resolveGraphs(savedPreferences_.graphs, replay_->snapshot().devices).tracking;
             workloadReplay_ = std::make_unique<WorkloadReplay>();
-            replaySource_ = deadlineSource(
-                [](gpointer data) -> gboolean {
-                    static_cast<Desktop*>(data)->advanceReplay();
-                    return G_SOURCE_CONTINUE;
-                },
-                this);
-            replayOriginUs_ = g_get_monotonic_time();
+            replayOriginUs_ = DesktopLoop::nowUs();
             advanceReplay();
             // Open with one complete hardware sample.
             replayOriginUs_ -=
                 std::chrono::duration_cast<std::chrono::microseconds>(samplingInterval_.duration()).count();
             advanceReplay();
         }
-        watchDesktopTheme();
+        loop_.watchTheme();
         configureTray();
         const bool trayAvailable = tray_.start();
         updateTray();
         if ((!trayAvailable || !savedPreferences_.startMinimizedInTray) && !openWindow())
             return 1;
-        g_main_loop_run(loop_);
-        return failed_ ? 1 : 0;
+        return loop_.run() && !failed_ ? 0 : 1;
     }
 
   private:
+    void collectorReady() {
+        const auto previousEnd = snapshot_.end;
+        if (!recorder_->readLatest(snapshot_, visible_, visible_ ? workloads_.get() : nullptr, tray_.needsHardware())) {
+            std::fputs("CPU recorder stopped unexpectedly\n", stderr);
+            failed_ = true;
+            loop_.quit();
+        } else
+            updateViews(snapshot_.end != previousEnd);
+    }
+
     static void onTrayAction(void* data, TrayAction action) {
         auto& self = *static_cast<Desktop*>(data);
         if (action == TrayAction::quit) {
-            g_main_loop_quit(self.loop_);
+            self.loop_.quit();
         } else if (action == TrayAction::toggleWindow && self.visible_) {
             self.hideWindow();
             self.pumpEvents();
         } else if (!self.openWindow()) {
             self.failed_ = true;
-            g_main_loop_quit(self.loop_);
+            self.loop_.quit();
         }
     }
 
     void armReplayTimer() {
-        g_source_set_ready_time(replaySource_, replayOriginUs_ + replaySchedule_.nextDeadline().count() * 1000);
+        loop_.armReplay(replayOriginUs_ + replaySchedule_.nextDeadline().count() * 1000);
     }
 
     void advanceReplay() {
-        const auto due = replaySchedule_.takeDue(Milliseconds{(g_get_monotonic_time() - replayOriginUs_) / 1000});
+        const auto due = replaySchedule_.takeDue(Milliseconds{(DesktopLoop::nowUs() - replayOriginUs_) / 1000});
         if (due.hardware) {
             const auto cpu = replayCpuReading(*due.hardware);
             replay_->observe(*due.hardware, *due.hardware, cpu.aggregate,
@@ -275,15 +253,8 @@ class Desktop {
                 return reportSdlFailure();
             if (!setWindowIcon(window_) && traceFrames_)
                 std::fprintf(stderr, "procglass window icon unavailable: %s\n", SDL_GetError());
-            attachDisplay();
+            loop_.watchDisplay(window_);
             frameClock_.attach(window_);
-            animationSource_ = deadlineSource(
-                [](gpointer data) -> gboolean {
-                    auto& self = *static_cast<Desktop*>(data);
-                    self.pumpEvents(self.needsMotion() ? animationTick : 0u);
-                    return G_SOURCE_CONTINUE;
-                },
-                this);
         }
         refreshAppearance();
         if (!prepareRenderer())
@@ -308,7 +279,7 @@ class Desktop {
                                 ? double(mode->refresh_rate_numerator) / mode->refresh_rate_denominator
                                 : mode->refresh_rate;
             if (hz > 0)
-                refreshUs_ = std::max<gint64>(1, std::llround(1000000. / hz));
+                refreshUs_ = std::max<std::int64_t>(1, std::llround(1000000. / hz));
         }
         const float density = SDL_GetWindowPixelDensity(window_);
         const float scale = SDL_GetWindowDisplayScale(window_);
@@ -318,95 +289,13 @@ class Desktop {
         tray_.setLightTheme(appearance.light());
     }
 
-    void watchDesktopTheme() {
-        // The portal reports the color scheme before SDL video or the renderer is initialized.
-        constexpr auto flags = static_cast<GDBusProxyFlags>(G_DBUS_PROXY_FLAGS_DO_NOT_LOAD_PROPERTIES |
-                                                            G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START_AT_CONSTRUCTION);
-        themePortal_ = g_dbus_proxy_new_for_bus_sync(G_BUS_TYPE_SESSION, flags, nullptr, desktopPortal, portalPath,
-                                                     portalSettings, nullptr, nullptr);
-        if (!themePortal_)
-            return;
-        g_signal_connect(themePortal_, "g-signal",
-                         G_CALLBACK(+[](GDBusProxy*, gchar*, gchar* signal, GVariant* args, gpointer data) {
-                             if (std::string_view(signal) != "SettingChanged" ||
-                                 !g_variant_is_of_type(args, G_VARIANT_TYPE("(ssv)")))
-                                 return;
-                             const char* group;
-                             const char* key;
-                             g_autoptr(GVariant) value = nullptr;
-                             g_variant_get(args, "(&s&sv)", &group, &key, &value);
-                             if (std::string_view(group) == portalAppearance &&
-                                 std::string_view(key) == portalColorScheme)
-                                 static_cast<Desktop*>(data)->applyDesktopTheme(value);
-                         }),
-                         this);
-        g_signal_connect(themePortal_, "notify::g-name-owner", G_CALLBACK(+[](GObject*, GParamSpec*, gpointer data) {
-                             auto& self = *static_cast<Desktop*>(data);
-                             g_autofree char* owner = g_dbus_proxy_get_name_owner(self.themePortal_);
-                             if (owner)
-                                 self.readDesktopTheme();
-                         }),
-                         this);
-        readDesktopTheme();
-    }
-
-    void readDesktopTheme() {
-        g_autoptr(GVariant) reply =
-            g_dbus_proxy_call_sync(themePortal_, "Read", g_variant_new("(ss)", portalAppearance, portalColorScheme),
-                                   G_DBUS_CALL_FLAGS_NONE, 300, nullptr, nullptr);
-        if (!reply || !g_variant_is_of_type(reply, G_VARIANT_TYPE("(v)")))
-            return;
-        g_autoptr(GVariant) value = nullptr;
-        g_variant_get(reply, "(v)", &value);
-        applyDesktopTheme(value);
-    }
-
-    void applyDesktopTheme(GVariant* value) {
-        // Some portal versions return an additional variant around the color-scheme value.
-        g_autoptr(GVariant) wrapped =
-            g_variant_is_of_type(value, G_VARIANT_TYPE_VARIANT) ? g_variant_get_variant(value) : nullptr;
-        if (wrapped)
-            value = wrapped;
-        if (!g_variant_is_of_type(value, G_VARIANT_TYPE_UINT32))
-            return;
-        const auto scheme = g_variant_get_uint32(value);
-        if (scheme > 2 || portalLight_ == (scheme == 2))
-            return;
-        portalLight_ = scheme == 2;
+    void applyDesktopTheme(bool light) {
+        portalLight_ = light;
         auto& appearance = timeline_.appearance();
-        appearance.setDesktop(*portalLight_, appearance.scale());
+        appearance.setDesktop(light, appearance.scale());
         tray_.setLightTheme(appearance.light());
         if (visible_ && appearance.pending())
             pumpEvents(windowChange);
-    }
-    void attachDisplay() {
-        const auto props = SDL_GetWindowProperties(window_);
-        const auto onDisplay = [](gint, GIOCondition condition, gpointer data) -> gboolean {
-            auto& self = *static_cast<Desktop*>(data);
-            if (condition & (G_IO_ERR | G_IO_HUP)) {
-                self.failed_ = true;
-                g_main_loop_quit(self.loop_);
-            } else
-                self.pumpEvents();
-            return G_SOURCE_CONTINUE;
-        };
-        if (auto* wayland = static_cast<wl_display*>(
-                SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr))) {
-            displaySource_ = watchWaylandDisplay(wayland, onDisplay, this);
-        } else if (auto* x11 = static_cast<Display*>(
-                       SDL_GetPointerProperty(props, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr))) {
-            displaySource_ = g_unix_fd_add(ConnectionNumber(x11),
-                                           static_cast<GIOCondition>(G_IO_IN | G_IO_ERR | G_IO_HUP), onDisplay, this);
-        } else {
-            // SDL backends without a native display fd still need their platform event pump.
-            displaySource_ = g_timeout_add(
-                50,
-                [](gpointer data) -> gboolean {
-                    static_cast<Desktop*>(data)->pumpEvents();
-                    return G_SOURCE_CONTINUE;
-                },
-                this);
-        }
     }
 
     void applyWindowAction(WindowAction action) {
@@ -430,7 +319,7 @@ class Desktop {
 
     void closeWindow() {
         if (!tray_.available() || !timeline_.settings().preferences.minimizeToTrayOnClose) {
-            g_main_loop_quit(loop_);
+            loop_.quit();
             return;
         }
         hideWindow();
@@ -459,7 +348,7 @@ class Desktop {
                 applyWindowAction(WindowAction::toggleMaximize);
             switch (event.type) {
             case SDL_EVENT_QUIT:
-                g_main_loop_quit(loop_);
+                loop_.quit();
                 break;
             case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
                 closeWindow();
@@ -470,7 +359,7 @@ class Desktop {
                      (!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) && !ImGui::GetIO().WantTextInput)))
                     closeWindow();
                 if (event.key.key == SDLK_Q && (event.key.mod & SDL_KMOD_CTRL))
-                    g_main_loop_quit(loop_);
+                    loop_.quit();
                 break;
             case SDL_EVENT_WINDOW_FOCUS_LOST:
                 timeline_.cancelDrag();
@@ -506,7 +395,7 @@ class Desktop {
                 replay_->snapshot().publishTo(snapshot_, true);
             if (recorder_ && !recorder_->readLatest(snapshot_, true, workloads_.get())) {
                 failed_ = true;
-                g_main_loop_quit(loop_);
+                loop_.quit();
                 return;
             }
             if (snapshot_.end != previousEnd)
@@ -516,7 +405,7 @@ class Desktop {
         if (canPaint && !visible_)
             nextFrameUs_ = 0;
         visible_ = canPaint;
-        const auto now = g_get_monotonic_time();
+        const auto now = DesktopLoop::nowUs();
         if (!visible_) {
             frameClock_.cancel();
             pendingCauses_ = 0;
@@ -552,10 +441,10 @@ class Desktop {
         }
         // A Wayland callback drives the next commit. A missed acquisition has no
         // commit to carry a callback. Retry it on the display clock as on other backends.
-        gint64 deadline = -1;
+        std::int64_t deadline = -1;
         if (visible_ && !failed_ && !frameClock_.waiting() && (needsMotion() || pendingCauses_))
             deadline = frameClock_.native() ? now + refreshUs_ : nextFrameUs_;
-        g_source_set_ready_time(animationSource_, deadline);
+        loop_.armAnimation(deadline);
     }
 
     static bool reportSdlFailure() {
@@ -573,7 +462,7 @@ class Desktop {
     }
 
     void paintTraced(unsigned causes) {
-        const auto start = g_get_monotonic_time();
+        const auto start = DesktopLoop::nowUs();
         const auto range = timeline_.displayedRange();
         const auto allocations = [] {
             const auto* context = ImGui::GetCurrentContext();
@@ -588,12 +477,13 @@ class Desktop {
                      "procglass work us=%" PRId64 " duration_us=%" PRId64 " causes=%u moved=%d "
                      "plot_scans=%u tessellations=%u chart_vertices=%u layouts=%u geometry_bytes=%zu "
                      "imgui_allocs=%d submissions=%u presents_queued=%u scalar_readings=%zu peak_readings=%zu "
-                     "workload_readings=%zu history_bytes=%zu left_ms=%ld right_ms=%ld capture_ms=%ld window_bytes=%zu "
+                     "workload_readings=%zu history_bytes=%zu left_ms=%" PRId64 " right_ms=%" PRId64
+                     " capture_ms=%" PRId64 " window_bytes=%zu "
                      "number_bytes=%zu plot_buffer_maps=%u peak_rankings=%u peak_formats=%u peak_measures=%u "
                      "peak_placements=%u glyph_runs=%u peak_cache_bytes=%zu grid_meshes=%u grid_bytes=%zu "
                      "overlay_meshes=%u overlay_bytes=%zu command_reuses=%u command_records=%u parameter_bytes=%zu "
                      "row_reuses=%u damage_rects=%u\n",
-                     start, g_get_monotonic_time() - start, causes, timeline_.displayedRange().begin != range.begin,
+                     start, DesktopLoop::nowUs() - start, causes, timeline_.displayedRange().begin != range.begin,
                      work.plotScans, work.tessellations, work.chartVertices, work.layouts, work.geometryBytes,
                      allocations() - before, work.submissions, work.presents, work.scalarReadings, work.peakReadings,
                      work.workloadReadings, work.historyBytes, timeline_.displayedRange().begin.count(),
@@ -607,7 +497,7 @@ class Desktop {
     void paint(unsigned causes) {
         if (!prepareRenderer()) {
             failed_ = true;
-            g_main_loop_quit(loop_);
+            loop_.quit();
             return;
         }
         const auto captured = std::max(snapshot_.end, latestWorkload());
@@ -629,7 +519,7 @@ class Desktop {
         const auto pointer = settled && (causes & pointerInput) ? queuedPointer(context) : std::nullopt;
         auto* damage = causes == animationTick && noInput && !retryPresentation_ ? renderer_->scrollDamage() : nullptr;
         if (settled && (noInput || pointer) && renderer_->beginMotion() &&
-            timeline_.drawMotion(snapshot_.hardware, captured, g_get_monotonic_time() / 1000000., renderer_->charts(),
+            timeline_.drawMotion(snapshot_.hardware, captured, DesktopLoop::nowUs() / 1000000., renderer_->charts(),
                                  renderer_->layer(), workloadHistory(), &snapshot_.stacks, pointer,
                                  (causes & dataChanges) ? &snapshot_.devices : nullptr, !(causes & dataChanges),
                                  damage)) {
@@ -644,14 +534,14 @@ class Desktop {
         // restoration or a preference change without presenting the obsolete state.
         WindowAction action = WindowAction::none;
         for (int pass = 0; pass < 2; ++pass) {
-            const double now = g_get_monotonic_time() / 1000000.;
+            const double now = DesktopLoop::nowUs() / 1000000.;
             timeline_.appearance().apply(false, now);
             const auto frame = renderer_->beginFrame();
             if (!frame) {
                 std::fprintf(stderr, "ProcGlass desktop: %.*s\n", static_cast<int>(frame.error().size()),
                              frame.error().data());
                 failed_ = true;
-                g_main_loop_quit(loop_);
+                loop_.quit();
                 return;
             }
             if (!*frame) {
@@ -703,7 +593,7 @@ class Desktop {
                 recorder_->setSamplingInterval(samplingInterval_);
             else {
                 replaySchedule_.setInterval(samplingInterval_,
-                                            Milliseconds{(g_get_monotonic_time() - replayOriginUs_) / 1000});
+                                            Milliseconds{(DesktopLoop::nowUs() - replayOriginUs_) / 1000});
                 armReplayTimer();
             }
         }
@@ -720,7 +610,7 @@ class Desktop {
             return;
         }
         failed_ = true;
-        g_main_loop_quit(loop_);
+        loop_.quit();
     }
 
     void trace(const char* event) const {
@@ -729,19 +619,19 @@ class Desktop {
         const auto* work = history && history->frameCount() ? &history->frame(history->frameCount() - 1) : nullptr;
         std::fprintf(
             stderr,
-            "procglass %s us=%" PRId64 " frames=%" PRIu64
-            " visible=%d renderer=%d capture_ms=%ld from_ms=%ld to_ms=%ld lane_id=%" PRIu64 " member_id=%" PRIu64
-            " theme=%d light=%d plot_focus=%d resource=%d zoom_ms=%ld scale_milli=%d "
-            "settings=%d settings_focus=%d ui_pct=%d font_pct=%d animate=%d moving=%d left_ms=%ld follow=%d "
-            "dialog_alpha=%d scroll_y=%d sampling_ms=%ld workload_ms=%ld stacked=%d workload_source=%d "
+            "procglass %s us=%" PRId64 " frames=%" PRIu64 " visible=%d renderer=%d capture_ms=%" PRId64
+            " from_ms=%" PRId64 " to_ms=%" PRId64 " lane_id=%" PRIu64 " member_id=%" PRIu64
+            " theme=%d light=%d plot_focus=%d resource=%d zoom_ms=%" PRId64 " scale_milli=%d "
+            "settings=%d settings_focus=%d ui_pct=%d font_pct=%d animate=%d moving=%d left_ms=%" PRId64 " follow=%d "
+            "dialog_alpha=%d scroll_y=%d sampling_ms=%" PRId64 " workload_ms=%" PRId64 " stacked=%d workload_source=%d "
             "workload_id=%" PRIu64 " workload_records=%zu\n",
-            event, g_get_monotonic_time(), submittedBeforeClose_ + (renderer_ ? renderer_->submittedFrames() : 0),
-            visible_, bool(renderer_), snapshot_.end.count(), selected ? selected->begin.count() : -1L,
-            selected ? selected->end.count() : -1L, timeline_.selectedLane().serial, timeline_.selectedMember().serial,
-            static_cast<int>(timeline_.appearance().choice()), timeline_.appearance().light(), timeline_.plotFocused(),
-            static_cast<int>(timeline_.focus()), timeline_.view().duration().count(),
-            static_cast<int>(timeline_.appearance().scale() * 1000), timeline_.settings().open(),
-            timeline_.settings().buttonFocused(), timeline_.appearance().uiPercent(),
+            event, DesktopLoop::nowUs(), submittedBeforeClose_ + (renderer_ ? renderer_->submittedFrames() : 0),
+            visible_, bool(renderer_), snapshot_.end.count(), selected ? selected->begin.count() : std::int64_t{-1},
+            selected ? selected->end.count() : std::int64_t{-1}, timeline_.selectedLane().serial,
+            timeline_.selectedMember().serial, static_cast<int>(timeline_.appearance().choice()),
+            timeline_.appearance().light(), timeline_.plotFocused(), static_cast<int>(timeline_.focus()),
+            timeline_.view().duration().count(), static_cast<int>(timeline_.appearance().scale() * 1000),
+            timeline_.settings().open(), timeline_.settings().buttonFocused(), timeline_.appearance().uiPercent(),
             timeline_.appearance().fontPercent(), timeline_.appearance().animateTransitions, timeline_.animating(),
             timeline_.displayedRange().begin.count(), timeline_.view().following(),
             static_cast<int>(timeline_.settings().opacity() * 1000), static_cast<int>(timeline_.scrollY()),
@@ -754,7 +644,7 @@ class Desktop {
     DesktopPreferences savedPreferences_;
     DesktopSource source_;
     WorkloadOptions workloadOptions_;
-    GMainLoop* loop_;
+    DesktopLoop loop_;
     CpuSnapshot snapshot_;
     std::unique_ptr<WorkloadHistory> workloads_;
     std::unique_ptr<CpuRecorder> recorder_;
@@ -763,12 +653,10 @@ class Desktop {
     SamplingInterval samplingInterval_;
     CaptureSchedule replaySchedule_{true};
     TrackingSources replayTracking_;
-    GSource* replaySource_{};
-    gint64 replayOriginUs_{};
+    std::int64_t replayOriginUs_{};
     Milliseconds replayThermalAt_{};
     unsigned trayAdapter_{missingDevice};
     PlasmaTray tray_;
-    GDBusProxy* themePortal_{};
     std::optional<bool> portalLight_;
     SDL_Window* window_{};
     std::unique_ptr<TimelineRenderer> renderer_;
@@ -776,11 +664,8 @@ class Desktop {
     TitleBar titleBar_;
     std::unique_ptr<WindowMove> windowMove_;
     bool customBar_{};
-    guint sampleSource_{};
-    guint displaySource_{};
     WaylandFrameClock frameClock_;
-    GSource* animationSource_{};
-    gint64 refreshUs_{16667}, nextFrameUs_{};
+    std::int64_t refreshUs_{16667}, nextFrameUs_{};
     unsigned pendingCauses_{};
     bool visible_{};
     bool failed_{};
