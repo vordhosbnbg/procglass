@@ -670,7 +670,8 @@ HardwareTimeline::InspectorState HardwareTimeline::inspectorState() const {
 }
 void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds captured, const DeviceNames& devices,
                             const WorkloadHistory* workloads, double now, const CpuStackHistory* stacks,
-                            float titleHeight, ChartPainter* painter, ChartLayer* layer) {
+                            float titleHeight, ChartPainter* painter, ChartLayer* layer,
+                            WorkloadCaptureStatus capture) {
     liveObservations_.reset();
     const auto& context = *ImGui::GetCurrentContext();
     const auto topPopup = [&] {
@@ -729,7 +730,7 @@ void HardwareTimeline::draw(const HardwareHistory& history, Milliseconds capture
         editing_ = !editing_;
         layoutChanged_ = true;
     }
-    settings_.draw({gearX, toolbar.y}, appearance_, now);
+    settings_.draw({gearX, toolbar.y}, appearance_, now, capture);
     ImGui::Separator();
     const auto end =
         liveEdge_.advance(captured, settings_.samplingInterval().duration(), now, appearance_.animateTransitions);

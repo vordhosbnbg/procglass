@@ -30,6 +30,27 @@ void notify(int fd) {
     while (eventfd_write(fd, 1) < 0 && errno == EINTR) {
     }
 }
+CollectorIssue collectorIssue(int error) {
+    switch (error) {
+    case ENOENT:
+        return CollectorIssue::missingSocket;
+    case EACCES:
+    case EPERM:
+        return CollectorIssue::accessDenied;
+    case ECONNREFUSED:
+        return CollectorIssue::inactiveSocket;
+    case ETIMEDOUT:
+        return CollectorIssue::timedOut;
+    case EPROTO:
+    case EMSGSIZE:
+        return CollectorIssue::incompatibleReply;
+    case ECONNRESET:
+    case EPIPE:
+        return CollectorIssue::disconnected;
+    default:
+        return CollectorIssue::systemError;
+    }
+}
 void retainTemperatures(Temperatures& readings, const TrackingSources& sources) {
     if (!sources.cpuDetails)
         readings.cpu = noReading;
@@ -180,6 +201,7 @@ struct CpuRecorder::WorkloadSampler {
     const Milliseconds period, servicePeriod;
     const bool fallback, automatic;
     const std::uint16_t collectorFields;
+    std::atomic<WorkloadCaptureStatus> status;
     std::unique_ptr<collector::Client> client;
     std::unique_ptr<std::array<collector::ProcessCounters, collector::recordLimit>> records;
     std::unique_ptr<ProcessScan> cpuTasks;
@@ -208,7 +230,11 @@ struct CpuRecorder::WorkloadSampler {
           fallback(options.fallback), automatic(!options.alternateCollectorSocket.empty()),
           collectorFields(collector::cpu | (options.kernelMembership ? collector::cgroup : 0u) |
                           (options.kernelResident ? collector::resident : 0u) |
-                          (options.schedulerEvents ? collector::scheduler : 0u)) {
+                          (options.schedulerEvents ? collector::scheduler : 0u)),
+          status(options.collectorSocket.empty()
+                     ? WorkloadCaptureStatus{WorkloadCaptureMode::procfs, CollectorIssue::none,
+                                             static_cast<std::uint16_t>(period.count())}
+                     : inactiveStatus()) {
         if (!options.collectorSocket.empty()) {
             client = std::make_unique<collector::Client>(options.collectorSocket, options.alternateCollectorSocket);
             records = std::make_unique<std::array<collector::ProcessCounters, collector::recordLimit>>();
@@ -243,7 +269,13 @@ struct CpuRecorder::WorkloadSampler {
         return fallback && client && !hadHelper ? AttributionCapture::cadence : servicePeriod;
     }
 
-    void loseHelper(Milliseconds elapsed, int error) {
+    WorkloadCaptureStatus inactiveStatus(CollectorIssue issue = CollectorIssue::none, int systemError = 0) const {
+        return {fallback ? WorkloadCaptureMode::fallback : WorkloadCaptureMode::waiting, issue,
+                fallback ? static_cast<std::uint16_t>(AttributionCapture::cadence.count()) : std::uint16_t{},
+                systemError};
+    }
+
+    void loseHelper(Milliseconds elapsed, int error, CollectorIssue issue) {
         if (hadHelper || (!fallback && !failureReported))
             gap = true;
         if (hadHelper)
@@ -251,6 +283,7 @@ struct CpuRecorder::WorkloadSampler {
         const bool unavailable = error == ENOENT || error == EACCES || error == ECONNREFUSED;
         if (!failureReported && (!automatic || hadHelper || !unavailable))
             std::fprintf(stderr, "ProcGlass workload helper: %s\n", std::strerror(error));
+        status.store(inactiveStatus(issue, error), std::memory_order_relaxed);
         failureReported = true;
         hadHelper = false;
         legacyHelper = false;
@@ -263,6 +296,11 @@ struct CpuRecorder::WorkloadSampler {
             return {};
         const auto snapshot = client->receive(*records);
         if (snapshot && snapshot->status == collector::Status::ok && elapsed < helperDeadline) {
+            if (!hadHelper)
+                status.store(
+                    {collectorFields & collector::scheduler ? WorkloadCaptureMode::scheduler : WorkloadCaptureMode::bpf,
+                     CollectorIssue::none, static_cast<std::uint16_t>(period.count())},
+                    std::memory_order_relaxed);
             hadHelper = true;
             failureReported = false;
             return *snapshot;
@@ -273,8 +311,12 @@ struct CpuRecorder::WorkloadSampler {
             legacyHelper = true;
             return {};
         }
-        if (snapshot || snapshot.error() != EAGAIN || elapsed >= helperDeadline)
-            loseHelper(elapsed, elapsed >= helperDeadline ? ETIMEDOUT : snapshot ? EIO : snapshot.error());
+        if (elapsed >= helperDeadline)
+            loseHelper(elapsed, ETIMEDOUT, CollectorIssue::timedOut);
+        else if (snapshot)
+            loseHelper(elapsed, EIO, CollectorIssue::rejectedSnapshot);
+        else if (snapshot.error() != EAGAIN)
+            loseHelper(elapsed, snapshot.error(), collectorIssue(snapshot.error()));
         return {};
     }
 
@@ -288,7 +330,7 @@ struct CpuRecorder::WorkloadSampler {
             // Socket activation can start and verify the iterator while procfs capture is running.
             helperDeadline = elapsed + (fallback && !hadHelper ? 3s : period);
         } else {
-            loseHelper(elapsed, sent.error());
+            loseHelper(elapsed, sent.error(), collectorIssue(sent.error()));
         }
     }
 
@@ -738,6 +780,10 @@ CpuRecorder::~CpuRecorder() {
 void CpuRecorder::setSamplingInterval(SamplingInterval interval) {
     if (requestedStep_.exchange(interval.step()) != interval.step())
         notify(control_);
+}
+
+WorkloadCaptureStatus CpuRecorder::workloadCaptureStatus() const {
+    return workloads_ ? workloads_->status.load(std::memory_order_relaxed) : WorkloadCaptureStatus{};
 }
 
 void CpuRecorder::setGraphLayout(const GraphLayout& layout) {

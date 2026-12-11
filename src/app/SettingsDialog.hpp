@@ -1,6 +1,7 @@
 #pragma once
 #include "app/Appearance.hpp"
 #include "app/DesktopPreferences.hpp"
+#include "collect/linux/WorkloadCaptureStatus.hpp"
 #include "core/SamplingInterval.hpp"
 #include <optional>
 #include <utility>
@@ -13,7 +14,7 @@ class SettingsDialog {
         return std::exchange(preferencesChanged_, false);
     }
     static float buttonSize();
-    void draw(ImVec2 buttonPosition, Appearance& appearance, double now);
+    void draw(ImVec2 buttonPosition, Appearance& appearance, double now, WorkloadCaptureStatus capture);
     [[nodiscard]] SamplingInterval samplingInterval() const {
         return samplingInterval_;
     }
@@ -32,6 +33,9 @@ class SettingsDialog {
     [[nodiscard]] bool open() const {
         return open_;
     }
+    [[nodiscard]] bool captureChanged(WorkloadCaptureStatus capture) const {
+        return capture != capture_;
+    }
     [[nodiscard]] bool buttonFocused() const {
         return buttonFocused_;
     }
@@ -43,6 +47,7 @@ class SettingsDialog {
         float trackWidth, grabSize;
     };
     std::optional<ScaleDrag> scaleDrag_;
+    WorkloadCaptureStatus capture_;
     SamplingInterval samplingInterval_;
     EasedValue opacity_, gearHighlight_;
     bool stackCpuByCore_{}, closing_{}, preferencesChanged_{};

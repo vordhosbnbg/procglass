@@ -18,7 +18,7 @@ class HardwareTimeline {
     void draw(const HardwareHistory& history, Milliseconds end, const DeviceNames& devices,
               const WorkloadHistory* workloads = nullptr, double now = ImGui::GetTime(),
               const CpuStackHistory* stacks = nullptr, float titleHeight = 0, ChartPainter* painter = nullptr,
-              ChartLayer* layer = nullptr);
+              ChartLayer* layer = nullptr, WorkloadCaptureStatus capture = {});
     // samePublication permits reuse only when the caller still owns the preceding paint's unchanged snapshot.
     bool drawMotion(const HardwareHistory& history, Milliseconds captured, double now, ChartPainter& painter,
                     ChartLayer& layer, const WorkloadHistory* workloads = nullptr,

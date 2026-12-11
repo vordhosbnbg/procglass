@@ -613,8 +613,13 @@ class Desktop {
         const auto captured = std::max(snapshot_.end, latestWorkload());
         constexpr unsigned dataChanges = hardwareChange | workloadChange;
         auto& context = *ImGui::GetCurrentContext();
+        const auto captureStatus = [&] {
+            return recorder_ ? recorder_->workloadCaptureStatus() : WorkloadCaptureStatus{WorkloadCaptureMode::replay};
+        };
+        const bool settingsChanged =
+            timeline_.settings().open() && timeline_.settings().captureChanged(captureStatus());
         const bool settled = !(causes & ~(dataChanges | animationTick | pointerInput)) && !titleBar_.moving() &&
-                             !timeline_.appearance().pending() &&
+                             !settingsChanged && !timeline_.appearance().pending() &&
                              !keysRequireLayout(context.IO, timeline_.panning(), timeline_.view().zooming());
         const bool noInput = context.InputEventsQueue.empty() && !(causes & pointerInput);
         if (settled && noInput && !(causes & ~dataChanges) && !retryPresentation_ && !renderer_->needsRebuild() &&
@@ -661,7 +666,8 @@ class Desktop {
                     action = input;
             }
             timeline_.draw(snapshot_.hardware, captured, snapshot_.devices, workloadHistory(), now, &snapshot_.stacks,
-                           customBar_ ? titleBar_.height() : 0, &renderer_->charts(), &renderer_->layer());
+                           customBar_ ? titleBar_.height() : 0, &renderer_->charts(), &renderer_->layer(),
+                           captureStatus());
             if (pass || (!timeline_.layoutChanged() && !timeline_.appearance().pending()))
                 break;
             ImGui::EndFrame();

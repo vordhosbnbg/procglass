@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <imgui_internal.h>
 
 namespace procglass {
@@ -24,11 +25,90 @@ void drawGear(ImVec2 center, float size, ImU32 color) {
                       {center.x + 1.35f * r * d.x, center.y + 1.35f * r * d.y}, color, .45f * r);
     draw->AddCircle(center, r * .78f, color, 24, .65f * r);
 }
+
+void drawWorkloadCapture(WorkloadCaptureStatus capture) {
+    ImGui::SeparatorText("Workload capture");
+    const char* source = "Off";
+    switch (capture.mode) {
+    case WorkloadCaptureMode::off:
+        break;
+    case WorkloadCaptureMode::replay:
+        source = "Replay";
+        break;
+    case WorkloadCaptureMode::procfs:
+        source = "Procfs (selected at launch)";
+        break;
+    case WorkloadCaptureMode::fallback:
+        source = "Procfs fallback";
+        break;
+    case WorkloadCaptureMode::bpf:
+        source = "BPF collector";
+        break;
+    case WorkloadCaptureMode::scheduler:
+        source = "BPF scheduler events (experimental)";
+        break;
+    case WorkloadCaptureMode::waiting:
+        source = "Waiting for the BPF collector";
+        break;
+    }
+    ImGui::TextWrapped("%s", source);
+    if (capture.processIntervalMs >= 1000)
+        ImGui::Text("Process sampling every %g s", capture.processIntervalMs / 1000.);
+    else if (capture.processIntervalMs)
+        ImGui::Text("Process sampling every %u ms", unsigned(capture.processIntervalMs));
+
+    if (capture.mode == WorkloadCaptureMode::replay)
+        return;
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    switch (capture.issue) {
+    case CollectorIssue::none:
+        if (capture.mode == WorkloadCaptureMode::fallback)
+            ImGui::TextWrapped("Waiting for the first collector snapshot.");
+        break;
+    case CollectorIssue::missingSocket:
+        ImGui::TextWrapped(
+            "Collector socket unavailable. Check that the helper is installed and the socket unit is active.");
+        break;
+    case CollectorIssue::accessDenied:
+        ImGui::TextWrapped("Collector access denied. Check your procglass-monitor group membership or the UID "
+                           "authorized by a manual helper.");
+        break;
+    case CollectorIssue::inactiveSocket:
+        ImGui::TextWrapped(
+            "The collector socket refused the connection. Check the socket unit or the manually started helper.");
+        break;
+    case CollectorIssue::rejectedSnapshot:
+        ImGui::TextWrapped(
+            "The helper could not take a snapshot. Check its log for a kernel rejection or collector error.");
+        break;
+    case CollectorIssue::timedOut:
+        ImGui::TextWrapped("The collector did not reply in time. Check the helper log if this persists.");
+        break;
+    case CollectorIssue::incompatibleReply:
+        ImGui::TextWrapped("The collector sent an invalid reply. Check that the app and helper versions match.");
+        break;
+    case CollectorIssue::disconnected:
+        ImGui::TextWrapped("The collector closed the connection. Check the helper log if this persists.");
+        break;
+    case CollectorIssue::systemError:
+        ImGui::TextWrapped("Collector reported %s (%d).", std::strerror(capture.systemError), capture.systemError);
+        break;
+    }
+    ImGui::PopStyleColor();
+    if (ImGui::CollapsingHeader("Collector setup")) {
+        ImGui::TextWrapped("Install the optional procglass-collector package. Add your login user to the "
+                           "procglass-monitor group, then sign out and back in.");
+        ImGui::TextWrapped("Enable procglass-collector.socket with systemctl enable --now. For diagnostics, run "
+                           "journalctl -u procglass-collector.service.");
+        if (capture.mode == WorkloadCaptureMode::off || capture.mode == WorkloadCaptureMode::procfs)
+            ImGui::TextWrapped("Launch ProcGlass without options to use automatic collector selection.");
+    }
+}
 } // namespace
 float SettingsDialog::buttonSize() {
     return std::max(ImGui::GetFrameHeight(), std::ceil(2.f * ImGui::GetFontSize()));
 }
-void SettingsDialog::draw(ImVec2 buttonPosition, Appearance& appearance, double now) {
+void SettingsDialog::draw(ImVec2 buttonPosition, Appearance& appearance, double now, WorkloadCaptureStatus capture) {
     const auto resume = ImGui::GetCursorScreenPos();
     ImGui::SetCursorScreenPos(buttonPosition);
     const auto size = buttonSize();
@@ -174,7 +254,7 @@ void SettingsDialog::draw(ImVec2 buttonPosition, Appearance& appearance, double 
         if (ImGui::SliderInt("##Hardware sampling interval", &step, SamplingInterval::firstStep,
                              SamplingInterval::lastStep, "", ImGuiSliderFlags_NoInput))
             samplingInterval_ = SamplingInterval{step};
-        ImGui::SetItemTooltip("Applies to hardware charts and the tray. Workload scans run every four seconds.");
+        ImGui::SetItemTooltip("Applies to hardware charts and the tray. Workload capture has its own interval.");
         ImGui::SameLine();
         ImGui::Text("%.1f s", samplingInterval_.duration().count() / 1000.);
     }
@@ -198,6 +278,8 @@ void SettingsDialog::draw(ImVec2 buttonPosition, Appearance& appearance, double 
         preferencesChanged_ = true;
     if (checkbox("Start minimized in tray", preferences.startMinimizedInTray))
         preferencesChanged_ = true;
+    drawWorkloadCapture(capture);
+    capture_ = capture;
     if (ImGui::IsWindowFocused() && ImGui::Shortcut(ImGuiKey_Escape)) {
         closing_ = true;
     }

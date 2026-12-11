@@ -218,6 +218,8 @@ bool toggleTrayGraph(const procglass::HardwareHistory& history, ImVec2 size) {
 
 bool closeSettingsAtScale(int uiScale, int fontScale) {
     procglass::SettingsDialog dialog;
+    procglass::WorkloadCaptureStatus capture{procglass::WorkloadCaptureMode::fallback,
+                                             procglass::CollectorIssue::missingSocket, 4000};
     procglass::Appearance appearance;
     appearance.animateTransitions = false;
     appearance.setScales(uiScale, fontScale);
@@ -229,16 +231,20 @@ bool closeSettingsAtScale(int uiScale, int fontScale) {
         ImGui::Begin("Settings test host");
         if (open)
             ImGui::OpenPopup("Settings###Settings dialog");
-        dialog.draw(ImGui::GetCursorScreenPos(), appearance, ImGui::GetTime());
+        dialog.draw(ImGui::GetCursorScreenPos(), appearance, ImGui::GetTime(), capture);
         ImGui::Dummy({0, 0});
         ImGui::End();
         ImGui::Render();
     };
     frame(true);
     frame();
+    capture = {procglass::WorkloadCaptureMode::bpf, procglass::CollectorIssue::none, 100};
+    if (!dialog.captureChanged(capture))
+        return false;
+    frame();
     frame();
     const auto* popup = ImGui::FindWindowByName("Settings###Settings dialog");
-    if (!popup || !dialog.open())
+    if (!popup || !dialog.open() || dialog.captureChanged(capture))
         return false;
     if (uiScale == 100 && fontScale == 100) {
         // Press to the right of the UI slider thumb and keep the pointer stationary

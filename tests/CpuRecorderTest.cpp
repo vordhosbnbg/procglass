@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <poll.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <thread>
 #include <unistd.h>
@@ -184,10 +185,30 @@ bool asynchronousWorkloads() {
     } endpoint{address, directory};
     endpoint.listenFd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
     if (endpoint.listenFd < 0 ||
-        bind(endpoint.listenFd, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) < 0 ||
-        listen(endpoint.listenFd, 1) < 0)
+        bind(endpoint.listenFd, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) < 0)
         return false;
     const auto missingSocket = std::string(directory) + "/missing";
+    const auto reports = [](std::string_view path, CollectorIssue expected) {
+        auto recorder = CpuRecorder::start(true, {}, {.fast = true, .collectorSocket = path});
+        if (!recorder)
+            return false;
+        const auto until = std::chrono::steady_clock::now() + 1s;
+        while (std::chrono::steady_clock::now() < until) {
+            const auto status = (*recorder)->workloadCaptureStatus();
+            if (status.issue != CollectorIssue::none)
+                return status.mode == WorkloadCaptureMode::fallback && status.processIntervalMs == 4000 &&
+                       status.issue == expected;
+            std::this_thread::sleep_for(10ms);
+        }
+        return false;
+    };
+    if (!reports(missingSocket, CollectorIssue::missingSocket) ||
+        !reports(address.sun_path, CollectorIssue::inactiveSocket) || listen(endpoint.listenFd, 1) < 0)
+        return false;
+    if (geteuid() != 0 &&
+        (chmod(address.sun_path, 0000) < 0 || !reports(address.sun_path, CollectorIssue::accessDenied) ||
+         chmod(address.sun_path, 0600) < 0))
+        return false;
     auto recorder = CpuRecorder::start(true, {},
                                        {.fast = true,
                                         .collectorSocket = missingSocket,
@@ -243,6 +264,10 @@ bool asynchronousWorkloads() {
     // Leave the next request unanswered while hardware capture keeps running.
     if (!readable(endpoint.peer, 1000) || !receiveRequest(endpoint.peer))
         return false;
+    const auto active = (*recorder)->workloadCaptureStatus();
+    if (active.mode != WorkloadCaptureMode::bpf || active.processIntervalMs != 100 ||
+        active.issue != CollectorIssue::none)
+        return false;
     CpuSnapshot hardware;
     WorkloadHistory history{WorkloadHistory::fastFrameLimit};
     Milliseconds latestBpf{};
@@ -276,6 +301,10 @@ bool asynchronousWorkloads() {
     if (!(startupFallback && hadCpu && hadResident && missingResident && gap && fallback) ||
         !readable(endpoint.listenFd, 2000))
         return false;
+    const auto timedOut = (*recorder)->workloadCaptureStatus();
+    if (timedOut.mode != WorkloadCaptureMode::fallback || timedOut.processIntervalMs != 4000 ||
+        timedOut.issue != CollectorIssue::timedOut)
+        return false;
     close(endpoint.peer);
     endpoint.peer = accept4(endpoint.listenFd, nullptr, nullptr, SOCK_CLOEXEC | SOCK_NONBLOCK);
     if (endpoint.peer < 0 || !readable(endpoint.peer, 1000))
@@ -292,11 +321,26 @@ bool asynchronousWorkloads() {
     if (endpoint.peer < 0 || !respond(5, false))
         return false;
     const auto retryEnd = std::chrono::steady_clock::now() + 1s;
-    while (std::chrono::steady_clock::now() < retryEnd) {
+    bool recovered = false;
+    while (!recovered && std::chrono::steady_clock::now() < retryEnd) {
         if (readable((*recorder)->notificationFd(), 250) && (*recorder)->readLatest(hardware, true, &history)) {
             const auto& latest = history.frame(history.frameCount() - 1);
             if (latest.coverage.source == WorkloadCounterSource::bpf && latest.end > latestBpf)
-                return latest.begin == latest.end;
+                recovered =
+                    latest.begin == latest.end && (*recorder)->workloadCaptureStatus().mode == WorkloadCaptureMode::bpf;
+        }
+    }
+    if (!recovered || !readable(endpoint.peer, 1000))
+        return false;
+    const auto request = receiveRequest(endpoint.peer);
+    if (!request || !sendSnapshot(endpoint.peer, {.request = *request, .status = Status::unavailable}, {}))
+        return false;
+    const auto rejectEnd = std::chrono::steady_clock::now() + 1s;
+    while (std::chrono::steady_clock::now() < rejectEnd) {
+        if (readable((*recorder)->notificationFd(), 250) && (*recorder)->readLatest(hardware, true, &history)) {
+            const auto status = (*recorder)->workloadCaptureStatus();
+            if (status.mode == WorkloadCaptureMode::fallback && status.issue == CollectorIssue::rejectedSnapshot)
+                return status.processIntervalMs == 4000;
         }
     }
     return false;
@@ -305,6 +349,14 @@ bool asynchronousWorkloads() {
 int main() {
     if (!variableIntervals() || !independentDeadlines() || !logicalCapture() || !asynchronousWorkloads())
         return 1;
+    {
+        const auto off = CpuRecorder::start();
+        const auto explicitProcfs = CpuRecorder::start(true);
+        if (!off || (*off)->workloadCaptureStatus().mode != WorkloadCaptureMode::off || !explicitProcfs ||
+            (*explicitProcfs)->workloadCaptureStatus().mode != WorkloadCaptureMode::procfs ||
+            (*explicitProcfs)->workloadCaptureStatus().processIntervalMs != 4000)
+            return 1;
+    }
     CpuCapture capture;
     auto observe = [&](Milliseconds boot, Milliseconds awake, std::optional<CpuCounters> counters) {
         capture.observe(boot, awake, counters, {}, SamplingInterval{10});

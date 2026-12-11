@@ -8,12 +8,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 R-061 through R-066 form the Arch packaging and release automation group.
 
-### R-061 · Show workload capture status and collector setup in Settings
-
-**Depends on** R-048 and R-056. Show the effective workload capture source and process sampling interval in a **Workload capture** section. Distinguish active 100 ms BPF capture, automatic four-second procfs fallback, explicit procfs capture, and workload capture turned off. When automatic capture falls back, report the reason when the evidence supports it. Cover a missing helper or socket, inactive socket, denied access, and a helper or kernel that rejects capture. If diagnostics cannot distinguish the causes, display the observed failure and a relevant check. Explain how to install the optional package, grant access through `procglass-monitor`, enable the systemd socket, and find the service logs.
-
-**Accept when** the status follows a disconnect and recovery during the same app session, shows the actual source and cadence while fallback samples continue, and gives usable setup guidance with the helper absent or access denied. Verify the supported and rejected kernel cases, explicit capture modes, and manual development startup. Keep the desktop unprivileged and reuse existing collector outcomes for status updates. Opening Settings may request diagnostics while tray-only monitoring keeps its current polling budget. [Collector setup and fallback](BPF-COLLECTOR.md#systemd-deployment)
-
 ### R-062 · Add a stripped release packaging preset
 
 **Depends on** R-015. Add `linux-clang-package` configure and build presets with a separate build directory and Release settings. Build the desktop and optional collector and provide a staging path for their install components. The package staging path must strip debug information and the ordinary symbol table from both shipped executables while retaining their loadable code, dynamic symbols, relocations and unwind data. Use the same staging path for local packaging and tagged CI builds. Follow the [packaging preset rule](../AGENTS.md#verification-and-commit-cadence) for routine development.
@@ -47,6 +41,14 @@ Generate release notes from the preceding published version on the tagged commit
 **Accept when** a version-tag rehearsal verifies the publication requests and assets, the resulting packages pass inspection, and the changelog uses the correct range for both initial and later releases. Exercise a mismatched tag and a rerun using the workflow or a release API fixture. [GitHub Releases API](https://docs.github.com/en/rest/releases/releases#generate-release-notes-content-for-a-release)
 
 ## In progress
+
+### R-061 · Show workload capture status and collector setup in Settings
+
+**Depends on** R-048 and R-056. Show the effective workload capture source and process sampling interval in a **Workload capture** section. Distinguish active 100 ms BPF capture, automatic four-second procfs fallback, explicit procfs capture, and workload capture turned off. When automatic capture falls back, report the reason when the evidence supports it. Cover a missing helper or socket, inactive socket, denied access, and a helper or kernel that rejects capture. If diagnostics cannot distinguish the causes, display the observed failure and a relevant check. Explain how to install the optional package, grant access through `procglass-monitor`, enable the systemd socket, and find the service logs.
+
+**Accept when** the status follows a disconnect and recovery during the same app session, shows the actual source and cadence while fallback samples continue, and gives usable setup guidance with the helper absent or access denied. Verify the supported and rejected kernel cases, explicit capture modes, and manual development startup. Keep the desktop unprivileged and reuse existing collector outcomes for status updates. Opening Settings may request diagnostics while tray-only monitoring keeps its current polling budget. [Collector setup and fallback](BPF-COLLECTOR.md#systemd-deployment)
+
+Implemented the status and setup section in 0.12.19. Both Clang presets passed 27/27. `linux.cpu-recorder` covers explicit modes, absent and inactive sockets, access denial as an unprivileged user, reply rejection, timeouts, fallback and reconnection. `app.timeline-interaction` verifies a status change in an open dialog at each supported scale limit. Native collector deployment qualification remains with R-064.
 
 ### R-011 · Arm a bounded high-resolution Linux capture
 

@@ -2,6 +2,7 @@
 
 #include "collect/linux/HardwareSampler.hpp"
 #include "collect/linux/SystemCpu.hpp"
+#include "collect/linux/WorkloadCaptureStatus.hpp"
 #include "collect/linux/WorkloadOptions.hpp"
 #include "core/CpuHistory.hpp"
 #include "core/CpuStackHistory.hpp"
@@ -72,6 +73,7 @@ class CpuRecorder {
     [[nodiscard]] const DeviceNames& devices() const {
         return sampler_.devices();
     }
+    [[nodiscard]] WorkloadCaptureStatus workloadCaptureStatus() const;
     [[nodiscard]] bool readLatest(CpuSnapshot& destination, bool includeHardware = true,
                                   WorkloadHistory* workloads = nullptr, bool includeTrayHardware = false);
     // The inspection is synchronous. Copy any results that must outlive the call.
