@@ -8,22 +8,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## In progress
 
-### R-076 · Verify and publish both Windows packages
-
-**Depends on** R-075. Keep the portable ZIP alongside the MSI and support signing when credentials are available. Verify the full set of assets before tag publication. [Packaging decision](architecture/0006-windows-packaging.md)
-
-**Accept when** CI builds and tests both packages, the publication fixtures reject missing and altered assets, and a branch rehearsal verifies both Windows formats, Arch and source together. This completes the Windows installer group R-075 and R-076.
-
-In 0.14.4, CPack builds the MSI and ZIP from one staging directory. Native Windows Clang Release passed 27/27. With only Windows directories on PATH, both silent install cycles, replay and live sampling passed. Corrupting either package caused verification to stop before extraction. A ZIP-only CPack run also succeeded. The three release pipeline fixtures passed, covering both missing and altered Windows assets, combined checksums, interrupted upload recovery and all five uploaded digests. Hosted package checks and rehearsal remain pending.
-
-Version 0.14.5 adds an offline upgrade test to the Windows build job. Native Clang Release passed 27/27. The temporary baseline installer used version 0.0.0 and the same payload. Both startup choices survived the upgrade, downgrade rejection and removal checks passed, and only the real MSI, ZIP and manifest reached the distribution directory. This fixture covers installer behavior without launching the desktop. R-075 records the separate running upgrade between two application versions.
-
-In 0.14.6 [optional signing](PACKAGING.md#sign-the-windows-packages) covers the shared executable and MSI. Windows Clang Release passed 27/27 and all four unsigned installation and upgrade cycles passed. With a nonexistent thumbprint, SignTool failed and CPack produced no packages. An incomplete configuration and an unsigned package with a required signer were also rejected. No trusted signing certificate was available to exercise successful timestamping or the signing runner.
-
-Version 0.14.7 uses the desktop icon in both WiX wizard layouts. On Windows 11 the 0.14.6 wizard showed the MIT license, required monitor, optional sign-in feature off by default and final review page. The 0.14.7 welcome and license pages showed the new artwork clear of the text. Both previews were canceled before installation. Windows Clang Release passed 27/27. Silent installation, shortcut checks and removal passed with each startup choice.
-
-Version 0.14.8 accepts a separately provisioned WiX CLI and matching UI extension. With Git restricted to files and HTTP and HTTPS proxies pointing to an unused port, a clean `windows-clang-package` build of 0.14.7 passed 27/27 and all four installer cycles. The same preset passed those checks at 0.14.8 with both paths supplied from a separate staging directory containing spaces. Providing only one path failed before packaging. Both tests used WiX 5.0.2. Other tool versions remain unqualified.
-
 ### R-011 · Arm a bounded high-resolution Linux capture
 
 **Depends on** R-005, R-008. **Area** Tracing. Decide which additional detail is affordable during a bounded recording.
@@ -67,6 +51,26 @@ R-064 covers the native Arch package. R-065 establishes the hosted Release build
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-076 · Verify and publish both Windows packages
+
+**Depends on** R-075. Keep the portable ZIP alongside the MSI and support signing when credentials are available. Verify the full set of assets before tag publication. [Packaging decision](architecture/0006-windows-packaging.md)
+
+**Accept when** CI builds and tests both packages, the publication fixtures reject missing and altered assets, and a branch rehearsal verifies both Windows formats, Arch and source together. This completes the Windows installer group R-075 and R-076.
+
+In 0.14.4, CPack builds the MSI and ZIP from one staging directory. Native Windows Clang Release passed 27/27. With only Windows directories on PATH, both silent install cycles, replay and live sampling passed. Corrupting either package caused verification to stop before extraction. A ZIP-only CPack run also succeeded. The three release pipeline fixtures passed, covering both missing and altered Windows assets, combined checksums, interrupted upload recovery and all five uploaded digests. Hosted package checks and rehearsal remain pending.
+
+Version 0.14.5 adds an offline upgrade test to the Windows build job. Native Clang Release passed 27/27. The temporary baseline installer used version 0.0.0 and the same payload. Both startup choices survived the upgrade, downgrade rejection and removal checks passed, and only the real MSI, ZIP and manifest reached the distribution directory. This fixture covers installer behavior without launching the desktop. R-075 records the separate running upgrade between two application versions.
+
+In 0.14.6 [optional signing](PACKAGING.md#sign-the-windows-packages) covers the shared executable and MSI. Windows Clang Release passed 27/27 and all four unsigned installation and upgrade cycles passed. With a nonexistent thumbprint, SignTool failed and CPack produced no packages. An incomplete configuration and an unsigned package with a required signer were also rejected. No trusted signing certificate was available to exercise successful timestamping or the signing runner.
+
+Version 0.14.7 uses the desktop icon in both WiX wizard layouts. On Windows 11 the 0.14.6 wizard showed the MIT license, required monitor, optional sign-in feature off by default and final review page. The 0.14.7 welcome and license pages showed the new artwork clear of the text. Both previews were canceled before installation. Windows Clang Release passed 27/27. Silent installation, shortcut checks and removal passed with each startup choice.
+
+Version 0.14.8 accepts a separately provisioned WiX CLI and matching UI extension. With Git restricted to files and HTTP and HTTPS proxies pointing to an unused port, a clean `windows-clang-package` build of 0.14.7 passed 27/27 and all four installer cycles. The same preset passed those checks at 0.14.8 with both paths supplied from a separate staging directory containing spaces. Providing only one path failed before packaging. Both tests used WiX 5.0.2. Other tool versions remain unqualified.
+
+R-075 and R-076 complete the Windows installer group in 0.15.0. On 2026-12-12 the [0.14.6 release rehearsal](https://github.com/vordhosbnbg/procglass/actions/runs/48900691572) passed all seven jobs. MSVC headless Debug and Release each passed 18/18, the desktop package passed 27/27 and Linux Clang Debug and Release each passed 29/29. The MSVC build passed the four installer cycles and a separate Windows runner installed and removed the downloaded MSI with each startup choice. The combined manifest verified the MSI, ZIP, Arch package and pinned source archive. Publication was skipped.
+
+At 0.15.0 the local `windows-clang-package` preset passed 27/27, both ZIP launch checks, all four installer cycles and the separate running upgrade from 0.14.8 with startup both off and on. All three publication fixtures passed. A real Windows sign-out, public signing and publication were not performed.
 
 ### R-075 · Install and upgrade ProcGlass per user on Windows
 
