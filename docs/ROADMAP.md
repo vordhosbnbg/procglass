@@ -6,12 +6,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
-### R-071 · Record native Windows hardware and process history
-
-**Depends on** R-069 and R-070. Add Windows CPU, RAM, disk and network collectors and process CPU/RAM attribution. Use bounded reusable buffers, stable device identities, coalesced notifications and a suspend-aware capture clock. Benchmark process capture cadence before selecting defaults. Keep ordinary monitoring read-only and unprivileged.
-
-**Accept when** live and replay use the same conversion, native fixtures cover missing counters, resets, topology changes, suspend/resume and slow readers, and a parallel build is retained with the window closed. Record processor-group and access limits and the R-005 collection workloads.
-
 ### R-073 · Qualify Windows GPU sources and optional detail
 
 **Depends on** R-071 and R-072. Evaluate WDDM GPU utilization and adapter/process memory sources, units, permissions and cost. Distinguish shared memory and engine scope. Keep unsupported devices and temperature sources explicit. Record a bounded ETW design for future detailed capture without requiring it for ordinary monitoring.
@@ -25,6 +19,17 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 **Accept when** a fresh recursive checkout builds offline after documented prerequisites, a clean Windows installation runs replay and live capture, native lifecycle and performance checks are recorded, and both operating systems pass their relevant CTest presets. This completes the Windows support group R-068 through R-074 once R-073's capability qualification also passes.
 
 ## In progress
+
+### R-071 · Record native Windows hardware and process history
+
+**Depends on** R-069 and R-070. Add Windows CPU, RAM, disk and network collectors and process CPU/RAM attribution. Use bounded reusable buffers, stable device identities, coalesced notifications and a suspend-aware capture clock. Benchmark process capture cadence before selecting defaults. Keep ordinary monitoring read-only and unprivileged.
+
+**Accept when** live and replay use the same conversion, native fixtures cover missing counters, resets, topology changes, suspend/resume and slow readers, and a parallel build is retained with the window closed. Record processor-group and access limits and the R-005 collection workloads.
+
+In 0.13.12, the Windows collector library reads aggregate and per-core cumulative CPU through language-neutral PDH counters, retaining processor-group positions and excluding total instances. A one-group `GetSystemTimes` fallback leaves per-core data unavailable and a source transition drops an observation. The capture clock pairs precise interrupt time with precise unbiased interrupt time, and physical RAM comes from `GlobalMemoryStatusEx` with anonymous residency unmeasured.
+
+Native Clang/Ninja Debug and Release each passed 14/14. On the local 12-logical-CPU host, a matched aggregate snapshot exactly agreed with `GetSystemTimes` for busy and idle ticks. Sixteen warmed CPU/RAM read pairs allocated zero first-party C++ buffers. Raw PDH arrays grow on discovery with a 1 MiB cap per counter; logical positions are capped at 8,192. Native hosts above 64 CPUs, native suspend/resume, resident publication, I/O and process acquisition remain unverified or not yet implemented. Hosted Linux and MSVC checks of this increment are pending.
+
 
 ### R-072 · Deliver the native Windows tray and timeline lifecycle
 
