@@ -139,8 +139,8 @@ struct WindowsTray::State {
         SDL_Event event{};
         event.type = actionEvent;
         event.user.code = static_cast<Sint32>(action);
-        if (SDL_PushEvent(&event) && action == TrayAction::hostLost)
-            PostMessageW(window, WM_NULL, 0, 0); // A recorder wake can discover loss before the first SDL window.
+        if (SDL_PushEvent(&event) && (action == TrayAction::hostLost || action == TrayAction::quit))
+            PostMessageW(window, WM_NULL, 0, 0); // Wake the native wait even before the first SDL window.
     }
     void checkRegistration(bool wasAvailable) {
         if (available()) {
@@ -187,6 +187,14 @@ struct WindowsTray::State {
         auto* self = reinterpret_cast<State*>(GetWindowLongPtrW(window, GWLP_USERDATA));
         if (!self)
             return DefWindowProcW(window, message, wParam, lParam);
+        // Restart Manager can cancel a shutdown after querying other applications.
+        if (message == WM_QUERYENDSESSION && (lParam & ENDSESSION_CLOSEAPP))
+            return TRUE;
+        if (message == WM_ENDSESSION && (lParam & ENDSESSION_CLOSEAPP)) {
+            if (wParam)
+                self->post(TrayAction::quit);
+            return 0;
+        }
         if (message == self->taskbarCreated) {
             const bool wasAvailable = self->available();
             for (auto& item : self->items)

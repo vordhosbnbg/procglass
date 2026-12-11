@@ -1,12 +1,26 @@
 # ProcGlass roadmap
 
-Updated 2026-12-11. The Linux and Windows desktops record synchronized CPU, RAM, disk, network and supported GPU and VRAM history for the tray and Vulkan timeline. Linux uses the 100 ms BPF iterator when available and four-second procfs otherwise. Windows samples process CPU and working sets every 500 ms. Both support deterministic replay. [Build and run](../README.md) · [Ownership decision](architecture/0001-history-and-presentation.md)
+Updated 2026-12-12. The Linux and Windows desktops record synchronized CPU, RAM, disk, network and supported GPU and VRAM history for the tray and Vulkan timeline. Linux uses the 100 ms BPF iterator when available and four-second procfs otherwise. Windows samples process CPU and working sets every 500 ms. Both support deterministic replay. [Build and run](../README.md) · [Ownership decision](architecture/0001-history-and-presentation.md)
 
 Stable IDs survive reordering. **Pending** items describe the implementation path. **Exploration** items preserve a question, its prerequisites, and the evidence needed to adopt a solution. Move an item to **In progress** when work begins and to **Done** after its acceptance checks pass. Record the date, preset, checks run, and outstanding platform limits. Keep long results in a linked report when needed. Run `python3 tools/checkRoadmap.py` after moving or adding items.
 
 ## Pending
 
+### R-076 · Verify and publish both Windows packages
+
+**Depends on** R-075. Keep the portable ZIP alongside the MSI and support signing when credentials are available. Verify the full set of assets before tag publication.
+
+**Accept when** CI builds and tests both packages, the publication fixtures reject missing and altered assets, and a branch rehearsal verifies both Windows formats, Arch and source together. This completes the Windows installer group R-075 and R-076.
+
 ## In progress
+
+### R-075 · Install and upgrade ProcGlass per user on Windows
+
+**Depends on** R-074. Build a WiX MSI from the versioned Windows desktop payload with a Start menu shortcut and optional launch at sign-in.
+
+**Accept when** a native installation, running upgrade, downgrade rejection and removal are verified. Preserve preferences and the startup choice across upgrades. Test with and without startup enabled.
+
+In 0.14.1 the hidden tray window accepts a [Restart Manager query](https://learn.microsoft.com/en-us/windows/win32/rstmgr/guidelines-for-applications) and requests normal desktop shutdown only after confirmation. On 2026-12-12, `windows-clang-debug` and `windows-clang-release` each passed 27/27 including a canceled and a confirmed request to the fixture's own window. An actual Windows Installer upgrade remains to be tested.
 
 ### R-011 · Arm a bounded high-resolution Linux capture
 

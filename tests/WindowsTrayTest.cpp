@@ -51,7 +51,7 @@ bool checkSession() {
 struct Shell {
     HWND window{};
     UINT callback{}, id{};
-    unsigned adds{}, versions{}, toggles{}, losses{};
+    unsigned adds{}, versions{}, toggles{}, losses{}, quits{};
     bool running{true}, registered{};
     bool notify(DWORD command, NOTIFYICONDATAW& data) {
         if (!running)
@@ -86,12 +86,23 @@ bool checkRecovery() {
         [](void*, TrayAction action) {
             shell.toggles += action == TrayAction::toggleWindow;
             shell.losses += action == TrayAction::hostLost;
+            shell.quits += action == TrayAction::quit;
         },
         nullptr, [](DWORD command, NOTIFYICONDATAW& data) { return shell.notify(command, data); });
     DesktopPreferences preferences;
     preferences.graphs.rows.emplace().push_back({Resource::cpu, {}});
     tray.configure(preferences, {}, missingDevice);
     if (!tray.start() || shell.versions != 1)
+        return false;
+    if (!SendMessageW(shell.window, WM_QUERYENDSESSION, 0, ENDSESSION_CLOSEAPP))
+        return false;
+    SendMessageW(shell.window, WM_ENDSESSION, FALSE, ENDSESSION_CLOSEAPP);
+    drain(tray);
+    if (shell.quits)
+        return false;
+    SendMessageW(shell.window, WM_ENDSESSION, TRUE, ENDSESSION_CLOSEAPP);
+    drain(tray);
+    if (shell.quits != 1)
         return false;
     const auto created = RegisterWindowMessageW(L"TaskbarCreated");
     if (!created)
