@@ -15,6 +15,8 @@ ProcGlass uses the Git SHA-1 object format. Each ProcGlass commit records the ex
 
 The host `zstd` tool compresses the original font files for embedding. The desktop links against the system `libzstd` and decompresses the fonts when it initializes the atlas. Closing to the tray releases the atlas. Distribute the generated `licenses/inter.txt` and `licenses/hack.txt` alongside the executable.
 
+The [Windows packaging step](PACKAGING.md#build-the-windows-x64-packages) uses the WiX CLI and matching UI extension as host tools. [Stage both](../tools/ci/stageWix.ps1) before building offline. When updating them, check the upstream tool licenses and support status, update both SHA-256 digests and tool paths together, then verify the wizard, upgrades and removal against an existing MSI. Keep the [Windows package identities](architecture/0006-windows-packaging.md) stable.
+
 On Windows, the pinned Zstandard source builds the compressor and static decompressor offline. Linux retains its system compressor and library. Windows icon generation uses a first-party Direct2D/WIC build tool and the software WARP device to render the existing vector master at 128 and 256 pixels. These build-time graphics libraries are separate from the desktop's Vulkan device and are never initialized by tray-only monitoring. Linux retains `rsvg-convert` for the same asset pipeline.
 
 The desktop build compiles the chart shaders with the host `glslc` executable and embeds their Vulkan 1.0 SPIR-V in ProcGlass. The core-only build skips shader compilation. The optional helper uses Clang’s BPF backend and [the Linux BPF collector build instructions](BPF-COLLECTOR.md).

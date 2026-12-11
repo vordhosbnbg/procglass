@@ -10,7 +10,7 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ### R-076 · Verify and publish both Windows packages
 
-**Depends on** R-075. Keep the portable ZIP alongside the MSI and support signing when credentials are available. Verify the full set of assets before tag publication.
+**Depends on** R-075. Keep the portable ZIP alongside the MSI and support signing when credentials are available. Verify the full set of assets before tag publication. [Packaging decision](architecture/0006-windows-packaging.md)
 
 **Accept when** CI builds and tests both packages, the publication fixtures reject missing and altered assets, and a branch rehearsal verifies both Windows formats, Arch and source together. This completes the Windows installer group R-075 and R-076.
 
