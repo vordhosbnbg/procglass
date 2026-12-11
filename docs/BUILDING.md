@@ -64,6 +64,8 @@ ctest --preset windows-clang-release
 
 Use `windows-clang-debug` for the equivalent debug build. Launch without arguments to capture CPU, physical RAM, disk, network and Windows process CPU and working sets. ProcGlass saves desktop preferences to `%LOCALAPPDATA%\ProcGlass\settings.ini`. Native qualification is listed in R-071 and R-072 of the [roadmap](ROADMAP.md).
 
+On an interactive Windows desktop, run `./build/windows-clang-release/procglass_windows_tray_test.exe --shell` to check icon restoration. This test registers and removes its own icon, delivers the taskbar recreation message to its own window, then verifies that Explorer accepts updates to the restored icon. The routine CTest fixture simulates notification area responses so it can also run without Explorer.
+
 The desktop executable also provides display-free commands.
 
 | Command | Result |
@@ -84,7 +86,8 @@ Run with `PROCGLASS_TRACE_FRAMES=1` and save stderr. Trace records include sampl
 | `src/core/` | Portable intervals, bounded history, and range summaries. |
 | `src/collect/` | Portable counter values, interval conversion, owned capture snapshots and replay. |
 | `src/collect/linux/` | Linux device and workload counters and their interpretation. |
-| `src/app/` | Desktop lifecycle, Plasma tray, and timeline renderer. |
+| `src/collect/windows/` | Windows clocks, native counters, discovery and the resident recorder. |
+| `src/app/` | Desktop lifecycle, Plasma and Windows tray transports, and timeline renderer. |
 | `tests/` | Production library checks and headless executable replay. |
 | `cmake/` | Dependency targets and build options. |
 | `external/` | Pinned dependency submodules. |

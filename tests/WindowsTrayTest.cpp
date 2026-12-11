@@ -4,6 +4,9 @@
 #include <SDL3/SDL.h>
 #include <shellapi.h>
 
+#include <cstdio>
+#include <string_view>
+
 namespace {
 using namespace procglass;
 using namespace std::chrono_literals;
@@ -138,12 +141,49 @@ bool checkRecovery() {
     tray.stop();
     return !shell.registered;
 }
+
+bool checkExplorer() {
+    // Opt in on an interactive desktop. Remove only this fixture's own icon and
+    // deliver the recreation message only to its window, never to other apps.
+    static NOTIFYICONDATAW icon{};
+    static unsigned registrations{}, removals{};
+    WindowsTray tray([](void*, TrayAction) {}, nullptr,
+                     [](DWORD command, NOTIFYICONDATAW& data) {
+                         if (!Shell_NotifyIconW(command, &data))
+                             return false;
+                         if (command == NIM_ADD) {
+                             icon = data;
+                             ++registrations;
+                         } else if (command == NIM_DELETE)
+                             ++removals;
+                         return true;
+                     });
+    const auto created = RegisterWindowMessageW(L"TaskbarCreated");
+    DesktopPreferences preferences;
+    preferences.graphs.rows.emplace().push_back({Resource::cpu, {}});
+    tray.configure(preferences, {}, missingDevice);
+    if (!created || !tray.start() || registrations != 1 || !icon.hWnd || !Shell_NotifyIconW(NIM_DELETE, &icon))
+        return false;
+    SendMessageW(icon.hWnd, created, 0, 0);
+    if (!tray.available() || registrations != 2 || !Shell_NotifyIconW(NIM_MODIFY, &icon))
+        return false;
+    SendMessageW(icon.hWnd, created, 0, 0);
+    if (!tray.available() || !Shell_NotifyIconW(NIM_MODIFY, &icon))
+        return false;
+    tray.stop();
+    return removals == 1;
+}
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    const bool explorer = argc == 2 && std::string_view(argv[1]) == "--shell";
+    if (argc != 1 && !explorer) {
+        std::fputs("Usage: procglass_windows_tray_test [--shell]\n", stderr);
+        return 2;
+    }
     if (!SDL_Init(SDL_INIT_EVENTS))
         return 1;
-    const bool passed = checkSession() && checkRecovery();
+    const bool passed = explorer ? checkExplorer() : checkSession() && checkRecovery();
     SDL_Quit();
     return passed ? 0 : 1;
 }
