@@ -3,6 +3,7 @@
 #include "collect/CpuCapture.hpp"
 #include "collect/windows/CaptureClock.hpp"
 #include "collect/windows/CpuSampler.hpp"
+#include "collect/windows/GpuSampler.hpp"
 #include "collect/windows/IoSampler.hpp"
 #include <winsock2.h>
 #include <ws2ipdef.h>
@@ -114,6 +115,47 @@ bool checkIo() {
                 allocations.load());
     return true;
 }
+bool checkGpu() {
+    using namespace procglass;
+    std::vector<GpuAdapter> adapters;
+    windows::GpuSampler sampler(adapters);
+    if (adapters.size() > GpuPercentages::capacity)
+        return false;
+    TrackingSources source;
+    GpuPercentages gpu;
+    VramReadings memory;
+    gpu.percent.fill(0);
+    memory.fill({0, 1});
+    sampler.read(source, gpu, memory);
+    for (unsigned i = 0; i < GpuPercentages::capacity; ++i)
+        if (std::isfinite(gpu.fraction(i)) || memory[i].total != VramReading::missing ||
+            memory[i].used != VramReading::missing)
+            return false;
+    source.gpuBusy.set();
+    source.vram.set();
+    sampler.read(source, gpu, memory);
+    allocations = 0;
+    countAllocations = true;
+    for (unsigned i = 0; i < 16; ++i)
+        sampler.read(source, gpu, memory);
+    countAllocations = false;
+    if (allocations != 0)
+        return false;
+    for (unsigned i = 0; i < GpuPercentages::capacity; ++i) {
+        if (i >= adapters.size() && (std::isfinite(gpu.fraction(i)) || memory[i].total != VramReading::missing))
+            return false;
+        if (memory[i].total != VramReading::missing && memory[i].used > memory[i].total)
+            return false;
+        if (i < adapters.size()) {
+            if (!adapters[i].id.starts_with("nvml:GPU-"))
+                return false;
+            std::printf("GPU slot %u: utilization=%g, VRAM=%.1f/%.1f MiB\n", i, gpu.fraction(i),
+                        memory[i].value(Metric::vramUsed) / 1048576.0, memory[i].value(Metric::vramTotal) / 1048576.0);
+        }
+    }
+    std::printf("Native GPU: %zu NVML adapters, warm allocations=%u\n", adapters.size(), allocations.load());
+    return true;
+}
 } // namespace
 
 int main() {
@@ -180,6 +222,6 @@ int main() {
         return 1;
     std::printf("Native CPU source=%u, online=%lu, logical width=%zu, warm allocations=%u\n",
                 static_cast<unsigned>(source), online, logical.size(), allocations.load());
-    if (!checkIo())
+    if (!checkIo() || !checkGpu())
         return 1;
 }

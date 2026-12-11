@@ -84,13 +84,15 @@ bool GraphEditor::draw(GraphLayout& layout, const DeviceNames& devices, const Re
         };
         choice(Resource::cpu, {}, "CPU", "Machine");
         choice(Resource::memory, {}, "RAM", "Machine");
-        for (auto resource : {Resource::gpu, Resource::vram}) {
-            if (devices.gpus.empty())
-                continue;
-            ImGui::SeparatorText(resourceLabel(resource));
-            choice(resource, {}, "GPU adapter selector", "");
-            for (const auto& device : devices.gpus)
-                choice(resource, device.id, device.label.c_str(), "");
+        if (devices.gpus.empty()) {
+            ImGui::TextDisabled("GPU and VRAM counters unavailable");
+        } else {
+            for (auto resource : {Resource::gpu, Resource::vram}) {
+                ImGui::SeparatorText(resourceLabel(resource));
+                choice(resource, {}, "GPU adapter selector", "");
+                for (const auto& device : devices.gpus)
+                    choice(resource, device.id, device.label.c_str(), "");
+            }
         }
         for (auto resource : {Resource::disk, Resource::network}) {
             const auto& catalog = resource == Resource::disk ? devices.disks : devices.interfaces;

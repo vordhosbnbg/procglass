@@ -6,13 +6,17 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
+## In progress
+
 ### R-073 · Qualify Windows GPU sources and optional detail
 
 **Depends on** R-071 and R-072. Evaluate WDDM GPU utilization and adapter/process memory sources, units, permissions and cost. Distinguish shared memory and engine scope. Keep unsupported devices and temperature sources explicit. Record a bounded ETW design for future detailed capture without requiring it for ordinary monitoring.
 
 **Accept when** supported GPU readings pass burst/idle and missing-source checks against an independent reference, unresolved clients retain honest coverage, and unsupported capability behavior is verified. Record outstanding hardware limits rather than claiming universal parity.
 
-## In progress
+Version 0.13.24 enables adapter GPU busy and dedicated VRAM where the installed Windows NVIDIA DCH driver supplies NVML. The selector uses stable GPU UUIDs. The sampler reads selected sources only. Missing readings remain gaps, and the graph editor reports when GPU and VRAM are unavailable. Windows GPU clients, shared memory, other vendor adapters and temperatures remain unmeasured.
+
+Native Clang/Ninja Debug and Release passed 25/25, including zero first-party allocations across 16 warmed GPU reads and checks that disabled or unavailable slots stay unmeasured. On RTX 3080 Ti with WDDM driver 616.64, a 4.5-second D3D11 compute workload with a 64 MiB structured buffer brought the NVML median from 28% to 31%, then to 12% after exit. The WDDM busiest matched engine rose from about 23% to 27%, then fell to about 11%. Dedicated memory rose by about 64 MiB at both sources and fell after exit. NVML reported about 7.4 MiB less than WDDM at matched observations. The two sources need not agree on instantaneous utilization. NVML query pairs took 18–45 µs during this run. Saturation, mixed adapters, and native driver loss remain unverified. [Optional ETW design](architecture/0005-windows-optional-tracing.md)
 
 ### R-074 · Build, distribute and qualify Windows releases
 

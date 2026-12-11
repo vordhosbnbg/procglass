@@ -1,4 +1,5 @@
 #include "collect/linux/GpuSampler.hpp"
+#include "collect/NvmlTypes.hpp"
 #include "collect/linux/ProcFiles.hpp"
 #include "collect/linux/ThermalSampler.hpp"
 #include <bit>
@@ -40,14 +41,9 @@ struct Directory {
 // These stable C entry points come from the installed driver. The collector does
 // not link the CUDA SDK or launch a command for each sample.
 struct GpuSampler::Nvidia {
-    struct DeviceHandle;
-    struct Utilization {
-        unsigned gpu, memory;
-    };
-    struct Memory {
-        unsigned version;
-        unsigned long long total, reserved, free, used;
-    };
+    using DeviceHandle = nvml::DeviceHandle;
+    using Utilization = nvml::Utilization;
+    using Memory = nvml::Memory;
     struct Client {
         unsigned pid;
         unsigned long long bytes;

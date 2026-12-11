@@ -8,6 +8,8 @@ Use the timeline settings to choose graphs and change close and startup behavior
 
 The Windows port records machine CPU, physical RAM, physical disk transfers and network interface traffic. It records process CPU and working sets for processes it can read and reports missed rows. Short-lived processes can finish between samples. Command lines, process ancestry, and process disk attribution are outside the scope of the Windows process source.
 
+GPU busy and dedicated VRAM are available on supported NVIDIA drivers with NVML. Windows GPU process attribution, shared GPU memory, other GPU vendors and temperatures are unavailable in this version. [Driver metrics](https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html)
+
 Launch with `--show-window` to open the timeline immediately. Use `--tray-replay` for deterministic hardware and process activity.
 
 License notices are in the `licenses` directory.

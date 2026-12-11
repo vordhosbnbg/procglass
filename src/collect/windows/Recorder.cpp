@@ -2,6 +2,7 @@
 #include "collect/CaptureSchedule.hpp"
 #include "collect/windows/CaptureClock.hpp"
 #include "collect/windows/CpuSampler.hpp"
+#include "collect/windows/GpuSampler.hpp"
 #include "collect/windows/IoSampler.hpp"
 #include "collect/windows/NativeHandle.hpp"
 #include "collect/windows/ProcessScan.hpp"
@@ -35,6 +36,7 @@ struct Recorder::State {
     std::mutex mutex;
     DeviceNames catalog;
     IoSampler io{catalog};
+    GpuSampler gpu{catalog.gpus};
     CpuSampler cpu;
     CpuCapture capture{catalog, CpuSampler::ticksPerSecond};
     CaptureClock clock;
@@ -86,6 +88,7 @@ struct Recorder::State {
         if (sources.ram)
             hardware.memory = readMemory();
         io.read(sources, hardware.disks, hardware.interfaces);
+        gpu.read(sources, hardware.gpu, hardware.vram);
         if (primaryDisk < hardware.disks.size())
             hardware.disk = hardware.disks[primaryDisk];
         if (primaryInterface < hardware.interfaces.size())

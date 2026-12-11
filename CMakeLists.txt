@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(ProcGlass VERSION 0.13.23 LANGUAGES C CXX)
+project(ProcGlass VERSION 0.13.24 LANGUAGES C CXX)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 option(PROCGLASS_BUILD_APP "Build the executable and its desktop dependencies" ON)
@@ -47,7 +47,7 @@ target_link_libraries(procglass_presentation PUBLIC procglass_core)
 configureProcGlassTarget(procglass_presentation)
 
 if(WIN32)
-    add_library(procglass_windows STATIC src/collect/windows/CpuSampler.cpp src/collect/windows/CaptureClock.cpp src/collect/windows/IoSampler.cpp src/collect/windows/ProcessScan.cpp src/collect/windows/Recorder.cpp)
+    add_library(procglass_windows STATIC src/collect/windows/CpuSampler.cpp src/collect/windows/CaptureClock.cpp src/collect/windows/IoSampler.cpp src/collect/windows/GpuSampler.cpp src/collect/windows/ProcessScan.cpp src/collect/windows/Recorder.cpp)
     target_link_libraries(procglass_windows PUBLIC procglass_capture PRIVATE pdh mincore setupapi cfgmgr32 iphlpapi ole32 uuid)
     target_compile_definitions(procglass_windows PRIVATE _WIN32_WINNT=0x0A00)
     configureProcGlassTarget(procglass_windows)
