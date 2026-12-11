@@ -6,6 +6,8 @@ Keep the existing SDL3, Dear ImGui and Vulkan presentation. Each operating syste
 
 Extract these boundaries in buildable increments. First move hardware conversion and deterministic hardware replay out of the Linux library. Preserve existing Linux counter units during that move. Before a second live backend consumes the interface, make units explicit and support independently unavailable memory fields. Platform counters must retain their observed scope; process I/O cannot stand in for physical disk attribution.
 
+The shared transfer boundary uses cumulative bytes. Linux readers convert their 512-byte sectors with overflow checks; replay retains its original sector quantization while publishing bytes. An absent anonymous-residency field leaves that metric uncovered while total and available physical RAM remain usable. This field is optional because the corresponding Windows physical-memory query does not measure Linux anonymous residency.
+
 Use a capture clock that distinguishes elapsed time including suspend from time awake. Preserve gaps, actual observation times and retention across suspend. Publishing copies into reader-owned storage; a delayed reader must remain independent of ring reuse. Coalesce notifications rather than queueing snapshots, and join workers before releasing their resources.
 
 Expose collection capabilities and measured coverage separately from values. Unavailable data stays unmeasured, including inaccessible process counters and unsupported GPU or temperature sources. Generalize workload identity and grouping before exposing Windows process contributors. Windows services and job objects do not inherit Linux cgroup accounting semantics.

@@ -14,11 +14,11 @@ std::optional<double> cpuBusyFraction(CpuCounters before, CpuCounters after) {
 }
 
 std::optional<TransferRates> transferRates(DeviceCounters before, DeviceCounters after,
-                                           std::chrono::milliseconds elapsed, unsigned bytesPerUnit) {
-    if (elapsed.count() <= 0 || bytesPerUnit == 0 || before.identity != after.identity ||
-        before.generation != after.generation || after.read < before.read || after.written < before.written)
+                                           std::chrono::milliseconds elapsed) {
+    if (elapsed.count() <= 0 || before.identity != after.identity || before.generation != after.generation ||
+        after.read < before.read || after.written < before.written)
         return {};
-    const double scale = bytesPerUnit * 1000.0 / elapsed.count();
+    const double scale = 1000.0 / elapsed.count();
     return TransferRates{(after.read - before.read) * scale, (after.written - before.written) * scale};
 }
 
@@ -76,21 +76,23 @@ HardwareInterval hardwareInterval(Milliseconds begin, Milliseconds end, const Ha
             interval.usedRamAtEnd = finish.totalBytes - finish.availableBytes;
         }
         values[Metric::available] = before.memory->availableBytes;
-        values[Metric::residentAnon] = before.memory->anonymousResidentBytes;
         values[Metric::ramTotal] = before.memory->totalBytes;
         interval.availableAtEnd = after.memory->availableBytes;
-        interval.residentAtEnd = after.memory->anonymousResidentBytes;
+        if (start.anonymousResidentBytes && finish.anonymousResidentBytes) {
+            values[Metric::residentAnon] = static_cast<double>(*start.anonymousResidentBytes);
+            interval.residentAtEnd = static_cast<double>(*finish.anonymousResidentBytes);
+        }
     }
     const auto elapsed = end - begin;
-    auto rates = [&](const auto& a, const auto& b, unsigned bytes, Metric input, Metric output) {
+    auto rates = [&](const auto& a, const auto& b, Metric input, Metric output) {
         if (a && b)
-            if (auto rate = transferRates(*a, *b, elapsed, bytes)) {
+            if (auto rate = transferRates(*a, *b, elapsed)) {
                 values[input] = rate->readBytesPerSecond;
                 values[output] = rate->writtenBytesPerSecond;
             }
     };
-    rates(before.disk, after.disk, 512, Metric::diskRead, Metric::diskWrite);
-    rates(before.network, after.network, 1, Metric::receive, Metric::transmit);
+    rates(before.disk, after.disk, Metric::diskRead, Metric::diskWrite);
+    rates(before.network, after.network, Metric::receive, Metric::transmit);
     auto pressure = [&](const auto& a, const auto& b, Metric metric) {
         if (a && b)
             values[metric] = stallFraction(*a, *b, elapsed).value_or(noReading);

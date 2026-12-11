@@ -14,9 +14,11 @@ using LogicalCpuCounters = std::vector<std::optional<CpuCounters>>;
 struct MemoryReading {
     std::uint64_t totalBytes;
     std::uint64_t availableBytes;
-    std::uint64_t anonymousResidentBytes;
+    // Optional: Windows physical-memory status has no equivalent anonymous-residency field.
+    std::optional<std::uint64_t> anonymousResidentBytes;
 };
 
+// Cumulative transfers are always bytes. Platform readers normalize their native units.
 struct DeviceCounters {
     std::uint64_t identity;
     std::uint64_t read;
@@ -42,7 +44,7 @@ struct HardwareReading {
 
 [[nodiscard]] std::optional<double> cpuBusyFraction(CpuCounters before, CpuCounters after);
 [[nodiscard]] std::optional<TransferRates> transferRates(DeviceCounters before, DeviceCounters after,
-                                                         std::chrono::milliseconds elapsed, unsigned bytesPerUnit);
+                                                         std::chrono::milliseconds elapsed);
 [[nodiscard]] std::optional<double> stallFraction(std::uint64_t before, std::uint64_t after,
                                                   std::chrono::milliseconds elapsed);
 

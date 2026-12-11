@@ -39,6 +39,16 @@ cmake --build build/headless
 ctest --test-dir build/headless --output-on-failure
 ```
 
+Native Windows headless checks use CMake, Ninja and LLVM-MinGW with a C++23 standard library. The initial port has been checked with LLVM-MinGW's Clang 23.1.4. No desktop submodules, Vulkan driver or Linux compatibility layer are needed for these checks.
+
+```powershell
+cmake --preset windows-clang-headless-debug
+cmake --build --preset windows-clang-headless-debug
+ctest --preset windows-clang-headless-debug
+```
+
+Use `windows-clang-headless-release` for the equivalent optimized checks. These presets currently build the shared history, capture conversion, replay and chart preparation libraries; native Windows desktop integration is tracked separately in R-072 of the [roadmap](ROADMAP.md).
+
 The desktop executable also provides display-free commands.
 
 | Command | Result |
@@ -57,6 +67,7 @@ Run with `PROCGLASS_TRACE_FRAMES=1` and save stderr. Trace records include sampl
 | Location | Responsibility |
 | --- | --- |
 | `src/core/` | Portable intervals, bounded history, and range summaries. |
+| `src/collect/` | Portable counter values, interval conversion, owned capture snapshots and replay. |
 | `src/collect/linux/` | Linux device and workload counters and their interpretation. |
 | `src/app/` | Desktop lifecycle, Plasma tray, and timeline renderer. |
 | `tests/` | Production library checks and headless executable replay. |

@@ -138,7 +138,27 @@ bool mixedThermalCadence() {
            !std::isfinite(history.valueAt(Metric::cpuTemperature, 500ms, 0));
 }
 
+bool partialMemory() {
+    HardwareReading before, after;
+    before.memory = MemoryReading{8192, 4096, {}};
+    after.memory = MemoryReading{8192, 2048, {}};
+    const auto missing = hardwareInterval(0ms, 100ms, before, after);
+    if (missing.measured[Metric::usedRam] != 4096 || missing.usedRamAtEnd != 6144 ||
+        missing.measured[Metric::available] != 4096 || missing.availableAtEnd != 2048 ||
+        std::isfinite(missing.measured[Metric::residentAnon]) || std::isfinite(missing.residentAtEnd))
+        return false;
+    before.memory->anonymousResidentBytes = 0;
+    after.memory->anonymousResidentBytes = 0;
+    const auto zero = hardwareInterval(0ms, 100ms, before, after);
+    after.memory->anonymousResidentBytes.reset();
+    const auto lost = hardwareInterval(100ms, 200ms, before, after);
+    return zero.measured[Metric::residentAnon] == 0 && zero.residentAtEnd == 0 &&
+           !std::isfinite(lost.measured[Metric::residentAnon]) && !std::isfinite(lost.residentAtEnd);
+}
+
 int main() {
+    if (!partialMemory())
+        return 1;
     if (!thermalHistory() || !mixedThermalCadence())
         return 1;
     if (!replayDistributions() || !replayVram() || !independentDevices() || !removeAndReaddBetweenSamples())
@@ -151,7 +171,7 @@ int main() {
         auto after = before;
         constexpr std::uint64_t rate = 10 * 1024 * 1024;
         const auto bytes = rate * elapsed.count() / 1000;
-        after.disk->read = after.disk->written = bytes / 512;
+        after.disk->read = after.disk->written = bytes;
         after.network->read = after.network->written = bytes;
         const auto interval = hardwareInterval(0ms, elapsed, before, after);
         for (auto metric : {Metric::diskRead, Metric::diskWrite, Metric::receive, Metric::transmit})
@@ -189,7 +209,7 @@ int main() {
     a.ioStall = 100;
     auto b = a;
     b.memory->anonymousResidentBytes = 3072;
-    b.disk->read += 1000;
+    b.disk->read += 512000;
     b.network->written += 1500;
     *b.ioStall += 250000;
     capture.observe(0ms, 0ms, CpuCounters{0, 0}, a, oneSecond);

@@ -46,7 +46,7 @@ void WorkloadReplay::observe(Milliseconds time, std::uint64_t machineBusyTicks, 
         return;
     if (!hardware.disk)
         return;
-    const ProcessIo machine{hardware.disk->read * 512, hardware.disk->written * 512};
+    const ProcessIo machine{hardware.disk->read, hardware.disk->written};
     const ProcessIo delta{machine.readBytes - previousIo_.readBytes, machine.writtenBytes - previousIo_.writtenBytes};
     const auto ticks = machineBusyTicks - previousTicks_;
     const bool diffuse = last_ >= 0ms && (last_ / 20s) % 2;
@@ -88,7 +88,7 @@ void WorkloadReplay::observe(Milliseconds time, std::uint64_t machineBusyTicks, 
     if (const auto& disk = hardware.disks[1]; disk && (!sources || sources->disks[1])) {
         secondDisk = {1, disk->identity, disk->generation};
         otherDisks = {&secondDisk, 1};
-        const ProcessIo total{disk->read * 512, disk->written * 512};
+        const ProcessIo total{disk->read, disk->written};
         for (unsigned i = 0; i < groups_.size(); ++i) {
             groups_[i].otherDisks.resize(1);
             ProcessIo cumulative{};

@@ -35,16 +35,43 @@
         "PROCGLASS_STAGE_PACKAGES": "ON",
         "PROCGLASS_OPTIMIZE_PACKAGE_SIZE": "ON"
       }
+    },
+    {
+      "name": "windows-clang-headless",
+      "hidden": true,
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "clang",
+        "CMAKE_CXX_COMPILER": "clang++",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "PROCGLASS_BUILD_APP": "OFF"
+      }
+    },
+    {
+      "name": "windows-clang-headless-debug",
+      "inherits": "windows-clang-headless",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+    },
+    {
+      "name": "windows-clang-headless-release",
+      "inherits": "windows-clang-headless",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
     }
   ],
   "buildPresets": [
     { "name": "linux-clang-debug", "configurePreset": "linux-clang-debug" },
     { "name": "linux-clang-release", "configurePreset": "linux-clang-release" },
-    { "name": "linux-clang-package", "configurePreset": "linux-clang-package" }
+    { "name": "linux-clang-package", "configurePreset": "linux-clang-package" },
+    { "name": "windows-clang-headless-debug", "configurePreset": "windows-clang-headless-debug" },
+    { "name": "windows-clang-headless-release", "configurePreset": "windows-clang-headless-release" }
   ],
   "testPresets": [
     { "name": "linux-clang-debug", "configurePreset": "linux-clang-debug", "output": { "outputOnFailure": true } },
     { "name": "linux-clang-release", "configurePreset": "linux-clang-release", "output": { "outputOnFailure": true } },
-    { "name": "linux-clang-package", "configurePreset": "linux-clang-package", "output": { "outputOnFailure": true } }
+    { "name": "linux-clang-package", "configurePreset": "linux-clang-package", "output": { "outputOnFailure": true } },
+    { "name": "windows-clang-headless-debug", "configurePreset": "windows-clang-headless-debug", "output": { "outputOnFailure": true } },
+    { "name": "windows-clang-headless-release", "configurePreset": "windows-clang-headless-release", "output": { "outputOnFailure": true } }
   ]
 }

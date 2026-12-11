@@ -49,7 +49,13 @@ std::optional<DeviceCounters> transferFields(std::string_view line, std::uint64_
 } // namespace
 
 std::optional<DeviceCounters> diskStatCounters(std::string_view stats, std::uint64_t identity) {
-    return transferFields(stats, identity, 2, 6);
+    auto counters = transferFields(stats, identity, 2, 6);
+    constexpr auto maxSectors = std::numeric_limits<std::uint64_t>::max() / 512;
+    if (!counters || counters->read > maxSectors || counters->written > maxSectors)
+        return {};
+    counters->read *= 512;
+    counters->written *= 512;
+    return counters;
 }
 std::optional<DeviceCounters> diskCounters(std::string_view rows, std::string_view device) {
     while (!rows.empty()) {

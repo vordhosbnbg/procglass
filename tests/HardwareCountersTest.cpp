@@ -12,20 +12,23 @@ int main() {
     const auto last = diskCounters("8 0 sda 12 0 1100 4 3 0 700 5", "sda");
     if (!first || !last || diskCounters(disk, "sd") || diskCounters("8 0 sda 1 0 2 0 2", "sda"))
         return 1;
-    const auto rate = transferRates(*first, *last, 500ms, 512);
+    if (first->read != 512000 || first->written != 256000 || diskStatCounters("0 0 36028797018963968 0 0 0 0", 1) ||
+        diskStatCounters("0 0 0 0 0 0 36028797018963968", 1))
+        return 1;
+    const auto rate = transferRates(*first, *last, 500ms);
     if (!rate || rate->readBytesPerSecond != 102400 || rate->writtenBytesPerSecond != 204800)
         return 1;
     auto replaced = *last;
     ++replaced.generation;
     const auto otherDisk = diskCounters(disk, "sdb");
-    if (!otherDisk || transferRates(*first, replaced, 1s, 512) || transferRates(*last, *first, 1s, 512) ||
-        transferRates(*first, *otherDisk, 1s, 512))
+    if (!otherDisk || transferRates(*first, replaced, 1s) || transferRates(*last, *first, 1s) ||
+        transferRates(*first, *otherDisk, 1s))
         return 1;
     constexpr auto interfaces = "Inter-| Receive | Transmit\n lo: 800 2 0 0 0 0 0 0 800 2 0 0 0 0 0 0\n"
                                 "  enp3s0: 140 4 0 0 0 0 0 0 240 3 0 0 0 0 0 0\n";
     const auto net = networkCounters(interfaces, "enp3s0", 3);
     const auto newInterface = networkCounters(interfaces, "enp3s0", 5);
-    if (!net || !newInterface || net->read != 140 || net->written != 240 || transferRates(*net, *newInterface, 1s, 1) ||
+    if (!net || !newInterface || net->read != 140 || net->written != 240 || transferRates(*net, *newInterface, 1s) ||
         networkCounters(interfaces, "enp3", 3) || networkCounters(interfaces, "lo", 0))
         return 1;
     const auto memory = memoryReading("Cached: 32 kB\nMemTotal: 1000 kB\nMemAvailable: 600 kB\nAnonPages: 350 kB\n");

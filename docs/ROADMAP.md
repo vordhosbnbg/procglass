@@ -6,12 +6,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
-### R-069 · Normalize portable counter units and availability
-
-**Depends on** R-068. Express hardware transfers in bytes at the platform boundary and distinguish unavailable memory fields from measured zero. Preserve Linux rate, reset and device-generation behavior. Add Windows headless Debug and Release presets and move platform-independent presentation checks outside the Linux desktop build.
-
-**Accept when** portable capture fixtures pass on native Windows and Linux, missing fields remain uncovered, and equivalent byte counters yield the same throughput at each supported cadence. Both routine Linux presets retain their existing checks.
-
 ### R-070 · Establish platform-neutral workload identity and capabilities
 
 **Depends on** R-068. Separate collection source/status and observed grouping from Linux procfs, BPF and cgroup implementation details. Retain process lifetime identity, historical metadata and explicit coverage. Keep the existing Linux attribution rules and make Windows path labels and process ancestry defensible.
@@ -44,13 +38,14 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## In progress
 
-### R-068 · Extract shared capture conversion and replay
+### R-069 · Normalize portable counter units and availability
 
-**Depends on** R-015. Move hardware counter values, interval conversion, CPU capture, owned snapshots and deterministic hardware replay into a headless portable capture library. Keep Linux OS reads in the Linux backend. Separate native thermal-sensor fixtures from portable hardware-history checks. [Platform capture decision](architecture/0004-platform-capture.md)
+**Depends on** R-068. Express hardware transfers in bytes at the platform boundary and distinguish unavailable memory fields from measured zero. Preserve Linux rate, reset and device-generation behavior. Add Windows headless Debug and Release presets and move platform-independent presentation checks outside the Linux desktop build.
 
-**Accept when** native Windows and both routine Linux presets pass conversion, gaps, resets, device changes, retention and independent reader fixtures using the shared implementation.
+**Accept when** portable capture fixtures pass on native Windows and Linux, missing fields remain uncovered, and equivalent byte counters yield the same throughput at each supported cadence. Both routine Linux presets retain their existing checks.
 
-On 2026-12-11, native Windows x64, Clang 23.1.4/Ninja Debug passed 5/5 checks including the extracted hardware-history fixture. The extraction retains Linux sector conversion behavior; R-069 owns normalized transfer units. Linux Debug/Release verification is pending; native desktop behavior belongs to R-072.
+On 2026-12-11, both native Windows headless presets passed 8/8 with Clang 23.1.4. The Linux reader now rejects sector-to-byte overflow. Replay keeps its prior quantization, and missing anonymous residency leaves that metric uncovered without losing physical RAM. Shared tray, hardware-plot and timeline preparation tests now run independently of the desktop. Linux verification of this increment is pending.
+
 
 ### R-011 · Arm a bounded high-resolution Linux capture
 
@@ -95,6 +90,15 @@ R-064 covers the native Arch package. R-065 establishes the hosted Release build
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-068 · Extract shared capture conversion and replay
+
+**Depends on** R-015. Move hardware counter values, interval conversion, CPU capture, owned snapshots and deterministic hardware replay into a headless portable capture library. Keep Linux OS reads in the Linux backend. Separate native thermal-sensor fixtures from portable hardware-history checks. [Platform capture decision](architecture/0004-platform-capture.md)
+
+**Accept when** native Windows and both routine Linux presets pass conversion, gaps, resets, device changes, retention and independent reader fixtures using the shared implementation.
+
+On 2026-12-11, native Windows x64, Clang 23.1.4/Ninja Debug passed 5/5 checks including the extracted hardware-history fixture. The extraction retains Linux sector conversion behavior; R-069 owns normalized transfer units. Both routine Linux presets passed 28/28 in [hosted CI](https://github.com/vordhosbnbg/procglass/actions/runs/48867796557) at `059fe46`. R-068 is complete in 0.13.5. Native desktop behavior belongs to R-072.
+
 
 ### R-067 · Share a digest-pinned Arch build image across CI
 

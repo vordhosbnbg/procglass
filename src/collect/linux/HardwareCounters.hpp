@@ -7,7 +7,7 @@
 
 namespace procglass {
 
-// diskstats returns sectors; net/dev returns bytes. Select one named device at a time.
+// Normalize diskstats sectors and net/dev bytes to cumulative byte counters.
 [[nodiscard]] std::optional<DeviceCounters> diskStatCounters(std::string_view stats, std::uint64_t identity);
 [[nodiscard]] std::optional<DeviceCounters> diskCounters(std::string_view rows, std::string_view device);
 [[nodiscard]] std::optional<DeviceCounters> networkCounters(std::string_view rows, std::string_view interfaceName,

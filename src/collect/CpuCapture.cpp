@@ -130,18 +130,18 @@ void CpuCapture::observe(Milliseconds bootTime, Milliseconds awakeTime, std::opt
         }
         (void)snapshot_.hardware.append(interval);
         const auto appendRates = [&](Resource resource, const auto& before, const auto& after, unsigned primary,
-                                     unsigned bytes, std::size_t count) {
+                                     std::size_t count) {
             for (std::size_t i = 0; i < std::min(count, after.size()); ++i) {
                 if (i == primary || !before[i] || !after[i])
                     continue;
-                if (const auto rate = transferRates(*before[i], *after[i], elapsed, bytes))
+                if (const auto rate = transferRates(*before[i], *after[i], elapsed))
                     snapshot_.hardware.appendIo(
                         resource, i, {snapshot_.end, bootTime, rate->readBytesPerSecond, rate->writtenBytesPerSecond});
             }
         };
-        appendRates(Resource::disk, previousHardware_.disks, hardware.disks, defaultDisk_, 512,
+        appendRates(Resource::disk, previousHardware_.disks, hardware.disks, defaultDisk_,
                     snapshot_.devices.disks.size());
-        appendRates(Resource::network, previousHardware_.interfaces, hardware.interfaces, defaultInterface_, 1,
+        appendRates(Resource::network, previousHardware_.interfaces, hardware.interfaces, defaultInterface_,
                     snapshot_.devices.interfaces.size());
         const auto count = std::min(snapshot_.devices.gpus.size(), hardware.vram.size());
         for (std::size_t i = 0; i < count; ++i)
