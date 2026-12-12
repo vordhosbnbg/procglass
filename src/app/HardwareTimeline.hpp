@@ -58,7 +58,7 @@ class HardwareTimeline {
     }
     [[nodiscard]] bool animating() const {
         return titleBar_.moving() || view_.zooming() || appearance_.moving() || settings_.moving() ||
-               inspectorOpacity_.moving() || reservedLines_.moving() || stackMix_.moving() || editor_.scrolling() ||
+               inspectorOpacity_.moving() || reservedLines_.moving() || stackMix_.moving() || editor_.moving() ||
                (view_.following() && liveEdge_.moving());
     }
     [[nodiscard]] TimeRange displayedRange() const {

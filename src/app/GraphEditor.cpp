@@ -39,44 +39,67 @@ const char* deviceKind(DeviceKind kind) {
     return "";
 }
 } // namespace
-int GraphEditor::position(int row) const {
-    if (row == source_)
+int GraphEditor::destination(int row) const {
+    if (!dragging())
+        return row;
+    if (row == raised_)
         return target_;
-    if (source_ < row && row <= target_)
+    if (raised_ < row && row <= target_)
         return row - 1;
-    if (target_ <= row && row < source_)
+    if (target_ <= row && row < raised_)
         return row + 1;
     return row;
 }
 
-void GraphEditor::updateDrag(Area area, int count) {
-    if (!dragging())
+void GraphEditor::updateDrag(Area area, int count, double now, bool animate) {
+    if (raised_ < 0)
         return;
-    scrolling_ = false;
-    if (source_ >= count || target_ >= count ||
-        (!ImGui::IsMouseDown(ImGuiMouseButton_Left) && !ImGui::IsMouseReleased(ImGuiMouseButton_Left))) {
+    // The automatic layout can gain or lose GPU rows while a device is being discovered.
+    if (count != rowCount_) {
         cancelDrag();
         return;
     }
+    moving_ = false;
+    if (dragging())
+        followPointer(area, count);
+    // Keep positions in row units so scrolling or resizing does not change the destination.
+    for (int i = 0; i < count; ++i) {
+        if (i == raised_ && dragging() && ImGui::IsMouseDown(ImGuiMouseButton_Left))
+            continue;
+        positions_[i].approach(destination(i), now, animate);
+        moving_ |= positions_[i].moving();
+    }
+    // A same-slot release has no preference change to trigger a second layout.
+    if (!moving_ && (!dragging() || (target_ == raised_ && ImGui::IsMouseReleased(ImGuiMouseButton_Left))))
+        cancelDrag();
+}
+
+void GraphEditor::followPointer(Area area, int count) {
     const auto mouse = ImGui::GetMousePos();
-    // At the scroll limits the ruler or window padding can move under a stationary pointer.
     const auto bounds = ImGui::GetCurrentWindow()->ClipRect;
-    if (!bounds.Contains(mouse)) {
-        target_ = source_;
+    const bool held = ImGui::IsMouseDown(ImGuiMouseButton_Left);
+    if (!held && (!ImGui::IsMouseReleased(ImGuiMouseButton_Left) || !bounds.Contains(mouse))) {
+        returnToOrigin();
         return;
     }
     ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
-    if (!ImGui::IsMouseDragPastThreshold(ImGuiMouseButton_Left))
+    if (!ImGui::IsMousePosValid(&mouse))
         return;
-    target_ = std::clamp(static_cast<int>((mouse.y - area.origin.y) / area.rowHeight), 0, count - 1);
+    // The pointer owns the grabbed point directly. Only the space for the row moves in whole slots.
+    const float top = std::clamp((mouse.y - area.origin.y) / area.rowHeight - grip_, 0.f, float(count - 1));
+    if (held)
+        positions_[raised_].snap(top);
+    target_ = static_cast<int>(std::round(top));
+    if (!held || !bounds.Contains(mouse) || !ImGui::IsMouseDragPastThreshold(ImGuiMouseButton_Left))
+        return;
     // Keep scrolling while held at the edge, including when the timeline is paused.
-    if (ImGui::IsMouseDown(ImGuiMouseButton_Left) && ImGui::GetScrollMaxY() > 0) {
+    if (ImGui::GetScrollMaxY() > 0) {
         const float edge = std::min(ImGui::GetFrameHeight(), bounds.GetHeight() * .25f);
         const int direction = int(mouse.y > bounds.Max.y - edge) - int(mouse.y < bounds.Min.y + edge);
         const float delta = direction * std::max(1.f, area.rowHeight * std::min(.2f, ImGui::GetIO().DeltaTime * 5));
         const auto next = std::clamp(ImGui::GetScrollY() + delta, 0.f, ImGui::GetScrollMaxY());
-        scrolling_ = next != ImGui::GetScrollY();
-        if (scrolling_)
+        moving_ = next != ImGui::GetScrollY();
+        if (moving_)
             ImGui::SetScrollY(next);
     }
 }
@@ -144,30 +167,41 @@ bool GraphEditor::draw(DesktopPreferences& preferences, const DeviceNames& devic
         }
         ImGui::EndPopup();
     }
-    if (changed)
+    if (changed) {
+        cancelDrag();
         return true;
+    }
     const auto [origin, width, rowHeight] = area;
     const float size = ImGui::GetFrameHeight();
+    const int raised = raised_;
+    auto* draw = ImGui::GetWindowDrawList();
     int remove = -1;
     for (int i = 0; i < static_cast<int>(rows.size()); ++i) {
         const float top = origin.y + position(i) * rowHeight;
         const float y = top + (rowHeight - size) * .5f;
         const ImVec2 min{origin.x, top}, max{origin.x + width, top + rowHeight - 1};
-        if (i != source_ && !ImGui::IsRectVisible(min, max))
+        if (i != raised && !ImGui::IsRectVisible(min, max))
             continue;
+        if (i == raised)
+            draw->ChannelsSetCurrent(1);
         ImGui::PushID(i);
         // The tray pin is submitted first and keeps priority over the row's larger drag target.
         ImGui::SetCursorScreenPos(min);
         ImGui::InvisibleButton("Reorder graph", {std::max(1.f, width - size), rowHeight});
-        if (ImGui::IsItemActivated())
-            source_ = target_ = i;
-        const bool active = i == source_ && ImGui::IsMouseDown(ImGuiMouseButton_Left);
+        if (ImGui::IsItemActivated()) {
+            rowCount_ = static_cast<int>(rows.size());
+            if (raised_ < 0)
+                for (int j = 0; j < rowCount_; ++j)
+                    positions_[j].snap(j);
+            grip_ = (ImGui::GetMousePos().y - top) / rowHeight;
+            raised_ = target_ = i;
+        }
+        const bool active = dragging() && i == raised_ && ImGui::IsMouseDown(ImGuiMouseButton_Left);
         const bool hovered = ImGui::IsItemHovered() && ImGui::GetHoveredID() == ImGui::GetItemID();
         if (hovered)
             ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
         if (!dragging() && hovered && ImGui::GetMousePos().x < origin.x + size)
             ImGui::SetItemTooltip("Drag to reorder");
-        auto* draw = ImGui::GetWindowDrawList();
         const auto accent = ImGui::GetColorU32(ImGuiCol_CheckMark);
         drawGrip({origin.x + size * .5f, y + size * .5f}, size,
                  hovered || active ? accent : ImGui::GetColorU32(ImGuiCol_Text));
@@ -178,8 +212,11 @@ bool GraphEditor::draw(DesktopPreferences& preferences, const DeviceNames& devic
             remove = i;
         ImGui::SetItemTooltip("Remove %s graph", resourceLabel(rows[i].resource));
         ImGui::PopID();
+        if (i == raised)
+            draw->ChannelsSetCurrent(0);
     }
     if (remove >= 0) {
+        cancelDrag();
         auto& specs = editable();
         specs.erase(specs.begin() + remove);
         if (focus > remove)
@@ -188,16 +225,21 @@ bool GraphEditor::draw(DesktopPreferences& preferences, const DeviceNames& devic
         return true;
     }
     if (dragging() && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
-        const int from = source_, to = target_;
-        focus = position(focus);
-        cancelDrag();
+        const int from = raised_, to = target_;
+        focus = destination(focus);
+        raised_ = moving_ ? to : -1;
+        target_ = -1;
         if (from == to)
             return false;
-        auto& specs = editable();
-        if (from < to)
-            std::rotate(specs.begin() + from, specs.begin() + from + 1, specs.begin() + to + 1);
-        else
-            std::rotate(specs.begin() + to, specs.begin() + from, specs.begin() + from + 1);
+        // Keep in-flight easing attached to each graph across the committed layout change.
+        const auto reorder = [=](auto& items) {
+            if (from < to)
+                std::rotate(items.begin() + from, items.begin() + from + 1, items.begin() + to + 1);
+            else
+                std::rotate(items.begin() + to, items.begin() + from, items.begin() + from + 1);
+        };
+        reorder(editable());
+        reorder(positions_);
         return true;
     }
     return false;

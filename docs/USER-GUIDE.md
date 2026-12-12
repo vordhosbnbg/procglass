@@ -51,7 +51,7 @@ The hover overlay marks the observed contributor interval. The latest BPF CPU, G
 
 ## Choose graphs and appearance
 
-Click the **Edit graphs** pencil in the title bar. The charts stay visible and keep following live or showing the history you paused on. Drag a chart or its six-dot handle up or down. The highlighted row previews where it will land. Hold near the top or bottom to scroll through a long layout. Release to save the order or press **Escape** to cancel the drag.
+Click the **Edit graphs** pencil in the title bar. The charts stay visible and keep following live or showing the history you paused on. Drag a chart or its six-dot handle up or down. The chart follows your pointer. Other rows slide aside to show where it will land, or move instantly if **Animate transitions** is off. Hold near the top or bottom to scroll through a long layout. Release to save the order or press **Escape** to cancel the drag.
 
 Use **+** in the title bar to add a graph and **−** on a row to remove it. Bind GPU and VRAM rows to a named adapter or to the **GPU adapter selector** to switch between captured adapters. Click the pencil again or press **Escape** to finish editing and resume inspection. ProcGlass continues tracking the chosen devices while the window is closed to the tray.
 

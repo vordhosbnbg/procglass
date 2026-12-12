@@ -746,8 +746,9 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
     if (editing_ && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) &&
         ImGui::Shortcut(ImGuiKey_Escape, ImGuiInputFlags_RouteGlobal)) {
         if (editor_.dragging())
-            editor_.cancelDrag();
+            editor_.returnToOrigin();
         else {
+            editor_.cancelDrag();
             editing_ = false;
             layoutChanged_ = true;
         }
@@ -830,8 +831,19 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
                  (ImGui::GetContentRegionAvail().y - inspectorLines * line - rulerHeight - pickerHeight) / rowCount);
     const auto plotOffset = [&](unsigned row) { return readouts.plotTop(entriesAt(row)); };
     const float bottom = origin.y + rowCount * rowHeight;
-    editor_.updateDrag({start, available, rowHeight}, rowCount);
+    editor_.updateDrag({start, available, rowHeight}, rowCount, now, appearance_.animateTransitions);
     const auto rowY = [&](int i) { return origin.y + editor_.position(i) * rowHeight; };
+    // Keep the entire moving row above its neighbors, including Vulkan plot callbacks and controls.
+    const int raised = editor_.raised();
+    auto* list = ImGui::GetWindowDrawList();
+    if (raised >= 0) {
+        list->ChannelsSplit(2);
+        list->ChannelsSetCurrent(1);
+        const float y = rowY(raised);
+        list->AddRectFilled({start.x, y}, {start.x + available, y + rowHeight}, ImGui::GetColorU32(ImGuiCol_PopupBg),
+                            style.FrameRounding);
+        list->ChannelsSetCurrent(0);
+    }
     const auto deviceKey = [&](int row) -> std::string_view {
         const auto& layout = settings_.preferences.graphs.rows;
         return layout ? std::string_view((*layout)[row].device) : std::string_view{};
@@ -844,6 +856,8 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
         const float x = origin.x + readouts.headingRight() - trayWidth;
         if (!ImGui::IsRectVisible({x, y}, {x + trayWidth, y + trayHeight}))
             continue;
+        if (i == raised)
+            list->ChannelsSetCurrent(1);
         ImGui::PushID(i);
         ImGui::SetCursorScreenPos({x, y});
         const bool enabled = settings_.preferences.trayEnabled(row.resource, deviceKey(i));
@@ -854,6 +868,8 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
         }
         ImGui::SetItemTooltip("%s %s graph in the system tray", enabled ? "Hide" : "Show", resourceLabel(row.resource));
         ImGui::PopID();
+        if (i == raised)
+            list->ChannelsSetCurrent(0);
     }
     ImGui::SetCursorScreenPos(origin);
     if (!editing_ && (ImGui::Shortcut(ImGuiKey_F6, ImGuiInputFlags_RouteGlobal) || restorePlotFocus_)) {
@@ -969,7 +985,7 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
     const float rowTop = origin.y + pointerRow * rowHeight;
     const bool overPlot = hovered && mouse.y >= rowTop + plotOffset(pointerRow) &&
                           mouse.y < rowTop + rowHeight - (readouts.wide() ? line * .5f : 5);
-    const bool retain = layer && painter &&
+    const bool retain = layer && painter && raised < 0 &&
                         (!overPlot || (ImGui::GetIO().MouseSource != ImGuiMouseSource_TouchScreen &&
                                        !ImGui::GetCurrentContext()->NavHighlightItemUnderNav)) &&
                         !dragging_ && following == view_.targetingLive() && !settings_.moving() &&
@@ -1003,6 +1019,8 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
         const auto paintedSelection = view_.selection();
         auto* draw = ImGui::GetWindowDrawList();
         for (int i = 0; i < rowCount; ++i) {
+            if (i == raised)
+                draw->ChannelsSetCurrent(1);
             const auto& row = rowAt(i);
             const float top = rowY(i);
             const auto slot = visible[i].slot;
@@ -1056,6 +1074,8 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
             if (inspectContributors)
                 drawContributorTooltip(workloads, scope, hoverRanking_, count, hasReading,
                                        unavailableAttribution(scope.resource), contributors);
+            if (i == raised)
+                draw->ChannelsSetCurrent(0);
         }
     };
     motion_.tickY = ImGui::GetCursorScreenPos().y;
@@ -1180,6 +1200,8 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
     if (!retain)
         drawRuler(*ImGui::GetWindowDrawList(), range, hover, observation != nullptr);
     editRows(rowHeight);
+    if (raised >= 0)
+        list->ChannelsMerge();
     // ImGui records pending delayed hints for both mouse hover and keyboard focus.
     // Once a static hint is visible, the widget can stay in the window layer until the next input.
     const bool waitingForHint = context.HoverItemDelayId && !context.TooltipPreviousWindow;

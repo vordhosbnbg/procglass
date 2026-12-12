@@ -493,6 +493,94 @@ bool editGraphRows(const procglass::HardwareHistory& history) {
     return timeline.scrollY() > 0 && saved.graphs.rows && saved.graphs.rows->back().resource == Resource::cpu &&
            !saved.trayEnabled(Resource::disk, "one");
 }
+bool graphDragMotion(const procglass::HardwareHistory& history, bool animate) {
+    using namespace procglass;
+    using namespace std::chrono_literals;
+    HardwareTimeline timeline;
+    timeline.appearance().animateTransitions = false;
+    timeline.appearance().apply(true);
+    auto& io = ImGui::GetIO();
+    io.DisplaySize = {1100, 800};
+    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    double now = 1.;
+    const auto frame = [&](double elapsed = 0.) {
+        now += elapsed;
+        ImGui::NewFrame();
+        timeline.draw(history, 60s, {}, nullptr, now);
+        ImGui::Render();
+    };
+    frame();
+    auto* bar = ImGui::FindWindowByName("ProcGlass title bar");
+    ImGui::ActivateItemByID(bar->GetID("Follow live"));
+    frame();
+    ImGui::ActivateItemByID(bar->GetID("Edit graphs"));
+    frame();
+    frame();
+    if (!timeline.editing() || timeline.view().following())
+        return false;
+    timeline.appearance().animateTransitions = animate;
+    const auto first = plottedRow(timeline, 0), second = plottedRow(timeline, 1);
+    const float step = second.Min.y - first.Min.y;
+    const auto at = [&](int row, float position) {
+        const auto bounds = plottedRow(timeline, row);
+        return bounds.Min.x == first.Min.x && std::abs(bounds.Min.y - first.Min.y - position * step) < 2;
+    };
+    // Grab below the center, then move diagonally without crossing the halfway point.
+    const ImVec2 grab{first.GetCenter().x, first.GetCenter().y + .24f * step};
+    io.AddMousePosEvent(grab.x, grab.y);
+    frame();
+    io.AddMouseButtonEvent(0, true);
+    frame();
+    io.AddMousePosEvent(grab.x + 70, grab.y + .35f * step);
+    frame(.02);
+    if (!at(0, .35f) || !at(1, 1) || timeline.animating())
+        return false;
+    io.AddMousePosEvent(grab.x, grab.y + .72f * step);
+    frame(.02);
+    if (!at(0, .72f) || !at(1, animate ? 1 : 0) || timeline.animating() != animate)
+        return false;
+    frame(.04);
+    const auto sliding = plottedRow(timeline, 1).Min.y;
+    if (!at(0, .72f) || (animate ? !(first.Min.y < sliding && sliding < second.Min.y) : !at(1, 0)) ||
+        timeline.takePreferencesChanged())
+        return false;
+    // Drop during the slide. Both charts must keep their screen positions across the saved index rotation.
+    io.AddMouseButtonEvent(0, false);
+    frame();
+    frame();
+    const auto& layout = timeline.settings().preferences.graphs.rows;
+    if (!timeline.takePreferencesChanged() || !layout || layout->front().resource != Resource::memory ||
+        plottedRow(timeline, 0).Min.y != sliding || !at(1, animate ? .72f : 1))
+        return false;
+    frame(.05);
+    const auto settling = plottedRow(timeline, 1).Min.y;
+    if (animate && !(settling > first.Min.y + .72f * step && settling < second.Min.y))
+        return false;
+    frame(.2);
+    if (!at(0, 0) || !at(1, 1) || timeline.animating())
+        return false;
+
+    // Reverse before the neighbor finishes moving, then release in the original slot.
+    io.AddMousePosEvent(grab.x, grab.y);
+    frame();
+    io.AddMouseButtonEvent(0, true);
+    frame();
+    io.AddMousePosEvent(grab.x, grab.y + .8f * step);
+    frame();
+    frame(.04);
+    const auto turning = plottedRow(timeline, 1).Min.y;
+    io.AddMousePosEvent(grab.x, grab.y + .2f * step);
+    frame();
+    if (!at(0, .2f) || (animate ? plottedRow(timeline, 1).Min.y != turning : !at(1, 1)))
+        return false;
+    io.AddMouseButtonEvent(0, false);
+    frame();
+    if (timeline.animating() != animate || timeline.takePreferencesChanged())
+        return false;
+    frame(.2);
+    return at(0, 0) && at(1, 1) && !timeline.animating();
+}
+
 bool middlePan(const procglass::HardwareHistory& history, bool animate) {
     using namespace std::chrono_literals;
     procglass::HardwareTimeline timeline;
@@ -1844,6 +1932,10 @@ int main() {
     }
     if (!editGraphRows(history)) {
         std::fputs("Edit-mode reorder, cancellation, removal or empty picker failed\n", stderr);
+        return 1;
+    }
+    if (!graphDragMotion(history, false) || !graphDragMotion(history, true)) {
+        std::fputs("Graph drag lost pointer alignment or failed to settle with the selected motion setting\n", stderr);
         return 1;
     }
     ImGui::DestroyContext();
