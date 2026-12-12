@@ -36,7 +36,11 @@ The `linux-clang-release` preset passed 30/30 tests. A separate headless Clang D
 
 **2026-12-12 · Independent GPU contributors, 0.15.12** Rank NVML per-process SM activity under Execution and memory activity under DRAM BW in the timeline and Plasma tray. Apply the hover limit per list. Preserve the observation time, resolve each PID once, and rank both fields in one pass without an extra driver call or a larger client record. Neither field measures an exact share of the 100 ms device counter. Busy-only mode keeps its SM list and VRAM keeps its separate byte ranking.
 
-The `linux-clang-release` preset passed 30/30 tests and a headless Clang Debug build without the local profile passed 21/21. Tests cover different leaders in the two lists, one-sided missing data, duplicate records, PID reuse, gaps, tooltip text and tray selection. A CUDA load exercised the live NVML fallback under Xvfb with software Vulkan. An existing ProcGlass session held the profiler, so the dual-counter tooltip was verified with controlled observations. Native Plasma rendering and Windows were not retested.
+The `linux-clang-release` preset passed 30/30 tests and a headless Clang Debug build without the local profile passed 21/21. Tests cover different leaders in the two lists, one-sided missing data, duplicate records, PID reuse, gaps, tooltip text and tray selection. A CUDA load exercised the live NVML fallback under Xvfb with software Vulkan.
+
+**2026-12-12 · Live verification, 0.15.12** With the RTX 3080 Ti profiler free, the Release build under Xvfb with software Vulkan showed both peak labels with the activity limit set to one. The CUDA arithmetic phase peaked at 35.7% Execution and the streaming phase at 84.5% DRAM BW. In a separate live observation at 2.962 s, `dense` outranked `kwin_wayland` for SM activity (30% vs 17%) and their memory ordering reversed (5% vs 12%).
+
+A diagnostic build logging the same recorder inputs confirmed both displayed maxima across 231 consecutive 100 ms intervals with a mixed phase added (37.728% Execution and 84.856% DRAM BW). Hover values matched the timestamped NVML client readings. During overlap the two CUDA processes had different observation times, so an individual tooltip could show only one of them. A streaming process reported 99% SM activity while device Execution was 1.8%. Keep the sampled activity labels and observation time visible. Native Plasma tray rendering and Windows were not retested.
 
 ### R-013 · Follow application events through a scene load or build
 
