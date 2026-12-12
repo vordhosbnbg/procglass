@@ -33,7 +33,8 @@ void TrayGraph::setLightTheme(bool light) {
     for (unsigned i = 1; i < fill_.size(); ++i)
         fill_[i] = static_cast<std::uint8_t>(background_[i] + .38 * (trace_[i] - background_[i]));
     std::ranges::fill(pixels_, background_);
-    drawColumns(0);
+    for (int x = 0; x < extent_ - 2; ++x)
+        drawColumn(x);
 }
 
 void TrayGraph::reset() {
@@ -72,20 +73,30 @@ template <class Peak> bool TrayGraph::advanceColumns(Milliseconds end, Peak peak
         std::fill_n(row + retained, advanced, background_);
     }
 
-    drawColumns(retained);
+    // Only the ends of the retained strip have different neighbors after a shift.
+    if (retained > 1)
+        drawColumn(0);
+    for (int x = std::max(0, retained - 1); x < columns; ++x)
+        drawColumn(x);
     return true;
 }
 
-void TrayGraph::drawColumns(int first) {
+void TrayGraph::drawColumn(int x) {
     const int columns = extent_ - 2;
-    for (int x = first; x < columns; ++x) {
-        if (!heights_[x])
-            continue;
-        const int top = columns + 1 - heights_[x];
-        pixels_[top * extent_ + x + 1] = trace_;
-        for (int y = top + 1; y <= columns; ++y)
-            pixels_[y * extent_ + x + 1] = fill_;
-    }
+    const auto height = heights_[x];
+    if (!height)
+        return;
+    // Join adjacent peaks inside the taller column. Gaps have no edge to join.
+    auto low = height;
+    if (x > 0 && heights_[x - 1])
+        low = std::min(low, heights_[x - 1]);
+    if (x + 1 < columns && heights_[x + 1])
+        low = std::min(low, heights_[x + 1]);
+    int y = columns + 1 - height;
+    for (; y <= columns + 1 - low; ++y)
+        pixels_[y * extent_ + x + 1] = trace_;
+    for (; y <= columns; ++y)
+        pixels_[y * extent_ + x + 1] = fill_;
 }
 
 bool TrayGraph::advance(const CpuHistory& history, Milliseconds end) {

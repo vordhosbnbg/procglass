@@ -51,10 +51,14 @@ bool fixedColumnClock() {
         return false;
     if (graph.advance(history, 965ms) || !std::ranges::equal(pixels, old) || !graph.advance(history, 968ms))
         return false;
+    // The new half-height reading adds a falling edge to the previous full-height column.
+    const auto trace = old[64 + 62];
     for (int row = 1; row <= 62; ++row)
-        for (int col = 1; col <= 61; ++col)
-            if (pixels[row * 64 + col] != old[row * 64 + col + 1])
+        for (int col = 1; col <= 61; ++col) {
+            const auto expected = col == 61 && row <= 31 ? trace : old[row * 64 + col + 1];
+            if (pixels[row * 64 + col] != expected)
                 return false;
+        }
     if (pixels[64 + 62] != pixels[0] || pixels[62 * 64 + 62] == pixels[0])
         return false;
 
@@ -65,6 +69,37 @@ bool fixedColumnClock() {
         return false;
     return graph.advance(history, 968ms) && rebuilt.advance(history, 968ms) &&
            std::ranges::equal(pixels, rebuilt.pixels());
+}
+
+bool verticalHighlights() {
+    using namespace procglass;
+    CpuHistory history(4);
+    if (!history.append({0ms, 1s, 0.}) || !history.append({1s, 4s, 1.}) || !history.append({4s, 5s, .5}) ||
+        !history.append({6s, 7s, 1.}))
+        return false;
+    TrayGraph graph{32};
+    if (!graph.advance(history, 7s))
+        return false;
+    const auto pixel = [&](int x, int y) { return graph.pixels()[y * graph.extent() + x]; };
+    for (const bool light : {false, true}) {
+        graph.setLightTheme(light);
+        const auto trace = pixel(24, 30);
+        const auto fill = pixel(26, 30);
+        if (trace == fill || fill == pixel(0, 0))
+            return false;
+        // Rise from zero, a flat top, then a drop to half height. Leave the gap and isolated peak alone.
+        for (int y = 1; y <= 30; ++y)
+            if (pixel(25, y) != trace || pixel(26, y) != (y == 1 ? trace : fill) ||
+                pixel(27, y) != (y <= 15 ? trace : fill) || pixel(29, y) != pixel(0, 0) ||
+                pixel(30, y) != (y == 1 ? trace : fill))
+                return false;
+    }
+
+    // When the zero scrolls out, the rising edge at the left of the plateau must disappear.
+    TrayGraph rebuilt(32, Resource::cpu, true);
+    return graph.advance(history, 30s) && pixel(2, 30) == pixel(2, 1) && graph.advance(history, 31s) &&
+           pixel(1, 30) != pixel(1, 1) && rebuilt.advance(history, 31s) &&
+           std::ranges::equal(graph.pixels(), rebuilt.pixels());
 }
 
 bool unchangedPixelsStillAdvanceTheClock() {
@@ -174,6 +209,10 @@ bool hardwareSources() {
 }
 
 int main() {
+    if (!verticalHighlights()) {
+        std::cerr << "Tray step highlights crossed a gap, missed a transition, or survived scrolling out\n";
+        return 1;
+    }
     if (!fixedColumnClock()) {
         std::cerr << "Tray column deadlines, retained pixels, or catch-up changed\n";
         return 1;

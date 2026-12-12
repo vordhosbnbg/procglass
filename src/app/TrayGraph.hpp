@@ -31,7 +31,7 @@ class TrayGraph {
 
   private:
     template <class Peak> bool advanceColumns(Milliseconds end, Peak peak);
-    void drawColumns(int first);
+    void drawColumn(int x);
     int extent_;
     Resource resource_;
     Pixel background_{}, trace_, fill_;

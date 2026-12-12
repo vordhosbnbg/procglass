@@ -12,7 +12,7 @@ Window rendering stops when minimized or closed to the tray. On KWin 6.8.4 a ful
 
 ### Tray sizing
 
-The tray uses the same graph backgrounds and resource colors as the window. Each column advances in whole-pixel steps. Its top pixel marks the peak reading in the resource color, with a muted fill below. A measured zero shows as a one-pixel baseline. Unavailable readings leave gaps.
+The tray uses the same graph backgrounds and resource colors as the window. Each column advances in whole-pixel steps and shows the peak reading for its time interval. A one-pixel outline follows the tops and vertical steps between readings, with a muted fill below. A measured zero shows as a one-pixel baseline. Unavailable readings break the outline and leave a gap.
 
 CPU and GPU show utilization. RAM and VRAM show the fraction of capacity used. Disk and Network combine both directions on a fixed logarithmic throughput scale.
 
