@@ -67,7 +67,7 @@ The settings gear opens theme, scaling, motion, and sampling controls. The app f
 | --- | --- |
 | **CPU** | Utilization across the machine. The optional stacked view shows the contribution of each logical CPU. |
 | **RAM** | Used physical RAM is total minus available RAM. Linux also shows anonymous resident pages. The interval view also reports available RAM. |
-| **GPU** | Device-wide busy time. NVIDIA uses NVML and supported Linux sysfs drivers expose `gpu_busy_percent`. Driver readings may update slower than the sampling interval. |
+| **GPU** | Execution and DRAM bandwidth with active [NVIDIA counters](#nvidia-performance-counters). Otherwise, device-wide busy time from the driver. NVML and Linux `gpu_busy_percent` readings can update more slowly than the sampling interval. |
 | **VRAM** | Used video memory and reported capacity. NVIDIA includes the driver’s framebuffer reservation. On Linux, AMD reports the driver-exposed VRAM pool, including an integrated adapter’s carve-out where available. Shared system-memory allocations are excluded. Capacity and usage can be unavailable independently. |
 | **Disk / Network** | Read and write or receive and transmit rates for the named drive or interface. The headline combines both directions. |
 
@@ -88,3 +88,11 @@ CPU and GPU temperatures follow the hardware interval. Intel CPU uses the `x86_p
 Windows samples process CPU and working sets every 500 ms. A protected process may be inaccessible, and a short-lived worker can finish between observations. Use `--no-workloads` for hardware-only recording. Start a new session to change the capture mode.
 
 On Linux with the BPF helper available, ProcGlass requests process CPU, cgroup membership, and supported RSS counters every 100 ms. Service counters update every 500 ms. Without the helper, process and service scans run every four seconds. Use `--workloads` to force procfs or `--no-workloads` to record hardware alone. **Settings → Workload capture** shows the active source, process sampling interval, and any collector failure. [Collector setup and fallback](BPF-COLLECTOR.md#systemd-deployment)
+
+## NVIDIA performance counters
+
+**Settings → NVIDIA performance counters** defaults to on for live Linux capture. When active, the GPU graph shows **Execution** and **DRAM BW** at 100 ms resolution. Execution divides executed thread instructions per second by the validated peak rate. DRAM BW compares device memory traffic to peak memory bandwidth. The tray shows execution. Process percentages still measure sampled SM activity, so they need not add up to execution. The interval inspector keeps ordinary busy time separate.
+
+Only the [validated local build](BUILDING.md#local-nvidia-counter-profile) for one RTX 3080 Ti with driver 620.85.02 currently provides these counters. Public builds, other GPUs, missing permissions and a busy profiler use standard GPU readings. Settings shows whether the session is active. The hardware slider controls the normal charts and display cadence. The profiler keeps its fixed 100 ms resolution even at longer intervals.
+
+An active session reserves the GPU profiler and increased idle board power by about 6.7 W on the test machine. Turn it off to release the profiler immediately, including while recording to the tray. Removing the GPU graph also releases it. Toggle the setting off and on to retry after another profiler exits. No driver permission changes are made.

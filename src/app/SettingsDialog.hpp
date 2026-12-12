@@ -10,6 +10,7 @@ namespace procglass {
 class SettingsDialog {
   public:
     DesktopPreferences preferences;
+    bool nvidiaActive{};
     bool takePreferencesChanged() {
         return std::exchange(preferencesChanged_, false);
     }

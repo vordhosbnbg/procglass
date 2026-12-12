@@ -1,4 +1,5 @@
 #include "collect/linux/NvidiaCounters.hpp"
+#include "collect/linux/NvidiaRecords.hpp"
 #include <algorithm>
 #include <cmath>
 

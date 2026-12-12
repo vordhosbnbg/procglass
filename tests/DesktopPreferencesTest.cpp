@@ -28,6 +28,16 @@ int main() {
                 return 1;
         }
     DesktopPreferences custom;
+#ifdef __linux__
+    if (!loadPreferences(path).nvidiaCounters)
+        return 1;
+    custom.nvidiaCounters = false;
+    if (!savePreferences(path, custom) || loadPreferences(path).nvidiaCounters)
+        return 1;
+    std::ofstream(path) << "[Desktop]\nNvidiaCounters=bad\n";
+    if (!loadPreferences(path).nvidiaCounters)
+        return 1;
+#endif
     custom.graphs.rows.emplace(std::initializer_list<GraphSpec>{{Resource::network, "a;b=1"},
                                                                 {Resource::memory, {}},
                                                                 {Resource::disk, "disk-a"},

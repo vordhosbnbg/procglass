@@ -25,6 +25,9 @@ class CpuCapture {
                  std::span<const std::optional<CpuCounters>> logical = {});
     void observeTemperatures(Milliseconds boot, Milliseconds awake, Temperatures readings,
                              const TrackingSources& sources, Milliseconds period, bool disksDue = true);
+    void observeGpuCounters(std::size_t slot, std::span<const GpuCounterInterval> intervals) {
+        snapshot_.hardware.observeGpuCounters(slot, intervals);
+    }
     [[nodiscard]] const CpuSnapshot& snapshot() const {
         return snapshot_;
     }

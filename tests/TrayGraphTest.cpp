@@ -1,5 +1,6 @@
 #include "app/TrayGraph.hpp"
 #include "app/ResourceColors.hpp"
+#include "app/TrayReadings.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -202,6 +203,18 @@ bool hardwareSources() {
         pixel(network, 30, 30) != pixel(network, 0, 0))
         return false;
     if (pixel(gpu, 29, 23) == pixel(vram, 29, 23) || gpu.advance(published, {Resource::gpu, 0}, 2100ms))
+        return false;
+    const std::array counters{GpuCounterInterval{900ms, 1s, .75, .1}, GpuCounterInterval{1s, 1100ms, .25, .5}};
+    producer.observeGpuCounters(0, counters);
+    producer.publishTrayTo(published);
+    CpuHistory cpu(4);
+    if (!gpu.advance(published, {Resource::gpu, 0}, 2s) || !reaches(gpu, 29, 8) ||
+        latestReading(cpu, published, {Resource::gpu, 0}, 1s).value != .75)
+        return false;
+    producer.observeGpuCounters(GpuPercentages::capacity, {});
+    producer.publishTrayTo(published);
+    if (!gpu.advance(published, {Resource::gpu, 0}, 2s) || !reaches(gpu, 29, 23) ||
+        latestReading(cpu, published, {Resource::gpu, 0}, 1s).value != .25)
         return false;
     gpu.reset();
     return gpu.advance(published, {Resource::gpu, 1}, 2100ms) && reaches(gpu, 29, 8) &&

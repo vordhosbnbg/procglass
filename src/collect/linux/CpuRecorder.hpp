@@ -21,8 +21,11 @@ namespace procglass {
 class WorkloadHistory;
 class CpuRecorder {
   public:
-    static std::expected<std::unique_ptr<CpuRecorder>, std::string>
-    start(bool workloads = false, const GraphLayout& layout = {}, WorkloadOptions options = {});
+    static std::expected<std::unique_ptr<CpuRecorder>, std::string> start(bool workloads = false,
+                                                                          const GraphLayout& layout = {},
+                                                                          WorkloadOptions options = {},
+                                                                          bool nvidiaCounters = false);
+    void setNvidiaCounters(bool enabled);
     void setGraphLayout(const GraphLayout& layout);
     ~CpuRecorder();
     void setSamplingInterval(SamplingInterval interval);
@@ -47,6 +50,7 @@ class CpuRecorder {
     int timer_{-1};
     int control_{-1};
     std::atomic<int> requestedStep_{SamplingInterval{}.step()};
+    std::atomic<bool> nvidiaCounters_{}, countersChanged_{};
     int ready_{-1};
     std::mutex mutex_;
     HardwareSampler sampler_;

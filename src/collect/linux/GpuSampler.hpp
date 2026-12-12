@@ -12,6 +12,7 @@ class GpuSampler {
     [[nodiscard]] GpuPercentages read(VramReadings& vram, const TrackingSources& sources,
                                       Temperatures* temperatures = nullptr);
 
+    [[nodiscard]] bool canProfile(std::size_t slot) const;
     void readClientUsage(const TrackingSources& sources, GpuUsageBatches& output);
     void readClientMemory(const TrackingSources& sources, GpuMemorySnapshots& output);
 

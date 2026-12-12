@@ -48,6 +48,7 @@ DesktopPreferences loadPreferences(const fs::path& path) {
     };
     read("MinimizeToTrayOnClose", preferences.minimizeToTrayOnClose);
     read("StartMinimizedInTray", preferences.startMinimizedInTray);
+    read("NvidiaCounters", preferences.nvidiaCounters);
     const auto readCount = [&](const char* key, int& value) {
         g_autoptr(GError) error = nullptr;
         const auto count = g_key_file_get_integer(file, "Graphs", key, &error);
@@ -69,6 +70,7 @@ bool savePreferences(const fs::path& path, const DesktopPreferences& preferences
     g_key_file_load_from_file(file, path.c_str(), G_KEY_FILE_KEEP_COMMENTS, nullptr);
     g_key_file_set_boolean(file, "Desktop", "MinimizeToTrayOnClose", preferences.minimizeToTrayOnClose);
     g_key_file_set_boolean(file, "Desktop", "StartMinimizedInTray", preferences.startMinimizedInTray);
+    g_key_file_set_boolean(file, "Desktop", "NvidiaCounters", preferences.nvidiaCounters);
     g_key_file_set_integer(file, "Graphs", "PeakLabels", preferences.peakLabels);
     g_key_file_set_integer(file, "Graphs", "TemperaturePeakLabels", preferences.temperaturePeakLabels);
     g_key_file_set_integer(file, "Graphs", "HoverContributors", preferences.hoverContributors);

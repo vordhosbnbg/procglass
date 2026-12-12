@@ -38,11 +38,13 @@ int trayExtent() {
 }
 using namespace std::chrono_literals;
 constexpr unsigned contributorNameLimit = 56;
-using ContributorLines = std::array<char, 3 * (contributorNameLimit + Label{}.size() + 4)>;
+using ContributorLines = std::array<char, 32 + 3 * (contributorNameLimit + Label{}.size() + 4)>;
 ContributorLines formatContributors(const WorkloadHistory& work, const ContributorList& ranked, unsigned count,
-                                    TrayReading reading) {
+                                    TrayReading reading, bool showBusyLabel) {
     ContributorLines lines{};
     auto* out = lines.data();
+    if (showBusyLabel && !ranked.rows(count).empty())
+        out += std::snprintf(out, lines.size(), "Per-process SM activity");
     for (const auto& entry : ranked.rows(count)) {
         auto name = work.metadata(entry.subject.slot).name().substr(0, contributorNameLimit);
         const char* valid = name.data();
@@ -351,13 +353,16 @@ void PlasmaTray::refreshTooltips(const CpuHistory& cpu, const HardwareHistory& h
             continue;
         const auto reading = latestReading(cpu, hardware, item->row, end);
         std::array<char, 64> heading{};
-        std::snprintf(heading.data(), heading.size(), "%s %s", resourceLabel(item->row.resource),
+        const bool counters = item->row.resource == Resource::gpu && hardware.usingGpuCounters(item->row.slot);
+        std::snprintf(heading.data(), heading.size(), "%s %s",
+                      counters ? "GPU execution" : resourceLabel(item->row.resource),
                       formatValue(reading.value, reading.unit).data());
         ContributorLines details{};
+        // Per-process busy time is not a share of the device instruction rate.
         if (count && workloads && std::isfinite(reading.value) && item->row.resource != Resource::network &&
             (item->row.resource != Resource::cpu || reading.cpuCapacity > 0))
             if (const auto* ranked = trayContributors(item->ranking, *workloads, item->scope, end))
-                details = formatContributors(*workloads, *ranked, count, reading);
+                details = formatContributors(*workloads, *ranked, count, reading, counters);
         item->tooltipChanged = heading != item->tooltipTitle || details != item->tooltipDetails;
         item->tooltipTitle = heading;
         item->tooltipDetails = details;

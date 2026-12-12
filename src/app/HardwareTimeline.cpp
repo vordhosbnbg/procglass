@@ -35,6 +35,20 @@ constexpr std::array<Row, 6> rows{
      {"GPU", "Busy", "", Metric::gpuBusy, absent, absent, Metric::gpuTemperature, Unit::percent},
      {"VRAM", "Used VRAM", "Capacity", Metric::vramUsed, Metric::vramTotal, absent, absent, Unit::bytes}}};
 
+const Row& rowFor(GraphRow graph, std::size_t counterSlot) {
+    static constexpr Row counters{"GPU",
+                                  "Execution",
+                                  "DRAM BW",
+                                  Metric::gpuExecution,
+                                  Metric::gpuBandwidth,
+                                  absent,
+                                  Metric::gpuTemperature,
+                                  Unit::percent};
+    if (graph.resource == Resource::gpu && graph.slot == counterSlot && counterSlot < GpuPercentages::capacity)
+        return counters;
+    return rows[static_cast<unsigned>(graph.resource)];
+}
+
 double axisLimit(const HardwarePlot& plot, const Row& row) {
     if (row.unit == Unit::percent)
         return 1;
@@ -83,6 +97,8 @@ std::array<double, 4> rowReadings(const HardwareHistory& history, const Hardware
     const auto value = [&](Metric metric) {
         if (metric == absent)
             return noReading;
+        if (isGpuCounter(metric))
+            return live ? history.liveCounter(metric, graph.slot, time) : history.valueAt(metric, time, graph.slot);
         if (isTemperature(metric) && live)
             return history.latestTemperature(metric, graph.slot, ioSlot(graph));
         if (isTemperature(metric) || metric == Metric::vramUsed || metric == Metric::vramTotal ||
@@ -189,7 +205,7 @@ void HardwareTimeline::paintPlot(ImDrawList& draw, unsigned i, const PlotRow& pa
                                  ChartPainter* painter, std::optional<TimeRange> paintedSelection,
                                  std::optional<Milliseconds> hover, const CpuStackHistory* stacks, float stackOpacity,
                                  bool retained, std::optional<TimeRange> contributorRange) {
-    const auto& row = rows[static_cast<unsigned>(pane.graph.resource)];
+    const auto& row = rowFor(pane.graph, counterSlot_);
     const float plotX = pane.min.x, plotTop = pane.min.y, plotEnd = pane.max.y, plotWidth = pane.max.x - plotX;
     const auto band = pane.band;
     const auto limit = pane.axis;
@@ -245,7 +261,7 @@ void HardwareTimeline::paintPlot(ImDrawList& draw, unsigned i, const PlotRow& pa
 void HardwareTimeline::drawNumbers(ChartLayer& layer) {
     layer.begin(layer.numbers);
     for (const auto& pane : std::span(motion_.rows).first(motion_.count)) {
-        const auto& row = rows[static_cast<unsigned>(pane.graph.resource)];
+        const auto& row = rowFor(pane.graph, counterSlot_);
         const auto summary = row.unit == Unit::bytesPerSecond ? pane.readings[0] + pane.readings[1] : pane.readings[0];
         if (pane.summary.font)
             pane.summary.draw(layer.numbers, formatValue(summary, row.unit));
@@ -409,7 +425,7 @@ Milliseconds HardwareTimeline::timeToObservationEdge(const HardwareHistory& hist
     include(history);
     for (const auto& pane : std::span(motion_.rows).first(motion_.count)) {
         const auto graph = pane.graph;
-        const auto& row = rows[static_cast<unsigned>(graph.resource)];
+        const auto& row = rowFor(graph, counterSlot_);
         const auto includeDevice = [&](const auto& ring) {
             if constexpr (!std::is_same_v<std::decay_t<decltype(ring)>, IntervalRing<HardwareInterval>>)
                 include(ring);
@@ -425,7 +441,8 @@ bool HardwareTimeline::drawMotion(const HardwareHistory& history, Milliseconds c
                                   ChartPainter& painter, ChartLayer& layer, const WorkloadHistory* workloads,
                                   const CpuStackHistory* stacks, std::optional<ImVec2> pointer,
                                   const DeviceNames* publishedDevices, bool samePublication, ScrollDamage* damage) {
-    if (!motion_.count || (motion_.stacked && !stacks) || (publishedDevices && *publishedDevices != layoutDevices_))
+    if (counterSlot_ != history.activeCounterSlot() || !motion_.count || (motion_.stacked && !stacks) ||
+        (publishedDevices && *publishedDevices != layoutDevices_))
         return false;
     const auto selection = view_.selection();
     // A summary or ranked list describes the selection. Refresh it if its observations or catalog changed.
@@ -494,7 +511,7 @@ bool HardwareTimeline::drawMotion(const HardwareHistory& history, Milliseconds c
         const auto same = [](double a, double b) { return a == b || (std::isnan(a) && std::isnan(b)); };
         for (unsigned i = 0; i < motion_.count; ++i) {
             auto& pane = motion_.rows[i];
-            const auto& row = rows[static_cast<unsigned>(pane.graph.resource)];
+            const auto& row = rowFor(pane.graph, counterSlot_);
             auto& plot = plots_[i];
             plot.prepare(history, range, motion_.pixels, pane.graph.slot, ioSlot(pane.graph), metricMask(row),
                          peakMetricMask(row, peakCounts(settings_.preferences)),
@@ -599,10 +616,11 @@ HardwareTimeline::PinInputs HardwareTimeline::pinInputs(const HardwareHistory& h
                 ioSlot(graph));
         if (graph.resource == Resource::cpu && settings_.stackCpuByCore() && stacks)
             inputs.stacks = slice(*stacks);
-        if (graph.resource == Resource::vram || graph.resource == Resource::disk ||
+        if ((graph.resource == Resource::gpu && history.usingGpuCounters(graph.slot)) ||
+            graph.resource == Resource::vram || graph.resource == Resource::disk ||
             graph.resource == Resource::network) {
             history.forMetric(
-                rows[static_cast<unsigned>(graph.resource)].first, graph.slot,
+                rowFor(graph, counterSlot_).first, graph.slot,
                 [&](const auto& ring) {
                     if constexpr (std::is_same_v<std::decay_t<decltype(ring)>, IntervalRing<HardwareInterval>>)
                         inputs.devices[i] = inputs.hardware;
@@ -617,7 +635,7 @@ HardwareTimeline::PinInputs HardwareTimeline::pinInputs(const HardwareHistory& h
 
 bool HardwareTimeline::pinUnchanged(const HardwareHistory& history, Milliseconds captured, const DeviceNames& devices,
                                     const WorkloadHistory* workloads, const CpuStackHistory* stacks) {
-    if (!pinnedRows_ || devices != layoutDevices_)
+    if (!pinnedRows_ || devices != layoutDevices_ || counterSlot_ != history.activeCounterSlot())
         return false;
     const auto range = view_.visibleRange(captured, std::max(0ms, captured - 5min));
     if (range.begin != displayedRange_.begin || range.end != displayedRange_.end ||
@@ -628,7 +646,7 @@ bool HardwareTimeline::pinUnchanged(const HardwareHistory& history, Milliseconds
     if (counts.chart || counts.temperature) {
         for (unsigned i = 0; i < pinnedRows_; ++i) {
             const auto& pane = motion_.rows[i];
-            const auto& row = rows[static_cast<unsigned>(pane.graph.resource)];
+            const auto& row = rowFor(pane.graph, counterSlot_);
             auto& plot = plots_[i];
             const auto ranked = [&] {
                 return rankPeakLabels(peakSeries(plot, row, pane.axis, appearance_.palette(), pane.graph.resource,
@@ -664,6 +682,8 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
                                     const WorkloadHistory* workloads, double now, const CpuStackHistory* stacks,
                                     WindowState window, ChartPainter* painter, ChartLayer* layer,
                                     WorkloadCaptureStatus capture) {
+    counterSlot_ = history.activeCounterSlot();
+    settings_.nvidiaActive = counterSlot_ < GpuPercentages::capacity;
     liveObservations_.reset();
     const auto& context = *ImGui::GetCurrentContext();
     const auto topPopup = [&] {
@@ -791,7 +811,7 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
         return finishWindow();
     }
     const auto visible = std::span(graphs.rows).first(rowCount);
-    const auto rowAt = [&](int i) -> const Row& { return rows[static_cast<unsigned>(visible[i].resource)]; };
+    const auto rowAt = [&](int i) -> const Row& { return rowFor(visible[i], counterSlot_); };
     const auto setFocus = [&](int i) {
         focusIndex_ = i;
         focus_ = visible[i].resource;

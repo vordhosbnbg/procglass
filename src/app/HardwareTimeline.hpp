@@ -203,6 +203,7 @@ class HardwareTimeline {
     Appearance appearance_;
     TitleBar titleBar_;
     SettingsDialog settings_;
+    std::size_t counterSlot_{GpuPercentages::capacity};
     GraphEditor editor_;
     bool editing_{}, graphsEdited_{};
     bool plotFocused_{}, restorePlotFocus_{};

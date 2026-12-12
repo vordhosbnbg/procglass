@@ -122,7 +122,8 @@ class Desktop {
         if (source_ != DesktopSource::replay) {
             if (source_ == DesktopSource::workloads)
                 workloads_ = std::make_unique<WorkloadHistory>(processFrameCapacity(workloadOptions_));
-            auto result = startDesktopRecorder(bool(workloads_), savedPreferences_.graphs, workloadOptions_);
+            auto result = startDesktopRecorder(bool(workloads_), savedPreferences_.graphs, workloadOptions_,
+                                               savedPreferences_.nvidiaCounters);
             if (!result) {
                 std::fprintf(stderr, "ProcGlass recorder: %s\n", result.error().c_str());
                 return 1;
@@ -154,12 +155,15 @@ class Desktop {
   private:
     void collectorReady() {
         const auto previousEnd = snapshot_.end;
+        const auto previousCounterSlot = snapshot_.hardware.activeCounterSlot();
         if (!recorder_->readLatest(snapshot_, visible_, visible_ ? workloads_.get() : nullptr, tray_.needsHardware())) {
             std::fputs("CPU recorder stopped unexpectedly\n", stderr);
             failed_ = true;
             loop_.quit();
-        } else
-            updateViews(snapshot_.end != previousEnd);
+        } else {
+            const bool sourceChanged = previousCounterSlot != snapshot_.hardware.activeCounterSlot();
+            updateViews(snapshot_.end != previousEnd || sourceChanged, sourceChanged);
+        }
     }
 
     static void onTrayAction(void* data, TrayAction action) {
@@ -235,11 +239,11 @@ class Desktop {
         tray_.update(snapshot_.history, snapshot_.hardware, snapshot_.end);
     }
 
-    void updateViews(bool hardwareChanged) {
+    void updateViews(bool hardwareChanged, bool refreshTooltips = false) {
         if (traceFrames_)
             trace(hardwareChanged ? "sample" : "workload");
         if (hardwareChanged)
-            updateTray();
+            updateTray(refreshTooltips);
         if (window_)
             pumpEvents(hardwareChanged ? hardwareChange : workloadChange);
     }
@@ -615,6 +619,10 @@ class Desktop {
                     workloadReplay_->retainSources(replayTracking_);
                 }
             }
+#ifdef __linux__
+            if (recorder_ && preferences.nvidiaCounters != savedPreferences_.nvidiaCounters)
+                recorder_->setNvidiaCounters(preferences.nvidiaCounters);
+#endif
             savedPreferences_ = preferences;
             if (!savePreferences(settingsPath_, savedPreferences_)) {
                 const auto utf8Path = settingsPath_.u8string();

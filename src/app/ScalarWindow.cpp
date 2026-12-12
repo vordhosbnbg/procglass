@@ -162,6 +162,9 @@ ChartView ScalarWindow::view(PlotParts<PlotSpan> captured) const {
     return {std::span(left_.spans).first(left_.count), captured, std::span(right_.spans).first(right_.count)};
 }
 
+template void ScalarWindow::sync(const IntervalRing<GpuCounterInterval>&, PlotParts<GpuCounterInterval>, Metric,
+                                 std::size_t, bool);
+template void ScalarWindow::select(PlotParts<GpuCounterInterval>, std::uint64_t, PlotParts<PlotSpan>, Milliseconds);
 template void ScalarWindow::sync(const IntervalRing<HardwareInterval>&, PlotParts<HardwareInterval>, Metric,
                                  std::size_t, bool);
 template void ScalarWindow::sync(const IntervalRing<IoInterval>&, PlotParts<IoInterval>, Metric, std::size_t, bool);

@@ -34,6 +34,7 @@ class TrayGraph {
     void drawColumn(int x);
     int extent_;
     Resource resource_;
+    bool execution_{};
     Pixel background_{}, trace_, fill_;
     std::vector<Pixel> pixels_;
     std::array<std::uint8_t, maxExtent - 2> heights_{}; // Zero represents a gap.

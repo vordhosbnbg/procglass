@@ -167,6 +167,10 @@ Microseconds bootTime() {
 }
 } // namespace
 
+bool GpuSampler::canProfile(std::size_t slot) const {
+    return slot < devices_.size() && devices_[slot].source == Device::Source::nvml && devices_[slot].handle &&
+           !asleep(devices_[slot].directory.fd);
+}
 bool GpuSampler::clientDevice(Device& device) {
     if (device.source != Device::Source::nvml || asleep(device.directory.fd))
         return false;

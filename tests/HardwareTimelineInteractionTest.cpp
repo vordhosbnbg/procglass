@@ -838,6 +838,17 @@ bool pinnedObservations() {
     frame(67s);
     if (!unchanged(67s))
         return false;
+    const std::array counters{GpuCounterInterval{40s, 40100ms, .105, .25}};
+    history.observeGpuCounters(0, counters);
+    if (unchanged(67s))
+        return false;
+    frame(67s);
+    if (!timeline.settings().nvidiaActive || !unchanged(67s))
+        return false;
+    history.observeGpuCounters(GpuPercentages::capacity, {});
+    if (unchanged(67s))
+        return false;
+    frame(67s);
     devices.gpus[0].label = "Changed device";
     if (unchanged(67s))
         return false;
@@ -848,6 +859,14 @@ bool pinnedObservations() {
     auto* dialog = ImGui::FindWindowByName("Settings###Settings dialog");
     if (!dialog || !timeline.settings().open())
         return false;
+#ifdef __linux__
+    if (!timeline.settings().preferences.nvidiaCounters)
+        return false;
+    ImGui::ActivateItemByID(ImHashStr("##Enabled", 0, dialog->GetID("NVIDIA performance counters")));
+    frame(67s);
+    if (timeline.settings().preferences.nvidiaCounters || !timeline.takePreferencesChanged())
+        return false;
+#endif
     ImGui::ActivateItemByID(ImHashStr("##Enabled", 0, dialog->GetID("Stack CPU by core")));
     frame(67s);
     ImGui::ActivateItemByID(dialog->GetID("×###Close settings"));

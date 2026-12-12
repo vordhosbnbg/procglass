@@ -27,6 +27,9 @@ class HardwareSampler {
     void readGpuClientMemory(const TrackingSources& sources, GpuMemorySnapshots& out) {
         gpus_.readClientMemory(sources, out);
     }
+    [[nodiscard]] bool canProfile(std::size_t slot) const {
+        return gpus_.canProfile(slot);
+    }
     void setTracking(const TrackingSources& sources) {
         tracking_ = sources;
     }

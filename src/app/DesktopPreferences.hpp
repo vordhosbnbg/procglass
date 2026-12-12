@@ -12,6 +12,7 @@ struct DesktopPreferences {
     int temperaturePeakLabels{1};
     int hoverContributors{3};
     std::vector<GraphSpec> hiddenTrayGraphs{};
+    bool nvidiaCounters{true};
     [[nodiscard]] bool trayEnabled(Resource resource, std::string_view device) const {
         return std::ranges::none_of(hiddenTrayGraphs, [&](const GraphSpec& spec) {
             return spec.resource == resource && spec.device == device;

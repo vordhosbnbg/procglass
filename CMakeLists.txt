@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(ProcGlass VERSION 0.15.9 LANGUAGES C CXX)
+project(ProcGlass VERSION 0.15.10 LANGUAGES C CXX)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 option(PROCGLASS_BUILD_APP "Build the executable and its desktop dependencies" ON)
@@ -62,8 +62,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(procglass_linux PUBLIC procglass_capture Threads::Threads PRIVATE ${CMAKE_DL_LIBS})
     target_include_directories(procglass_linux PUBLIC src)
     configureProcGlassTarget(procglass_linux)
-    target_sources(procglass_linux PRIVATE src/collect/linux/NvidiaCounters.cpp)
     include(cmake/NvidiaCounters.cmake)
+    if(NOT TARGET procglass_nvidia)
+        target_sources(procglass_linux PRIVATE src/collect/linux/NvidiaCounters.cpp)
+    endif()
 endif()
 
 if(PROCGLASS_BUILD_COLLECTOR)

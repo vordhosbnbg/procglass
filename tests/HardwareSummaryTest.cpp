@@ -40,7 +40,26 @@ int main() {
         missing.covered != 0ms || std::isfinite(missing.mean) || std::isfinite(interrupted.start) ||
         interrupted.end != 150)
         return 1;
+    const std::array counters{GpuCounterInterval{2100ms, 2200ms, .0025, .75},
+                              GpuCounterInterval{2300ms, 2400ms, 0, .25}};
+    history.observeGpuCounters(1, counters);
+    const auto execution = summarizeHardware(history, Metric::gpuExecution, 2s, 2500ms, 1);
+    const auto bandwidth = summarizeHardware(history, Metric::gpuBandwidth, 2s, 2500ms, 1);
+    if (execution.covered != 200ms || execution.peak != .0025 || bandwidth.mean != .5 ||
+        history.valueAt(Metric::gpuExecution, 2350ms, 1) != 0 ||
+        std::isfinite(history.valueAt(Metric::gpuExecution, 2250ms, 1)) ||
+        std::isfinite(history.valueAt(Metric::gpuBandwidth, 2350ms, 0)) ||
+        history.liveCounter(Metric::gpuExecution, 1, 2150ms) != .0025 ||
+        history.liveCounter(Metric::gpuExecution, 1, 2450ms) != 0 ||
+        std::isfinite(history.liveCounter(Metric::gpuExecution, 1, 2500ms)))
+        return 1;
+    history.observeGpuCounters(GpuPercentages::capacity, {});
+    if (history.usingGpuCounters(1) || history.valueAt(Metric::gpuBandwidth, 2350ms, 1) != .25 ||
+        history.valueAt(Metric::gpuBusy, 2350ms, 1) != .25)
+        return 1;
     history.discardBefore(2250ms);
+    if (std::isfinite(history.valueAt(Metric::gpuBandwidth, 2150ms, 1)))
+        return 1;
     const auto clipped = summarizeHardware(history, Metric::diskRead, 2s, 3s);
     if (clipped.covered != 750ms || clipped.integral != 35)
         return 1;

@@ -38,7 +38,11 @@ constexpr Measure network[]{{"Bytes received", Metric::receive, Unit::bytes, Mea
                             {"Bytes sent", Metric::transmit, Unit::bytes, Measure::integral},
                             {"Peak receive rate", Metric::receive, Unit::bytesPerSecond, Measure::peak},
                             {"Peak transmit rate", Metric::transmit, Unit::bytesPerSecond, Measure::peak}};
-constexpr Measure gpu[]{{"Mean GPU busy", Metric::gpuBusy, Unit::percent, Measure::mean},
+constexpr Measure gpu[]{{"Mean execution", Metric::gpuExecution, Unit::percent, Measure::mean},
+                        {"Peak execution", Metric::gpuExecution, Unit::percent, Measure::peak},
+                        {"Mean DRAM bandwidth", Metric::gpuBandwidth, Unit::percent, Measure::mean},
+                        {"Peak DRAM bandwidth", Metric::gpuBandwidth, Unit::percent, Measure::peak},
+                        {"Mean GPU busy", Metric::gpuBusy, Unit::percent, Measure::mean},
                         {"Peak GPU busy", Metric::gpuBusy, Unit::percent, Measure::peak},
                         {"Peak temperature", Metric::gpuTemperature, Unit::celsius, Measure::peak}};
 constexpr Measure vram[]{{"Used VRAM at start", Metric::vramUsed, Unit::bytes, Measure::start},
@@ -120,6 +124,14 @@ void IntervalInspector::draw(const HardwareHistory& history, TimeRange selection
                                    observed->begin.count() / 1000., observed->end.count() / 1000.);
             else
                 ImGui::Text("No observation at %.3f s", selection.begin.count() / 1000.);
+            if (resource == Resource::gpu) {
+                const auto execution = history.valueAt(Metric::gpuExecution, selection.begin, gpuSlot);
+                if (std::isfinite(execution))
+                    ImGui::Text(
+                        "Execution  %s    DRAM bandwidth  %s", formatValue(execution, Unit::percent).data(),
+                        formatValue(history.valueAt(Metric::gpuBandwidth, selection.begin, gpuSlot), Unit::percent)
+                            .data());
+            }
             if (resource == Resource::gpu && observed)
                 ImGui::Text("GPU busy  %s", formatValue(observed->gpu.fraction(gpuSlot), Unit::percent).data());
             if (resource == Resource::vram && observed)
@@ -152,6 +164,10 @@ void IntervalInspector::draw(const HardwareHistory& history, TimeRange selection
     ImGui::TableHeadersRow();
     ImGui::PushTextWrapPos(0);
     for (const auto& measure : measures(resource)) {
+        const auto index = static_cast<unsigned>(measure.metric);
+        if (isGpuCounter(measure.metric) && selected_[index].covered.count() == 0 &&
+            (!comparing_ || previous_[index].covered.count() == 0))
+            continue;
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
         ImGui::TextUnformatted(measure.label);

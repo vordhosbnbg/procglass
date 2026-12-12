@@ -125,7 +125,13 @@ bool TrayGraph::advance(const HardwareHistory& history, GraphRow row, Millisecon
         {Metric::gpuBusy, Metric::count},
         {Metric::vramUsed, Metric::vramTotal},
     }};
-    const auto [first, second, throughput] = series[static_cast<unsigned>(row.resource)];
+    const bool execution = row.resource == Resource::gpu && history.usingGpuCounters(row.slot);
+    if (execution != execution_) {
+        execution_ = execution;
+        reset();
+    }
+    const auto [first, second, throughput] =
+        execution ? Series{Metric::gpuExecution, Metric::count} : series[static_cast<unsigned>(row.resource)];
     bool advanced = false, hasHistory = false;
     history.forMetric(
         first, row.slot,

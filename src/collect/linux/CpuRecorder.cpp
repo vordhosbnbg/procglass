@@ -3,6 +3,7 @@
 #include "collect/linux/BackgroundReads.hpp"
 #include "collect/linux/CgroupScan.hpp"
 #include "collect/linux/CollectorClient.hpp"
+#include "collect/linux/NvidiaCounters.hpp"
 #include "collect/linux/ProcessScan.hpp"
 #include "collect/linux/SystemCpu.hpp"
 
@@ -601,10 +602,11 @@ CpuRecorder::CpuRecorder(bool workloads, const GraphLayout& layout, WorkloadOpti
         workloads_ = std::make_unique<WorkloadSampler>(options);
 }
 
-std::expected<std::unique_ptr<CpuRecorder>, std::string> CpuRecorder::start(bool workloads, const GraphLayout& layout,
-                                                                            WorkloadOptions options) {
+std::expected<std::unique_ptr<CpuRecorder>, std::string>
+CpuRecorder::start(bool workloads, const GraphLayout& layout, WorkloadOptions options, bool nvidiaCounters) {
     try {
         auto recorder = std::unique_ptr<CpuRecorder>(new CpuRecorder(workloads, layout, options));
+        recorder->nvidiaCounters_ = nvidiaCounters;
         recorder->timer_ = timerfd_create(CLOCK_BOOTTIME, TFD_CLOEXEC);
         recorder->ready_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
         recorder->control_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
@@ -637,6 +639,13 @@ WorkloadCaptureStatus CpuRecorder::workloadCaptureStatus() const {
     return workloads_ ? workloads_->status.load(std::memory_order_relaxed) : WorkloadCaptureStatus{};
 }
 
+void CpuRecorder::setNvidiaCounters(bool enabled) {
+    if (nvidiaCounters_.exchange(enabled) != enabled) {
+        countersChanged_ = true;
+        notify(control_);
+    }
+}
+
 void CpuRecorder::setGraphLayout(const GraphLayout& layout) {
     const auto next = resolveGraphs(layout, sampler_.devices()).tracking;
     std::lock_guard lock(mutex_);
@@ -651,6 +660,10 @@ void CpuRecorder::setGraphLayout(const GraphLayout& layout) {
         serviceInFlight_->intersect(next);
     if (inFlight_)
         inFlight_->intersect(next);
+    if (requestedTracking_.gpuBusy != next.gpuBusy) {
+        countersChanged_ = true;
+        notify(control_);
+    }
     requestedTracking_ = next;
 }
 
@@ -665,6 +678,10 @@ void CpuRecorder::collect() {
     const bool traceWork = trace && std::string_view(trace) == "1";
     LogicalCpuCounters logical;
     Milliseconds diskTemperaturesAt{};
+    NvidiaCounters counters;
+    std::size_t counterSlot = GpuPercentages::capacity;
+    std::bitset<GpuPercentages::capacity> attempted;
+    Milliseconds drainAt = Milliseconds::max();
     do {
         const int step = requestedStep_.load();
         if (step == 0)
@@ -681,7 +698,10 @@ void CpuRecorder::collect() {
         const auto due = schedule.takeDue(elapsed);
         const bool gap = bpf && std::exchange(workloads_->gap, false);
         const bool scan = bpf ? !snapshot && !gap && workloads_->useFallback(elapsed) : due.workloads.has_value();
-        if (!due.hardware && !due.services && !due.gpuUsage && !due.gpuMemory && !snapshot && !scan && !gap)
+        const bool changed = countersChanged_.exchange(false);
+        const bool pollCounters = changed || elapsed >= drainAt || (due.hardware && nvidiaCounters_);
+        if (!pollCounters && !due.hardware && !due.services && !due.gpuUsage && !due.gpuMemory && !snapshot && !scan &&
+            !gap)
             continue;
         HardwareReading hardware;
         Temperatures temperatures;
@@ -699,6 +719,30 @@ void CpuRecorder::collect() {
                 serviceInFlight_ = sources;
             if (due.gpuUsage || due.gpuMemory)
                 workloads_->publishDeviceClients(bootOrigin, due.gpuUsage.has_value(), due.gpuMemory.has_value());
+        }
+        std::span<const GpuCounterInterval> samples;
+        if (pollCounters) {
+            const bool enabled = nvidiaCounters_.load();
+            if (changed)
+                attempted.reset();
+            if (counters.running() && (!enabled || !sources.gpuBusy[counterSlot] || !sampler_.canProfile(counterSlot)))
+                counters.stop();
+            if (enabled && !counters.running()) {
+                for (std::size_t i = 0; i < sampler_.devices().gpus.size(); ++i) {
+                    if (!sources.gpuBusy[i] || attempted[i] || !sampler_.canProfile(i))
+                        continue;
+                    attempted.set(i);
+                    if (counters.start(sampler_.devices().gpus[i].id, bootOrigin)) {
+                        counterSlot = i;
+                        break;
+                    }
+                }
+            }
+            samples = counters.read(clockTime(CLOCK_BOOTTIME) - bootOrigin);
+            if (!counters.running())
+                counterSlot = GpuPercentages::capacity;
+            // Keep at most ten unread triggers even at a ten-second hardware cadence.
+            drainAt = counters.running() ? elapsed + 1s : Milliseconds::max();
         }
         if (due.hardware) {
             sampler_.setTracking(sources);
@@ -765,6 +809,11 @@ void CpuRecorder::collect() {
                 continuousServiceSources_ = *serviceInFlight_;
                 serviceInFlight_.reset();
             }
+            if (pollCounters) {
+                const bool tracked = counterSlot < GpuPercentages::capacity &&
+                                     requestedTracking_.gpuBusy[counterSlot] && nvidiaCounters_;
+                capture_.observeGpuCounters(tracked ? counterSlot : GpuPercentages::capacity, samples);
+            }
             if (due.hardware) {
                 if (*inFlight_ != sources) {
                     capture_.retainSources(*inFlight_, &hardware);
@@ -802,10 +851,11 @@ void CpuRecorder::collect() {
                          services->input.coverage.groupScan, services->input.groups.size(),
                          services->input.coverage.missedGroups, services->input.coverage.omitted);
         notify(ready_);
-    } while (waitForDeadline(timer_, control_,
-                             bootOrigin + (bpf ? std::min(schedule.nextDeadline(), workloads_->nextHelperDeadline())
-                                               : schedule.nextDeadline()),
-                             bpf ? workloads_->pendingFd() : -1));
+    } while (waitForDeadline(
+        timer_, control_,
+        bootOrigin + std::min(drainAt, bpf ? std::min(schedule.nextDeadline(), workloads_->nextHelperDeadline())
+                                           : schedule.nextDeadline()),
+        bpf ? workloads_->pendingFd() : -1));
     {
         std::lock_guard lock(mutex_);
         failed_ = true;

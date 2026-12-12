@@ -32,5 +32,4 @@ target_include_directories(procglass_nvidia SYSTEM PRIVATE
     "${PROCGLASS_NVIDIA_SOURCE}/kernel-open/common/inc" "${driver}/common/inc"
     "${driver}/nvidia/inc" "${driver}/nvidia/generated" "${driver}/common/shared/inc")
 target_sources(procglass_linux PRIVATE $<TARGET_OBJECTS:procglass_nvidia>)
-target_compile_definitions(procglass_linux PRIVATE PROCGLASS_NVIDIA_COUNTERS=1)
 message(STATUS "NVIDIA counters enabled for the validated local GA102 profile")

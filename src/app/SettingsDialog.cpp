@@ -239,6 +239,20 @@ void SettingsDialog::draw(float size, Appearance& appearance, double now, Worklo
         ImGui::SameLine();
         ImGui::Text("%.1f s", samplingInterval_.duration().count() / 1000.);
     }
+#ifdef __linux__
+    if (capture.mode != WorkloadCaptureMode::replay) {
+        if (checkbox("NVIDIA performance counters", preferences.nvidiaCounters))
+            preferencesChanged_ = true;
+        ImGui::SetItemTooltip("Measure execution and memory bandwidth every 100 ms on a supported GPU. "
+                              "Reserves the profiler and can increase idle power. Turn off to release it.");
+        const char* status = !preferences.nvidiaCounters ? "Off · Standard GPU readings"
+                             : nvidiaActive              ? "Active at 100 ms · Higher idle power"
+                                                         : "Inactive · Standard GPU readings";
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("%s", status);
+        ImGui::PopStyleColor();
+    }
+#endif
     ImGui::Separator();
     auto countSlider = [&](const char* label, int& count, const char* hint) {
         row(label);

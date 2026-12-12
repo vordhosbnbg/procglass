@@ -1,4 +1,5 @@
 #include "collect/linux/NvidiaCounters.hpp"
+#include "collect/linux/NvidiaRecords.hpp"
 #include <algorithm>
 #include <atomic>
 #include <bit>
@@ -50,11 +51,7 @@ struct File {
     }
 };
 template <unsigned nr, class T> bool call(int fd, T& p) {
-    int rc = ioctl(fd, _IOWR(NV_IOCTL_MAGIC, nr, T), &p);
-    if (rc < 0) {
-        return false;
-    }
-    return rc == 0;
+    return ioctl(fd, _IOWR(NV_IOCTL_MAGIC, nr, T), &p) == 0;
 }
 struct Lifecycle {
     File ctl, card, cap;
@@ -93,10 +90,7 @@ struct Lifecycle {
         p.cmd = command;
         p.params = (NvP64)data;
         p.paramsSize = n;
-        if (!call<NV_ESC_RM_CONTROL>(ctl.fd, p) || p.status) {
-            return false;
-        }
-        return true;
+        return call<NV_ESC_RM_CONTROL>(ctl.fd, p) && !p.status;
     }
     template <class T> bool control(NvU32 cmd, T& p) {
         return request(prof, cmd, &p, sizeof(p));
@@ -173,10 +167,7 @@ struct Lifecycle {
         }
         b.token = m.pLinearAddress;
         b.ptr = mmap(nullptr, b.length, ro ? PROT_READ : (PROT_READ | PROT_WRITE), MAP_SHARED, f.fd, 0);
-        if (b.ptr == MAP_FAILED) {
-            return false;
-        }
-        return true;
+        return b.ptr != MAP_FAILED;
     }
     bool prepare() {
         if (!storage(records, false) || !storage(available, true))
@@ -244,6 +235,7 @@ struct NvidiaCounters::Session : Lifecycle {
     ga102::Decoder decoder{Time{}};
     unsigned next = 1;
     unsigned misses = 0;
+    std::array<GpuCounterInterval, capacity / sizeof(ga102::Record)> batch{};
     size_t offset = 0;
     bool configured = false, running = false;
     static_assert(sizeof(Record) == 3008);
@@ -399,17 +391,17 @@ bool NvidiaCounters::start(std::string_view bus, Time bootOrigin) {
     return true;
 }
 
-std::span<const ga102::Interval> NvidiaCounters::read(Time now) {
+std::span<const GpuCounterInterval> NvidiaCounters::read(Time now) {
     if (!running())
         return {};
     auto& session = *session_;
-    static_assert(Session::capacity / sizeof(ga102::Record) == std::tuple_size_v<decltype(batch_)>);
+    auto& batch = session.batch;
     const auto due = (now - session.started) / ga102::Decoder::period;
     if (due < session.next)
         return {};
     // Never replay overwritten records after a stall or suspend. Tear down a broken stream
     // instead of keeping the profiler reserved indefinitely.
-    if (due - session.next >= static_cast<long>(batch_.size()) - 1) {
+    if (due - session.next >= static_cast<long>(batch.size()) - 1) {
         stop();
         return {};
     }
@@ -425,16 +417,16 @@ std::span<const ga102::Interval> NvidiaCounters::read(Time now) {
                 break; // DMA can still be writing this trigger. Retry on the next poll.
             if (++session.misses >= 3) {
                 stop();
-                break;
+                return {};
             }
         } else {
             session.misses = 0;
             if (const auto interval = session.decoder.push(*reading))
-                batch_[count++] = *interval;
+                batch[count++] = *interval;
         }
         ++session.next;
         session.offset = (session.offset + sizeof(ga102::Record)) % Session::capacity;
     }
-    return std::span(batch_).first(count);
+    return std::span(batch).first(count);
 }
 } // namespace procglass

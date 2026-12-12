@@ -29,6 +29,8 @@ enum class Metric : unsigned {
     receive,
     transmit,
     gpuBusy,
+    gpuExecution,
+    gpuBandwidth,
     vramUsed,
     vramTotal,
     cpuTemperature,
@@ -159,6 +161,19 @@ struct TemperatureTiming {
     Milliseconds time, until;
     bool continuous;
 };
+constexpr bool isGpuCounter(Metric metric) {
+    return metric == Metric::gpuExecution || metric == Metric::gpuBandwidth;
+}
+struct GpuCounterInterval {
+    Milliseconds begin, end;
+    double execution, bandwidth;
+    [[nodiscard]] double value(Metric metric, std::size_t) const {
+        return metric == Metric::gpuExecution ? execution : bandwidth;
+    }
+    [[nodiscard]] double endValue(Metric metric, std::size_t slot) const {
+        return value(metric, slot);
+    }
+};
 struct IoInterval {
     Milliseconds begin, end;
     double input, output;
@@ -186,12 +201,46 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
             ring.emplace(capacity_);
         (void)ring->append({begin, end, first, last});
     }
+    // The validated profiler covers one physical adapter. Keep its independent
+    // 100 ms intervals separate from the driver busy gauge across source changes.
+    void observeGpuCounters(std::size_t slot, std::span<const GpuCounterInterval> intervals) {
+        activeCounterSlot_ = slot;
+        if (slot >= GpuPercentages::capacity || intervals.empty())
+            return;
+        if (counterSlot_ != slot) {
+            counterSlot_ = slot;
+            counters_.emplace(capacity_);
+        }
+        for (const auto& interval : intervals)
+            (void)counters_->append(interval);
+    }
+    [[nodiscard]] std::size_t activeCounterSlot() const {
+        return activeCounterSlot_;
+    }
+    [[nodiscard]] bool usingGpuCounters(std::size_t slot) const {
+        return slot < GpuPercentages::capacity && slot == activeCounterSlot_;
+    }
+    [[nodiscard]] double liveCounter(Metric metric, std::size_t slot, Milliseconds time) const {
+        if (!usingGpuCounters(slot) || slot != counterSlot_ || !counters_)
+            return noReading;
+        // The last complete 100 ms interval can trail the desktop clock by one trigger.
+        const auto parts = counters_->intervals();
+        const auto part = parts[1].empty() ? parts[0] : parts[1];
+        if (part.empty() || time - part.back().end >= Milliseconds{100})
+            return noReading;
+        if (time < part.back().begin)
+            return valueAt(metric, time, slot);
+        return part.back().value(metric, slot);
+    }
     void publishTrayTo(HardwareHistory& destination) const {
         // The tray only reads aggregate hardware series. Keep stack and thermal history out of this publication.
         static_cast<IntervalRing&>(destination) = *this;
         destination.setPrimaryIoDevices(diskSlot_, networkSlot_);
         destination.io_ = io_;
         destination.vram_ = vram_;
+        destination.counterSlot_ = counterSlot_;
+        destination.activeCounterSlot_ = activeCounterSlot_;
+        destination.counters_ = counters_;
     }
     void setPrimaryIoDevices(unsigned disk, unsigned network) {
         diskSlot_ = disk;
@@ -264,6 +313,11 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
                     visit(*ring);
             return;
         }
+        if (isGpuCounter(metric)) {
+            if (slot == counterSlot_ && counters_)
+                visit(*counters_);
+            return;
+        }
         if (metric == Metric::vramUsed || metric == Metric::vramTotal) {
             if (slot < vram_.size() && vram_[slot])
                 visit(*vram_[slot]);
@@ -313,6 +367,8 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
         TemperatureReading latest;
     };
     template <class Visit> void visitDeviceRings(Visit visit) {
+        if (counters_)
+            visit(*counters_);
         for (auto& ring : vram_)
             if (ring)
                 visit(*ring);
@@ -322,6 +378,8 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
     }
     std::size_t diskSlot_{primaryIoDevice}, networkSlot_{primaryIoDevice};
     std::array<std::optional<IntervalRing<IoInterval>>, DeviceNames::maxIoDevices * 2> io_;
+    std::size_t counterSlot_{GpuPercentages::capacity}, activeCounterSlot_{GpuPercentages::capacity};
+    std::optional<IntervalRing<GpuCounterInterval>> counters_;
     std::size_t capacity_;
     std::array<std::optional<IntervalRing<VramInterval>>, GpuPercentages::capacity> vram_;
     std::array<TemperatureTrack, 1 + GpuPercentages::capacity + DeviceNames::maxIoDevices> temperatures_;

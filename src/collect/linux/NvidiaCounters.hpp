@@ -1,5 +1,5 @@
 #pragma once
-#include "collect/linux/NvidiaRecords.hpp"
+#include "core/HardwareHistory.hpp"
 #include <memory>
 #include <span>
 #include <string_view>
@@ -16,11 +16,10 @@ class NvidiaCounters {
     [[nodiscard]] bool running() const {
         return bool(session_);
     }
-    [[nodiscard]] std::span<const ga102::Interval> read(Time now);
+    [[nodiscard]] std::span<const GpuCounterInterval> read(Time now);
 
   private:
     struct Session;
     std::unique_ptr<Session> session_;
-    std::array<ga102::Interval, 21> batch_{};
 };
 } // namespace procglass
