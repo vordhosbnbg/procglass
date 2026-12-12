@@ -7,7 +7,7 @@
 
 namespace procglass {
 struct ScrollDamage {
-    static constexpr auto capacity = GraphLayout::limit + 2; // The plots, time ruler and footer.
+    static constexpr auto capacity = GraphLayout::limit + 1; // The plots and time ruler.
     std::array<ImVec4, capacity> bounds;
     unsigned count{};
 

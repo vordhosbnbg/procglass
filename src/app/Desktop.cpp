@@ -262,8 +262,8 @@ class Desktop {
                     int width{}, height{};
                     SDL_GetWindowSize(w, &width, &height);
                     const auto& desktop = *static_cast<Desktop*>(data);
-                    const auto hit = desktop.titleBar_.hit(p->x, p->y, width, height,
-                                                           (SDL_GetWindowFlags(w) & SDL_WINDOW_MAXIMIZED) != 0);
+                    const auto hit = desktop.timeline_.titleBar().hit(
+                        p->x, p->y, width, height, (SDL_GetWindowFlags(w) & SDL_WINDOW_MAXIMIZED) != 0);
                     return hit == SDL_HITTEST_DRAGGABLE && desktop.windowMove_->available() ? SDL_HITTEST_NORMAL : hit;
                 },
                 this);
@@ -287,7 +287,7 @@ class Desktop {
     }
 
     bool needsMotion() const {
-        return retryPresentation_ || titleBar_.moving() || timeline_.animating() ||
+        return retryPresentation_ || timeline_.animating() ||
                (ImGui::GetCurrentContext() && !ImGui::GetCurrentContext()->InputEventsQueue.empty());
     }
 
@@ -376,7 +376,7 @@ class Desktop {
                     causes |= otherInput;
             }
             if (customBar_ && windowMove_->available() &&
-                windowMove_->handle(event, titleBar_, timeline_.settings().open()))
+                windowMove_->handle(event, timeline_.titleBar(), timeline_.settings().open()))
                 applyWindowAction(WindowAction::toggleMaximize);
             switch (event.type) {
             case SDL_EVENT_QUIT:
@@ -547,8 +547,8 @@ class Desktop {
         };
         const bool settingsChanged =
             timeline_.settings().open() && timeline_.settings().captureChanged(captureStatus());
-        const bool settled = !(causes & ~(dataChanges | animationTick | pointerInput)) && !titleBar_.moving() &&
-                             !settingsChanged && !timeline_.appearance().pending() &&
+        const bool settled = !(causes & ~(dataChanges | animationTick | pointerInput)) &&
+                             !timeline_.titleBar().moving() && !settingsChanged && !timeline_.appearance().pending() &&
                              !keysRequireLayout(context.IO, timeline_.panning(), timeline_.view().zooming());
         const bool noInput = context.InputEventsQueue.empty() && !(causes & pointerInput);
         if (settled && noInput && !(causes & ~dataChanges) && !retryPresentation_ && !renderer_->needsRebuild() &&
@@ -587,16 +587,14 @@ class Desktop {
                 retryPresentation_ = false;
                 return;
             }
-            if (customBar_) {
-                const auto flags = SDL_GetWindowFlags(window_);
-                const auto input = titleBar_.draw(flags & SDL_WINDOW_MAXIMIZED, flags & SDL_WINDOW_INPUT_FOCUS,
-                                                  timeline_.appearance(), now);
-                if (input != WindowAction::none)
-                    action = input;
-            }
-            timeline_.draw(snapshot_.hardware, captured, snapshot_.devices, workloadHistory(), now, &snapshot_.stacks,
-                           customBar_ ? titleBar_.height() : 0, &renderer_->charts(), &renderer_->layer(),
-                           captureStatus());
+            const auto flags = SDL_GetWindowFlags(window_);
+            const WindowState state{customBar_, bool(flags & SDL_WINDOW_MAXIMIZED),
+                                    bool(flags & SDL_WINDOW_INPUT_FOCUS)};
+            const auto input =
+                timeline_.draw(snapshot_.hardware, captured, snapshot_.devices, workloadHistory(), now,
+                               &snapshot_.stacks, state, &renderer_->charts(), &renderer_->layer(), captureStatus());
+            if (input != WindowAction::none)
+                action = input;
             if (pass || (!timeline_.layoutChanged() && !timeline_.appearance().pending()))
                 break;
             ImGui::EndFrame();
@@ -703,7 +701,6 @@ class Desktop {
     DesktopWindowSize windowSize_;
     std::unique_ptr<TimelineRenderer> renderer_;
     HardwareTimeline timeline_;
-    TitleBar titleBar_;
     std::unique_ptr<DesktopWindowMove> windowMove_;
     bool customBar_{};
     DisplayFrameClock frameClock_;

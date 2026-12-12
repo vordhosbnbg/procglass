@@ -9,16 +9,19 @@
 #include "app/IntervalInspector.hpp"
 #include "app/PeakLabels.hpp"
 #include "app/ScrollDamage.hpp"
-#include "app/SettingsDialog.hpp"
+#include "app/TitleBar.hpp"
 #include "app/WorkloadInspector.hpp"
 
 namespace procglass {
 class HardwareTimeline {
   public:
-    void draw(const HardwareHistory& history, Milliseconds end, const DeviceNames& devices,
-              const WorkloadHistory* workloads = nullptr, double now = ImGui::GetTime(),
-              const CpuStackHistory* stacks = nullptr, float titleHeight = 0, ChartPainter* painter = nullptr,
-              ChartLayer* layer = nullptr, WorkloadCaptureStatus capture = {});
+    WindowAction draw(const HardwareHistory& history, Milliseconds end, const DeviceNames& devices,
+                      const WorkloadHistory* workloads = nullptr, double now = ImGui::GetTime(),
+                      const CpuStackHistory* stacks = nullptr, WindowState window = {}, ChartPainter* painter = nullptr,
+                      ChartLayer* layer = nullptr, WorkloadCaptureStatus capture = {});
+    [[nodiscard]] const TitleBar& titleBar() const {
+        return titleBar_;
+    }
     // samePublication permits reuse only when the caller still owns the preceding paint's unchanged snapshot.
     bool drawMotion(const HardwareHistory& history, Milliseconds captured, double now, ChartPainter& painter,
                     ChartLayer& layer, const WorkloadHistory* workloads = nullptr,
@@ -54,8 +57,9 @@ class HardwareTimeline {
         return settings_;
     }
     [[nodiscard]] bool animating() const {
-        return view_.zooming() || appearance_.moving() || settings_.moving() || inspectorOpacity_.moving() ||
-               reservedLines_.moving() || stackMix_.moving() || (!editing_ && view_.following() && liveEdge_.moving());
+        return titleBar_.moving() || view_.zooming() || appearance_.moving() || settings_.moving() ||
+               inspectorOpacity_.moving() || reservedLines_.moving() || stackMix_.moving() ||
+               (!editing_ && view_.following() && liveEdge_.moving());
     }
     [[nodiscard]] TimeRange displayedRange() const {
         return displayedRange_;
@@ -112,8 +116,8 @@ class HardwareTimeline {
         std::array<char, 32> text{};
     };
     std::array<TickLabel, 8> tickLabels_{};
-    void drawTicks(ImDrawList& draw, ImFont& face, float line, float x, float width, float y, TimeRange range,
-                   ImU32 color, ChartOverlay* overlay = nullptr);
+    void drawRuler(ImDrawList& draw, TimeRange range, std::optional<Milliseconds> hover, bool observed,
+                   ChartOverlay* overlay = nullptr);
     struct PlotRow {
         GraphRow graph{};
         ImVec2 min{}, max{};
@@ -141,16 +145,10 @@ class HardwareTimeline {
         std::array<PlotRow, GraphLayout::limit> rows{};
         unsigned count{};
         int pixels{};
-        ImVec2 footer{};
-        float tickY{}, line{};
-        bool ticks{}, stacked{};
+        float tickY{}, rulerRight{}, line{};
+        bool stacked{};
         ImFont *face{}, *body{};
         ImU32 muted{};
-        struct Caption {
-            ImVec2 pos{};
-            float inlineWidth{}, spacing{};
-            bool sameLine{};
-        } caption;
         struct Hover {
             float fraction{};
             int row{-1};
@@ -199,9 +197,10 @@ class HardwareTimeline {
                    const CpuStackHistory* stacks = nullptr, float stackOpacity = 0, bool retained = false,
                    std::optional<TimeRange> contributorRange = {});
     void drawNumbers(ChartLayer& layer);
-    void drawLayer(TimeRange range, ChartPainter& painter, ChartLayer& layer, const char* captureLabel,
-                   std::optional<Milliseconds> hover, bool observed, const CpuStackHistory* stacks);
+    void drawLayer(TimeRange range, ChartPainter& painter, ChartLayer& layer, std::optional<Milliseconds> hover,
+                   bool observed, const CpuStackHistory* stacks);
     Appearance appearance_;
+    TitleBar titleBar_;
     SettingsDialog settings_;
     GraphEditor editor_;
     bool editing_{}, graphsEdited_{};
@@ -231,7 +230,7 @@ class HardwareTimeline {
     };
     [[nodiscard]] InspectorState inspectorState() const;
     std::optional<InspectorState> displayedInspector_;
-    EasedValue inspectorOpacity_{1}, reservedLines_{4.5};
+    EasedValue inspectorOpacity_{1}, reservedLines_;
     bool layoutChanged_{};
     struct Grab {
         TimeRange range;

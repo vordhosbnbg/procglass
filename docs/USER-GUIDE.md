@@ -6,7 +6,7 @@ The timeline controls work on Linux and Windows 11 x64. See the [Windows quick s
 
 Run `procglass` to capture your system or `procglass --tray-replay` to explore a built-in example workload. On a desktop with a system tray, ProcGlass defaults to starting there and returning there on close. Click any ProcGlass icon to show or hide the window. **Quit** exits the app. **Start minimized in tray** and **Minimize to tray on close** are independent settings. Without a tray host, ProcGlass opens a window and closing it exits.
 
-Each tray graph shows the last 30 seconds. Hover for the latest reading and up to three recorded contributors. Each chart's **Tray on** or **Tray off** button saves its tray visibility and device binding. A GPU or VRAM tray graph following the adapter selector switches with the overview. A plain launcher icon gives access to Open and Quit when all tray graphs are off.
+Each tray graph shows the last 30 seconds. Hover for the latest reading and up to three recorded contributors. Click the pushpin beside a chart name to show or hide that graph in the tray. A highlighted pin means the graph is visible. ProcGlass remembers the choice for each device. A GPU or VRAM tray graph following the adapter selector switches with the overview. A plain launcher icon gives access to Open and Quit when all tray graphs are off.
 
 Window rendering stops when minimized or closed to the tray. On KWin 6.8.4 a fully covered window can still render because the compositor can report it as visible.
 
@@ -18,7 +18,9 @@ Windows receives 32 × 32 icons in the notification area. Launching the executab
 
 ## Explore the timeline
 
-ProcGlass retains five minutes of hardware and workload observations. Hover to inspect a point, click to pin it, or drag across a plot to select an interval. Scroll or drag with the middle mouse button to go back in time. Hold **Ctrl** while scrolling to zoom around the pointer from one second to five minutes. **Follow live** restores live scrolling at the current zoom. With animations on, the live edge trails capture by about one sample interval.
+ProcGlass retains five minutes of hardware and workload observations. Hover to inspect a point, click to pin it, or drag across a plot to select an interval. The time ruler shows the inspected timestamp in seconds since capture began. Scroll or drag with the middle mouse button to go back in time. Hold **Ctrl** while scrolling to zoom around the pointer from one second to five minutes.
+
+The broadcast icon in the title bar lights up when **Follow live** is on. Click it to pause scrolling while capture continues. Click again to return to the latest data at the same zoom. With animations on, the live edge trails capture by about one sample interval.
 
 The **Interval** view reports CPU work in core-seconds, integrates throughput into bytes, and shows memory at the start, peak, end, and net change. The resource selector keeps the time range while switching charts. **Compare previous interval** compares the immediately preceding range of the same length. Partial coverage is labeled with the observed duration. A pinned instant shows the bounds of its recorded sample.
 
@@ -45,11 +47,11 @@ The hover overlay marks the observed contributor interval. The latest BPF CPU, G
 | **Tab** | Move through the inspectors. |
 | **Enter / Backspace** | Open a contributor or its member selector, or return to the contributor list. |
 | **Ctrl+T** | Switch between light and dark. |
-| **F10** | Focus the title bar. Use **Tab** and **Enter** for its window controls. |
+| **F10** | Focus **Follow live** in the title bar. Use **Tab** to move between controls and **Enter** to activate one. |
 
 ## Choose graphs and appearance
 
-Use **Edit graphs** to add available devices with **+**, remove graphs with **−**, and reorder rows using the drag handles. **Done editing** returns to the timeline. ProcGlass saves the order and continues tracking those devices while the window is closed to the tray. Bind GPU and VRAM rows to a named adapter or to the **GPU adapter selector** to switch between captured adapters.
+Click the **Edit graphs** pencil in the title bar to add available devices with **+**, remove graphs with **−**, and reorder rows using the drag handles. Click the pencil again or press **Escape** to return to the timeline. ProcGlass saves the order and continues tracking those devices while the window is closed to the tray. Bind GPU and VRAM rows to a named adapter or to the **GPU adapter selector** to switch between captured adapters.
 
 **Stack CPU by core** shows contributions from each logical CPU. Hover a band for its CPU number and utilization. A zoomed-out column uses one simultaneous peak measurement. **Peak labels** and **Temperature peak labels** independently mark zero to three peaks per plot. Both default to one. A flat summit gets one label at its first sample. Activity peaks on different scales rank by the fraction of each series’ axis.
 

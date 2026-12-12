@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(ProcGlass VERSION 0.15.0 LANGUAGES C CXX)
+project(ProcGlass VERSION 0.15.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 option(PROCGLASS_BUILD_APP "Build the executable and its desktop dependencies" ON)
@@ -393,7 +393,7 @@ if(BUILD_TESTING)
         configureProcGlassTarget(procglass_typography_test)
         add_test(NAME app.typography COMMAND procglass_typography_test)
 
-        add_executable(procglass_title_bar_test tests/TitleBarTest.cpp src/app/TitleBar.cpp src/app/Appearance.cpp)
+        add_executable(procglass_title_bar_test tests/TitleBarTest.cpp src/app/TitleBar.cpp src/app/Appearance.cpp src/app/SettingsDialog.cpp)
         target_include_directories(procglass_title_bar_test PRIVATE src)
         target_link_libraries(procglass_title_bar_test PRIVATE procglass_imgui)
         configureProcGlassTarget(procglass_title_bar_test)
@@ -406,6 +406,7 @@ if(BUILD_TESTING)
         add_test(NAME app.appearance COMMAND procglass_appearance_test)
 
         add_executable(procglass_timeline_interaction_test tests/HardwareTimelineInteractionTest.cpp src/app/HardwareTimeline.cpp src/app/PeakLabels.cpp src/app/ChartGlyphs.cpp src/app/Staircase.cpp src/app/GraphEditor.cpp src/app/CpuStackView.cpp src/app/TooltipText.cpp src/app/IntervalInspector.cpp src/app/WorkloadInspector.cpp src/app/ContributorView.cpp src/app/WorkloadTrackView.cpp src/app/SettingsDialog.cpp src/app/Appearance.cpp)
+        target_sources(procglass_timeline_interaction_test PRIVATE src/app/TitleBar.cpp)
         target_link_libraries(procglass_timeline_interaction_test PRIVATE procglass_presentation procglass_capture procglass_imgui)
         configureProcGlassTarget(procglass_timeline_interaction_test)
         add_test(NAME app.timeline-interaction COMMAND procglass_timeline_interaction_test)

@@ -1,4 +1,5 @@
 #include "app/SettingsDialog.hpp"
+#include "app/IconButton.hpp"
 #include "app/Typography.hpp"
 #include <algorithm>
 #include <array>
@@ -10,7 +11,7 @@ namespace procglass {
 namespace {
 void drawGear(ImVec2 center, float size, ImU32 color) {
     auto* draw = ImGui::GetWindowDrawList();
-    const float r = size * .26f;
+    const float r = size * .21f;
     constexpr float diagonal = .707107f;
     constexpr std::array<ImVec2, 8> teeth{{{1, 0},
                                            {diagonal, diagonal},
@@ -109,41 +110,17 @@ void drawWorkloadCapture(WorkloadCaptureStatus capture) {
     }
 }
 } // namespace
-float SettingsDialog::buttonSize() {
-    return std::max(ImGui::GetFrameHeight(), std::ceil(2.f * ImGui::GetFontSize()));
-}
-void SettingsDialog::draw(ImVec2 buttonPosition, Appearance& appearance, double now, WorkloadCaptureStatus capture) {
-    const auto resume = ImGui::GetCursorScreenPos();
-    ImGui::SetCursorScreenPos(buttonPosition);
-    const auto size = buttonSize();
+void SettingsDialog::draw(float size, Appearance& appearance, double now, WorkloadCaptureStatus capture) {
     if (returnFocus_)
         ImGui::SetKeyboardFocusHere();
-    if (ImGui::InvisibleButton("Settings", {size, size}, ImGuiButtonFlags_EnableNav))
+    if (iconButton("Settings", {size, size}, false, drawGear, &gearHighlight_, now, appearance.animateTransitions))
         ImGui::OpenPopup("Settings###Settings dialog");
     if (returnFocus_) {
         ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
         returnFocus_ = false;
     }
     buttonFocused_ = ImGui::IsItemFocused();
-    const auto highlight = static_cast<float>(gearHighlight_.approach(
-        ImGui::IsItemActive() ? 2 : int(ImGui::IsItemHovered()), now, appearance.animateTransitions));
-    if (highlight > 0) {
-        const auto hover = ImGui::GetStyleColorVec4(ImGuiCol_ButtonHovered);
-        const auto active = ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive);
-        const auto mix = std::max(0.f, highlight - 1.f);
-        const ImVec4 fill{std::lerp(hover.x, active.x, mix), std::lerp(hover.y, active.y, mix),
-                          std::lerp(hover.z, active.z, mix),
-                          std::lerp(hover.w, active.w, mix) * std::min(1.f, highlight)};
-        ImGui::GetWindowDrawList()->AddRectFilled(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
-                                                  ImGui::GetColorU32(fill), ImGui::GetStyle().FrameRounding);
-    }
-    ImGui::GetWindowDrawList()->AddRect(
-        ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
-        ImGui::GetColorU32(buttonFocused_ && ImGui::GetIO().NavVisible ? ImGuiCol_NavCursor : ImGuiCol_Border),
-        ImGui::GetStyle().FrameRounding);
-    drawGear({buttonPosition.x + size / 2, buttonPosition.y + size / 2}, size, ImGui::GetColorU32(ImGuiCol_Text));
     ImGui::SetItemTooltip("Settings");
-    ImGui::SetCursorScreenPos({resume.x, std::max(resume.y, ImGui::GetCursorScreenPos().y)});
 
     const auto* screen = ImGui::GetMainViewport();
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))

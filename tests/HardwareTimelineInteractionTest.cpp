@@ -191,12 +191,11 @@ bool toggleTrayGraph(const procglass::HardwareHistory& history, ImVec2 size) {
     frame();
     frame();
     const auto* window = ImGui::FindWindowByName("Hardware history");
-    // The Settings gear is on the far right. The first regular button at chart height is CPU's tray toggle.
+    // The first selected icon in the hardware window belongs to CPU.
     const auto& vertices = window->DrawList->VtxBuffer;
-    const auto button = ImGui::GetColorU32(ImGuiCol_Button);
-    const auto first = std::find_if(vertices.begin(), vertices.end(), [&](const ImDrawVert& vertex) {
-        return vertex.col == button && vertex.pos.y > 55.f;
-    });
+    const auto button = ImGui::GetColorU32(ImGuiCol_Header);
+    const auto first =
+        std::find_if(vertices.begin(), vertices.end(), [&](const ImDrawVert& vertex) { return vertex.col == button; });
     if (first == vertices.end())
         return false;
     const auto pos = first->pos;
@@ -232,7 +231,7 @@ bool closeSettingsAtScale(int uiScale, int fontScale) {
         ImGui::Begin("Settings test host");
         if (open)
             ImGui::OpenPopup("Settings###Settings dialog");
-        dialog.draw(ImGui::GetCursorScreenPos(), appearance, ImGui::GetTime(), capture);
+        dialog.draw(ImGui::GetFrameHeight(), appearance, ImGui::GetTime(), capture);
         ImGui::Dummy({0, 0});
         ImGui::End();
         ImGui::Render();
@@ -322,10 +321,22 @@ bool wideChartInput(const procglass::HardwareHistory& history, bool withGpu) {
         io.AddMouseButtonEvent(0, false);
         frame();
     };
+    // Emulate the desktop's optional second layout when growing out of a scrolling window.
+    const auto height = std::exchange(io.DisplaySize.y, 350.f);
     frame();
     frame();
+    const auto* host = ImGui::FindWindowByName("Hardware history");
+    const bool neededScroll = host->ScrollbarY;
+    io.DisplaySize.y = height;
+    frame();
+    if (timeline.layoutChanged())
+        frame();
     const auto cpuBounds = plottedRow(timeline, 0);
-    if (cpuBounds.Min.x <= 100 || cpuBounds.Max.x >= io.DisplaySize.x - 100)
+    const auto last = plottedRow(timeline, withGpu ? 5 : 3);
+    const float line = ImGui::GetTextLineHeight();
+    if (cpuBounds.Min.x <= 100 || cpuBounds.Max.x >= io.DisplaySize.x - 100 ||
+        cpuBounds.Min.y > timeline.titleBar().height() + 2 * line || last.Max.y < io.DisplaySize.y - 3 * line ||
+        !neededScroll || host->ScrollbarY || host->ScrollMax.y != 0)
         return false;
     click({cpuBounds.Min.x + cpuBounds.GetWidth() * .25f, cpuBounds.GetCenter().y});
     const auto selected = timeline.view().selection();
@@ -530,7 +541,7 @@ bool pinnedObservations() {
     auto& io = ImGui::GetIO();
     const auto frame = [&](Milliseconds end) {
         ImGui::NewFrame();
-        timeline.draw(history, end, devices, workloads, 12., &stacks, 0, &painter);
+        timeline.draw(history, end, devices, workloads, 12., &stacks, {}, &painter);
         ImGui::Render();
     };
     const auto unchanged = [&](Milliseconds end) {
@@ -587,7 +598,7 @@ bool pinnedObservations() {
     if (unchanged(67s))
         return false;
     frame(67s);
-    ImGui::ActivateItemByID(ImGui::FindWindowByName("Hardware history")->GetID("Settings"));
+    ImGui::ActivateItemByID(ImGui::FindWindowByName("ProcGlass title bar")->GetID("Settings"));
     frame(67s);
     frame(67s);
     auto* dialog = ImGui::FindWindowByName("Settings###Settings dialog");
@@ -739,7 +750,7 @@ bool cpuHoverBand(procglass::WorkloadCounterSource source) {
     const auto full = [&](bool retain) {
         ImGui::NewFrame();
         layer.clear();
-        timeline.draw(history, 60s, {}, &work, 12., nullptr, 0, &painter, retain ? &layer : nullptr);
+        timeline.draw(history, 60s, {}, &work, 12., nullptr, {}, &painter, retain ? &layer : nullptr);
         ImGui::Render();
     };
     auto& io = ImGui::GetIO();
@@ -825,7 +836,7 @@ bool retainedHover() {
     const auto full = [&](Milliseconds capture, bool retain = true) {
         ImGui::NewFrame();
         layer.clear();
-        timeline.draw(history, capture, {}, &work, 12., &stacks, 0, &painter, retain ? &layer : nullptr);
+        timeline.draw(history, capture, {}, &work, 12., &stacks, {}, &painter, retain ? &layer : nullptr);
         ImGui::Render();
     };
     io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
@@ -903,7 +914,7 @@ bool retainedHover() {
     if (!stacks.append(0s, hit + 30ms, first) || !stacks.append(hit + 30ms, hit + 60ms, second) ||
         !stacks.append(hit + 85ms, 51s, first))
         return false;
-    ImGui::ActivateItemByID(ImGui::FindWindowByName("Hardware history")->GetID("Settings"));
+    ImGui::ActivateItemByID(ImGui::FindWindowByName("ProcGlass title bar")->GetID("Settings"));
     full(50s);
     full(50s);
     auto* dialog = ImGui::FindWindowByName("Settings###Settings dialog");
@@ -983,7 +994,7 @@ bool retainedPointer() {
     const auto full = [&](bool retain = true) {
         ImGui::NewFrame();
         layer.clear();
-        timeline.draw(history, 60s, {}, source, 12., nullptr, 0, &painter, retain ? &layer : nullptr);
+        timeline.draw(history, 60s, {}, source, 12., nullptr, {}, &painter, retain ? &layer : nullptr);
         ImGui::Render();
     };
     io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
@@ -1123,7 +1134,7 @@ bool retainedDetail() {
     const auto full = [&](bool retain = true) {
         ImGui::NewFrame();
         layer.clear();
-        timeline.draw(history, 60s, devices, &work, 12., nullptr, 0, &painter, retain ? &layer : nullptr);
+        timeline.draw(history, 60s, devices, &work, 12., nullptr, {}, &painter, retain ? &layer : nullptr);
         ImGui::Render();
     };
     const auto settle = [&](ImVec2 xy, bool retain = true) {
@@ -1211,6 +1222,66 @@ bool retainedDetail() {
     return catalogChanged;
 }
 
+ImVec2 titleButton(const procglass::HardwareTimeline& timeline, int index) {
+    const auto slot = timeline.titleBar().height();
+    const float right = ImGui::GetIO().DisplaySize.x - 3 * std::round(slot * 1.25f) - std::round(slot * .25f);
+    return {right - (2.5f - index) * slot, slot * .5f};
+}
+
+bool titleToggles(const procglass::HardwareHistory& history) {
+    using namespace procglass;
+    using namespace std::chrono_literals;
+    HardwareTimeline timeline;
+    timeline.appearance().apply(true);
+    auto& io = ImGui::GetIO();
+    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    const auto frame = [&](Milliseconds end, double now) {
+        ImGui::NewFrame();
+        timeline.draw(history, end, {}, nullptr, now);
+        ImGui::Render();
+    };
+    frame(50s, 1.);
+    frame(50100ms, 1.1);
+    auto* bar = ImGui::FindWindowByName("ProcGlass title bar");
+    const auto follow = bar->GetID("Follow live"), edit = bar->GetID("Edit graphs");
+    ImGui::ActivateItemByID(follow);
+    frame(50100ms, 1.14);
+    frame(55s, 6.);
+    if (timeline.view().targetingLive() || timeline.view().selection() || timeline.displayedRange().end != 50040ms)
+        return false;
+    ImGui::ActivateItemByID(edit);
+    frame(55s, 6.01);
+    if (!timeline.editing())
+        return false;
+    ImGui::ActivateItemByID(edit);
+    frame(55s, 6.02);
+    if (timeline.editing() || timeline.displayedRange().end != 50040ms)
+        return false;
+    // Reversing the toggle during the ease back to live must freeze at the displayed time.
+    ImGui::ActivateItemByID(follow);
+    frame(55s, 6.03);
+    if (!timeline.view().targetingLive() || !timeline.view().zooming())
+        return false;
+    ImGui::ActivateItemByID(follow);
+    frame(55s, 6.07);
+    const auto paused = timeline.displayedRange().end;
+    frame(56s, 7.);
+    if (paused <= 50040ms || paused >= 55s || timeline.displayedRange().end != paused)
+        return false;
+    io.AddKeyEvent(ImGuiKey_F10, true);
+    frame(56s, 7.01);
+    io.AddKeyEvent(ImGuiKey_F10, false);
+    frame(56s, 7.02);
+    if (ImGui::GetCurrentContext()->NavId != follow)
+        return false;
+    io.AddKeyEvent(ImGuiKey_Enter, true);
+    frame(56s, 7.03);
+    io.AddKeyEvent(ImGuiKey_Enter, false);
+    frame(56s, 7.04);
+    frame(57s, 8.);
+    return timeline.view().following() && timeline.displayedRange().end == 57s && !timeline.view().selection();
+}
+
 bool retainedSettings() {
     using namespace procglass;
     using namespace std::chrono_literals;
@@ -1229,13 +1300,13 @@ bool retainedSettings() {
     const auto full = [&](Milliseconds end) {
         ImGui::NewFrame();
         layer.clear();
-        timeline.draw(history, end, {}, nullptr, ImGui::GetTime(), nullptr, 0, &painter, &layer);
+        timeline.draw(history, end, {}, nullptr, ImGui::GetTime(), nullptr, {}, &painter, &layer);
         ImGui::Render();
     };
     for (int i = 0; i < 4; ++i)
         full(50s);
-    auto* host = ImGui::FindWindowByName("Hardware history");
-    const ImVec2 gear{host->WorkRect.Max.x - 12, host->DC.CursorStartPos.y + 12};
+    auto* host = ImGui::FindWindowByName("ProcGlass title bar");
+    const auto gear = titleButton(timeline, 2);
     io.AddMousePosEvent(gear.x, gear.y);
     full(50s);
     if (timeline.drawMotion(history, 50050ms, ImGui::GetTime(), painter, layer))
@@ -1306,7 +1377,7 @@ bool retainedPublication() {
     const auto full = [&](Milliseconds end, bool retain = true) {
         ImGui::NewFrame();
         layer.clear();
-        timeline.draw(history, end, devices, nullptr, 12., nullptr, 0, &painter, retain ? &layer : nullptr);
+        timeline.draw(history, end, devices, nullptr, 12., nullptr, {}, &painter, retain ? &layer : nullptr);
         ImGui::Render();
     };
     const auto update = [&](Milliseconds end) {
@@ -1404,7 +1475,7 @@ bool liveObservationCrossing() {
     const auto full = [&](Milliseconds captured, double now) {
         ImGui::NewFrame();
         layer.clear();
-        timeline.draw(history, captured, devices, nullptr, now, nullptr, 0, &painter, &layer);
+        timeline.draw(history, captured, devices, nullptr, now, nullptr, {}, &painter, &layer);
         ImGui::Render();
     };
     for (int i = 0; i < 3; ++i)
@@ -1443,7 +1514,7 @@ bool retainedOverview(const procglass::HardwareHistory& history) {
     const auto full = [&](Milliseconds capture, double now) {
         ImGui::NewFrame();
         layer.clear();
-        timeline.draw(history, capture, {}, nullptr, now, nullptr, 0, &painter, &layer);
+        timeline.draw(history, capture, {}, nullptr, now, nullptr, {}, &painter, &layer);
         ImGui::Render();
     };
     for (int i = 0; i < 3; ++i)
@@ -1658,7 +1729,8 @@ int main() {
         keyboard.draw(history, 60s, {}, nullptr, now);
         ImGui::Render();
     };
-    io.AddMousePosEvent(605, 23);
+    const auto gear = titleButton(keyboard, 2);
+    io.AddMousePosEvent(gear.x, gear.y);
     motionFrame(2);
     io.AddMouseButtonEvent(0, true);
     motionFrame(2.01);
@@ -1711,6 +1783,10 @@ int main() {
     if (!stableChartReadouts(610, 100, 100) || !stableChartReadouts(300, 75, 150) || !stableChartReadouts(340, 175, 75))
         return 1;
     io.DisplaySize = {1100, 800};
+    if (!titleToggles(history)) {
+        std::fputs("Title-bar editing or live pause/resume failed\n", stderr);
+        return 1;
+    }
     if (!wideChartInput(history, false) || !wideChartInput(history, true) || !stableChartReadouts(1050, 100, 100)) {
         std::fputs("Wide chart anchors or time selection moved outside the plot\n", stderr);
         return 1;

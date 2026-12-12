@@ -153,9 +153,8 @@ void TimelineView::panByWheel(double delta, Milliseconds latest, Milliseconds ol
     pan(step, latest, oldest, now, animate);
 }
 void TimelineView::pin(Milliseconds time, Milliseconds right) {
-    zoom_.reset();
+    pause(right);
     anchor_ = focus_ = time;
-    right_ = right;
 }
 void TimelineView::extend(Milliseconds time) {
     if (anchor_)

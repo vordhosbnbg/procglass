@@ -1,16 +1,27 @@
 #pragma once
-#include "app/Appearance.hpp"
+#include "app/SettingsDialog.hpp"
 #include <SDL3/SDL_video.h>
+#include <algorithm>
 #include <array>
 
 namespace procglass {
 enum class WindowAction { none, minimize, toggleMaximize, close };
 
+struct WindowState {
+    bool customBar{true}, maximized{}, focused{true};
+};
+
+struct TitleBarInput {
+    WindowAction window{};
+    bool toggleFollow{}, toggleEdit{};
+};
+
 class TitleBar {
   public:
-    WindowAction draw(bool maximized, bool focused, const Appearance& appearance, double now);
+    TitleBarInput draw(WindowState window, Appearance& appearance, double now, bool following, bool editing,
+                       SettingsDialog& settings, WorkloadCaptureStatus capture);
     [[nodiscard]] bool moving() const {
-        return hover_[0].moving() || hover_[1].moving() || hover_[2].moving();
+        return std::ranges::any_of(hover_, &EasedValue::moving);
     }
     [[nodiscard]] float height() const {
         return height_;
@@ -18,7 +29,7 @@ class TitleBar {
     [[nodiscard]] SDL_HitTestResult hit(int x, int y, int width, int height, bool maximized) const;
 
   private:
-    std::array<EasedValue, 3> hover_;
-    float height_{34}, buttonWidth_{42}, edge_{5};
+    std::array<EasedValue, 5> hover_;
+    float height_{34}, controlsWidth_{240}, edge_{5};
 };
 } // namespace procglass

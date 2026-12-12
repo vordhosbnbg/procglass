@@ -13,8 +13,7 @@ class SettingsDialog {
     bool takePreferencesChanged() {
         return std::exchange(preferencesChanged_, false);
     }
-    static float buttonSize();
-    void draw(ImVec2 buttonPosition, Appearance& appearance, double now, WorkloadCaptureStatus capture);
+    void draw(float buttonSize, Appearance& appearance, double now, WorkloadCaptureStatus capture);
     [[nodiscard]] SamplingInterval samplingInterval() const {
         return samplingInterval_;
     }

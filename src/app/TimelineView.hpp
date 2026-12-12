@@ -31,12 +31,19 @@ class TimelineView {
     [[nodiscard]] bool following() const {
         return !right_;
     }
+    [[nodiscard]] bool targetingLive() const {
+        return zoom_ ? zoom_->followEdge : following();
+    }
     [[nodiscard]] Milliseconds duration() const {
         return duration_;
     }
     void follow() {
         zoom_.reset();
         right_.reset();
+    }
+    void pause(Milliseconds right) {
+        zoom_.reset();
+        right_ = right;
     }
     void easeNavigationFrom(TimeRange previous, Milliseconds latest, Milliseconds oldest, double now, bool animate);
     [[nodiscard]] Milliseconds targetDuration() const;
