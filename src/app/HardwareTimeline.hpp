@@ -58,8 +58,8 @@ class HardwareTimeline {
     }
     [[nodiscard]] bool animating() const {
         return titleBar_.moving() || view_.zooming() || appearance_.moving() || settings_.moving() ||
-               inspectorOpacity_.moving() || reservedLines_.moving() || stackMix_.moving() ||
-               (!editing_ && view_.following() && liveEdge_.moving());
+               inspectorOpacity_.moving() || reservedLines_.moving() || stackMix_.moving() || editor_.scrolling() ||
+               (view_.following() && liveEdge_.moving());
     }
     [[nodiscard]] TimeRange displayedRange() const {
         return displayedRange_;
@@ -87,6 +87,7 @@ class HardwareTimeline {
         return grab_.has_value();
     }
     void cancelDrag() {
+        editor_.cancelDrag();
         grab_.reset();
         dragging_ = false;
     }

@@ -13,7 +13,7 @@ struct WindowState {
 
 struct TitleBarInput {
     WindowAction window{};
-    bool toggleFollow{}, toggleEdit{};
+    bool toggleFollow{}, toggleEdit{}, addGraph{};
 };
 
 class TitleBar {

@@ -373,78 +373,125 @@ bool wideChartInput(const procglass::HardwareHistory& history, bool withGpu) {
     return true;
 }
 
-bool editGraphRows() {
+bool editGraphRows(const procglass::HardwareHistory& history) {
     using namespace procglass;
-    GraphEditor editor;
-    GraphLayout layout;
-    layout.rows.emplace(
+    using namespace std::chrono_literals;
+    HardwareTimeline timeline;
+    timeline.appearance().animateTransitions = false;
+    timeline.appearance().apply(true);
+    DesktopPreferences preferences;
+    preferences.graphs.rows.emplace(
         std::initializer_list<GraphSpec>{{Resource::cpu, {}}, {Resource::memory, {}}, {Resource::disk, "two"}});
+    preferences.toggleTray(Resource::disk, "two");
+    timeline.setPreferences(preferences);
+    const auto& saved = timeline.settings().preferences;
     DeviceNames devices{"a", "", {}, {{"a", "one", DeviceKind::disk}, {"b", "two", DeviceKind::disk}}};
-    int focused = 1;
     auto& io = ImGui::GetIO();
-    ImVec2 origin;
-    float width{}, height{}, step{};
-    bool popup{};
+    io.DisplaySize = {1100, 800};
     auto frame = [&] {
         ImGui::NewFrame();
-        ImGui::SetNextWindowPos({0, 0});
-        ImGui::SetNextWindowSize({580, 420});
-        ImGui::Begin("Graph editor fixture", nullptr, ImGuiWindowFlags_NoTitleBar);
-        origin = ImGui::GetCursorScreenPos();
-        width = ImGui::GetContentRegionAvail().x;
-        height = ImGui::GetFrameHeight();
-        step = ImGui::GetFrameHeightWithSpacing();
-        editor.draw(layout, devices, resolveGraphs(layout, devices), focused);
-        popup = ImGui::IsPopupOpen("Available graphs");
-        ImGui::End();
+        timeline.draw(history, 60s, devices);
         ImGui::Render();
     };
-    auto move = [&](float x, float y) {
-        io.AddMousePosEvent(x, y);
+    auto move = [&](ImVec2 p) {
+        io.AddMousePosEvent(p.x, p.y);
         frame();
     };
     auto button = [&](bool down) {
         io.AddMouseButtonEvent(0, down);
         frame();
     };
-    frame();
-    frame();
-    auto drag = [&](bool cancel) {
-        const auto x = origin.x + height * .5f;
-        move(x, origin.y + step * 3 + height * .5f);
+    auto click = [&](ImVec2 p) {
+        move(p);
         button(true);
-        move(x + 12, origin.y + step * 3 + height * .5f);
-        frame();
-        move(x, origin.y + step + height * .2f);
-        frame();
-        if (cancel) {
-            io.AddKeyEvent(ImGuiKey_Escape, true);
-            frame();
-            io.AddKeyEvent(ImGuiKey_Escape, false);
-            frame();
-        }
         button(false);
         frame();
     };
-    drag(true);
-    if (layout.rows->front().resource != Resource::cpu || focused != 1)
-        return false;
-    drag(false);
-    if (layout.rows->front().device != "two" || focused != 2)
-        return false;
-    for (int count = 3; count > 0; --count) {
-        move(origin.x + width - height * .5f, origin.y + step * count + height * .5f);
-        button(true);
-        button(false);
+    frame();
+    frame();
+    auto* host = ImGui::FindWindowByName("Hardware history");
+    auto* bar = ImGui::FindWindowByName("ProcGlass title bar");
+    auto title = [&](const char* name) {
+        ImGui::ActivateItemByID(bar->GetID(name));
         frame();
-        if (layout.rows->size() != static_cast<std::size_t>(count - 1))
-            return false;
-    }
-    move(origin.x + height * .5f, origin.y + height * .5f);
-    button(true);
+        frame();
+    };
+    click(plottedRow(timeline, 1).GetCenter());
+    const auto pin = timeline.view().selection();
+    if (!pin || timeline.focus() != Resource::memory)
+        return false;
+    title("Edit graphs");
+    if (!timeline.editing() || timeline.takePreferencesChanged())
+        return false;
+    const auto pinned = [&] {
+        return timeline.focus() == Resource::memory && timeline.view().selection() &&
+               timeline.view().selection()->begin == pin->begin;
+    };
+    const float left = host->DC.CursorStartPos.x + ImGui::GetFrameHeight() * .5f;
+    const auto top = plottedRow(timeline, 0).GetCenter();
+    const auto bottom = plottedRow(timeline, 2).GetCenter();
+    // Editing consumes plot gestures without changing the inspection that will be restored.
+    click(top);
+    if (!pinned())
+        return false;
+    auto preview = [&](ImVec2 from) {
+        move(from);
+        button(true);
+        move(top);
+        frame();
+        // Inspect the painted positions by original graph index, before any preference write.
+        return plottedRow(timeline, 2).Contains(top) && plottedRow(timeline, 1).Contains(bottom) &&
+               saved == preferences && !timeline.takePreferencesChanged();
+    };
+    if (!preview({left, bottom.y}))
+        return false;
+    io.AddKeyEvent(ImGuiKey_Escape, true);
+    frame();
+    io.AddKeyEvent(ImGuiKey_Escape, false);
+    frame();
+    button(false);
+    if (!timeline.editing() || !plottedRow(timeline, 2).Contains(bottom) || !pinned() || !preview(bottom))
+        return false;
     button(false);
     frame();
-    return popup && focused == 0;
+    if (!timeline.takePreferencesChanged() || saved.graphs.rows->front().device != "two" ||
+        saved.trayEnabled(Resource::disk, "two") || !pinned())
+        return false;
+    title("Edit graphs");
+    if (timeline.editing() || !pinned())
+        return false;
+    title("Edit graphs");
+    for (int count = 3; count > 0; --count) {
+        click({io.DisplaySize.x - left, plottedRow(timeline, count - 1).GetCenter().y});
+        if (saved.graphs.rows->size() != static_cast<std::size_t>(count - 1))
+            return false;
+    }
+    title("Add graph");
+    const auto& popups = ImGui::GetCurrentContext()->OpenPopupStack;
+    if (popups.empty() || popups.back().PopupId != host->GetID("Available graphs"))
+        return false;
+    const auto popup = popups.back().Window;
+    click({popup->DC.CursorStartPos.x + 10, popup->DC.CursorStartPos.y + ImGui::GetTextLineHeight() * .5f});
+    if (!timeline.editing() || saved.graphs.rows->size() != 1 || saved.graphs.rows->front().resource != Resource::cpu ||
+        plottedRow(timeline, 0).GetHeight() <= 0)
+        return false;
+
+    // Drag beyond the visible rows while paused. The first edit binds the default disk by device ID.
+    preferences = {};
+    preferences.toggleTray(Resource::disk, {});
+    timeline.setPreferences(preferences);
+    io.DisplaySize.y = 270;
+    frame();
+    frame();
+    move(plottedRow(timeline, 0).GetCenter());
+    button(true);
+    move({top.x, host->InnerRect.Max.y - 3});
+    for (int i = 0; i < 100 && timeline.animating(); ++i)
+        frame();
+    button(false);
+    frame();
+    return timeline.scrollY() > 0 && saved.graphs.rows && saved.graphs.rows->back().resource == Resource::cpu &&
+           !saved.trayEnabled(Resource::disk, "one");
 }
 bool middlePan(const procglass::HardwareHistory& history, bool animate) {
     using namespace std::chrono_literals;
@@ -1795,7 +1842,7 @@ int main() {
         std::fputs("The chart tray toggle failed in the wide or compact layout\n", stderr);
         return 1;
     }
-    if (!editGraphRows()) {
+    if (!editGraphRows(history)) {
         std::fputs("Edit-mode reorder, cancellation, removal or empty picker failed\n", stderr);
         return 1;
     }

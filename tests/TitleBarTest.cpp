@@ -12,9 +12,11 @@ bool checkTargets(float scale) {
     appearance.apply(true);
     TitleBar bar;
     SettingsDialog settings;
+    bool editing = false;
     auto frame = [&](bool maximized = false) {
         ImGui::NewFrame();
-        const auto action = bar.draw({.maximized = maximized}, appearance, ImGui::GetTime(), true, false, settings, {});
+        const auto action =
+            bar.draw({.maximized = maximized}, appearance, ImGui::GetTime(), true, editing, settings, {});
         ImGui::Render();
         return action;
     };
@@ -42,7 +44,12 @@ bool checkTargets(float scale) {
             return false;
     }
     const float right = io.DisplaySize.x - 3 * button - std::round(bar.height() * .25f);
-    for (int i = 0; i < 3; ++i) {
+    const float add = right - 3.5f * bar.height();
+    if (bar.hit(add, y, 800, 500, false) != SDL_HITTEST_DRAGGABLE)
+        return false;
+    editing = true;
+    frame();
+    for (int i = -1; i < 3; ++i) {
         const auto x = right - (2.5f - i) * bar.height();
         if (bar.hit(x, y, 800, 500, false) != SDL_HITTEST_NORMAL)
             return false;
@@ -52,8 +59,8 @@ bool checkTargets(float scale) {
         frame();
         io.AddMouseButtonEvent(0, false);
         const auto input = frame();
-        if (input.window != WindowAction::none || input.toggleFollow != (i == 0) || input.toggleEdit != (i == 1) ||
-            settings.open() != (i == 2))
+        if (input.window != WindowAction::none || input.addGraph != (i == -1) || input.toggleFollow != (i == 0) ||
+            input.toggleEdit != (i == 1) || settings.open() != (i == 2))
             return false;
     }
     io.AddKeyEvent(ImGuiKey_Escape, true);

@@ -6,6 +6,13 @@
 
 namespace procglass {
 namespace {
+void drawPlus(ImVec2 center, float size, ImU32 color) {
+    auto* draw = ImGui::GetWindowDrawList();
+    const float r = size * .24f, stroke = std::max(1.5f, size * .065f);
+    draw->AddLine({center.x - r, center.y}, {center.x + r, center.y}, color, stroke);
+    draw->AddLine({center.x, center.y - r}, {center.x, center.y + r}, color, stroke);
+}
+
 void drawLive(ImVec2 center, float size, ImU32 color) {
     auto* draw = ImGui::GetWindowDrawList();
     const float stroke = std::max(1.25f, size * .055f);
@@ -55,10 +62,11 @@ TitleBarInput TitleBar::draw(WindowState window, Appearance& appearance, double 
     const float unit = std::max(1.f, ImGui::GetStyle().FramePadding.y);
     height_ = std::ceil(std::max(em * 2.1f, ImGui::GetFrameHeight() + 2 * unit));
     // Shrink the entire control group together when the title has run out of space.
-    const float slot = std::min(height_, vp->Size.x / (window.customBar ? 7.5f : 3.5f));
+    const int tools = editing ? 4 : 3;
+    const float slot = std::min(height_, vp->Size.x / (tools + (window.customBar ? 4.5f : .5f)));
     const float buttonWidth = window.customBar ? std::round(slot * 1.25f) : 0.f;
     const float gap = std::round(slot * .25f);
-    controlsWidth_ = 3 * buttonWidth + gap + 3 * slot;
+    controlsWidth_ = 3 * buttonWidth + gap + tools * slot;
     edge_ = std::clamp(unit + 2.f, 3.f, height_ / 4.f);
     ImGui::SetNextWindowPos(vp->Pos);
     ImGui::SetNextWindowSize({vp->Size.x, height_});
@@ -76,7 +84,7 @@ TitleBarInput TitleBar::draw(WindowState window, Appearance& appearance, double 
     const auto pos = ImGui::GetWindowPos();
     const float mid = pos.y + height_ * .5f;
     const float start = pos.x + vp->Size.x - controlsWidth_;
-    const float windowStart = start + 3 * slot + gap;
+    const float windowStart = start + tools * slot + gap;
     if (window.customBar) {
         draw->PushClipRect(pos, {start, pos.y + height_}, true);
         const float r = em * .43f;
@@ -94,28 +102,36 @@ TitleBarInput TitleBar::draw(WindowState window, Appearance& appearance, double 
         const float separator = windowStart - gap * .5f;
         draw->AddLine({separator, mid - slot * .24f}, {separator, mid + slot * .24f}, colors.divider);
     }
-    const bool focusControls = !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) &&
-                               ImGui::Shortcut(ImGuiKey_F10, ImGuiInputFlags_RouteGlobal);
-    if (focusControls) {
+    TitleBarInput input;
+    const float size = std::max(1.f, std::round(slot * .82f));
+    int index = 0;
+    const auto position = [&] {
+        ImGui::SetCursorScreenPos(
+            {std::round(start + index++ * slot + (slot - size) * .5f), std::round(mid - size * .5f)});
+    };
+    if (editing) {
+        position();
+        const auto& rows = settings.preferences.graphs.rows;
+        ImGui::BeginDisabled(rows && rows->size() >= GraphLayout::limit);
+        input.addGraph = iconButton("Add graph", {size, size}, false, drawPlus);
+        ImGui::SetItemTooltip("Add graph");
+        ImGui::EndDisabled();
+    }
+    if (!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) &&
+        ImGui::Shortcut(ImGuiKey_F10, ImGuiInputFlags_RouteGlobal)) {
         ImGui::SetWindowFocus();
         ImGui::SetKeyboardFocusHere();
         ImGui::SetNavCursorVisible(true);
     }
-    TitleBarInput input;
-    const float size = std::max(1.f, std::round(slot * .82f));
-    const auto position = [&](int index) {
-        ImGui::SetCursorScreenPos(
-            {std::round(start + index * slot + (slot - size) * .5f), std::round(mid - size * .5f)});
-    };
-    position(0);
+    position();
     input.toggleFollow =
         iconButton("Follow live", {size, size}, following, drawLive, &hover_[3], now, appearance.animateTransitions);
     ImGui::SetItemTooltip("%s", following ? "Pause live scrolling" : "Follow live");
-    position(1);
+    position();
     input.toggleEdit =
         iconButton("Edit graphs", {size, size}, editing, drawPencil, &hover_[4], now, appearance.animateTransitions);
     ImGui::SetItemTooltip("%s", editing ? "Done editing" : "Edit graphs");
-    position(2);
+    position();
     settings.draw(size, appearance, now, capture);
     constexpr const char* labels[]{"Minimize", "Maximize", "Close"};
     constexpr WindowAction actions[]{WindowAction::minimize, WindowAction::toggleMaximize, WindowAction::close};
