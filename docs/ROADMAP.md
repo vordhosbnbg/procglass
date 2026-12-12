@@ -34,6 +34,10 @@ The `linux-clang-release` preset passed 30/30 tests. A separate headless Clang D
 
 **2026-12-12 · Independent GPU peaks, 0.15.11** Apply the activity peak setting separately to Execution and DRAM BW. Rank up to three raw peaks per series plus the independent temperature labels. Place the strongest label from both activity series before their lower-ranked peaks, with one shared collision check. Other charts keep their shared activity limit. The `linux-clang-release` preset passed 30/30 tests, including all 16 combinations of activity and thermal limits, coincident peaks and cached versus fresh draws. Physical display and Windows checks were not repeated.
 
+**2026-12-12 · Independent GPU contributors, 0.15.12** Rank NVML per-process SM activity under Execution and memory activity under DRAM BW in the timeline and Plasma tray. Apply the hover limit per list. Preserve the observation time, resolve each PID once, and rank both fields in one pass without an extra driver call or a larger client record. Neither field measures an exact share of the 100 ms device counter. Busy-only mode keeps its SM list and VRAM keeps its separate byte ranking.
+
+The `linux-clang-release` preset passed 30/30 tests and a headless Clang Debug build without the local profile passed 21/21. Tests cover different leaders in the two lists, one-sided missing data, duplicate records, PID reuse, gaps, tooltip text and tray selection. A CUDA load exercised the live NVML fallback under Xvfb with software Vulkan. An existing ProcGlass session held the profiler, so the dual-counter tooltip was verified with controlled observations. Native Plasma rendering and Windows were not retested.
+
 ### R-013 · Follow application events through a scene load or build
 
 **Depends on** R-011, R-012. **Area** Instrumentation and UX.

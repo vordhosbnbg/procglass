@@ -38,29 +38,35 @@ int trayExtent() {
 }
 using namespace std::chrono_literals;
 constexpr unsigned contributorNameLimit = 56;
-using ContributorLines = std::array<char, 32 + 3 * (contributorNameLimit + Label{}.size() + 4)>;
+using ContributorLines = std::array<char, 2 * (48 + 3 * (contributorNameLimit + Label{}.size() + 4))>;
 ContributorLines formatContributors(const WorkloadHistory& work, const ContributorList& ranked, unsigned count,
-                                    TrayReading reading, bool showBusyLabel) {
+                                    TrayReading reading, const ContributorList* memory) {
     ContributorLines lines{};
     auto* out = lines.data();
-    if (showBusyLabel && !ranked.rows(count).empty())
-        out += std::snprintf(out, lines.size(), "Per-process SM activity");
-    for (const auto& entry : ranked.rows(count)) {
-        auto name = work.metadata(entry.subject.slot).name().substr(0, contributorNameLimit);
-        const char* valid = name.data();
-        if (!name.empty() && !g_utf8_validate(name.data(), name.size(), &valid))
-            name = name.substr(0, valid - name.data());
-        if (name.empty())
-            name = "Process";
-        if (out != lines.data())
-            *out++ = '\n';
-        for (const auto ch : name)
-            *out++ = (static_cast<unsigned char>(ch) < 32 || ch == '<' || ch == '>') ? ' ' : ch;
-        const auto formatted =
-            formatValue(reading.cpuCapacity > 0 ? entry.amount / reading.cpuCapacity : entry.amount, reading.unit);
-        const auto len = std::snprintf(out, lines.data() + lines.size() - out, " - %s", formatted.data());
-        out += std::min<std::ptrdiff_t>(len, lines.data() + lines.size() - out - 1);
-    }
+    const auto append = [&](const ContributorList& ranked, const char* heading) {
+        if (heading && !ranked.rows(count).empty())
+            out +=
+                std::snprintf(out, lines.data() + lines.size() - out, "%s%s", out == lines.data() ? "" : "\n", heading);
+        for (const auto& entry : ranked.rows(count)) {
+            auto name = work.metadata(entry.subject.slot).name().substr(0, contributorNameLimit);
+            const char* valid = name.data();
+            if (!name.empty() && !g_utf8_validate(name.data(), name.size(), &valid))
+                name = name.substr(0, valid - name.data());
+            if (name.empty())
+                name = "Process";
+            if (out != lines.data())
+                *out++ = '\n';
+            for (const auto ch : name)
+                *out++ = (static_cast<unsigned char>(ch) < 32 || ch == '<' || ch == '>') ? ' ' : ch;
+            const auto formatted =
+                formatValue(reading.cpuCapacity > 0 ? entry.amount / reading.cpuCapacity : entry.amount, reading.unit);
+            const auto len = std::snprintf(out, lines.data() + lines.size() - out, " - %s", formatted.data());
+            out += std::min<std::ptrdiff_t>(len, lines.data() + lines.size() - out - 1);
+        }
+    };
+    append(ranked, memory ? "Execution · SM activity" : nullptr);
+    if (memory)
+        append(*memory, "DRAM BW · memory activity");
     return lines;
 }
 } // namespace
@@ -361,8 +367,12 @@ void PlasmaTray::refreshTooltips(const CpuHistory& cpu, const HardwareHistory& h
         // Per-process busy time is not a share of the device instruction rate.
         if (count && workloads && std::isfinite(reading.value) && item->row.resource != Resource::network &&
             (item->row.resource != Resource::cpu || reading.cpuCapacity > 0))
-            if (const auto* ranked = trayContributors(item->ranking, *workloads, item->scope, end))
-                details = formatContributors(*workloads, *ranked, count, reading, counters);
+            if (const auto* ranked = trayContributors(item->ranking, *workloads, item->scope, end)) {
+                const auto* memory = counters ? trayContributors(item->ranking, *workloads, item->scope, end,
+                                                                 ClientMetric::memoryActivity)
+                                              : nullptr;
+                details = formatContributors(*workloads, *ranked, count, reading, memory);
+            }
         item->tooltipChanged = heading != item->tooltipTitle || details != item->tooltipDetails;
         item->tooltipTitle = heading;
         item->tooltipDetails = details;

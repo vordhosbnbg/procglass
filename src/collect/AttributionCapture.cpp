@@ -235,7 +235,7 @@ void AttributionCapture::observeClients(Resource resource, std::size_t device, M
                 history_.metadata(older).process == history_.metadata(newer).process)
                 subject = newer;
         }
-        clientValues_.push_back({client.pid, subject, client.amount});
+        clientValues_.emplace_back(client.pid, subject, client.amount, client.memoryPercent);
     }
     (void)history_.recordClients(resource, device, time, clientValues_, available, complete, omitted);
 }

@@ -3,10 +3,12 @@
 #include "core/WorkloadHistory.hpp"
 
 namespace procglass {
+enum class ClientMetric { primary, memoryActivity };
 struct ContributorScope {
     Resource resource{};
     SubjectRef lane{}, member{};
     std::size_t device{primaryIoDevice};
+    bool gpuCounters{};
     bool operator==(const ContributorScope&) const = default;
 };
 [[nodiscard]] SubjectKind contributorKind(const WorkloadHistory& work, ContributorScope scope);
@@ -15,14 +17,14 @@ class HoverContributors {
   public:
     const ContributorList& prepare(const WorkloadHistory& work, const WorkFrame& frame, ContributorScope scope);
     const ContributorList& prepareDevice(const WorkloadHistory& work, const DeviceWorkFrame& frame,
-                                         ContributorScope scope);
+                                         ContributorScope scope, ClientMetric metric = ClientMetric::primary);
 
   private:
     const WorkloadHistory* history_{};
     std::uint64_t revision_{};
     std::uint64_t frameId_{};
     ContributorScope scope_;
-    ContributorList list_;
+    ContributorList list_, memoryActivity_;
     std::vector<double> totals_;
 };
 

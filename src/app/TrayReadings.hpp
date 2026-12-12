@@ -51,16 +51,19 @@ inline TrayReading latestReading(const CpuHistory& cpu, const HardwareHistory& h
 }
 
 inline const ContributorList* trayContributors(HoverContributors& ranking, const WorkloadHistory& history,
-                                               ContributorScope scope, Milliseconds end) {
+                                               ContributorScope scope, Milliseconds end,
+                                               ClientMetric metric = ClientMetric::primary) {
     if (usesGpuAdapter(scope.resource) && history.hasClientObservations(scope.resource, scope.device)) {
         const auto* reading = history.deviceObservation(scope.resource, scope.device, end).reading;
         const auto frames = history.frameCount();
         const auto scan = frames ? history.frame(frames - 1).end - history.frame(frames - 1).begin : 0ms;
         const auto window = std::max(scope.resource == Resource::gpu ? 2000ms : 4000ms, 2 * scan);
         if (reading && reading->available && end - reading->begin <= window)
-            return &ranking.prepareDevice(history, *reading, scope);
+            return &ranking.prepareDevice(history, *reading, scope, metric);
         return nullptr;
     }
+    if (metric == ClientMetric::memoryActivity)
+        return nullptr;
     const auto kind = contributorKind(history, scope);
     const auto count = history.frameCount(kind);
     if (!count)

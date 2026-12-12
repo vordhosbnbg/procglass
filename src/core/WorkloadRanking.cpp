@@ -96,25 +96,40 @@ const ContributorList& HoverContributors::prepare(const WorkloadHistory& work, c
     return list_;
 }
 const ContributorList& HoverContributors::prepareDevice(const WorkloadHistory& work, const DeviceWorkFrame& frame,
-                                                        ContributorScope scope) {
+                                                        ContributorScope scope, ClientMetric metric) {
+    // The two GPU signals have the same timestamp and lifetime checks. Rank them in
+    // one pass so changing sections never evicts the other result from the cache.
+    const auto& result = metric == ClientMetric::memoryActivity ? memoryActivity_ : list_;
     if (history_ == &work && revision_ == work.publicationId() && frameId_ == frame.id && scope_ == scope)
-        return list_;
+        return result;
     history_ = &work;
     revision_ = work.publicationId();
     frameId_ = frame.id;
     scope_ = scope;
     list_ = {};
-    list_.measured = frame.available && frame.complete;
+    list_.measured = frame.available && frame.complete && !frame.count;
     list_.partial = frame.available && !frame.complete;
     list_.omitted = frame.omitted;
+    memoryActivity_ = scope.resource == Resource::gpu ? list_ : ContributorList{};
+    if (!frame.available)
+        return result;
+    const auto add = [&](ContributorList& list, SubjectSlot subject, double amount) {
+        if (!std::isfinite(amount)) {
+            list.partial = true;
+            ++list.omitted;
+        } else if (subject == noSubject)
+            ++list.unresolved;
+        else
+            list.add({work.metadata(subject).ref, amount});
+    };
     for (auto part : work.clients(scope.resource, scope.device, frame))
         for (const auto& client : part) {
-            if (client.subject == noSubject)
-                ++list_.unresolved;
-            else
-                list_.add({work.metadata(client.subject).ref, client.amount});
+            add(list_, client.subject, client.amount);
+            if (scope.resource == Resource::gpu)
+                add(memoryActivity_, client.subject,
+                    client.memoryPercent <= 100 ? client.memoryPercent / 100. : noReading);
         }
-    return list_;
+    return result;
 }
 
 void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory& hardware, Milliseconds latest,

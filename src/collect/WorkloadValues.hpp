@@ -2,6 +2,7 @@
 #include "core/GraphLayout.hpp"
 #include "core/ProcessKey.hpp"
 #include "core/WorkloadHistory.hpp"
+#include <cmath>
 
 namespace procglass {
 struct ProcessIo {
@@ -55,13 +56,33 @@ using GpuClientScan = std::array<AdapterClients, GpuPercentages::capacity>;
 
 struct GpuClientAmount {
     unsigned pid{};
+    // NVML framebuffer activity is a percentage, independent of VRAM residency.
+    std::uint8_t memoryPercent{GpuPercentages::missing};
     double amount{};
+    GpuClientAmount() = default;
+    GpuClientAmount(unsigned pid, double amount, std::uint8_t memory = GpuPercentages::missing)
+        : pid(pid), memoryPercent(memory), amount(amount) {}
 };
 struct GpuUsagePoint {
     Microseconds time;
     GpuClientAmount client;
 };
 struct GpuUsageBatch {
+    // The driver can report one usable field even when the other is unsupported.
+    // Merge duplicate PID/timestamp records field by field after sorting.
+    void append(Microseconds time, unsigned pid, unsigned sm, unsigned memory) {
+        if (sm > 100 && memory > 100) {
+            ++omitted;
+            return;
+        }
+        if (points.empty() || points.back().time != time || points.back().client.pid != pid)
+            points.push_back({time, {pid, noReading}});
+        auto& client = points.back().client;
+        if (sm <= 100)
+            client.amount = std::fmax(client.amount, sm / 100.);
+        if (memory <= 100 && (client.memoryPercent == GpuPercentages::missing || memory > client.memoryPercent))
+            client.memoryPercent = static_cast<std::uint8_t>(memory);
+    }
     std::vector<GpuUsagePoint> points;
     std::optional<Microseconds> gap;
     unsigned omitted{};

@@ -220,6 +220,48 @@ bool exitedInvocation() {
            std::abs(past->samples.front().cpuCores - .2) < 1e-8 && history.metadata(slot).name() == "test" &&
            history.metadata(slot).invocationObserved == 220ms;
 }
+bool independentGpuActivity() {
+    constexpr auto time = 437123us;
+    GpuUsageBatch batch;
+    batch.append(time, 30, 85, 5);
+    batch.append(time, 30, 10, 20); // Duplicate PID, different maxima for each counter.
+    batch.append(time, 31, 15, 90);
+    batch.append(time, 32, 101, 70);
+    batch.append(time, 33, 50, 101);
+    batch.append(time, 34, 0, 0);
+    if (batch.points.size() != 5 || batch.omitted)
+        return false;
+    std::array<GpuClientAmount, 5> clients;
+    for (unsigned i = 0; i < clients.size(); ++i)
+        clients[i] = batch.points[i].client;
+    batch.append(time, 35, 101, 101);
+    if (batch.points.size() != 5 || batch.omitted != 1)
+        return false;
+
+    AttributionCapture capture(100, WorkloadHistory::fastFrameLimit);
+    std::array tasks{proc(30, 0, "compute"), proc(31, 0, "memory"), proc(32, 0, "memory-only"),
+                     proc(33, 0, "compute-only"), proc(34, 0, "idle")};
+    AttributionInput input{tasks, {.processScan = true, .source = WorkloadCounterSource::bpf}, {}, {}, 100ms};
+    for (unsigned tick = 1; tick <= 7; ++tick)
+        capture.observe(tick * 100ms, tick * 100ms, input);
+    capture.observeClients(Resource::gpu, 0, time, clients, true, true, 0);
+    WorkloadHistory reader;
+    capture.history().publishTo(reader);
+    const auto* frame = reader.deviceAt(Resource::gpu, 0, 400ms, 500ms);
+    if (!frame || frame->begin != time || frame->count != 5)
+        return false;
+    HoverContributors ranking;
+    const ContributorScope scope{.resource = Resource::gpu, .device = 0, .gpuCounters = true};
+    const auto& sm = ranking.prepareDevice(reader, *frame, scope);
+    const auto& memory = ranking.prepareDevice(reader, *frame, scope, ClientMetric::memoryActivity);
+    const auto matches = [&](const ContributorList& list, unsigned rank, unsigned pid, double value) {
+        return reader.metadata(list.ranked[rank].subject.slot).process.pid == pid && list.ranked[rank].amount == value;
+    };
+    return sm.count == 3 && memory.count == 3 && sm.rows(0).empty() && memory.rows(1).size() == 1 && sm.partial &&
+           memory.partial && sm.omitted == 1 && memory.omitted == 1 && matches(sm, 0, 30, .85) &&
+           matches(sm, 1, 33, .50) && matches(sm, 2, 31, .15) && matches(memory, 0, 31, .90) &&
+           matches(memory, 1, 32, .70) && matches(memory, 2, 30, .20);
+}
 bool delayedDeviceObservations() {
     AttributionCapture capture(100, WorkloadHistory::fastFrameLimit);
     std::array tasks{proc(30, 0, "test")};
@@ -234,7 +276,7 @@ bool delayedDeviceObservations() {
     WorkloadHistory reader;
     history.publishTo(reader);
     const std::array first{GpuClientAmount{30, .65}};
-    const std::array second{GpuClientAmount{30, .82}};
+    const std::array second{GpuClientAmount{30, .82, 41}};
     capture.observeClients(Resource::gpu, 0, 437123us, first, true, true, 0);
     capture.observeClients(Resource::gpu, 0, 541234us, second, true, true, 0);
     capture.observeClients(Resource::vram, 0, 513ms, {}, true, true, 0);
@@ -249,7 +291,9 @@ bool delayedDeviceObservations() {
         return false;
     HoverContributors hover;
     const auto ranked = hover.prepareDevice(reader, *a, {Resource::gpu, {}, {}, 0});
+    const auto missing = hover.prepareDevice(reader, *a, {Resource::gpu, {}, {}, 0}, ClientMetric::memoryActivity);
     const auto unresolved = hover.prepareDevice(reader, *b, {Resource::gpu, {}, {}, 0});
+    const auto reused = hover.prepareDevice(reader, *b, {Resource::gpu, {}, {}, 0}, ClientMetric::memoryActivity);
     const auto empty = hover.prepareDevice(reader, *memory, {Resource::vram, {}, {}, 0});
     std::array overlapping{tasks[0], tasks[0]};
     ++overlapping[1].key.started;
@@ -264,6 +308,7 @@ bool delayedDeviceObservations() {
         ambiguous ? hover.prepareDevice(history, *ambiguous, {Resource::gpu, {}, {}, 0}) : ContributorList{};
     return ranked.measured && ranked.count == 1 && ranked.ranked[0].amount == .65 &&
            reader.metadata(ranked.ranked[0].subject.slot).process.started + 1 == tasks[0].key.started &&
+           !missing.measured && missing.omitted == 1 && !missing.count && reused.unresolved == 1 && !reused.count &&
            unresolved.unresolved == 1 && !unresolved.count && empty.measured && !empty.count &&
            ambiguousRows.unresolved == 1 && !ambiguousRows.count;
 }
@@ -316,7 +361,7 @@ int main() {
         return 1;
     if (!exitedInvocation())
         return 1;
-    if (!delayedDeviceObservations())
+    if (!independentGpuActivity() || !delayedDeviceObservations())
         return 1;
     if (!schedulerContinuity())
         return 1;

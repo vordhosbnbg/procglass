@@ -62,8 +62,14 @@ struct DeviceContributors {
 struct DeviceClientValue {
     std::uint32_t pid{};
     SubjectSlot subject{noSubject};
+    std::uint8_t memoryPercent{GpuPercentages::missing};
     double amount{noReading};
+    DeviceClientValue() = default;
+    DeviceClientValue(std::uint32_t pid, SubjectSlot subject, double amount,
+                      std::uint8_t memory = GpuPercentages::missing)
+        : pid(pid), subject(subject), memoryPercent(memory), amount(amount) {}
 };
+static_assert(sizeof(DeviceClientValue) <= 16);
 struct DeviceWorkFrame {
     Microseconds begin{}, end{}; // A point observation has one microsecond of indexing width.
     std::uint64_t id{}, firstSample{};

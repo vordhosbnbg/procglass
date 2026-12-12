@@ -268,7 +268,7 @@ void SettingsDialog::draw(float size, Appearance& appearance, double now, Worklo
     countSlider("Temperature peak labels", preferences.temperaturePeakLabels,
                 "Maximum number of temperature peaks to label on each chart.");
     countSlider("Hover contributors", preferences.hoverContributors,
-                "Show ranked contributors from the workload scan under the pointer.");
+                "Show this many contributors per list. Execution and DRAM bandwidth have separate rankings.");
     ImGui::Separator();
     if (checkbox("Minimize to tray on close", preferences.minimizeToTrayOnClose))
         preferencesChanged_ = true;

@@ -227,7 +227,7 @@ void GpuSampler::readClientUsage(const TrackingSources& sources, GpuUsageBatches
         }
         auto samples = std::span(scratch).first(size);
         std::ranges::sort(samples, [](const auto& a, const auto& b) {
-            return std::tie(a.timestamp, a.pid, a.sm) < std::tie(b.timestamp, b.pid, b.sm);
+            return std::tie(a.timestamp, a.pid) < std::tie(b.timestamp, b.pid);
         });
         const auto returned = static_cast<unsigned long long>(
             duration_cast<Microseconds>(system_clock::now().time_since_epoch()).count());
@@ -240,15 +240,8 @@ void GpuSampler::readClientUsage(const TrackingSources& sources, GpuUsageBatches
                 continue;
             }
             cursor = std::max(cursor, record.timestamp);
-            if (record.sm > 100) {
-                ++out.omitted;
-                continue;
-            }
             const auto time = boot - (wall - Microseconds(record.timestamp));
-            if (!out.points.empty() && out.points.back().time == time && out.points.back().client.pid == record.pid)
-                out.points.back().client.amount = record.sm / 100.;
-            else
-                out.points.push_back({time, {record.pid, record.sm / 100.}});
+            out.append(time, record.pid, record.sm, record.memory);
         }
         device.cursor = cursor;
         if (out.points.empty() && out.omitted) {

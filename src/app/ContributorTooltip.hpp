@@ -65,7 +65,7 @@ inline void writeContributors(TooltipText& out, const WorkloadHistory* work, Con
         out.line(out.muted, "Workload capture is off");
     else if (!hasReading)
         out.line(out.muted, "No chart measurement at this time");
-    else if (!device && work->hasClientObservations(scope.resource, scope.device))
+    else if ((device && !device->available) || (!device && work->hasClientObservations(scope.resource, scope.device)))
         out.line(out.muted, "No client observation in this interval");
     else if (!frame && !device)
         out.line(out.muted, "No workload scan covers this time");
@@ -78,36 +78,46 @@ inline void writeContributors(TooltipText& out, const WorkloadHistory* work, Con
         if (unavailable)
             out.line(out.normal, "%s", unavailable);
         else {
-            const auto& list =
-                device ? ranking.prepareDevice(*work, *device, scope) : ranking.prepare(*work, *frame, scope);
-            const auto rows = list.rows(count);
-            if (scope.resource == Resource::gpu)
-                out.line(out.muted, "Sampled SM activity per process");
-            else if (scope.resource == Resource::vram)
-                out.line(out.muted, "Per-process VRAM snapshot");
             const auto unit = scope.resource == Resource::cpu    ? Unit::cores
                               : scope.resource == Resource::disk ? Unit::bytesPerSecond
                               : scope.resource == Resource::gpu  ? Unit::percent
                                                                  : Unit::bytes;
-            for (const auto& entry : rows) {
-                const auto& m = work->metadata(entry.subject.slot);
-                const auto name = m.name();
-                const auto value = formatValue(entry.amount, unit);
-                if (m.kind == SubjectKind::process)
-                    out.line(out.normal, "%.*s  PID %u   %s", int(name.size()), name.data(), m.process.pid,
-                             value.data());
-                else
-                    out.line(out.normal, "%.*s   %s", int(name.size()), name.data(), value.data());
+            const auto writeRows = [&](const ContributorList& list) {
+                const auto rows = list.rows(count);
+                for (const auto& entry : rows) {
+                    const auto& m = work->metadata(entry.subject.slot);
+                    const auto name = m.name();
+                    const auto value = formatValue(entry.amount, unit);
+                    if (m.kind == SubjectKind::process)
+                        out.line(out.normal, "%.*s  PID %u   %s", int(name.size()), name.data(), m.process.pid,
+                                 value.data());
+                    else
+                        out.line(out.normal, "%.*s   %s", int(name.size()), name.data(), value.data());
+                }
+                if (list.partial)
+                    out.line(out.muted, "Partial client measurement");
+                if (list.unresolved)
+                    out.line(out.muted, "%u clients with unresolved lifetimes", list.unresolved);
+                if (list.omitted)
+                    out.line(out.muted, "%u readings omitted", list.omitted);
+                if (rows.empty() && !list.unresolved)
+                    out.line(out.muted, "%s",
+                             list.measured ? "No positive contribution recorded" : "No attributed measurement");
+            };
+            const auto& primary =
+                device ? ranking.prepareDevice(*work, *device, scope) : ranking.prepare(*work, *frame, scope);
+            if (scope.gpuCounters && device) {
+                out.line(out.muted, "Execution · sampled SM activity");
+                writeRows(primary);
+                out.line(out.muted, "DRAM BW · sampled memory activity");
+                writeRows(ranking.prepareDevice(*work, *device, scope, ClientMetric::memoryActivity));
+            } else {
+                if (scope.resource == Resource::gpu)
+                    out.line(out.muted, "Sampled SM activity per process");
+                else if (scope.resource == Resource::vram)
+                    out.line(out.muted, "Per-process VRAM snapshot");
+                writeRows(primary);
             }
-            if (list.partial)
-                out.line(out.muted, "Partial client measurement");
-            if (list.unresolved)
-                out.line(out.muted, "%u clients with unresolved lifetimes", list.unresolved);
-            if (list.omitted)
-                out.line(out.muted, "%u readings omitted", list.omitted);
-            if (rows.empty() && !list.unresolved)
-                out.line(out.muted, "%s",
-                         list.measured ? "No positive contribution recorded" : "No attributed measurement");
         }
     }
 }

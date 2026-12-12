@@ -3,6 +3,7 @@
 #include "app/FrameWork.hpp"
 #include "app/HardwareTimeline.hpp"
 #include "app/PeakLabels.hpp"
+#include "app/TrayReadings.hpp"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -916,6 +917,51 @@ bool sameVertices(const ImDrawList& list, const std::vector<ImDrawVert>& expecte
     return list.VtxBuffer.size() == static_cast<int>(expected.size()) &&
            (expected.empty() ||
             std::memcmp(list.VtxBuffer.Data, expected.data(), expected.size() * sizeof(ImDrawVert)) == 0);
+}
+
+bool gpuContributorLists() {
+    using namespace procglass;
+    using namespace std::chrono_literals;
+    WorkloadHistory work;
+    work.beginFrame(0ms, 1s);
+    const auto compute = work.create(SubjectKind::process, noSubject, LaneBoundary::root);
+    const auto copy = work.create(SubjectKind::process, noSubject, LaneBoundary::root);
+    work.metadata(compute).command = "compute";
+    work.metadata(copy).command = "copy";
+    const std::array clients{DeviceClientValue{10, compute, .8, 20}, DeviceClientValue{11, copy, .2, 90}};
+    if (!work.recordClients(Resource::gpu, 0, 410ms, clients, true, true) ||
+        !work.recordClients(Resource::gpu, 0, 780ms, {}, false, false))
+        return false;
+    HoverContributors ranking;
+    const ContributorScope scope{.resource = Resource::gpu, .device = 0, .gpuCounters = true};
+    const auto tooltip = [&](bool counters, Milliseconds time) {
+        auto current = scope;
+        current.gpuCounters = counters;
+        const auto observation = hoveredContributors(&work, current, time, {0ms, 1s}, true, ranking);
+        ImGui::NewFrame();
+        ImGui::Begin("GPU hover fixture");
+        ImGui::LogToBuffer();
+        TooltipText text;
+        writeContributors(text, &work, current, ranking, 1, true, nullptr, observation);
+        std::string result{ImGui::GetCurrentContext()->LogBuffer.c_str()};
+        ImGui::LogFinish();
+        ImGui::End();
+        ImGui::Render();
+        return result;
+    };
+    const auto both = tooltip(true, 550ms);
+    const auto busy = tooltip(false, 550ms);
+    const auto gap = tooltip(true, 800ms);
+    const auto* execution = trayContributors(ranking, work, scope, 550ms);
+    const auto* memory = trayContributors(ranking, work, scope, 550ms, ClientMetric::memoryActivity);
+    return both.find("Execution") < both.find("compute") && both.find("compute") < both.find("DRAM BW") &&
+           both.find("DRAM BW") < both.find("copy") && both.contains("copy") &&
+           both.find("compute") == both.rfind("compute") && both.find("copy") == both.rfind("copy") &&
+           busy.contains("compute") && !busy.contains("DRAM BW") && !busy.contains("copy") &&
+           gap.contains("No client observation") && !gap.contains("compute") && !gap.contains("copy") && execution &&
+           memory && execution->ranked[0].subject.slot == compute && memory->ranked[0].subject.slot == copy &&
+           !trayContributors(ranking, work, scope, 800ms) &&
+           !trayContributors(ranking, work, scope, 800ms, ClientMetric::memoryActivity);
 }
 
 bool timedContributorHover() {
@@ -2100,7 +2146,7 @@ int main() {
     const bool peaksMatch = cachedChartGlyphs() && cachedPeakLabels();
     const bool retained = retainedOverview(history) && liveObservationCrossing();
     const bool hoverMatches = retainedHover();
-    const bool hoverBands = timedContributorHover() && ramAndDiskHoverIntervals() &&
+    const bool hoverBands = gpuContributorLists() && timedContributorHover() && ramAndDiskHoverIntervals() &&
                             cpuHoverBand(procglass::WorkloadCounterSource::bpf) &&
                             cpuHoverBand(procglass::WorkloadCounterSource::procfs);
     const bool pointerMatches = retainedPointer();

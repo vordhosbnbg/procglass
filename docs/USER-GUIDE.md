@@ -30,7 +30,7 @@ The **Contributors** view ranks the work recorded in a selected range. Open a co
 
 On Linux, use the member selector to inspect individual process lifetimes within a job. **Observed workloads** can filter a captured scan by executable, PID, or unit and shows the recorded command and ancestry. Service counters can include work from a process that started and exited between scans. [Capture cost and coverage](performance/attribution.md)
 
-**Settings → Hover contributors** sets the number of tooltip lines in the timeline and tray, from zero to three. CPU hover values in the timeline use cores. The Linux tray uses whole-machine percentages. Windows ranks RAM by process working set. Linux uses observed RSS. On Linux, Disk ranks units by read plus write throughput on the selected disk. On supported Linux NVIDIA drivers, GPU uses timestamped per-process utilization and VRAM uses a separate client memory snapshot. Network shows interface totals.
+**Settings → Hover contributors** sets the maximum number of contributors per list in the timeline and tray, from zero to three. CPU hover values in the timeline use cores. The Linux tray uses whole-machine percentages. Windows ranks RAM by process working set. Linux uses observed RSS. On Linux, Disk ranks units by read plus write throughput on the selected disk. On supported Linux NVIDIA drivers, GPU uses timestamped per-process utilization and VRAM uses a separate client memory snapshot. Network shows interface totals.
 
 The hover overlay marks the observed contributor interval. The latest BPF CPU, GPU, and VRAM contributor readings can extend to the visible edge until another observation or a recorded gap arrives. Missing contributor data leaves gaps unshaded.
 
@@ -91,7 +91,11 @@ On Linux with the BPF helper available, ProcGlass requests process CPU, cgroup m
 
 ## NVIDIA performance counters
 
-**Settings → NVIDIA performance counters** defaults to on for live Linux capture. When active, the GPU graph shows **Execution** and **DRAM BW** at 100 ms resolution. Execution divides executed thread instructions per second by the validated peak rate. DRAM BW compares device memory traffic to peak memory bandwidth. The tray shows execution. Process percentages still measure sampled SM activity, so they need not add up to execution. The interval inspector keeps ordinary busy time separate.
+**Settings → NVIDIA performance counters** defaults to on for live Linux capture. When active, the GPU graph shows **Execution** and **DRAM BW** at 100 ms resolution. Execution divides executed thread instructions per second by the validated peak rate. DRAM BW compares device memory traffic to peak memory bandwidth. The tray graph shows execution. The interval inspector keeps ordinary busy time separate.
+
+Hover the GPU graph or its tray icon to see two independent rankings. **Execution** ranks processes by sampled streaming multiprocessor (SM) activity. **DRAM BW** ranks them by sampled memory activity. For example, a limit of two can show two processes under each heading. VRAM ranks the amount of memory held separately.
+
+These rankings use [NVML process samples](https://docs.nvidia.com/deploy/nvml-api/latest/api/structnvmlProcessUtilizationSample__t.html). The timeline shows the driver’s observation time. The percentages describe activity during that sample and need not add up to either 100 ms device reading. A missing activity reading leaves the other ranking available.
 
 Only the [validated local build](BUILDING.md#local-nvidia-counter-profile) for one RTX 3080 Ti with driver 620.85.02 currently provides these counters. Public builds, other GPUs, missing permissions and a busy profiler use standard GPU readings. Settings shows whether the session is active. The hardware slider controls the normal charts and display cadence. The profiler keeps its fixed 100 ms resolution even at longer intervals.
 

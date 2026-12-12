@@ -152,12 +152,17 @@ std::array<char, 96> inspectionText(Milliseconds time, bool observed, bool hover
     return text;
 }
 bool hasChartReading(Resource resource, const std::array<double, 4>& readings) {
-    return std::isfinite(readings[0]) || (resource == Resource::disk && std::isfinite(readings[1]));
+    return std::isfinite(readings[0]) ||
+           ((resource == Resource::disk || resource == Resource::gpu) && std::isfinite(readings[1]));
 }
-ContributorScope contributorScope(GraphRow graph, const DeviceNames& devices) {
+ContributorScope contributorScope(GraphRow graph, const DeviceNames& devices, std::size_t counterSlot) {
     const bool namedDisk = graph.resource == Resource::disk &&
                            (graph.slot >= devices.disks.size() || devices.disks[graph.slot].name != devices.disk);
-    return {graph.resource, {}, {}, (usesGpuAdapter(graph.resource) || namedDisk) ? graph.slot : primaryIoDevice};
+    return {graph.resource,
+            {},
+            {},
+            (usesGpuAdapter(graph.resource) || namedDisk) ? graph.slot : primaryIoDevice,
+            graph.resource == Resource::gpu && rowFor(graph, counterSlot).first == Metric::gpuExecution};
 }
 const char* unavailableAttribution(Resource resource) {
     return resource == Resource::network ? "Per-interface process traffic unavailable" : nullptr;
@@ -299,7 +304,7 @@ bool HardwareTimeline::updateTooltip(ChartLayer& layer, TimeRange range, const D
     if (!cores && !count)
         return hide();
     TooltipInput input{};
-    input.scope = pane ? contributorScope(pane->graph, devices) : tracks.scope(hover.row);
+    input.scope = pane ? contributorScope(pane->graph, devices, counterSlot_) : tracks.scope(hover.row);
     input.workloads = count ? workloads : nullptr;
     input.reading =
         count && (pane ? hasChartReading(pane->graph.resource, pane->readings) : tracks.hasReading(hover.row));
@@ -1097,7 +1102,8 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
                 draw->AddLine({origin.x, rowBottom - 1}, {origin.x + width, rowBottom - 1}, colors.divider);
             const auto count = settings_.preferences.hoverContributors;
             const bool inspectContributors = !retain && count && hovered && mouse.y >= plotTop && mouse.y < plotEnd;
-            const auto scope = inspectContributors ? contributorScope(visible[i], devices) : ContributorScope{};
+            const auto scope =
+                inspectContributors ? contributorScope(visible[i], devices, counterSlot_) : ContributorScope{};
             const bool hasReading = inspectContributors && hasChartReading(visible[i].resource, readings);
             const auto contributors = hoveredContributors(inspectContributors ? workloads : nullptr, scope, time, range,
                                                           hasReading, hoverRanking_);
@@ -1192,7 +1198,7 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
             ImGui::TextUnformatted("Selection outside retained history");
         else if (!workloads || !supportsWorkloads()) {
             inspector_.draw(history, *selected, captured, focus_, visible[focusIndex_].slot, ioSlotAt(focusIndex_));
-            const auto scope = contributorScope(visible[focusIndex_], devices);
+            const auto scope = contributorScope(visible[focusIndex_], devices, counterSlot_);
             if (workloads && workloads->hasClientObservations(scope.resource, scope.device)) {
                 const auto* interval = point ? history.at(selected->begin) : nullptr;
                 const auto begin = interval ? interval->begin : selected->begin;
