@@ -12,7 +12,9 @@ Window rendering stops when minimized or closed to the tray. On KWin 6.8.4 a ful
 
 ### Tray sizing
 
-The tray uses the same graph backgrounds and resource colors as the window. Completed time columns advance in whole-pixel steps and retain their peak reading. CPU and GPU show utilization. RAM and VRAM show the fraction of capacity used. Disk and Network combine both directions on a fixed logarithmic throughput scale. Unavailable readings leave gaps.
+The tray uses the same graph backgrounds and resource colors as the window. Each column advances in whole-pixel steps. Its top pixel marks the peak reading in the resource color, with a muted fill below. A measured zero shows as a one-pixel baseline. Unavailable readings leave gaps.
+
+CPU and GPU show utilization. RAM and VRAM show the fraction of capacity used. Disk and Network combine both directions on a fixed logarithmic throughput scale.
 
 Windows receives 32 × 32 icons in the notification area. Launching the executable again brings back the existing timeline. On Linux, ProcGlass supplies a 64 × 64 bitmap by default. To match another panel's physical slot, set `PROCGLASS_TRAY_PIXELS` to its physical width in pixels (16–128) before launching.
 

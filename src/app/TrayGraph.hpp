@@ -31,9 +31,10 @@ class TrayGraph {
 
   private:
     template <class Peak> bool advanceColumns(Milliseconds end, Peak peak);
+    void drawColumns(int first);
     int extent_;
     Resource resource_;
-    Pixel background_, fill_;
+    Pixel background_{}, trace_, fill_;
     std::vector<Pixel> pixels_;
     std::array<std::uint8_t, maxExtent - 2> heights_{}; // Zero represents a gap.
     std::optional<Milliseconds::rep> completed_;

@@ -15,30 +15,25 @@ constexpr TrayGraph::Pixel pixel(unsigned rgb) {
     return {255, static_cast<std::uint8_t>(rgb >> 16), static_cast<std::uint8_t>(rgb >> 8),
             static_cast<std::uint8_t>(rgb)};
 }
-constexpr const GraphColors& graphColors(bool light) {
-    return light ? lightGraphColors : darkGraphColors;
-}
-TrayGraph::Pixel fillColor(bool light, Resource resource, TrayGraph::Pixel background) {
-    const auto primary = pixel(graphColors(light).resources[static_cast<unsigned>(resource)]);
-    for (unsigned i = 1; i < background.size(); ++i)
-        background[i] = static_cast<std::uint8_t>(background[i] + .38 * (primary[i] - background[i]));
-    return background;
-}
 } // namespace
 
 TrayGraph::TrayGraph(int extent, Resource resource, bool light)
-    : extent_(std::clamp(extent, minExtent, maxExtent)), resource_(resource),
-      background_(pixel(graphColors(light).background)), fill_(fillColor(light, resource_, background_)),
-      pixels_(extent_ * extent_, background_) {}
+    : extent_(std::clamp(extent, minExtent, maxExtent)), resource_(resource), pixels_(extent_ * extent_) {
+    setLightTheme(light);
+}
 
 void TrayGraph::setLightTheme(bool light) {
-    const auto background = pixel(graphColors(light).background);
+    const auto& colors = light ? lightGraphColors : darkGraphColors;
+    const auto background = pixel(colors.background);
     if (background == background_)
         return;
-    const auto previous = std::exchange(background_, background);
-    fill_ = fillColor(light, resource_, background_);
-    for (auto& pixel : pixels_)
-        pixel = pixel == previous ? background_ : fill_;
+    background_ = background;
+    trace_ = pixel(colors.resources[static_cast<unsigned>(resource_)]);
+    fill_ = background_;
+    for (unsigned i = 1; i < fill_.size(); ++i)
+        fill_[i] = static_cast<std::uint8_t>(background_[i] + .38 * (trace_[i] - background_[i]));
+    std::ranges::fill(pixels_, background_);
+    drawColumns(0);
 }
 
 void TrayGraph::reset() {
@@ -77,12 +72,20 @@ template <class Peak> bool TrayGraph::advanceColumns(Milliseconds end, Peak peak
         std::fill_n(row + retained, advanced, background_);
     }
 
-    for (int x = retained; x < columns; ++x) {
+    drawColumns(retained);
+    return true;
+}
+
+void TrayGraph::drawColumns(int first) {
+    const int columns = extent_ - 2;
+    for (int x = first; x < columns; ++x) {
+        if (!heights_[x])
+            continue;
         const int top = columns + 1 - heights_[x];
-        for (int y = top; y <= columns; ++y)
+        pixels_[top * extent_ + x + 1] = trace_;
+        for (int y = top + 1; y <= columns; ++y)
             pixels_[y * extent_ + x + 1] = fill_;
     }
-    return true;
 }
 
 bool TrayGraph::advance(const CpuHistory& history, Milliseconds end) {

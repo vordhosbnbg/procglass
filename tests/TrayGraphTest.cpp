@@ -1,4 +1,5 @@
 #include "app/TrayGraph.hpp"
+#include "app/ResourceColors.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -18,10 +19,11 @@ bool peaksGapsAndExpiration() {
         return false;
     const auto pixel = [&](int x, int y) { return graph.pixels()[y * graph.extent() + x]; };
     const auto background = pixel(0, 0);
-    const auto fill = pixel(28, 30);
-    if (fill == background || pixel(28, 29) != background || pixel(29, 30) != background || pixel(30, 1) != fill ||
-        pixel(30, 2) != fill || pixel(30, 30) != fill) {
-        std::cerr << "Tray pixels lost a uniform fill, a short peak, a gap, or measured zero\n";
+    const auto trace = pixel(28, 30);
+    const auto fill = pixel(30, 2);
+    if (trace == background || pixel(28, 29) != background || pixel(29, 30) != background || pixel(30, 1) != trace ||
+        fill == trace || fill == background || pixel(30, 30) != fill || pixel(29, 31) != background) {
+        std::cerr << "Tray pixels lost a one-pixel highlight, a short peak, a gap, or measured zero\n";
         return false;
     }
     if (!graph.advance(history, 33s))
@@ -107,6 +109,30 @@ bool themePreservesCoverageAndCadence() {
     return rebuilt.advance(history, 4s) && std::ranges::equal(pixels, rebuilt.pixels());
 }
 
+bool resourceHighlights() {
+    using namespace procglass;
+    CpuHistory history(1);
+    if (!history.append({0ms, 1s, .5}))
+        return false;
+    // Use the same half-height column for every palette entry.
+    for (const auto resource : defaultGraphOrder) {
+        TrayGraph graph(32, resource);
+        if (!graph.advance(history, 1s))
+            return false;
+        const auto pixels = graph.pixels();
+        for (const bool light : {false, true, false}) {
+            graph.setLightTheme(light);
+            const auto& colors = light ? lightGraphColors : darkGraphColors;
+            const auto trace = pixels[15 * 32 + 30];
+            const unsigned rgb = (trace[1] << 16) | (trace[2] << 8) | trace[3];
+            if (trace[0] != 255 || rgb != colors.resources[static_cast<unsigned>(resource)] ||
+                pixels[14 * 32 + 30] != pixels[0] || pixels[16 * 32 + 30] == trace || pixels[16 * 32 + 30] == pixels[0])
+                return false;
+        }
+    }
+    return true;
+}
+
 bool hardwareSources() {
     using namespace procglass;
     HardwareHistory producer(8), published(8);
@@ -158,6 +184,10 @@ int main() {
     }
     if (!themePreservesCoverageAndCadence()) {
         std::cerr << "Changing the tray theme moved the graph or lost its coverage\n";
+        return 1;
+    }
+    if (!resourceHighlights()) {
+        std::cerr << "Tray highlights must use the resource color in each theme\n";
         return 1;
     }
     if (!hardwareSources()) {
