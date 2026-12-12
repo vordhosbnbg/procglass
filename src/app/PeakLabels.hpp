@@ -13,13 +13,18 @@ struct PeakSeries {
     double limit;
     ImU32 color;
     float top, bottom;
+    bool separateActivity{};
+    enum class Group { chart, secondary, temperature };
+    [[nodiscard]] Group group() const {
+        return unit == Unit::celsius ? Group::temperature : separateActivity ? Group::secondary : Group::chart;
+    }
 };
 struct PeakLabelCounts {
     unsigned chart{}, temperature{};
     bool operator==(const PeakLabelCounts&) const = default;
 };
 struct RankedPeakLabels {
-    static constexpr unsigned limit = 2 * ChartPeaks::limit;
+    static constexpr unsigned limit = 3 * ChartPeaks::limit;
     std::array<ChartPeak, limit> peaks;
     unsigned count{};
     [[nodiscard]] std::span<const ChartPeak> entries() const {
@@ -27,24 +32,31 @@ struct RankedPeakLabels {
     }
 };
 inline RankedPeakLabels rankPeakLabels(std::span<const PeakSeries> series, PeakLabelCounts counts) {
-    ChartPeaks chart, temperature;
+    ChartPeaks chart, secondary, temperature;
     for (unsigned i = 0; i < series.size(); ++i) {
         const auto& s = series[i];
-        const bool thermal = s.unit == Unit::celsius;
+        const bool thermal = s.group() == PeakSeries::Group::temperature;
         if (!(thermal ? counts.temperature : counts.chart) || !(s.limit > 0) || !std::isfinite(s.limit))
             continue;
-        auto& candidates = thermal ? temperature : chart;
+        auto& candidates = thermal ? temperature : s.group() == PeakSeries::Group::secondary ? secondary : chart;
         for (auto p : s.peaks.entries()) {
             p.series = i;
             p.score = p.value / s.limit;
             candidates.add(p);
         }
     }
-    // Both groups share collision avoidance after each has selected its own candidates.
+    // Give each activity series a chance at its strongest label before placing
+    // lower-ranked peaks. All groups still share the same collision checks.
     RankedPeakLabels selected;
-    auto next = std::ranges::copy(chart.entries(counts.chart), selected.peaks.begin()).out;
-    next = std::ranges::copy(temperature.entries(counts.temperature), next).out;
-    selected.count = static_cast<unsigned>(next - selected.peaks.begin());
+    const auto primary = chart.entries(counts.chart), extra = secondary.entries(counts.chart);
+    for (std::size_t i = 0; i < std::max(primary.size(), extra.size()); ++i) {
+        if (i < primary.size())
+            selected.peaks[selected.count++] = primary[i];
+        if (i < extra.size())
+            selected.peaks[selected.count++] = extra[i];
+    }
+    for (const auto& peak : temperature.entries(counts.temperature))
+        selected.peaks[selected.count++] = peak;
     return selected;
 }
 class PeakLabelCache {
@@ -57,6 +69,7 @@ class PeakLabelCache {
     struct Input {
         ChartPeaks peaks;
         double scale{};
+        PeakSeries::Group group{};
     };
     struct Label {
         std::string_view prefix;

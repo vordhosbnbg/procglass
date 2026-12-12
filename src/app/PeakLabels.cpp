@@ -12,9 +12,10 @@ const RankedPeakLabels& PeakLabelCache::rank(std::span<const PeakSeries> series,
         const auto& source = series[i];
         const double scale = std::isfinite(source.limit) && source.limit > 0 ? source.limit : 0.;
         auto& last = inputs_[i];
-        if (last.scale == scale && (!scale || std::ranges::equal(last.peaks.entries(), source.peaks.entries())))
+        if (last.group == source.group() && last.scale == scale &&
+            (!scale || std::ranges::equal(last.peaks.entries(), source.peaks.entries())))
             continue;
-        last = {source.peaks, scale};
+        last = {source.peaks, scale, source.group()};
         changed = true;
     }
     if (changed) {

@@ -32,6 +32,8 @@ Two five-second idle trials per policy on the RTX 3080 Ti at 210/405 MHz measure
 
 The `linux-clang-release` preset passed 30/30 tests. A separate headless Clang Debug build without the private profile passed 21/21, and a mismatched input selected the fallback at configure time. Two Xvfb desktop launches with software Vulkan and real NVIDIA counters verified default activation, the profiler handle closing and reopening, and persistence across restart. A native recorder probe covered removing and restoring GPU tracking, 100 ms and ten-second hardware settings, and independent counter history. The new tray source was tested with raster fixtures. Physical Plasma presentation, suspend and Windows were not retested for this change.
 
+**2026-12-12 · Independent GPU peaks, 0.15.11** Apply the activity peak setting separately to Execution and DRAM BW. Rank up to three raw peaks per series plus the independent temperature labels. Place the strongest label from both activity series before their lower-ranked peaks, with one shared collision check. Other charts keep their shared activity limit. The `linux-clang-release` preset passed 30/30 tests, including all 16 combinations of activity and thermal limits, coincident peaks and cached versus fresh draws. Physical display and Windows checks were not repeated.
+
 ### R-013 · Follow application events through a scene load or build
 
 **Depends on** R-011, R-012. **Area** Instrumentation and UX.

@@ -94,6 +94,10 @@ bool cachedPeakLabels() {
     ok &= check(83ms, 1, {}, 1, 0, 0);
     series[0].label = "Engine";
     ok &= check(100ms, 1, {}, 0, 1, 1);
+    series[1].separateActivity = true;
+    ok &= check(100ms, 1, {}, 1, 0, 0) && check(101ms, 1, {}, 0, 0, 0);
+    series[1].separateActivity = false;
+    ok &= check(102ms, 1, {}, 1, 0, 0);
     busy = {};
     series[0].limit = noReading;
     ok &= check(13s, 3, 92.f, 1, 1, 1) && check(13117ms, 3, {}, 0, 0, 0);
@@ -1827,10 +1831,27 @@ bool independentPeakBudgets() {
     thermal.add({4s, 72, 72});
     thermal.add({5s, 66, 66});
     thermal.add({6s, 54, 54});
+    ChartPeaks bandwidth;
+    bandwidth.add({1s, .1, .1});
+    bandwidth.add({4s, .2, .2});
+    bandwidth.add({5s, .3, .3});
+    const std::array counters{PeakSeries{busy, "Execution", Unit::percent, 1, 0, 0, 100},
+                              PeakSeries{bandwidth, "DRAM BW", Unit::percent, 1, 0, 0, 100, true},
+                              PeakSeries{thermal, "Temp", Unit::celsius, 120, 0, 0, 100}};
     const std::array series{PeakSeries{busy, "Busy", Unit::percent, 1, 0, 0, 100},
                             PeakSeries{thermal, "Temp", Unit::celsius, 120, 0, 0, 100}};
     for (unsigned chart = 0; chart <= 3; ++chart)
         for (unsigned temperature = 0; temperature <= 3; ++temperature) {
+            const auto gpu = rankPeakLabels(counters, {chart, temperature});
+            if (gpu.count != 2 * chart + temperature)
+                return false;
+            for (unsigned i = 0; i < chart; ++i)
+                if (gpu.peaks[2 * i].series != 0 || gpu.peaks[2 * i].time != busy.entries()[i].time ||
+                    gpu.peaks[2 * i + 1].series != 1 || gpu.peaks[2 * i + 1].time != bandwidth.entries()[i].time)
+                    return false;
+            for (unsigned i = 0; i < temperature; ++i)
+                if (gpu.peaks[2 * chart + i].series != 2 || gpu.peaks[2 * chart + i].time != thermal.entries()[i].time)
+                    return false;
             const auto ranked = rankPeakLabels(series, {chart, temperature});
             const auto peaks = ranked.entries();
             if (peaks.size() != chart + temperature ||
