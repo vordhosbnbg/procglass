@@ -24,6 +24,8 @@ Evaluate resident-memory snapshots separately from allocation traffic. A game ca
 
 **Decision evidence** Document scope, units, cadence, overhead, permissions, and fallback per source. Exercise allocation churn with stable residency, then a sustained resident increase. On a supported GPU, inspect a burst and idle interval without counting duplicated client handles twice. Disable unsupported tracks or identify their broader scope. Include driver and device details in the result.
 
+**2026-12-12 · NVIDIA session, 0.15.9** On the validated Linux RTX 3080 Ti with driver 620.85.02, collect 100 ms device-wide thread instruction and DRAM byte counts with no power-feature or timestamp-frequency overrides. Bind only with existing profiling permission and the [pinned private profile](BUILDING.md#local-nvidia-counter-profile). A 64 KiB ring holds 21 complete triggers. Check packet membership, stable copies, sequence and elapsed GPU time. Drop the first boundary and leave gaps across missing records. The Release preset passed 30/30 tests. Two native runs each delivered 34/34 intervals including ring wrap, rejected a concurrent contender and reopened successfully. Other boards, drivers and suspend remain unverified. The broader R-012 investigation remains open.
+
 ### R-013 · Follow application events through a scene load or build
 
 **Depends on** R-011, R-012. **Area** Instrumentation and UX.

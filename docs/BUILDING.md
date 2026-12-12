@@ -95,3 +95,9 @@ Run with `PROCGLASS_TRACE_FRAMES=1` and save stderr. Trace records include sampl
 | `external/` | Pinned dependency submodules. |
 
 [Contributor guidance](../AGENTS.md) · [Development roadmap](ROADMAP.md)
+
+## Local NVIDIA counter profile
+
+The experimental Linux x86-64 backend requires a private profile validated for one physical GA102 card, firmware and driver 620.85.02. The normal presets look for `$XDG_DATA_HOME/procglass/nvidia/ga102-620.85.02.hpp` (default data directory `~/.local/share`) and matching open driver headers under `/usr/src/nvidia-620.85.02`. Override the locations with `PROCGLASS_NVIDIA_PROFILE` and `PROCGLASS_NVIDIA_SOURCE` at configure time. Pass `-DPROCGLASS_NVIDIA_PROFILE=` for a generic build.
+
+CMake pins the entire profile by SHA-256. The profile includes a private board identifier and a prevalidated sequence of counter operations. Keep it and any binaries built with it local. It is absent from Git and public CI. No SDK, code generation, downloads or external counter program are used at runtime. A missing or mismatched profile leaves ordinary NVML support intact. A different adapter or driver needs separate hardware validation before adding a new profile.
