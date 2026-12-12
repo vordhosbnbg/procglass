@@ -3,7 +3,8 @@ set -euo pipefail
 
 tag=${1:?Pass the version tag for this checkout}
 mkdir -p build
-stage=$(mktemp -d "$PWD/build/arch-stage.XXXXXXXX")
+# Keep a space in both the extracted source and build paths to exercise libbpf staging.
+stage=$(mktemp -d "$PWD/build/arch stage.XXXXXXXX")
 python -B tools/prepareArchPackage.py --tag "$tag" --output "$stage"
 chown -R package-builder: "$stage"
 

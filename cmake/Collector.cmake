@@ -26,10 +26,15 @@ file(MAKE_DIRECTORY "${libbpfHeaders}")
 file(GLOB libbpfInputs CONFIGURE_DEPENDS "${libbpfSource}/src/*" "${libbpfSource}/include/*/*.h"
     "${libbpfSource}/include/uapi/linux/*.h")
 set(libbpfArchive "${libbpfBuild}/obj/libbpf.a")
+# Make splits OBJDIR into words when forming targets. Run the upstream Makefile
+# in a private copy so its targets stay relative even when either root has spaces.
 add_custom_command(OUTPUT "${libbpfArchive}" "${libbpfHeaders}/bpf/bpf_helpers.h"
+    COMMAND "${CMAKE_COMMAND}" -E rm -rf "${libbpfBuild}"
+    COMMAND "${CMAKE_COMMAND}" -E copy_directory "${libbpfSource}/src" "${libbpfBuild}/source/src"
+    COMMAND "${CMAKE_COMMAND}" -E copy_directory "${libbpfSource}/include" "${libbpfBuild}/source/include"
     COMMAND "${CMAKE_COMMAND}" -E env "PKG_CONFIG=${PKG_CONFIG_EXECUTABLE}"
-        "${collectorMake}" -C "${libbpfSource}/src" "CC=${CMAKE_C_COMPILER}" "AR=${CMAKE_AR}"
-        "EXTRA_CFLAGS=${libbpfSizeOptions}" BUILD_STATIC_ONLY=1 "OBJDIR=${libbpfBuild}/obj" "INCLUDEDIR=${libbpfHeaders}"
+        "${collectorMake}" -C "${libbpfBuild}/source/src" "CC=${CMAKE_C_COMPILER}" "AR=${CMAKE_AR}"
+        "EXTRA_CFLAGS=${libbpfSizeOptions}" BUILD_STATIC_ONLY=1 OBJDIR=../../obj INCLUDEDIR=../../include
         all install_headers
     DEPENDS ${libbpfInputs}
     VERBATIM)

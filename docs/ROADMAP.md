@@ -261,6 +261,8 @@ Implemented the split recipe and the collector package lifecycle in 0.12.22. The
 
 **Embedded BPF paths, 2026-12-12 · 0.15.5.** Clang maps the source and build roots to relative paths before the collector embeds its three BPF objects. Compiling from the source root preserves source lines in BTF diagnostics. On Arch x86-64, `build.collector-paths` rejected the installed 0.15.4 collector and passed on the stripped 0.15.5 staging tree. `linux-clang-package` passed 30/30. All three programs retained identical instructions and BTF strings apart from paths. The staged collector's `--check` returned 437 process records with no missing CPU values and 216 RSS readings.
 
+**Build paths with spaces, 2026-12-12 · 0.15.6.** The collector stages libbpf's source and headers in its own build tree so GNU Make sees relative object and install paths. The Arch packaging job now uses a directory containing a space to cover both source and build paths. On Arch x86-64 the original Make target failed by splitting the output path. After the fix the same Unix Makefiles build linked the collector, an unchanged rebuild reused libbpf, and `--check` reported 399 processes with no missing CPU values and 172 RSS readings. Ninja's `linux-clang-package` preset passed 30/30, including the embedded path check.
+
 ### R-065 · Build and test Clang Release on every GitHub push
 
 **Depends on** R-015. Add a GitHub Actions workflow for every branch and tag push. Check out the exact revision and its recursive submodules, install Linux build dependencies, configure and build `linux-clang-release`, and run its CTest suite. Preserve offline configure and build after checkout and dependency installation. Give the build job read-only repository access.
