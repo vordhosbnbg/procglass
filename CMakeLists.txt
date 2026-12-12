@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(ProcGlass VERSION 0.15.4 LANGUAGES C CXX)
+project(ProcGlass VERSION 0.15.5 LANGUAGES C CXX)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 option(PROCGLASS_BUILD_APP "Build the executable and its desktop dependencies" ON)
@@ -227,6 +227,13 @@ if(PROCGLASS_STAGE_PACKAGES)
             "${CMAKE_COMMAND}" --install "${CMAKE_CURRENT_BINARY_DIR}" --strip --component Collector
         DEPENDS procglass procglass-collector
         VERBATIM)
+    if(BUILD_TESTING)
+        add_test(NAME build.collector-paths
+            COMMAND "${CMAKE_COMMAND}"
+                "-Dcollector=${stageDir}/collector${CMAKE_INSTALL_FULL_LIBEXECDIR}/$<TARGET_FILE_NAME:procglass-collector>"
+                "-DsourceDir=${PROJECT_SOURCE_DIR}" "-DbuildDir=${PROJECT_BINARY_DIR}"
+                -P "${PROJECT_SOURCE_DIR}/tests/CollectorPaths.cmake")
+    endif()
 endif()
 
 if(BUILD_TESTING)

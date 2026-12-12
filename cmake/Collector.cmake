@@ -43,9 +43,13 @@ endif()
 function(bundleCollectorProgram name source rows)
     set(object "${collectorBuild}/${name}.bpf.o")
     set(header "${collectorBuild}/${name}Bpf.inc")
+    # Clang reopens the remapped source to include line text in BTF diagnostics.
+    # Compile from the source root so those relative paths still resolve.
     add_custom_command(OUTPUT "${object}"
         COMMAND "${collectorClang}" -target "${bpfTarget}" -O2 -g -Wall -Wextra -Werror
+            "-ffile-prefix-map=${PROJECT_SOURCE_DIR}=." "-ffile-prefix-map=${PROJECT_BINARY_DIR}=./build"
             "-I${libbpfHeaders}" ${ARGN} -c "${bpfSource}/${source}.bpf.c" -o "${object}"
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
         DEPENDS "${bpfSource}/${source}.bpf.c" "${bpfSource}/${rows}" "${libbpfHeaders}/bpf/bpf_helpers.h"
         VERBATIM)
     add_custom_command(OUTPUT "${header}"
