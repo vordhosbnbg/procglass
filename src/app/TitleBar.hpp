@@ -19,7 +19,7 @@ struct TitleBarInput {
 class TitleBar {
   public:
     TitleBarInput draw(WindowState window, Appearance& appearance, double now, bool following, bool editing,
-                       SettingsDialog& settings, WorkloadCaptureStatus capture);
+                       float editMix, SettingsDialog& settings, WorkloadCaptureStatus capture);
     [[nodiscard]] bool moving() const {
         return std::ranges::any_of(hover_, &EasedValue::moving);
     }

@@ -493,6 +493,115 @@ bool editGraphRows(const procglass::HardwareHistory& history) {
     return timeline.scrollY() > 0 && saved.graphs.rows && saved.graphs.rows->back().resource == Resource::cpu &&
            !saved.trayEnabled(Resource::disk, "one");
 }
+bool graphEditTransitions(const procglass::HardwareHistory& history, bool animate) {
+    using namespace procglass;
+    using namespace std::chrono_literals;
+    HardwareTimeline timeline;
+    timeline.appearance().animateTransitions = animate;
+    timeline.appearance().apply(true);
+    DesktopPreferences preferences;
+    preferences.graphs.rows.emplace(
+        std::initializer_list<GraphSpec>{{Resource::cpu, {}}, {Resource::memory, {}}, {Resource::disk, "two"}});
+    timeline.setPreferences(preferences);
+    const auto& saved = *timeline.settings().preferences.graphs.rows;
+    auto& io = ImGui::GetIO();
+    io.DisplaySize = {1100, 800};
+    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    double now = 1.;
+    const auto frame = [&](double elapsed = 0.) {
+        now += elapsed;
+        ImGui::NewFrame();
+        timeline.draw(history, 60s, {}, nullptr, now);
+        ImGui::Render();
+    };
+    frame();
+    frame();
+    auto* bar = ImGui::FindWindowByName("ProcGlass title bar");
+    const auto title = [&](const char* label) {
+        ImGui::ActivateItemByID(bar->GetID(label));
+        frame();
+        frame();
+    };
+    const auto click = [&](float x, float y) {
+        io.AddMousePosEvent(x, y);
+        frame();
+        io.AddMouseButtonEvent(0, true);
+        frame();
+        io.AddMouseButtonEvent(0, false);
+        frame();
+        frame();
+    };
+    title("Follow live");
+    frame(.2);
+    const auto left = [&] { return plottedRow(timeline, 0).Min.x; };
+    const auto height = [&] { return plottedRow(timeline, 0).GetHeight(); };
+    const auto between = [=](float from, float actual, float to) {
+        return animate ? (actual > std::min(from, to) && actual < std::max(from, to)) : actual == to;
+    };
+    const float normal = left();
+    title("Edit graphs");
+    frame(.04);
+    const float entering = left();
+    frame(.2);
+    const float editing = left(), original = height();
+    if (normal >= editing || !between(normal, entering, editing))
+        return false;
+    const auto* host = ImGui::FindWindowByName("Hardware history");
+    const float right = io.DisplaySize.x - host->DC.CursorStartPos.x - ImGui::GetFrameHeight() * .5f;
+    const float last = plottedRow(timeline, 2).Min.y;
+    click(right, plottedRow(timeline, 1).GetCenter().y);
+    if (saved.size() != 2 || saved.back().device != "two" || !timeline.takePreferencesChanged())
+        return false;
+    frame(.04);
+    const float growing = height(), sliding = plottedRow(timeline, 1).Min.y;
+    frame(.2);
+    const float expanded = height();
+    if (expanded <= original || !between(original, growing, expanded) ||
+        !between(last, sliding, plottedRow(timeline, 1).Min.y))
+        return false;
+    title("Add graph");
+    const auto& popups = ImGui::GetCurrentContext()->OpenPopupStack;
+    if (popups.empty() || !popups.back().Window)
+        return false;
+    const auto start = popups.back().Window->DC.CursorStartPos;
+    click(start.x + 10, start.y + ImGui::GetTextLineHeightWithSpacing() + ImGui::GetTextLineHeight() * .5f);
+    if (saved.size() != 3 || saved.back().resource != Resource::memory || !timeline.takePreferencesChanged())
+        return false;
+    frame(.04);
+    if (!between(expanded, height(), original))
+        return false;
+    frame(.2);
+    if (height() != original || timeline.animating())
+        return false;
+    title("Edit graphs");
+    frame(.04);
+    if (!between(editing, left(), normal))
+        return false;
+    frame(.2);
+    if (timeline.editing() || timeline.animating() || left() != normal)
+        return false;
+
+    // The last graph still needs its plot and peak cache while the saved list is empty.
+    preferences.graphs.rows->resize(1);
+    timeline.setPreferences(preferences);
+    title("Edit graphs");
+    frame(.2);
+    const float single = height();
+    click(right, plottedRow(timeline, 0).GetCenter().y);
+    if (!saved.empty() || !timeline.takePreferencesChanged() || timeline.animating() != animate)
+        return false;
+    frame(.2);
+    title("Add graph");
+    if (popups.empty() || !popups.back().Window)
+        return false;
+    const auto first = popups.back().Window->DC.CursorStartPos;
+    click(first.x + 10, first.y + ImGui::GetTextLineHeight() * .5f);
+    if (saved.size() != 1 || !timeline.takePreferencesChanged() || timeline.animating() != animate)
+        return false;
+    frame(.2);
+    return height() == single && !timeline.animating();
+}
+
 bool graphDragMotion(const procglass::HardwareHistory& history, bool animate) {
     using namespace procglass;
     using namespace std::chrono_literals;
@@ -1932,6 +2041,10 @@ int main() {
     }
     if (!editGraphRows(history)) {
         std::fputs("Edit-mode reorder, cancellation, removal or empty picker failed\n", stderr);
+        return 1;
+    }
+    if (!graphEditTransitions(history, false) || !graphEditTransitions(history, true)) {
+        std::fputs("Edit-mode gutters or graph insertion/removal ignored the motion setting\n", stderr);
         return 1;
     }
     if (!graphDragMotion(history, false) || !graphDragMotion(history, true)) {

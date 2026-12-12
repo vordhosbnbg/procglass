@@ -15,8 +15,8 @@ bool checkTargets(float scale) {
     bool editing = false;
     auto frame = [&](bool maximized = false) {
         ImGui::NewFrame();
-        const auto action =
-            bar.draw({.maximized = maximized}, appearance, ImGui::GetTime(), true, editing, settings, {});
+        const auto action = bar.draw({.maximized = maximized}, appearance, ImGui::GetTime(), true, editing,
+                                     float(editing), settings, {});
         ImGui::Render();
         return action;
     };

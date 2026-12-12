@@ -39,6 +39,52 @@ const char* deviceKind(DeviceKind kind) {
     return "";
 }
 } // namespace
+void GraphEditor::advance(bool editing, double now, bool animate) {
+    controls_.approach(editing, now, animate);
+    if (change_.progress.moving() && change_.progress.approach(1, now, animate) == 1)
+        change_.removed.reset();
+}
+
+void GraphEditor::startChange(int index, int count, float height, double now, bool animate) {
+    cancelDrag();
+    change_.removed.reset();
+    change_.index = index;
+    change_.count = count;
+    change_.previousHeight = height;
+    change_.progress.snap(0);
+    change_.progress.approach(1, now, animate);
+}
+
+int GraphEditor::displayRows(ResolvedGraphs& graphs) {
+    const int count = static_cast<int>(graphs.count);
+    if (change_.progress.moving() && change_.count != count)
+        change_ = {};
+    // Keep the outgoing row in a spare display slot. Tracking and preferences already use the new order.
+    if (removing()) {
+        graphs.rows[count] = change_.row;
+        return count + 1;
+    }
+    return count;
+}
+
+GraphEditor::Area GraphEditor::arrange(Area area) const {
+    if (!change_.progress.moving())
+        return area;
+    const float t = static_cast<float>(change_.progress.value());
+    area.gap = change_.index;
+    area.changing = removing() ? change_.count : change_.index;
+    area.full = removing() ? change_.previousHeight : area.rowHeight;
+    area.opening = area.full * (removing() ? 1.f - t : t);
+    area.rowHeight = std::lerp(change_.previousHeight, area.rowHeight, t);
+    return area;
+}
+
+float GraphEditor::top(const Area& area, int row) const {
+    if (row == area.changing)
+        return area.origin.y + area.gap * area.rowHeight;
+    return area.origin.y + position(row) * area.rowHeight + (row >= area.gap ? area.opening : 0.f);
+}
+
 int GraphEditor::destination(int row) const {
     if (!dragging())
         return row;
@@ -105,7 +151,7 @@ void GraphEditor::followPointer(Area area, int count) {
 }
 
 bool GraphEditor::draw(DesktopPreferences& preferences, const DeviceNames& devices, const ResolvedGraphs& resolved,
-                       int& focus, Area area, bool add) {
+                       int& focus, Area area, bool add, double now, bool animate) {
     auto& layout = preferences.graphs;
     const auto rows = std::span(resolved.rows).first(resolved.count);
     auto editable = [&]() -> std::vector<GraphSpec>& {
@@ -168,16 +214,30 @@ bool GraphEditor::draw(DesktopPreferences& preferences, const DeviceNames& devic
         ImGui::EndPopup();
     }
     if (changed) {
-        cancelDrag();
+        const int index = static_cast<int>(rows.size());
+        startChange(index, index + 1, area.rowHeight, now, animate);
         return true;
     }
-    const auto [origin, width, rowHeight] = area;
+    const auto origin = area.origin;
+    const auto width = area.width, rowHeight = area.rowHeight;
     const float size = ImGui::GetFrameHeight();
     const int raised = raised_;
     auto* draw = ImGui::GetWindowDrawList();
+    if (transitioning()) {
+        // Partial controls are visual only. Keep hit targets out of the chart as the gutters close.
+        const float side = size * controls();
+        for (int i = 0; i < static_cast<int>(rows.size()) + int(removing()); ++i) {
+            const float amount = i == area.changing ? area.opening / area.full : 1.f;
+            const float y = top(area, i) + area.height(i) * amount * .5f;
+            const auto ink = ImGui::GetColorU32(ImGuiCol_Text, controls() * amount);
+            drawGrip({origin.x + side * .5f, y}, side * amount, ink);
+            drawMinus({origin.x + width - side * .5f, y}, side * amount, ink);
+        }
+        return false;
+    }
     int remove = -1;
     for (int i = 0; i < static_cast<int>(rows.size()); ++i) {
-        const float top = origin.y + position(i) * rowHeight;
+        const float top = this->top(area, i);
         const float y = top + (rowHeight - size) * .5f;
         const ImVec2 min{origin.x, top}, max{origin.x + width, top + rowHeight - 1};
         if (i != raised && !ImGui::IsRectVisible(min, max))
@@ -216,8 +276,12 @@ bool GraphEditor::draw(DesktopPreferences& preferences, const DeviceNames& devic
             draw->ChannelsSetCurrent(0);
     }
     if (remove >= 0) {
-        cancelDrag();
         auto& specs = editable();
+        startChange(remove, static_cast<int>(rows.size()) - 1, rowHeight, now, animate);
+        if (animate) {
+            change_.removed = std::move(specs[remove]);
+            change_.row = rows[remove];
+        }
         specs.erase(specs.begin() + remove);
         if (focus > remove)
             --focus;

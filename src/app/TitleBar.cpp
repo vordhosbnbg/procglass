@@ -55,14 +55,14 @@ SDL_HitTestResult TitleBar::hit(int x, int y, int width, int height, bool maximi
 }
 
 TitleBarInput TitleBar::draw(WindowState window, Appearance& appearance, double now, bool following, bool editing,
-                             SettingsDialog& settings, WorkloadCaptureStatus capture) {
+                             float editMix, SettingsDialog& settings, WorkloadCaptureStatus capture) {
     const auto& colors = appearance.palette();
     const auto* vp = ImGui::GetMainViewport();
     const float em = ImGui::GetFontSize();
     const float unit = std::max(1.f, ImGui::GetStyle().FramePadding.y);
     height_ = std::ceil(std::max(em * 2.1f, ImGui::GetFrameHeight() + 2 * unit));
     // Shrink the entire control group together when the title has run out of space.
-    const int tools = editing ? 4 : 3;
+    const float tools = 3 + editMix;
     const float slot = std::min(height_, vp->Size.x / (tools + (window.customBar ? 4.5f : .5f)));
     const float buttonWidth = window.customBar ? std::round(slot * 1.25f) : 0.f;
     const float gap = std::round(slot * .25f);
@@ -104,18 +104,20 @@ TitleBarInput TitleBar::draw(WindowState window, Appearance& appearance, double 
     }
     TitleBarInput input;
     const float size = std::max(1.f, std::round(slot * .82f));
-    int index = 0;
+    float index = editMix;
     const auto position = [&] {
         ImGui::SetCursorScreenPos(
             {std::round(start + index++ * slot + (slot - size) * .5f), std::round(mid - size * .5f)});
     };
-    if (editing) {
-        position();
+    if (editing && editMix == 1) {
+        ImGui::SetCursorScreenPos({std::round(start + (slot - size) * .5f), std::round(mid - size * .5f)});
         const auto& rows = settings.preferences.graphs.rows;
         ImGui::BeginDisabled(rows && rows->size() >= GraphLayout::limit);
         input.addGraph = iconButton("Add graph", {size, size}, false, drawPlus);
         ImGui::SetItemTooltip("Add graph");
         ImGui::EndDisabled();
+    } else if (editMix > 0) {
+        drawPlus({start + slot * editMix * .5f, mid}, size * editMix, ImGui::GetColorU32(ImGuiCol_Text, editMix));
     }
     if (!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) &&
         ImGui::Shortcut(ImGuiKey_F10, ImGuiInputFlags_RouteGlobal)) {

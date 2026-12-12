@@ -688,7 +688,9 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
     const auto initialInspector = inspectorState();
     const bool settingsWasOpen = settings_.open();
     const bool following = view_.targetingLive();
-    const auto input = titleBar_.draw(window, appearance_, now, following, editing_, settings_, capture);
+    editor_.advance(editing_, now, appearance_.animateTransitions);
+    const auto input =
+        titleBar_.draw(window, appearance_, now, following, editing_, editor_.controls(), settings_, capture);
     layoutChanged_ = input.toggleEdit || input.toggleFollow || settings_.needsFocus() ||
                      initialMode != appearance_.animateTransitions ||
                      (!appearance_.animateTransitions && settingsWasOpen != settings_.open());
@@ -753,9 +755,12 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
             layoutChanged_ = true;
         }
     }
+    if (layoutChanged_)
+        editor_.advance(editing_, now, appearance_.animateTransitions);
+    const bool arranging = editing_ || editor_.transitioning();
     const auto start = ImGui::GetCursorScreenPos();
     const float available = std::max(1.f, ImGui::GetContentRegionAvail().x);
-    const float gutter = editing_ ? ImGui::GetFrameHeight() + style.ItemInnerSpacing.x : 0.f;
+    const float gutter = editor_.controls() * (ImGui::GetFrameHeight() + style.ItemInnerSpacing.x);
     const ImVec2 origin{start.x + gutter, start.y};
     const float line = ImGui::GetTextLineHeight();
     const float width = std::max(1.f, available - 2 * gutter);
@@ -767,22 +772,22 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
         reservedLines_.approach(view_.selection() && !editing_ ? detailLines : 0., now, appearance_.animateTransitions);
     const auto adapterCount = std::min(devices.gpus.size(), GpuPercentages::capacity);
     auto graphs = resolveGraphs(settings_.preferences.graphs, devices, gpuSlot_);
-    const int rowCount = static_cast<int>(graphs.count);
-    const auto editRows = [&](float rowHeight) {
-        if (editing_ && editor_.draw(settings_.preferences, devices, graphs, focusIndex_, {start, available, rowHeight},
-                                     input.addGraph)) {
+    const int rowCount = editor_.displayRows(graphs);
+    const auto editRows = [&](GraphEditor::Area area) {
+        if (arranging && editor_.draw(settings_.preferences, devices, graphs, focusIndex_, area, input.addGraph, now,
+                                      appearance_.animateTransitions)) {
             graphsEdited_ = layoutChanged_ = true;
             motion_.count = pinnedRows_ = 0;
         }
     };
     const auto counts = peakCounts(settings_.preferences);
-    peakLabels_.resize(counts.chart || counts.temperature ? graphs.count : 0);
+    peakLabels_.resize(counts.chart || counts.temperature ? rowCount : 0);
     if (!rowCount) {
         plotFocused_ = false;
         resetLiveEdge();
         editor_.cancelDrag();
         ImGui::TextDisabled("%s", editing_ ? "Use + in the title bar to add a graph" : "No graphs selected");
-        editRows(0);
+        editRows({start, available, 0});
         return finishWindow();
     }
     const auto visible = std::span(graphs.rows).first(rowCount);
@@ -792,11 +797,18 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
         focus_ = visible[i].resource;
     };
     setFocus(std::clamp(focusIndex_, 0, rowCount - 1));
-    const auto picker = std::ranges::find(visible, true, &GraphRow::followsAdapter);
-    if (picker != visible.end())
+    const auto tracked = visible.first(graphs.count);
+    const auto picker = std::ranges::find(tracked, true, &GraphRow::followsAdapter);
+    if (picker != tracked.end())
         gpuSlot_ = picker->slot;
-    const bool showPicker = adapterCount > 1 && picker != visible.end();
+    const bool showPicker = adapterCount > 1 && picker != tracked.end();
     const float pickerHeight = showPicker ? ImGui::GetFrameHeightWithSpacing() : 0.f;
+    const auto deviceKey = [&](unsigned row) -> std::string_view {
+        if (row == graphs.count)
+            return editor_.outgoing().device;
+        const auto& layout = settings_.preferences.graphs.rows;
+        return layout ? std::string_view((*layout)[row].device) : std::string_view{};
+    };
     const auto sourceAt = [&](int i) -> const char* {
         const auto row = visible[i];
         if (usesGpuAdapter(row.resource) && row.slot < adapterCount)
@@ -809,8 +821,8 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
             return settings_.stackCpuByCore() ? "logical CPUs" : "machine";
         if (row.resource == Resource::memory)
             return "machine";
-        if (settings_.preferences.graphs.rows && !(*settings_.preferences.graphs.rows)[i].device.empty())
-            return (*settings_.preferences.graphs.rows)[i].device.c_str();
+        if (const auto key = deviceKey(i); !key.empty())
+            return key.data();
         if (row.resource == Resource::disk)
             return devices.disk.c_str();
         if (row.resource == Resource::network)
@@ -823,16 +835,19 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
         return 1 + int(row.second != absent) + int(row.stall != absent) + int(row.temperature != absent);
     };
     int maxEntries = 3;
-    for (int i = 0; i < rowCount; ++i)
+    for (unsigned i = 0; i < graphs.count; ++i)
         maxEntries = std::max(maxEntries, entriesAt(i));
     const float rulerHeight = line + style.ItemSpacing.y;
-    const float rowHeight =
+    const float targetHeight =
         std::max(readouts.minimumHeight(maxEntries, 1.9f),
-                 (ImGui::GetContentRegionAvail().y - inspectorLines * line - rulerHeight - pickerHeight) / rowCount);
+                 (ImGui::GetContentRegionAvail().y - inspectorLines * line - rulerHeight - pickerHeight) /
+                     std::max(1u, graphs.count));
+    const auto area = editor_.arrange({start, available, targetHeight});
+    const auto rowHeight = area.rowHeight;
     const auto plotOffset = [&](unsigned row) { return readouts.plotTop(entriesAt(row)); };
-    const float bottom = origin.y + rowCount * rowHeight;
-    editor_.updateDrag({start, available, rowHeight}, rowCount, now, appearance_.animateTransitions);
-    const auto rowY = [&](int i) { return origin.y + editor_.position(i) * rowHeight; };
+    const float bottom = area.bottom(rowCount);
+    editor_.updateDrag(area, rowCount, now, appearance_.animateTransitions);
+    const auto rowY = [&](int i) { return editor_.top(area, i); };
     // Keep the entire moving row above its neighbors, including Vulkan plot callbacks and controls.
     const int raised = editor_.raised();
     auto* list = ImGui::GetWindowDrawList();
@@ -844,10 +859,6 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
                             style.FrameRounding);
         list->ChannelsSetCurrent(0);
     }
-    const auto deviceKey = [&](int row) -> std::string_view {
-        const auto& layout = settings_.preferences.graphs.rows;
-        return layout ? std::string_view((*layout)[row].device) : std::string_view{};
-    };
     // Submit the row controls first so they receive input before the shared plot hit area.
     const float trayHeight = readouts.wide() ? std::floor(line * 1.35f) : line;
     for (int i = 0; i < rowCount; ++i) {
@@ -856,12 +867,14 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
         const float x = origin.x + readouts.headingRight() - trayWidth;
         if (!ImGui::IsRectVisible({x, y}, {x + trayWidth, y + trayHeight}))
             continue;
+        if (i == area.changing)
+            ImGui::PushClipRect({start.x, rowY(i)}, {start.x + available, rowY(i) + area.opening}, true);
         if (i == raised)
             list->ChannelsSetCurrent(1);
         ImGui::PushID(i);
         ImGui::SetCursorScreenPos({x, y});
         const bool enabled = settings_.preferences.trayEnabled(row.resource, deviceKey(i));
-        if (iconButton("Tray", {trayWidth, trayHeight}, enabled, drawPin)) {
+        if (iconButton("Tray", {trayWidth, trayHeight}, enabled, drawPin) && i != area.changing) {
             settings_.preferences.toggleTray(row.resource, deviceKey(i));
             graphsEdited_ = true;
             layoutChanged_ = true;
@@ -870,20 +883,22 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
         ImGui::PopID();
         if (i == raised)
             list->ChannelsSetCurrent(0);
+        if (i == area.changing)
+            ImGui::PopClipRect();
     }
     ImGui::SetCursorScreenPos(origin);
-    if (!editing_ && (ImGui::Shortcut(ImGuiKey_F6, ImGuiInputFlags_RouteGlobal) || restorePlotFocus_)) {
+    if (!arranging && (ImGui::Shortcut(ImGuiKey_F6, ImGuiInputFlags_RouteGlobal) || restorePlotFocus_)) {
         restorePlotFocus_ = false;
         ImGui::SetWindowFocus();
         ImGui::SetKeyboardFocusHere();
         ImGui::SetNavCursorVisible(true);
     }
-    if (editing_)
+    if (arranging)
         ImGui::Dummy({width, bottom - origin.y});
     else
         ImGui::InvisibleButton("Hardware samples", {width, bottom - origin.y}, ImGuiButtonFlags_EnableNav);
     const auto mouse = ImGui::GetIO().MousePos;
-    const bool rowHovered = !editing_ && ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride);
+    const bool rowHovered = !arranging && ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride);
     const bool hovered = rowHovered && mouse.x >= plotX && mouse.x < plotX + plotWidth;
     const auto wheel = ImGui::GetIO().MouseWheel;
     if (hovered) {
@@ -891,7 +906,7 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
         ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelX);
     }
     auto track = contributors_.takePlotHit();
-    if (editing_)
+    if (arranging)
         track.reset();
     const auto relative = std::clamp((mouse.x - plotX) / plotWidth, 0.f, 1.f);
     if (!dragging_ && (hovered || track) && ImGui::IsMouseClicked(ImGuiMouseButton_Middle))
@@ -930,7 +945,7 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
         }
         dragging_ = ImGui::IsMouseDown(ImGuiMouseButton_Left);
     }
-    plotFocused_ = !editing_ && ImGui::IsItemFocused();
+    plotFocused_ = !arranging && ImGui::IsItemFocused();
     if (plotFocused_ && !grab_) {
         const auto pressed = [](ImGuiKeyChord key) { return ImGui::Shortcut(key, ImGuiInputFlags_Repeat); };
         const int resourceStep = int(pressed(ImGuiKey_DownArrow)) - int(pressed(ImGuiKey_UpArrow));
@@ -985,7 +1000,7 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
     const float rowTop = origin.y + pointerRow * rowHeight;
     const bool overPlot = hovered && mouse.y >= rowTop + plotOffset(pointerRow) &&
                           mouse.y < rowTop + rowHeight - (readouts.wide() ? line * .5f : 5);
-    const bool retain = layer && painter && raised < 0 &&
+    const bool retain = layer && painter && raised < 0 && !editor_.transitioning() &&
                         (!overPlot || (ImGui::GetIO().MouseSource != ImGuiMouseSource_TouchScreen &&
                                        !ImGui::GetCurrentContext()->NavHighlightItemUnderNav)) &&
                         !dragging_ && following == view_.targetingLive() && !settings_.moving() &&
@@ -1023,6 +1038,9 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
                 draw->ChannelsSetCurrent(1);
             const auto& row = rowAt(i);
             const float top = rowY(i);
+            const float rowBottom = top + area.height(i);
+            if (i == area.changing)
+                draw->PushClipRect({start.x, top}, {start.x + available, top + area.opening}, true);
             const auto slot = visible[i].slot;
             const auto& series = colors.series(visible[i].resource);
             auto& plot = plots_[i];
@@ -1031,7 +1049,7 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
             const auto readings =
                 rowReadings(history, sample, time, visible[i], row, view_.following() && !hovered && !selected);
             const auto summary = row.unit == Unit::bytesPerSecond ? readings[0] + readings[1] : readings[0];
-            const float plotTop = top + plotOffset(i), plotEnd = top + rowHeight - (readouts.wide() ? line * .5f : 5);
+            const float plotTop = top + plotOffset(i), plotEnd = rowBottom - (readouts.wide() ? line * .5f : 5);
             const float band = row.stall == absent ? 0 : std::clamp((plotEnd - plotTop) * .17f, .4f * line, line);
             auto& pane = motion_.rows[i];
             pane = {visible[i], {plotX, plotTop}, {plotX + plotWidth, plotEnd}, band, limit, readings, {}, {}, {}};
@@ -1055,7 +1073,7 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
             if (row.temperature != absent)
                 legend("Temp 0–120", 3, Unit::celsius, colors.temperature);
             if (readouts.wide())
-                draw->AddLine({origin.x, top + rowHeight - 1}, {origin.x + width, top + rowHeight - 1}, colors.divider);
+                draw->AddLine({origin.x, rowBottom - 1}, {origin.x + width, rowBottom - 1}, colors.divider);
             const auto count = settings_.preferences.hoverContributors;
             const bool inspectContributors = !retain && count && hovered && mouse.y >= plotTop && mouse.y < plotEnd;
             const auto scope = inspectContributors ? contributorScope(visible[i], devices) : ContributorScope{};
@@ -1074,6 +1092,12 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
             if (inspectContributors)
                 drawContributorTooltip(workloads, scope, hoverRanking_, count, hasReading,
                                        unavailableAttribution(scope.resource), contributors);
+            if (i == area.changing) {
+                // Fade the complete clipped row, including custom Vulkan strokes and the tray pin.
+                draw->AddRectFilled({start.x, top}, {start.x + available, top + area.opening},
+                                    ImGui::GetColorU32(ImGuiCol_WindowBg, 1 - area.opening / area.full));
+                draw->PopClipRect();
+            }
             if (i == raised)
                 draw->ChannelsSetCurrent(0);
         }
@@ -1122,7 +1146,7 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
                (graph.resource != Resource::disk ||
                 (graph.slot < devices.disks.size() && devices.disks[graph.slot].name == devices.disk));
     };
-    if (selected && !editing_) {
+    if (selected && !arranging) {
         ImGui::SetNextItemWidth(std::min(width, ImGui::GetFontSize() * 10.f));
         if (ImGui::BeginCombo("##Inspected resource", rowAt(focusIndex_).name)) {
             for (int i = 0; i < rowCount; ++i) {
@@ -1199,7 +1223,7 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
     paintRows(hover.value_or(selected ? cursor_ : range.end - 1ms));
     if (!retain)
         drawRuler(*ImGui::GetWindowDrawList(), range, hover, observation != nullptr);
-    editRows(rowHeight);
+    editRows(area);
     if (raised >= 0)
         list->ChannelsMerge();
     // ImGui records pending delayed hints for both mouse hover and keyboard focus.
