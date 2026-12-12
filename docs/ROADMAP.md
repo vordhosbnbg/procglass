@@ -42,6 +42,8 @@ The `linux-clang-release` preset passed 30/30 tests and a headless Clang Debug b
 
 A diagnostic build logging the same recorder inputs confirmed both displayed maxima across 231 consecutive 100 ms intervals with a mixed phase added (37.728% Execution and 84.856% DRAM BW). Hover values matched the timestamped NVML client readings. During overlap the two CUDA processes had different observation times, so an individual tooltip could show only one of them. A streaming process reported 99% SM activity while device Execution was 1.8%. Keep the sampled activity labels and observation time visible. Native Plasma tray rendering and Windows were not retested.
 
+**2026-12-13 · [Context-switched SM counter investigation](performance/nvidia-context-counters.md)** On GA102 with driver 620.85.02, CUPTI isolated all 36 active and 12 idle instruction counts under controlled CUDA loads. An external driver probe could bind either cooperating target with the existing profiling permission. A second simultaneous SM reservation and the existing device-wide session both conflicted with targeted collection. Alternating full stream reservations took a median 15.31 ms per cycle with active targets. Keep the overview sources separate. Accurate selected-context capture would still need target discovery, direct readout and device session restoration. Linux diagnostics only. No application or package changes.
+
 ### R-013 · Follow application events through a scene load or build
 
 **Depends on** R-011, R-012. **Area** Instrumentation and UX.
