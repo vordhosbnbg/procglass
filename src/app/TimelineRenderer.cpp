@@ -259,9 +259,10 @@ bool TimelineRenderer::present(DisplayFrameClock* clock) {
     layer_->appendTo(*data);
     ui_->placeTooltip(*data, *layer_);
     auto& packet = ui_->prepare(*data, *layer_, frame);
+    const auto canvas = ImGui::GetColorU32(ImGuiCol_WindowBg);
     VkCommandBuffer drawing{};
     if (indirect_ && ui_->describe(plan_, packet))
-        drawing = cached_.prepare(frame, target_.pass, target_.extent, plan_);
+        drawing = cached_.prepare(frame, target_.pass, target_.extent, plan_, canvas);
     const bool fresh = !drawing || uploadCharts || ui_->needsUpload();
     if (fresh) {
         VkCommandBufferBeginInfo begin{};
@@ -283,7 +284,7 @@ bool TimelineRenderer::present(DisplayFrameClock* clock) {
             pass.framebuffer = frame.framebuffer;
             pass.renderArea.extent = target_.extent;
             pass.clearValueCount = 1;
-            const VkClearValue clear{};
+            const auto clear = canvasClear(canvas);
             pass.pClearValues = &clear;
             vkCmdBeginRenderPass(frame.command, &pass, VK_SUBPASS_CONTENTS_INLINE);
             ImGui_ImplVulkan_RenderDrawData(&packet, frame.command);

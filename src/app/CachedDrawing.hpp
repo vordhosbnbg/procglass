@@ -4,6 +4,7 @@
 
 namespace procglass {
 struct FrameResources;
+VkClearValue canvasClear(ImU32 canvas);
 struct ImageDrawing {
     VkCommandPool pool{};
     VkCommandBuffer command{};
@@ -13,6 +14,7 @@ struct ImageDrawing {
     void* mapped{};
     std::size_t capacity{};
     std::uint64_t epoch{};
+    ImU32 canvas{};
     std::array<unsigned, 2> viewport{};
     std::vector<DrawPlan::Bindings> bindings;
     void destroy(VkDevice device);
@@ -25,7 +27,8 @@ class CachedDrawing {
     void invalidate() {
         ++epoch_;
     }
-    VkCommandBuffer prepare(FrameResources& frame, VkRenderPass pass, VkExtent2D extent, const DrawPlan& plan);
+    VkCommandBuffer prepare(FrameResources& frame, VkRenderPass pass, VkExtent2D extent, const DrawPlan& plan,
+                            ImU32 canvas);
 
   private:
     bool allocate(ImageDrawing& image, std::size_t count);

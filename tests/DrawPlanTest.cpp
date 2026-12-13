@@ -53,7 +53,12 @@ bool wrappedSeries(DrawPlan& plan, const ImDrawData& data) {
     if (wrap[0].firstInstance != 4093 || wrap[0].instanceCount != 3 || wrap[1].firstInstance != 0 ||
         wrap[1].instanceCount != 4 || wrap[1].indexCount != 42)
         return false;
-    if (!add(1, 8, 6) || plan.bindings.front() != bindings)
+    if (!bindings.wraps || !add(4094, 5, 6) || plan.bindings.front() != bindings)
+        return false;
+    if (!add(4093, 3, 0) || plan.bindings.front().wraps || plan.bindings.front() == bindings)
+        return false;
+    const auto single = plan.bindings.front();
+    if (!add(1, 8, 6) || plan.bindings.front() != single)
         return false;
     const auto contiguous = plan.params.front().draws;
     return contiguous[0].firstInstance == 1 && contiguous[0].instanceCount == 8 && contiguous[0].firstIndex == 6 &&

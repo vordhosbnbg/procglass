@@ -20,6 +20,7 @@ class DrawPlan {
         VkIndexType indexType{};
         std::array<int, 4> clip{};
         VkDescriptorSet texture{};
+        bool wraps{}; // Only a split ring needs a second indirect draw.
         bool operator==(const Bindings&) const = default;
     };
     struct alignas(16) Params {

@@ -32,3 +32,25 @@ An A/B/B/A tray run used the same batch collector for both apps, six icons on a 
 This removes 25% of userspace instructions for about 11 KiB of bounded hints and candidate storage. Total app CPU overlapped. A separate 14-second cycles profile including the kernel on the optimized app attributed 57% to kernel symbols and 15% to the NVIDIA module. The app still pays for OS reads and device queries. CPU and scheduled slices here are deltas summed over persistent threads from Linux `schedstat`. Slices are a scheduling proxy, not exact wakeups.
 
 The final 0.15.16 helper also matched 429 stable lifetimes and 189 stable resident values, recorded 3.831 CPU seconds against 3.831, and accounted for 37,236 loopback bytes and 65,536 direct disk bytes each way. A separate 45-scan repeat measured a full-field median of 2.008 ms on the old helper and 0.931 ms on the new helper.
+
+## Rendering the live timeline
+
+0.15.18 uses the Vulkan attachment clear for the opaque canvas. Both the cached and fallback render passes use the same packed theme color. Cached commands include that color in their identity. Previously the pass cleared the surface and ImGui painted a second full-window rectangle over it. In addition, a scalar series now records its second indirect draw only when the visible samples wrap around the end of the ring. Entering or leaving a split range requires one new command recording per affected swapchain image.
+
+The desktop had a user-wide LunarG override injecting Khronos validation, including into the installed app. Set `DISABLE_VK_LAYER_LUNARG_override=1` for the measurement processes and confirm the layer is absent from their memory maps. This leaves the desktop override intact. On the original Release app with a second installed instance open, a short live run with validation used 92 ms/s and about 1,321 scheduled slices/s versus 83–93 ms/s and 923–931 slices/s across two runs without it. Layer injection affects scheduling. The CPU times overlap.
+
+For GPU diagnostics, a local instrumented Release link wrote top-of-pipe and bottom-of-pipe Vulkan timestamps bracketing the render pass in both command paths. Each swapchain image owned two queries, read after its existing fence, with a reported period of 1 ns. These measure the app's draw pass, excluding separate transfer commands, presentation and KWin. The timestamps, scripted input and tracing are absent from production builds.
+
+A/B/B/A replay runs each started with 32 seconds of deterministic history, warmed up five seconds and measured ten seconds of scrolling at 1800 × 1200 physical pixels. The pointer stayed outside the plots. Unfiltered frame medians were 125, 65, 114 and 120 µs. Memory ran at 5,001 MHz for much of the second run, versus 810 MHz in the others. To reduce clock bias, group frames only when the two surrounding 200 ms clock readings agree on both frequencies. The table shows all shared replay groups with at least 20 frames on each side.
+
+| Graphics / memory MHz | Frames before / after | Median before / after | Reduction |
+| --- | ---: | ---: | ---: |
+| 525 / 810 | 72 / 216 | 130.6 / 116.2 µs | 11% |
+| 600 / 810 | 191 / 24 | 123.4 / 115.8 µs | 6% |
+| 660 / 810 | 216 / 24 | 118.4 / 111.3 µs | 6% |
+
+These short samples share a desktop and adjacent frames are correlated. Clock readings cannot resolve every transient. The result supports a modest draw-pass saving, with no reliable estimate for whole-device utilization or energy.
+
+In separate 12-second real-data traces, the original and updated apps submitted 1,439 and 1,440 frames. Wayland reported 1,434 and 1,430 presentations, p95 spacing 8.406 and 8.420 ms. Five and eleven gaps respectively exceeded 13 ms. This sustained roughly 119 presented frames/s with occasional misses. Median draw time was 113.8 versus 111.3 µs at different median clocks. Both parked traces submitted zero frames for seven seconds while capture continued. The parked control pinned the timeline one second back after four seconds and kept the cursor outside the plots.
+
+Vulkan validation under Xvfb with lavapipe reported no errors on deterministic replay. The check sampled the entire left margin of the canvas below the title bar at x = 0, y = 48…591. Both builds returned RGB `040509`, `f7f9fc`, then `040509` across two Ctrl+T transitions. The draw-plan regression covers split, contiguous and exact-end ranges.

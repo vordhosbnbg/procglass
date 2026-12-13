@@ -37,6 +37,11 @@ bool makeSet(VkDevice device, VkDescriptorSetLayout layout, VkDescriptorType typ
     return vkAllocateDescriptorSets(device, &alloc, &set) == VK_SUCCESS;
 }
 } // namespace
+VkClearValue canvasClear(ImU32 canvas) {
+    // Match the eight-bit color that ImGui packs into the window rectangle during theme transitions.
+    const auto c = ImGui::ColorConvertU32ToFloat4(canvas);
+    return {.color = {{c.x, c.y, c.z, c.w}}};
+}
 void ImageDrawing::destroy(VkDevice device) {
     vkDestroyCommandPool(device, pool, nullptr);
     vkDestroyDescriptorPool(device, descriptors, nullptr);
@@ -156,14 +161,15 @@ bool CachedDrawing::allocate(ImageDrawing& image, std::size_t count) {
     return true;
 }
 VkCommandBuffer CachedDrawing::prepare(FrameResources& frame, VkRenderPass pass, VkExtent2D extent,
-                                       const DrawPlan& plan) {
+                                       const DrawPlan& plan, ImU32 canvas) {
     auto& image = frame.drawing;
     if (plan.params.size() > image.capacity && !allocate(image, plan.params.size()))
         return {};
     std::memcpy(image.mapped, plan.params.data(), plan.params.size() * sizeof(DrawPlan::Params));
     if (auto* work = FrameWork::current)
         work->parameterBytes += plan.params.size() * sizeof(DrawPlan::Params);
-    if (image.epoch == epoch_ && image.viewport == plan.viewport && image.bindings == plan.bindings) {
+    if (image.epoch == epoch_ && image.canvas == canvas && image.viewport == plan.viewport &&
+        image.bindings == plan.bindings) {
         if (auto* work = FrameWork::current)
             ++work->commandReuses;
         return image.command;
@@ -174,7 +180,7 @@ VkCommandBuffer CachedDrawing::prepare(FrameResources& frame, VkRenderPass pass,
     if (vkResetCommandPool(device_, image.pool, 0) != VK_SUCCESS ||
         vkBeginCommandBuffer(image.command, &begin) != VK_SUCCESS)
         return {};
-    const VkClearValue clear{};
+    const auto clear = canvasClear(canvas);
     VkRenderPassBeginInfo render{};
     render.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
     render.renderPass = pass;
@@ -208,7 +214,7 @@ VkCommandBuffer CachedDrawing::prepare(FrameResources& frame, VkRenderPass pass,
         vkCmdPushConstants(command, layout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(i), &i);
         const auto offset = i * sizeof(DrawPlan::Params) + offsetof(DrawPlan::Params, draws);
         vkCmdDrawIndexedIndirect(command, image.buffer.handle, offset, 1, sizeof(VkDrawIndexedIndirectCommand));
-        if (b.pipeline == DrawPlan::Pipeline::scalar)
+        if (b.wraps)
             vkCmdDrawIndexedIndirect(command, image.buffer.handle, offset + sizeof(VkDrawIndexedIndirectCommand), 1,
                                      sizeof(VkDrawIndexedIndirectCommand));
         previous = &b;
@@ -218,6 +224,7 @@ VkCommandBuffer CachedDrawing::prepare(FrameResources& frame, VkRenderPass pass,
         return {};
     image.viewport = plan.viewport;
     image.epoch = epoch_;
+    image.canvas = canvas;
     image.bindings = plan.bindings;
     if (auto* work = FrameWork::current)
         ++work->commandRecords;

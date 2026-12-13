@@ -732,9 +732,10 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
     ImGui::SetNextWindowPos({viewport->WorkPos.x, viewport->WorkPos.y + titleHeight});
     ImGui::SetNextWindowSize({viewport->WorkSize.x, std::max(1.f, viewport->WorkSize.y - titleHeight)});
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {style.WindowPadding.x, style.ItemSpacing.y});
+    // The Vulkan render-pass clear already supplies the opaque canvas.
     ImGui::Begin("Hardware history", nullptr,
                  ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
-                     ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+                     ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground);
     ImGui::PopStyleVar();
     const auto finishWindow = [&] {
         // ImGui decides scrollbar visibility using the preceding layout. Resolve a changed

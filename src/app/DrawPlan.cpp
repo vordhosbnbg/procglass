@@ -57,9 +57,9 @@ void DrawPlan::mesh(VkBuffer vertex, VkDeviceSize vertices, VkBuffer index, VkDe
 }
 void DrawPlan::scalar(VkBuffer instances, VkBuffer indices, std::span<const std::byte, 128> view, unsigned first,
                       unsigned count, unsigned capacity, unsigned skip, unsigned indexCount) {
-    if (auto* p = add({Pipeline::scalar, instances, indices, 0, 0, VK_INDEX_TYPE_UINT16, clip_})) {
+    const auto tail = std::min(count, capacity - first);
+    if (auto* p = add({Pipeline::scalar, instances, indices, 0, 0, VK_INDEX_TYPE_UINT16, clip_, {}, count > tail})) {
         std::memcpy(p->view.data(), view.data(), view.size_bytes());
-        const auto tail = std::min(count, capacity - first);
         p->draws[0] = {indexCount - skip, tail, skip, 0, first};
         p->draws[1] = {indexCount - skip, count - tail, skip, 0, 0};
     }
