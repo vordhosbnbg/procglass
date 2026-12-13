@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <net/if.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -209,11 +210,17 @@ bool asynchronousWorkloads() {
         (chmod(address.sun_path, 0000) < 0 || !reports(address.sun_path, CollectorIssue::accessDenied) ||
          chmod(address.sun_path, 0600) < 0))
         return false;
+    // Linux runners can have only virtual devices. Track loopback explicitly for this fixture.
+    struct stat ns{};
+    const auto index = if_nametoindex("lo");
+    if (!index || stat("/proc/self/ns/net", &ns) || setenv("PROCGLASS_INTERFACE", "lo", 1))
+        return false;
     auto recorder = CpuRecorder::start(true, {},
                                        {.fast = true,
                                         .collectorSocket = missingSocket,
                                         .kernelMembership = true,
                                         .kernelResident = true,
+                                        .kernelDeviceIo = true,
                                         .alternateCollectorSocket = address.sun_path});
     if (!recorder)
         return false;
@@ -238,7 +245,7 @@ bool asynchronousWorkloads() {
         if (!readable(endpoint.peer, 1000))
             return false;
         const auto request = receiveRequest(endpoint.peer);
-        if (!request || request->fields != (cpu | cgroup | (hasRss ? resident : 0u)))
+        if (!request || request->fields != (cpu | cgroup | (hasRss ? resident | deviceIo : 0u)))
             return false;
         if (sample == 1)
             std::this_thread::sleep_for(200ms); // Allow a cold service to start while procfs is active.
@@ -249,6 +256,12 @@ bool asynchronousWorkloads() {
                                   .residentBytes = residentBytes,
                                   .pid = 1,
                                   .available = cpu | (hasRss && sample != 4 ? resident : 0u)};
+        IoBatch io{};
+        io.sources = collector::network;
+        io.count = 2;
+        io.records[0] = {1, index, ns.st_ino, sample * 100u, sample * 200u, 1, collector::network};
+        // An identical interface index in a different network namespace must never contribute.
+        io.records[1] = {1, index, ns.st_ino + 1, sample * 500u, sample * 1000u, 1, collector::network};
         return bool(sendSnapshot(endpoint.peer,
                                  {.request = *request,
                                   .bootBeginNs = boot,
@@ -256,7 +269,7 @@ bool asynchronousWorkloads() {
                                   .awakeBeginNs = awake,
                                   .awakeEndNs = awake,
                                   .count = 1},
-                                 {&row, 1}));
+                                 {&row, 1}, hasRss ? &io : nullptr));
     };
     for (unsigned sample = 1; sample <= 4; ++sample)
         if (!respond(sample))
@@ -283,6 +296,12 @@ bool asynchronousWorkloads() {
                 latestBpf = frame.end;
                 if (!frame.samples.empty() && std::isfinite(frame.samples.front().cpuCores)) {
                     hadCpu = true;
+                    // Two replies can land in the same millisecond after cold activation. Each
+                    // 50 ms of cumulative CPU corresponds to 300 bytes on this interface.
+                    const auto expected = frame.samples.front().cpuCores * 6000.;
+                    if (frame.transfers.size() != 1 || !frame.transfers.front().network ||
+                        std::abs(frame.transfers.front().rate() - expected) > expected * 1e-6)
+                        return false;
                     const auto value = frame.samples.front().residentBytes;
                     hadResident |= value == residentBytes;
                     missingResident |= !std::isfinite(value);
@@ -306,6 +325,16 @@ bool asynchronousWorkloads() {
         timedOut.issue != CollectorIssue::timedOut)
         return false;
     close(endpoint.peer);
+    endpoint.peer = accept4(endpoint.listenFd, nullptr, nullptr, SOCK_CLOEXEC | SOCK_NONBLOCK);
+    if (endpoint.peer < 0 || !readable(endpoint.peer, 1000))
+        return false;
+    const auto newFields = receiveRequest(endpoint.peer);
+    if (!newFields || newFields->fields != (cpu | cgroup | resident | deviceIo))
+        return false;
+    close(endpoint.peer);
+    endpoint.peer = -1;
+    if (!readable(endpoint.listenFd, 1000))
+        return false;
     endpoint.peer = accept4(endpoint.listenFd, nullptr, nullptr, SOCK_CLOEXEC | SOCK_NONBLOCK);
     if (endpoint.peer < 0 || !readable(endpoint.peer, 1000))
         return false;

@@ -10,6 +10,7 @@ struct WorkloadOptions {
     bool cpuOnly{};
     bool kernelMembership{};
     bool kernelResident{};
+    bool kernelDeviceIo{};
     bool schedulerEvents{};
     std::string_view alternateCollectorSocket{};
 };

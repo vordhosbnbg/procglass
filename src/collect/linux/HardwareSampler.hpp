@@ -12,6 +12,9 @@ class HardwareSampler {
     [[nodiscard]] const DeviceNames& devices() const {
         return devices_;
     }
+    [[nodiscard]] const IoSampler& io() const {
+        return io_;
+    }
     [[nodiscard]] unsigned defaultDisk() const {
         return defaultDisk_;
     }

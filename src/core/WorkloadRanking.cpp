@@ -56,7 +56,10 @@ const ContributorList& HoverContributors::prepare(const WorkloadHistory& work, c
     frameId_ = frame.id;
     scope_ = scope;
     list_ = {};
-    if (usesGpuAdapter(scope.resource) || (scope.resource == Resource::disk && scope.device != primaryIoDevice)) {
+    leaders_.clear();
+    const bool transfers = jobTransfers(frame, scope);
+    if (!transfers &&
+        (usesGpuAdapter(scope.resource) || (scope.resource == Resource::disk && scope.device != primaryIoDevice))) {
         const auto it = std::ranges::find_if(frame.devices, [&](const auto& source) {
             return source.resource == scope.resource && source.device == scope.device;
         });
@@ -69,19 +72,32 @@ const ContributorList& HoverContributors::prepare(const WorkloadHistory& work, c
         return list_;
     if (!scoped)
         totals_.assign(work.slots(), noReading);
-    const bool cpuJobs = !scoped && scope.resource == Resource::cpu;
-    if (cpuJobs)
+    const bool jobs = !scoped && (transfers || scope.resource == Resource::cpu);
+    if (jobs)
         leaders_.assign(work.slots(), {});
-    static_assert(WorkloadHistory::samplesPerFrame <= UINT16_MAX);
-    for (std::size_t i = 0; i < frame.samples.size(); ++i) {
-        const auto& sample = frame.samples[i];
-        const auto& m = work.metadata(sample.subject);
-        const auto amount = measurement(sample, scope.resource);
+    const auto& coverage = frame.coverage.transfers;
+    const auto slot = coverage.slot(scope.resource, scope.device);
+    const bool network = scope.resource == Resource::network;
+    if (transfers) {
+        list_.measured = true;
+        list_.partial = (network ? coverage.partialInterfaces : coverage.partialDisks)[slot];
+    }
+    static_assert(WorkloadHistory::samplesPerFrame <= UINT16_MAX && WorkloadHistory::transfersPerFrame <= UINT16_MAX);
+    const auto amountAt = [&](std::size_t i) {
+        return transfers ? frame.transfers[i].rate() : measurement(frame.samples[i], scope.resource);
+    };
+    const auto count = transfers ? frame.transfers.size() : frame.samples.size();
+    for (std::size_t i = 0; i < count; ++i) {
+        if (transfers && (frame.transfers[i].device != slot || frame.transfers[i].network != network))
+            continue;
+        const auto subject = transfers ? frame.transfers[i].subject : frame.samples[i].subject;
+        const auto& m = work.metadata(subject);
+        const auto amount = amountAt(i);
         if (!std::isfinite(amount))
             continue;
         if (scoped) {
             if (m.kind != work.metadata(scope.lane.slot).kind ||
-                (m.kind == SubjectKind::process ? m.lane : work.owningUnit(sample.subject)) != scope.lane.slot ||
+                (m.kind == SubjectKind::process ? m.lane : work.owningUnit(subject)) != scope.lane.slot ||
                 (scope.member.serial && m.ref != scope.member))
                 continue;
             // Job I/O includes waited-for children, so only the root accounts for whole-job storage.
@@ -90,16 +106,15 @@ const ContributorList& HoverContributors::prepare(const WorkloadHistory& work, c
                 continue;
             list_.add({m.ref, amount});
         } else {
-            const auto lane = owner(work, sample.subject, scope.resource);
+            const auto lane = transfers ? m.lane : owner(work, subject, scope.resource);
             if (lane == noSubject)
                 continue;
             totals_[lane] = std::fmax(0., totals_[lane]) + amount;
-            if (cpuJobs && amount > 0) {
+            if (jobs && amount > 0) {
                 auto& leader = leaders_[lane];
                 if (leader.subject == noSubject ||
-                    ranksBefore({m.ref, amount},
-                                {work.metadata(leader.subject).ref, frame.samples[leader.sample].cpuCores}))
-                    leader = {sample.subject, static_cast<std::uint16_t>(i)};
+                    ranksBefore({m.ref, amount}, {work.metadata(leader.subject).ref, amountAt(leader.sample)}))
+                    leader = {subject, static_cast<std::uint16_t>(i)};
             }
         }
     }
@@ -120,6 +135,7 @@ const ContributorList& HoverContributors::prepareDevice(const WorkloadHistory& w
     frameId_ = frame.id;
     scope_ = scope;
     list_ = {};
+    leaders_.clear();
     list_.measured = frame.available && frame.complete && !frame.count;
     list_.partial = frame.available && !frame.complete;
     list_.omitted = frame.omitted;
@@ -146,17 +162,32 @@ const ContributorList& HoverContributors::prepareDevice(const WorkloadHistory& w
 }
 
 void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory& hardware, Milliseconds latest,
-                              Milliseconds from, Milliseconds to, Resource resource) {
+                              Milliseconds from, Milliseconds to, Resource resource, std::size_t device) {
     if (revision_ == work.publicationId() && latest_ == latest && requestedFrom_ == from && requestedTo_ == to &&
-        resource_ == resource)
+        resource_ == resource && device_ == device)
         return;
-    const bool rebuildOwners = work.publicationId() != revision_ || resource_ != resource;
+    // A selection uses one accounting source. Never add unit and process bytes for the same disk.
+    bool transfers = false;
+    if (resource == Resource::disk || resource == Resource::network) {
+        for (std::size_t i = 0; i < work.frameCount(); ++i) {
+            const auto& frame = work.frame(i);
+            if (frame.end > from && (from == to ? frame.begin <= from : frame.begin < to) &&
+                frame.coverage.transfers.covers(resource, device)) {
+                transfers = true;
+                break;
+            }
+        }
+    }
+    const bool rebuildOwners = work.publicationId() != revision_ || resource_ != resource || transfers_ != transfers;
+    transfers_ = transfers;
+    partial_ = false;
+    device_ = device;
     revision_ = work.publicationId();
     latest_ = latest;
     requestedFrom_ = from;
     requestedTo_ = to;
     resource_ = resource;
-    const auto kind = contributorKind(work, {resource});
+    const auto kind = transfers ? SubjectKind::process : contributorKind(work, {resource});
     if (from == to) {
         if (const auto* frame = work.at(from, kind)) {
             from = frame->begin;
@@ -177,16 +208,30 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
     if (rebuildOwners) {
         owners_.assign(work.slots(), noSubject);
         for (SubjectSlot slot = 0; slot < work.slots(); ++slot)
-            owners_[slot] = procglass::owner(work, slot, resource);
+            owners_[slot] = procglass::owner(work, slot, transfers ? Resource::cpu : resource);
     }
     totals_.assign(work.slots(), 0);
-    if (to <= from || resource == Resource::network || usesGpuAdapter(resource))
+    if (to <= from || usesGpuAdapter(resource) ||
+        (!transfers && (resource == Resource::network || (resource == Resource::disk && device != primaryIoDevice))))
         return;
     for (std::size_t i = 0; i < work.frameCount(kind); ++i) {
         const auto& f = work.frame(i, kind);
         const auto overlap = std::min(to, f.end) - std::max(from, f.begin);
         if (overlap.count() <= 0)
             continue;
+        if (transfers) {
+            const auto& coverage = f.coverage.transfers;
+            if (!coverage.covers(resource, device))
+                continue;
+            observed_ += overlap;
+            const auto slot = coverage.slot(resource, device);
+            const bool network = resource == Resource::network;
+            partial_ |= (network ? coverage.partialInterfaces : coverage.partialDisks)[slot];
+            for (const auto& pair : f.transfers)
+                if (pair.network == network && pair.device == slot && owners_[pair.subject] != noSubject)
+                    totals_[owners_[pair.subject]] += pair.rate() * (overlap.count() / 1000.);
+            continue;
+        }
         if ((resource == Resource::disk && f.coverage.groupScan) ||
             (resource != Resource::disk && f.coverage.processScan))
             observed_ += overlap;
@@ -208,6 +253,8 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
         attributed_ += amount;
     }
     std::ranges::sort(ranked_, ranksBefore);
+    if (transfers)
+        return; // Socket payload and submitted bytes need not equal hardware totals.
     if (resource == Resource::cpu || resource == Resource::disk) {
         const auto summary =
             summarizeHardware(hardware, resource == Resource::cpu ? Metric::cores : Metric::diskRead, from, to);

@@ -1,5 +1,6 @@
 #include "collect/linux/IoSampler.hpp"
 #include "collect/linux/ProcFiles.hpp"
+#include <sys/stat.h>
 
 namespace procglass {
 namespace {
@@ -24,6 +25,8 @@ IoSampler::~IoSampler() {
                 close(device.fd);
 }
 void IoSampler::bind(const DeviceNames& devices, const std::filesystem::path& sysClass) {
+    struct stat ns{};
+    const auto netNamespace = stat("/proc/self/ns/net", &ns) == 0 ? ns.st_ino : 0;
     auto bindSet = [&](Resource resource, const auto& catalog, auto& targets) {
         const bool block = resource == Resource::disk;
         for (std::size_t i = 0; i < targets.size(); ++i) {
@@ -52,6 +55,7 @@ void IoSampler::bind(const DeviceNames& devices, const std::filesystem::path& sy
                 target.generation = number(target.fd, target.partition ? "../diskseq" : "diskseq").value_or(0);
             } else {
                 target.identity = number(target.fd, "ifindex").value_or(0);
+                target.generation = netNamespace;
             }
         }
         return std::min(catalog.size(), targets.size());

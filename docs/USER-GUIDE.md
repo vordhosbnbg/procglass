@@ -34,7 +34,14 @@ On Linux, use the member selector to inspect individual process lifetimes within
 
 On Linux, the CPU chart and tray rank jobs by their combined CPU use. Each row shows the path from the job root to its busiest process in that scan. For example, `bash → cmake → ninja → clang++` means that `clang++` used the most CPU in the job. The chart shows the root PID and the job total in cores. The tray shows the job's percentage of total machine capacity. Long paths use `…` to keep both ends visible.
 
-Windows ranks RAM by process working set. Linux uses observed RSS. On Linux, Disk ranks units by read plus write throughput on the selected disk. On supported Linux NVIDIA drivers, GPU uses timestamped per-process utilization and VRAM uses a separate client memory snapshot. Network shows interface totals.
+With the Linux [BPF helper](BPF-COLLECTOR.md#device-io-counters), **Disk** and **Network** also show job paths in the chart and tray. Each device picks its own busiest worker. Hover for the combined rate in that scan or select a range and open **Contributors** for bytes by job.
+
+- **Disk** counts submitted reads and writes. A kernel worker may flush an application's buffered writes. A partition and its parent disk can show the same submission.
+- **Network** counts TCP and UDP payload sent and received on the selected interface. Headers, retransmissions and traffic outside these socket paths can make the interface total different.
+
+If these counters are unavailable, Disk can still show services and scopes where Linux provides per-device cgroup accounting. Network then shows interface totals alone. **Partial process coverage** means some activity could not be assigned or retained.
+
+Windows ranks RAM by process working set. Linux uses observed RSS. On supported Linux NVIDIA drivers, GPU uses timestamped per-process utilization and VRAM uses a separate client memory snapshot.
 
 The hover overlay marks the observed contributor interval. The latest BPF CPU, GPU, and VRAM contributor readings can extend to the visible edge until another observation or a recorded gap arrives. Missing contributor data leaves gaps unshaded.
 

@@ -174,6 +174,54 @@ void AttributionCapture::processSamples(const AttributionInput& input, double se
     previousProcesses_.swap(currentProcesses_);
 }
 
+void AttributionCapture::transferSamples(const AttributionInput& input, double seconds) {
+    const auto& scan = input.transfers;
+    if (scan.counters.size() > TransferScan::limit || (!scan.disks.any() && !scan.interfaces.any())) {
+        previousScan_ = {};
+        previousTransfers_.clear();
+        return;
+    }
+    auto& coverage = history_.coverage().transfers;
+    coverage.primaryDisk = scan.primaryDisk;
+    if (seconds > 0) {
+        coverage.disks = scan.disks & previousScan_.disks;
+        coverage.interfaces = scan.interfaces & previousScan_.interfaces;
+        if (input.continuous) {
+            coverage.disks &= input.continuous->disks;
+            coverage.interfaces &= input.continuous->interfaces;
+        }
+        if (scan.diskLoss != previousScan_.diskLoss)
+            coverage.partialDisks = coverage.disks;
+        if (scan.networkLoss != previousScan_.networkLoss)
+            coverage.partialInterfaces = coverage.interfaces;
+        for (const auto& counter : scan.counters) {
+            const auto& key = counter.key;
+            if (!coverage.covers(key.network ? Resource::network : Resource::disk, key.device))
+                continue;
+            const auto it = std::ranges::lower_bound(previousTransfers_, key, {}, &TransferCounter::key);
+            // A new key in a continuous cumulative map starts at zero.
+            const bool known = it != previousTransfers_.end() && it->key == key;
+            if (known && (counter.input < it->input || counter.output < it->output)) {
+                (key.network ? coverage.partialInterfaces : coverage.partialDisks).set(key.device);
+                continue;
+            }
+            const auto in = counter.input - (known ? it->input : 0);
+            const auto out = counter.output - (known ? it->output : 0);
+            if (!in && !out)
+                continue;
+            const auto found = knownProcesses_.find(key.process);
+            const auto slot =
+                found != knownProcesses_.end() && history_.contains(found->second) ? found->second.slot : noSubject;
+            history_.recordTransfer(
+                {slot, key.device, key.network, static_cast<float>(in / seconds), static_cast<float>(out / seconds)});
+        }
+    }
+    previousTransfers_.assign(scan.counters.begin(), scan.counters.end());
+    std::ranges::sort(previousTransfers_, {}, &TransferCounter::key);
+    previousScan_ = scan;
+    previousScan_.counters = {};
+}
+
 void AttributionCapture::resolveRetainedInvocations(std::span<const ProcessObservation* const> observations) {
     for (const auto* observation : observations) {
         const auto found = knownProcesses_.find(observation->key);
@@ -387,6 +435,7 @@ void AttributionCapture::observe(Milliseconds boot, Milliseconds awake, const At
     std::erase_if(knownProcesses_, [&](const auto& p) { return !history_.contains(p.second); });
     const double seconds = contiguous ? elapsed.count() / 1000.0 : 0;
     processSamples(input, seconds);
+    transferSamples(input, seconds);
     resolveRetainedInvocations(input.resolvedInvocations);
     if (seconds > 0 && input.gpuClients && input.coverage.processScan)
         gpuSamples(input);

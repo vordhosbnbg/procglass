@@ -22,6 +22,14 @@ inline ContributorObservation hoveredContributors(const WorkloadHistory* work, C
         end = std::min(end, viewport.end);
         return end > begin ? std::optional<TimeRange>{{begin, end}} : std::nullopt;
     };
+    if (!scope.lane.serial && (scope.resource == Resource::disk || scope.resource == Resource::network)) {
+        const auto* frame = work->at(time, SubjectKind::process);
+        if (frame && jobTransfers(*frame, scope)) {
+            result.scan = frame;
+            result.highlight = highlight(frame->begin, frame->end);
+            return result;
+        }
+    }
     if (work->hasClientObservations(scope.resource, scope.device)) {
         const auto [reading, next] = work->deviceObservation(scope.resource, scope.device, time);
         result.device = reading;
@@ -76,13 +84,19 @@ inline void writeContributors(TooltipText& out, const WorkloadHistory* work, Con
             out.line(out.muted, "Observed at %.3f s", device->begin.count() / 1000000.);
         else
             out.line(out.muted, "Scan %.2f – %.2f s", frame->begin.count() / 1000., frame->end.count() / 1000.);
-        if (unavailable)
+        const bool transfers = frame && jobTransfers(*frame, scope);
+        if (transfers)
+            out.line(out.muted, "%s",
+                     scope.resource == Resource::network ? "TCP/UDP · received + sent"
+                                                         : "Block submissions · read + write");
+        if (unavailable && !transfers)
             out.line(out.normal, "%s", unavailable);
         else {
-            const auto unit = scope.resource == Resource::cpu    ? Unit::cores
-                              : scope.resource == Resource::disk ? Unit::bytesPerSecond
-                              : scope.resource == Resource::gpu  ? Unit::percent
-                                                                 : Unit::bytes;
+            const auto unit = scope.resource == Resource::cpu ? Unit::cores
+                              : scope.resource == Resource::disk || scope.resource == Resource::network
+                                  ? Unit::bytesPerSecond
+                              : scope.resource == Resource::gpu ? Unit::percent
+                                                                : Unit::bytes;
             const auto writeRows = [&](const ContributorList& list) {
                 const auto rows = list.rows(count);
                 ContributorName label;
@@ -91,14 +105,14 @@ inline void writeContributors(TooltipText& out, const WorkloadHistory* work, Con
                     const auto name = label.format(*work, ranking, entry.subject.slot);
                     const auto value = formatValue(entry.amount, unit);
                     if (m.kind == SubjectKind::process) {
-                        const auto pidLabel = ranking.busiestCpuMember(m.ref.slot) == m.ref.slot ? "PID" : "Job PID";
+                        const auto pidLabel = ranking.busiestMember(m.ref.slot) == m.ref.slot ? "PID" : "Job PID";
                         out.line(out.normal, "%.*s  %s %u   %s", int(name.size()), name.data(), pidLabel, m.process.pid,
                                  value.data());
                     } else
                         out.line(out.normal, "%.*s   %s", int(name.size()), name.data(), value.data());
                 }
                 if (list.partial)
-                    out.line(out.muted, "Partial client measurement");
+                    out.line(out.muted, "%s", transfers ? "Partial process coverage" : "Partial client measurement");
                 if (list.unresolved)
                     out.line(out.muted, "%u clients with unresolved lifetimes", list.unresolved);
                 if (list.omitted)

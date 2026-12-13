@@ -709,6 +709,12 @@ Add a persistent integer **Hover contributors** setting from 0 through 3. On eac
 
 Both `linux-clang-debug` and `linux-clang-release` passed 30/30 tests, including a change of leader at constant job total, ties, group boundaries, and long UTF-8 paths. On Arch Linux under Xvfb with software Vulkan, live 100 ms strict BPF and procfs runs showed `bash → cmake → ninja → yes` in the rendered chart and the StatusNotifierItem tooltip read over a private session bus. Tray-only replay returned three job paths in descending CPU order. Native Plasma popup layout and Windows were untested.
 
+**Disk and Network job paths, 2026-12-13 · 0.15.15.** Automatic and explicit interactive BPF capture request R-047 device counters while either graph is tracked. Store directional rates for up to 256 active process/device pairs per 100 ms scan. Mark affected devices partial on loss, counter reset, unmatched process or overflow. R-036 chart and R-059 tray tooltips sum both directions by job and show the path to the busiest member on that device. Range selections integrate observed bytes by job. Preserve per-unit Disk fallback and interface totals when process attribution is unavailable.
+
+Arch Linux Clang Debug and Release each passed 30/30 and the headless collector build passed 21/21. Fixtures exercise two disks, interface isolation across namespaces, PID reuse, publication and eviction, scan gaps, idle, reset, ranking, job paths and both older protocol fallbacks. [The live check](../tools/checkDeviceIo.py) matched submitted bytes and TCP/UDP payload on the manual helper. Under Xvfb with software Vulkan, simultaneous NVMe and loopback transfers showed `bash → cmake → ninja → python3.14` on both rendered charts and in the two StatusNotifierItem tooltip replies. A 100 ms scan reported 800 KiB/s of socket payload and the interface reported 802.7 KiB/s. Native Plasma popup layout, physical network paths and the installed package were untested.
+
+Four five-second Release runs with about 400 processes at 100 ms, in off/on/on/off order, averaged 2.27 ms of helper CPU per request for CPU, RSS and cgroups and 2.42 ms with device counters. Individual run means ranged from 2.03 to 2.52 ms. This short check measures the helper thread via schedstat. It excludes event hooks charged to other tasks and desktop processing.
+
 **Release group.** Version 0.8.0 completes R-031 through R-037.
 
 ### R-037 · Mark and label up to three recorded peaks per chart

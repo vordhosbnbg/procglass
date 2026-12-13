@@ -56,10 +56,11 @@ WorkloadHistory::WorkloadHistory(unsigned capacity, unsigned serviceCapacity)
 unsigned WorkloadHistory::FrameSeries::publishTo(FrameSeries& destination) const {
     if (destination.frames.size() != frames.size()) {
         destination.frames.resize(frames.size());
-        destination.sampleCapacity = 0;
+        destination.sampleCapacity = destination.transferCapacity = 0;
     }
     if (sampleCapacity)
         destination.reserveSamples(sampleCapacity);
+    destination.reserveTransfers(transferCapacity);
     unsigned copied = 0;
     auto i = first;
     for (std::size_t n = 0; n < count; ++n) {
@@ -73,6 +74,7 @@ unsigned WorkloadHistory::FrameSeries::publishTo(FrameSeries& destination) const
             copied += static_cast<unsigned>(src.samples.size() - std::min(src.samples.size(), dst.samples.size()));
             copySuffix(src.samples, dst.samples);
             copySuffix(src.devices, dst.devices);
+            copySuffix(src.transfers, dst.transfers);
             dst.begin = src.begin;
             dst.end = src.end;
             dst.coverage = src.coverage;
@@ -92,6 +94,14 @@ void WorkloadHistory::FrameSeries::reserveSamples(std::size_t count) {
     for (auto& frame : frames)
         frame.samples.reserve(count);
     sampleCapacity = count;
+}
+void WorkloadHistory::FrameSeries::reserveTransfers(std::size_t count) {
+    if (count <= transferCapacity)
+        return;
+    transferCapacity =
+        std::min<std::size_t>(transfersPerFrame, std::max({std::size_t{4}, count, 2 * transferCapacity}));
+    for (auto& frame : frames)
+        frame.transfers.reserve(transferCapacity);
 }
 void WorkloadHistory::reserveProcessSamples(std::size_t count) {
     processes_.reserveSamples(std::min<std::size_t>(count, samplesPerFrame));
@@ -180,6 +190,9 @@ void WorkloadHistory::removeOldest(FrameSeries& series) {
     auto& old = series.frames[series.first];
     for (const auto& item : old.samples)
         release(item.subject);
+    for (const auto& item : old.transfers)
+        release(item.subject);
+    old.transfers.clear();
     old.samples.clear();
     old.devices.clear();
     series.first = (series.first + 1) % series.frames.size();
@@ -391,6 +404,21 @@ void WorkloadHistory::record(DeviceContributors contributors) {
             identifyFrame(frame);
         devices.push_back(std::move(contributors));
     }
+}
+void WorkloadHistory::recordTransfer(ProcessTransfer transfer) {
+    auto& frame = currentFrame();
+    auto& coverage = frame.coverage.transfers;
+    if (transfer.device >= DeviceNames::maxIoDevices)
+        return;
+    if (!writer_.owned)
+        identifyFrame(frame);
+    if (transfer.subject == noSubject || frame.transfers.size() == transfersPerFrame) {
+        (transfer.network ? coverage.partialInterfaces : coverage.partialDisks).set(transfer.device);
+        return;
+    }
+    processes_.reserveTransfers(frame.transfers.size() + 1);
+    ++references_[transfer.subject];
+    frame.transfers.push_back(transfer);
 }
 void WorkloadHistory::record(WorkSample sample) {
     if (sample.subject == noSubject)

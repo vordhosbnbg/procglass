@@ -10,7 +10,7 @@ struct ContributorName {
     [[nodiscard]] std::string_view format(const WorkloadHistory& work, const HoverContributors& ranking,
                                           SubjectSlot root) {
         const auto first = work.metadata(root).name();
-        const auto member = ranking.busiestCpuMember(root);
+        const auto member = ranking.busiestMember(root);
         if (member == root || member == noSubject)
             return first;
 

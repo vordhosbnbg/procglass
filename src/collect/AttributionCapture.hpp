@@ -9,6 +9,22 @@ struct DiskStamp {
     std::uint64_t identity{}, generation{};
     bool operator==(const DiskStamp&) const = default;
 };
+struct TransferCounter {
+    struct Key {
+        ProcessKey process;
+        std::uint8_t device{};
+        bool network{};
+        auto operator<=>(const Key&) const = default;
+    } key;
+    std::uint64_t input{}, output{};
+};
+struct TransferScan {
+    static constexpr unsigned limit = 1024;
+    std::span<const TransferCounter> counters{};
+    TransferCoverage::Mask disks{}, interfaces{};
+    std::size_t primaryDisk{primaryIoDevice};
+    std::uint32_t diskLoss{}, networkLoss{};
+};
 struct AttributionInput {
     std::span<const ProcessObservation> processes;
     WorkCoverage coverage;
@@ -16,6 +32,7 @@ struct AttributionInput {
     const TrackingSources* continuous{};
     Milliseconds period{std::chrono::seconds(4)};
     std::span<const ProcessObservation* const> resolvedInvocations{};
+    TransferScan transfers{};
 };
 struct ServiceAttributionInput {
     std::span<const CgroupObservation> groups;
@@ -79,10 +96,13 @@ class AttributionCapture {
     void resolveRetainedInvocations(std::span<const ProcessObservation* const> observations);
     void subtractGroupCounter(double WorkSample::* counter);
     void diskSamples(const ServiceAttributionInput& input, double seconds);
+    void transferSamples(const AttributionInput& input, double seconds);
     void gpuSamples(const AttributionInput& input);
     void groupSamples(const ServiceAttributionInput& input, double seconds);
     WorkloadHistory history_;
     std::vector<ProcessNode> processNodes_;
+    std::vector<TransferCounter> previousTransfers_;
+    TransferScan previousScan_;
     std::vector<GroupNode> groupNodes_;
     std::vector<ProcessState> previousProcesses_, currentProcesses_;
     std::vector<GroupState> previousGroups_, currentGroups_;

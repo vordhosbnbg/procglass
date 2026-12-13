@@ -161,7 +161,8 @@ ContributorScope contributorScope(GraphRow graph, const DeviceNames& devices, st
     return {graph.resource,
             {},
             {},
-            (usesGpuAdapter(graph.resource) || namedDisk) ? graph.slot : primaryIoDevice,
+            (usesGpuAdapter(graph.resource) || namedDisk || graph.resource == Resource::network) ? graph.slot
+                                                                                                 : primaryIoDevice,
             graph.resource == Resource::gpu && rowFor(graph, counterSlot).first == Metric::gpuExecution};
 }
 const char* unavailableAttribution(Resource resource) {
@@ -1167,12 +1168,6 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
     displayedInspector_ = inspector;
     const auto opacity = inspectorOpacity_.approach(1, now, appearance_.animateTransitions);
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, static_cast<float>(opacity));
-    const auto supportsWorkloads = [&] {
-        const auto graph = visible[focusIndex_];
-        return !usesGpuAdapter(graph.resource) &&
-               (graph.resource != Resource::disk ||
-                (graph.slot < devices.disks.size() && devices.disks[graph.slot].name == devices.disk));
-    };
     if (selected && !arranging) {
         ImGui::SetNextItemWidth(std::min(width, ImGui::GetFontSize() * 10.f));
         if (ImGui::BeginCombo("##Inspected resource", rowAt(focusIndex_).name)) {
@@ -1196,7 +1191,7 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
             ImGui::TextUnformatted("Selection precedes capture");
         else if ((point ? selected->end < oldest : selected->end <= oldest) && oldest > 0ms)
             ImGui::TextUnformatted("Selection outside retained history");
-        else if (!workloads || !supportsWorkloads()) {
+        else if (!workloads || usesGpuAdapter(visible[focusIndex_].resource)) {
             inspector_.draw(history, *selected, captured, focus_, visible[focusIndex_].slot, ioSlotAt(focusIndex_));
             const auto scope = contributorScope(visible[focusIndex_], devices, counterSlot_);
             if (workloads && workloads->hasClientObservations(scope.resource, scope.device)) {
@@ -1223,7 +1218,8 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
                 if (const auto time =
                         contributors_.draw(*workloads, history, captured, *selected, range, cursor_, focus_, dragging_,
                                            hover, colors, settings_.preferences.peakLabels,
-                                           settings_.preferences.hoverContributors, painter, retain && opacity == 1.)) {
+                                           settings_.preferences.hoverContributors, painter, retain && opacity == 1.,
+                                           contributorScope(visible[focusIndex_], devices, counterSlot_).device)) {
                     cursor_ = *time;
                     if (ImGui::GetIO().KeyShift)
                         view_.extend(cursor_);
@@ -1280,9 +1276,8 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
                            std::ranges::any_of(context.Windows, pendingLayout)) ||
                           context.NavMoveSubmitted || context.NavHighlightActivatedTimer > 0))
         motion_.count = 0;
-    pinShowsWorkloads_ =
-        (hover && settings_.preferences.hoverContributors) ||
-        (selected && (usesGpuAdapter(focus_) || (supportsWorkloads() && inspection_ != Inspection::interval)));
+    pinShowsWorkloads_ = (hover && settings_.preferences.hoverContributors) ||
+                         (selected && (usesGpuAdapter(focus_) || inspection_ != Inspection::interval));
     if (painter && !view_.following() && !animating() && !layoutChanged_ && !dragging_ &&
         (context.OpenPopupStack.empty() || motion_.count) && !settings_.needsFocus() && !ImGui::IsAnyItemActive() &&
         !waitingForHint && !popupChanging() && !context.NavMoveSubmitted &&

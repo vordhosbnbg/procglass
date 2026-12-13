@@ -12,6 +12,13 @@ class IoSampler {
     IoSampler& operator=(const IoSampler&) = delete;
     void bind(const DeviceNames& devices, const std::filesystem::path& sysClass = "/sys/class");
     [[nodiscard]] std::optional<DeviceCounters> disk(std::size_t slot) const;
+    struct Binding {
+        std::uint64_t identity{}, generation{};
+    };
+    [[nodiscard]] Binding binding(bool network, std::size_t slot) const {
+        const auto& device = (network ? interfaces_ : disks_)[slot];
+        return {device.identity, device.generation};
+    }
     void read(const TrackingSources& sources, IoCounters& disks, IoCounters& interfaces) const;
 
   private:

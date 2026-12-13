@@ -119,6 +119,7 @@ int main(int argc, char** argv) {
                         .collectorSocket = procglass::collector::systemSocket,
                         .kernelMembership = true,
                         .kernelResident = true,
+                        .kernelDeviceIo = true,
                         .alternateCollectorSocket = procglass::collector::developmentSocket});
 #endif
     if (argc == 2 && std::string_view(argv[1]) == "--help") {
@@ -141,6 +142,7 @@ int main(int argc, char** argv) {
                                                              .fallback = interactive,
                                                              .kernelMembership = interactive || events,
                                                              .kernelResident = interactive,
+                                                             .kernelDeviceIo = interactive,
                                                              .schedulerEvents = events});
     }
 #endif

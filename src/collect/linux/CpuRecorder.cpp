@@ -186,6 +186,8 @@ struct CpuRecorder::WorkloadSampler {
     std::atomic<WorkloadCaptureStatus> status;
     std::unique_ptr<collector::Client> client;
     std::unique_ptr<std::array<collector::ProcessCounters, collector::recordLimit>> records;
+    std::unique_ptr<collector::IoBatch> io;
+    std::vector<TransferCounter> transfers;
     std::unique_ptr<ProcessScan> cpuTasks;
     std::unique_ptr<InvocationCache> invocations;
     std::vector<const ProcessObservation*> identities;
@@ -203,7 +205,9 @@ struct CpuRecorder::WorkloadSampler {
     std::vector<ProcessObservation> merged;
     Milliseconds requestedSlot{}, helperDeadline{}, helperRequestAt{}, fallbackAt{}, metadataAt{};
     Milliseconds topologyAt{};
-    bool hadHelper{}, legacyHelper{}, gap{}, failureReported{};
+    bool hadHelper{}, gap{}, failureReported{};
+    std::atomic<bool> trackTransfers{};
+    std::uint16_t unsupported{}, requestedFields{};
 
     explicit WorkloadSampler(WorkloadOptions options)
         : capture(sysconf(_SC_CLK_TCK), options.fast ? WorkloadHistory::fastFrameLimit : WorkloadHistory::frameLimit),
@@ -212,6 +216,7 @@ struct CpuRecorder::WorkloadSampler {
           fallback(options.fallback), automatic(!options.alternateCollectorSocket.empty()),
           collectorFields(collector::cpu | (options.kernelMembership ? collector::cgroup : 0u) |
                           (options.kernelResident ? collector::resident : 0u) |
+                          (options.kernelDeviceIo && !options.schedulerEvents ? collector::deviceIo : 0u) |
                           (options.schedulerEvents ? collector::scheduler : 0u)),
           status(options.collectorSocket.empty()
                      ? WorkloadCaptureStatus{WorkloadCaptureMode::procfs, CollectorIssue::none,
@@ -220,6 +225,10 @@ struct CpuRecorder::WorkloadSampler {
         if (!options.collectorSocket.empty()) {
             client = std::make_unique<collector::Client>(options.collectorSocket, options.alternateCollectorSocket);
             records = std::make_unique<std::array<collector::ProcessCounters, collector::recordLimit>>();
+            if (collectorFields & collector::deviceIo) {
+                io = std::make_unique<collector::IoBatch>();
+                transfers.reserve(collector::IoBatch::limit);
+            }
             invocations = std::make_unique<InvocationCache>(!(collectorFields & collector::cgroup));
             if (collectorFields & collector::cgroup) {
                 groupPaths.reserve(CgroupScan::limit);
@@ -268,7 +277,7 @@ struct CpuRecorder::WorkloadSampler {
         status.store(inactiveStatus(issue, error), std::memory_order_relaxed);
         failureReported = true;
         hadHelper = false;
-        legacyHelper = false;
+        unsupported = 0;
         client->disconnect();
         helperRequestAt = elapsed + 1s;
     }
@@ -276,7 +285,7 @@ struct CpuRecorder::WorkloadSampler {
     std::optional<collector::SnapshotHeader> receive(Milliseconds elapsed) {
         if (pendingFd() < 0)
             return {};
-        const auto snapshot = client->receive(*records);
+        const auto snapshot = client->receive(*records, io.get());
         if (snapshot && snapshot->status == collector::Status::ok && elapsed < helperDeadline) {
             if (!hadHelper)
                 status.store(
@@ -287,11 +296,12 @@ struct CpuRecorder::WorkloadSampler {
             failureReported = false;
             return *snapshot;
         }
-        if (!snapshot && snapshot.error() == ECONNRESET && !hadHelper && !legacyHelper &&
-            (collectorFields & collector::resident) && elapsed < helperDeadline) {
-            // Older helpers close the socket when they receive an unknown request field.
-            legacyHelper = true;
-            return {};
+        if (!snapshot && snapshot.error() == ECONNRESET && !hadHelper && elapsed < helperDeadline) {
+            // An older helper closes on unknown fields. Preserve RSS when only device I/O is new.
+            if (requestedFields & (collector::deviceIo | collector::resident)) {
+                unsupported |= (requestedFields & collector::deviceIo) ? collector::deviceIo : collector::resident;
+                return {};
+            }
         }
         if (elapsed >= helperDeadline)
             loseHelper(elapsed, ETIMEDOUT, CollectorIssue::timedOut);
@@ -305,8 +315,10 @@ struct CpuRecorder::WorkloadSampler {
     void request(Milliseconds elapsed) {
         if (pendingFd() >= 0 || elapsed < helperRequestAt)
             return;
-        const auto fields = legacyHelper ? collectorFields & ~collector::resident : collectorFields;
-        if (const auto sent = client->request(static_cast<std::uint16_t>(fields)); sent) {
+        requestedFields = collectorFields & ~unsupported;
+        if (!trackTransfers.load(std::memory_order_relaxed))
+            requestedFields &= ~collector::deviceIo;
+        if (const auto sent = client->request(requestedFields); sent) {
             requestedSlot = elapsed - elapsed % period;
             helperRequestAt = requestedSlot + period;
             // Socket activation can start and verify the iterator while procfs capture is running.
@@ -550,6 +562,36 @@ struct CpuRecorder::WorkloadSampler {
         return sample;
     }
 
+    TransferScan deviceTransfers(const HardwareSampler& sampler, const TrackingSources& tracking) {
+        TransferScan result{
+            .primaryDisk = sampler.defaultDisk(), .diskLoss = io->blockLoss, .networkLoss = io->networkLoss};
+        transfers.clear();
+        // Device names are display labels. Use the same sysfs bindings as the hardware graphs.
+        for (const bool network : {false, true}) {
+            if (!(io->sources & (network ? collector::network : collector::block)))
+                continue;
+            const auto& tracked = network ? tracking.interfaces : tracking.disks;
+            auto& available = network ? result.interfaces : result.disks;
+            for (std::size_t slot = 0; slot < tracked.size(); ++slot) {
+                if (!tracked[slot])
+                    continue;
+                const auto device = sampler.io().binding(network, slot);
+                if (!device.identity || !device.generation)
+                    continue;
+                available.set(slot);
+                for (const auto& row : std::span(io->records).first(io->count)) {
+                    if ((row.source == collector::network) != network || row.identity != device.identity ||
+                        row.generation != device.generation)
+                        continue;
+                    transfers.push_back(
+                        {{{row.pid, row.startTicks}, static_cast<std::uint8_t>(slot), network}, row.input, row.output});
+                }
+            }
+        }
+        result.counters = transfers;
+        return result;
+    }
+
     AttributionInput read(const std::optional<collector::SnapshotHeader>& snapshot, Milliseconds elapsed,
                           Milliseconds bootOrigin) {
         AttributionInput input{};
@@ -598,8 +640,10 @@ struct CpuRecorder::WorkloadSampler {
 CpuRecorder::CpuRecorder(bool workloads, const GraphLayout& layout, WorkloadOptions options)
     : requestedTracking_(resolveGraphs(layout, sampler_.devices()).tracking),
       capture_(sampler_.devices(), sysconf(_SC_CLK_TCK)) {
-    if (workloads)
+    if (workloads) {
         workloads_ = std::make_unique<WorkloadSampler>(options);
+        workloads_->trackTransfers = requestedTracking_.disks.any() || requestedTracking_.interfaces.any();
+    }
 }
 
 std::expected<std::unique_ptr<CpuRecorder>, std::string>
@@ -664,6 +708,8 @@ void CpuRecorder::setGraphLayout(const GraphLayout& layout) {
         countersChanged_ = true;
         notify(control_);
     }
+    if (workloads_)
+        workloads_->trackTransfers = next.disks.any() || next.interfaces.any();
     requestedTracking_ = next;
 }
 
@@ -777,6 +823,8 @@ void CpuRecorder::collect() {
             const auto processStartAwake = services && !snapshot ? clockTime(CLOCK_MONOTONIC) - awakeOrigin : awake;
             const auto readStart = traceWork ? clockTime<Microseconds>(CLOCK_MONOTONIC) : Microseconds{};
             work = workloads_->read(snapshot, elapsed, bootOrigin);
+            if (snapshot && (snapshot->request.fields & collector::deviceIo))
+                work->transfers = workloads_->deviceTransfers(sampler_, sources);
             if (traceWork)
                 desktopRead = clockTime<Microseconds>(CLOCK_MONOTONIC) - readStart;
             if (snapshot) {

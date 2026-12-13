@@ -1001,6 +1001,49 @@ bool cpuJobContributors() {
            clipped.size() <= ContributorName::capacity;
 }
 
+bool transferContributors() {
+    using namespace procglass;
+    using namespace std::chrono_literals;
+    WorkloadHistory work;
+    work.beginFrame(100ms, 200ms);
+    const auto job = work.create(SubjectKind::process, noSubject, LaneBoundary::root);
+    const auto disk = work.create(SubjectKind::process, job, LaneBoundary::inherited);
+    const auto net = work.create(SubjectKind::process, job, LaneBoundary::inherited);
+    work.metadata(job).command = "bash";
+    work.metadata(disk).command = "loader";
+    work.metadata(net).command = "sender";
+    work.coverage().processScan = true;
+    auto& coverage = work.coverage().transfers;
+    coverage.primaryDisk = 1;
+    coverage.disks.set(1);
+    coverage.interfaces.set(1);
+    for (const auto slot : {job, disk, net})
+        work.record({slot});
+    work.recordTransfer({disk, 1, false, 1024, 1024});
+    work.recordTransfer({net, 1, true, 1024, 4096});
+    const ContributorScope block{Resource::disk}, network{.resource = Resource::network, .device = 1};
+    HoverContributors ranking;
+    const auto chart = contributorTooltip(work, ranking, block, 150ms);
+    const auto socket = contributorTooltip(work, ranking, network, 150ms);
+    if (!chart.contains("bash → loader") || !chart.contains("2.0 KiB/s") || chart.contains("sender") ||
+        !socket.contains("bash → sender") || !socket.contains("5.0 KiB/s") || socket.contains("loader"))
+        return false;
+    ContributorName name;
+    for (const auto scope : {block, network}) {
+        const auto hover = hoveredContributors(&work, scope, 150ms, {0ms, 1s}, true, ranking);
+        if (!hover.highlight || hover.highlight->begin != 100ms || hover.highlight->end != 200ms ||
+            hoveredContributors(&work, scope, 220ms, {0ms, 1s}, true, ranking).highlight)
+            return false;
+        const auto* tray = trayContributors(ranking, work, scope, 200ms);
+        if (!tray || tray->count != 1 ||
+            name.format(work, ranking, job) != (scope.resource == Resource::disk ? "bash → loader" : "bash → sender"))
+            return false;
+    }
+    work.beginFrame(200ms, 300ms);
+    work.coverage().processScan = true;
+    return !trayContributors(ranking, work, network, 300ms) && !trayContributors(ranking, work, block, 300ms);
+}
+
 bool gpuContributorLists() {
     using namespace procglass;
     using namespace std::chrono_literals;
@@ -2219,8 +2262,8 @@ int main() {
     const bool retained = retainedOverview(history) && liveObservationCrossing();
     const bool hoverMatches = retainedHover();
     const bool cpuJobs = cpuJobContributors();
-    const bool hoverBands = gpuContributorLists() && timedContributorHover() && ramAndDiskHoverIntervals() &&
-                            cpuHoverBand(procglass::WorkloadCounterSource::bpf) &&
+    const bool hoverBands = transferContributors() && gpuContributorLists() && timedContributorHover() &&
+                            ramAndDiskHoverIntervals() && cpuHoverBand(procglass::WorkloadCounterSource::bpf) &&
                             cpuHoverBand(procglass::WorkloadCounterSource::procfs);
     const bool pointerMatches = retainedPointer();
     const bool detailMatches = retainedDetail();

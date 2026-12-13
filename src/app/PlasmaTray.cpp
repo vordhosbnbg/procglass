@@ -286,8 +286,10 @@ void PlasmaTray::Item::updateSource(GraphRow source, const DeviceNames& devices)
     scope = {row.resource,
              {},
              {},
-             usesGpuAdapter(row.resource) || (row.resource == Resource::disk && !primaryDisk) ? row.slot
-                                                                                              : primaryIoDevice};
+             usesGpuAdapter(row.resource) || row.resource == Resource::network ||
+                     (row.resource == Resource::disk && !primaryDisk)
+                 ? row.slot
+                 : primaryIoDevice};
     std::string nextTitle = "ProcGlass · ";
     nextTitle += resourceLabel(row.resource);
     const auto appendDevice = [&](const std::string& name) { nextTitle += " · " + name; };
@@ -368,13 +370,19 @@ void PlasmaTray::refreshTooltips(const CpuHistory& cpu, const HardwareHistory& h
                       formatValue(reading.value, reading.unit).data());
         ContributorLines details{};
         // Per-process busy time is not a share of the device instruction rate.
-        if (count && workloads && std::isfinite(reading.value) && item->row.resource != Resource::network &&
+        if (count && workloads && std::isfinite(reading.value) &&
             (item->row.resource != Resource::cpu || reading.cpuCapacity > 0))
             if (const auto* ranked = trayContributors(item->ranking, *workloads, item->scope, end)) {
                 const auto* memory = counters ? trayContributors(item->ranking, *workloads, item->scope, end,
                                                                  ClientMetric::memoryActivity)
                                               : nullptr;
                 details = formatContributors(*workloads, item->ranking, *ranked, count, reading, memory);
+                if (ranked->partial &&
+                    (item->row.resource == Resource::disk || item->row.resource == Resource::network)) {
+                    const auto used = std::strlen(details.data());
+                    std::snprintf(details.data() + used, details.size() - used, "%sPartial process coverage",
+                                  used ? "\n" : "");
+                }
             }
         item->tooltipChanged = heading != item->tooltipTitle || details != item->tooltipDetails;
         item->tooltipTitle = heading;

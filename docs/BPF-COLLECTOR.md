@@ -37,6 +37,8 @@ The iterator walks the CPU scheduler records of live threads and includes runtim
 
 Each source holds at most 512 process-lifetime and device pairs. The helper preserves cumulative counters for independent readers and retires exited lifetimes after two seconds without activity and a complete task scan. A full table or an unresolved device increments the source's loss counter. The desktop can distinguish losses from missing programs and measured idle.
 
+To check the manual helper, run `python3 tools/checkDeviceIo.py` from the checkout. The probe uses both IP versions on loopback and a temporary 64 KiB file. Choose a local filesystem with direct I/O support using `--directory PATH`. Use `--socket /run/procglass/collector.sock` for the installed helper.
+
 ## Systemd deployment
 
 The Arch `procglass` package includes both executables, the system units and the group definition. Installing it enables the system socket. Starting ProcGlass from an active local login activates the helper without additional setup. [Install ProcGlass on Arch](PACKAGING.md#install-on-arch-linux-x86-64)
@@ -57,6 +59,8 @@ sudo systemctl restart procglass-collector.socket
 ## Desktop capture
 
 Launch `procglass` for automatic workload capture. It tries the deployment socket first and the manual development socket when it cannot connect to the deployment socket. When a helper responds, the desktop requests process CPU, cgroup membership and RSS every 100 ms and reads cgroup service counters every 500 ms. It samples procfs and service counters every four seconds while the helper is unavailable, including during cold socket activation. It retries the helper and resumes fast capture with a fresh process CPU baseline. Hardware follows its own sampling setting.
+
+Automatic and explicit interactive BPF capture request cumulative device counters at the 100 ms process cadence whenever Disk or Network graphs are tracked. The client matches block identities and disk sequences or interface indices and network namespaces against the hardware catalog. A helper that rejects the extension is retried without it, keeping RSS when available. `--workloads-bpf-strict` remains the CPU-only comparison path.
 
 The RSS iterator uses the first available mapping to hold the address space while it reads the same RSS counters as procfs stat. Each process can report unavailable RSS independently. If the kernel rejects the RSS iterator, the helper loads the base CPU and cgroup iterator. If an older helper closes the connection on the RSS request, the desktop retries with CPU and cgroup fields. Both cases retain 100 ms CPU and cgroup capture. Run `procglass-collector --check` with the helper's privileges to see how many processes supplied RSS. [RSS qualification](performance/attribution.md#first-mapping-bpf-rss-at-100-ms)
 

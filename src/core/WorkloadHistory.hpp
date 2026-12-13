@@ -2,6 +2,7 @@
 
 #include "core/HardwareHistory.hpp"
 #include "core/ProcessKey.hpp"
+#include <bitset>
 #include <cstdint>
 #include <span>
 #include <string_view>
@@ -81,12 +82,36 @@ struct DeviceWorkObservation {
     const DeviceWorkFrame* next{};
 };
 enum class WorkloadCounterSource { procfs, bpf, missing, scheduler, windows };
+struct TransferCoverage {
+    using Mask = std::bitset<DeviceNames::maxIoDevices>;
+    Mask disks{}, interfaces{}, partialDisks{}, partialInterfaces{};
+    std::size_t primaryDisk{primaryIoDevice};
+    [[nodiscard]] std::size_t slot(Resource resource, std::size_t device) const {
+        return resource == Resource::disk && device == primaryIoDevice ? primaryDisk : device;
+    }
+    [[nodiscard]] bool covers(Resource resource, std::size_t device) const {
+        device = slot(resource, device);
+        return device < DeviceNames::maxIoDevices &&
+               ((resource == Resource::disk && disks[device]) || (resource == Resource::network && interfaces[device]));
+    }
+};
+// Only active pairs need a row. Coverage distinguishes measured idle from a gap.
+struct ProcessTransfer {
+    SubjectSlot subject{noSubject};
+    std::uint8_t device{};
+    bool network{};
+    float input{}, output{};
+    [[nodiscard]] double rate() const {
+        return double(input) + output;
+    }
+};
 struct WorkCoverage {
     unsigned missedProcesses{}, missedGroups{}, missingTaskIo{}, missingGroupIo{}, omitted{}, skew{};
     bool processScan{}, groupScan{};
     WorkloadCounterSource source{WorkloadCounterSource::procfs};
     unsigned missingTaskCpu{}, unresolvedMembership{}, migratingTasks{}, unlabeledTasks{};
     unsigned missingTaskMemory{};
+    TransferCoverage transfers{};
 };
 struct WorkFrame {
     std::uint64_t id{};
@@ -94,13 +119,14 @@ struct WorkFrame {
     WorkCoverage coverage;
     std::vector<WorkSample> samples;
     std::vector<DeviceContributors> devices;
+    std::vector<ProcessTransfer> transfers;
 };
 
 class WorkloadHistory {
   public:
     static constexpr unsigned catalogLimit = 6144, frameLimit = 76, samplesPerFrame = 3072;
     static constexpr Milliseconds retention = std::chrono::minutes(5);
-    static constexpr unsigned fastFrameLimit = 3001;
+    static constexpr unsigned fastFrameLimit = 3001, transfersPerFrame = 256;
     explicit WorkloadHistory(unsigned capacity = frameLimit, unsigned serviceCapacity = frameLimit);
     // Publish owned frame storage. Returns the number of numeric sample records copied.
     unsigned publishTo(WorkloadHistory& destination) const;
@@ -116,6 +142,7 @@ class WorkloadHistory {
     void updateAncestry(SubjectSlot slot, SubjectSlot parent, LaneBoundary boundary);
     void record(WorkSample sample);
     void record(DeviceContributors contributors);
+    void recordTransfer(ProcessTransfer transfer);
     [[nodiscard]] bool recordClients(Resource resource, std::size_t device, Microseconds time,
                                      std::span<const DeviceClientValue> values, bool available, bool complete,
                                      unsigned omitted = 0);
@@ -150,7 +177,8 @@ class WorkloadHistory {
   private:
     struct FrameSeries {
         std::vector<WorkFrame> frames;
-        std::size_t sampleCapacity{};
+        std::size_t sampleCapacity{}, transferCapacity{};
+        void reserveTransfers(std::size_t count);
         void reserveSamples(std::size_t count);
         std::size_t first{}, count{}, current{};
         std::uint64_t revision{};

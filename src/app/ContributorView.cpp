@@ -10,8 +10,8 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
                                                   Milliseconds cursor, Resource resource, bool dragging,
                                                   std::optional<Milliseconds>& hover, const PlotPalette& colors,
                                                   int peakLabels, int hoverContributors, ChartPainter* painter,
-                                                  bool retain) {
-    if (detailResource_ != resource)
+                                                  bool retain, std::size_t device) {
+    if (detailResource_ != resource || detailDevice_ != device)
         detailOpen_ = false;
     if (detailOpen_) {
         if (ImGui::SmallButton("Back to contributors") ||
@@ -22,13 +22,14 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
             return details_.draw(work, viewport, selection, cursor, hover, colors, peakLabels, hoverContributors,
                                  painter, retain);
     }
-    if (resource == Resource::network) {
-        ImGui::TextWrapped("Network traffic is measured at the interface. Workload counters are unavailable.");
-        return {};
-    }
     if (!dragging || !rankedRange_)
         rankedRange_ = selection;
-    ranking_.prepare(work, hardware, latest, rankedRange_->begin, rankedRange_->end, resource);
+    ranking_.prepare(work, hardware, latest, rankedRange_->begin, rankedRange_->end, resource, device);
+    if (!ranking_.processTransfers() &&
+        (resource == Resource::network || (resource == Resource::disk && device != primaryIoDevice))) {
+        ImGui::TextWrapped("Per-process activity is unavailable for this device and interval.");
+        return {};
+    }
     const auto unit = resource == Resource::cpu ? Unit::coreSeconds : Unit::bytes;
     const auto rows = ranking_.rows();
     const auto total = ranking_.attributed();
@@ -39,7 +40,13 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
     }
     if (dragging)
         ImGui::TextDisabled("Release to rank the selected interval.");
-    if (resource == Resource::memory)
+    if (ranking_.processTransfers()) {
+        ImGui::TextWrapped("%s by job · %s",
+                           resource == Resource::network ? "TCP/UDP received + sent" : "Block submissions",
+                           formatValue(total, unit).data());
+        if (ranking_.partialTransfers())
+            ImGui::TextDisabled("Partial process coverage");
+    } else if (resource == Resource::memory)
         ImGui::TextWrapped(
             "Mean observed process RSS over the selection. Shared pages can appear in several processes.");
     else {
@@ -89,6 +96,7 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
                         selected_ = row.subject;
                         detailOpen_ = true;
                         detailResource_ = resource;
+                        detailDevice_ = device;
                         details_.open(selected_);
                     }
                     ImGui::SameLine();

@@ -11,6 +11,9 @@ struct ContributorScope {
     bool gpuCounters{};
     bool operator==(const ContributorScope&) const = default;
 };
+[[nodiscard]] inline bool jobTransfers(const WorkFrame& frame, ContributorScope scope) {
+    return !scope.lane.serial && frame.coverage.transfers.covers(scope.resource, scope.device);
+}
 [[nodiscard]] SubjectKind contributorKind(const WorkloadHistory& work, ContributorScope scope);
 // The cache belongs to the displayed history. Pointer motion inside one scan reuses its result.
 class HoverContributors {
@@ -18,15 +21,13 @@ class HoverContributors {
     const ContributorList& prepare(const WorkloadHistory& work, const WorkFrame& frame, ContributorScope scope);
     const ContributorList& prepareDevice(const WorkloadHistory& work, const DeviceWorkFrame& frame,
                                          ContributorScope scope, ClientMetric metric = ClientMetric::primary);
-    // Only grouped CPU rows have a distinct busiest member. Other rows describe themselves.
-    [[nodiscard]] SubjectSlot busiestCpuMember(SubjectSlot root) const {
-        return scope_.resource == Resource::cpu && !scope_.lane.serial && root < leaders_.size()
-                   ? leaders_[root].subject
-                   : root;
+    // Only grouped CPU and transfer rows have a distinct busiest member. Other rows describe themselves.
+    [[nodiscard]] SubjectSlot busiestMember(SubjectSlot root) const {
+        return root < leaders_.size() && leaders_[root].subject != noSubject ? leaders_[root].subject : root;
     }
 
   private:
-    struct CpuLeader {
+    struct JobLeader {
         SubjectSlot subject{noSubject};
         std::uint16_t sample{}; // Index used only while ranking this scan.
     };
@@ -36,15 +37,22 @@ class HoverContributors {
     ContributorScope scope_;
     ContributorList list_, memoryActivity_;
     std::vector<double> totals_;
-    std::vector<CpuLeader> leaders_;
+    std::vector<JobLeader> leaders_;
 };
 
-// CPU ranks observed job families in core-seconds. Disk ranks units in selected-device bytes.
+// CPU ranks observed jobs in core-seconds. Device I/O ranks jobs by transferred bytes,
+// falling back to unit accounting for the primary disk when no process intervals cover the selection.
 // RSS is a time-weighted observed sum of task RSS and can count shared pages more than once.
 class WorkloadRanking {
   public:
     void prepare(const WorkloadHistory& work, const HardwareHistory& hardware, Milliseconds latest, Milliseconds from,
-                 Milliseconds to, Resource resource);
+                 Milliseconds to, Resource resource, std::size_t device = primaryIoDevice);
+    [[nodiscard]] bool processTransfers() const {
+        return transfers_;
+    }
+    [[nodiscard]] bool partialTransfers() const {
+        return partial_;
+    }
     [[nodiscard]] std::span<const Contribution> rows() const {
         return ranked_;
     }
@@ -75,5 +83,7 @@ class WorkloadRanking {
     Milliseconds observed_{}, from_{}, to_{}, requestedFrom_{}, requestedTo_{}, latest_{-1};
     std::uint64_t revision_{};
     Resource resource_{};
+    std::size_t device_{primaryIoDevice};
+    bool transfers_{}, partial_{};
 };
 } // namespace procglass

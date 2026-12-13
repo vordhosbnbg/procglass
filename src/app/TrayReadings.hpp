@@ -64,15 +64,24 @@ inline const ContributorList* trayContributors(HoverContributors& ranking, const
     }
     if (metric == ClientMetric::memoryActivity)
         return nullptr;
-    const auto kind = contributorKind(history, scope);
-    const auto count = history.frameCount(kind);
-    if (!count)
-        return nullptr;
-    const auto& newest = history.frame(count - 1, kind);
-    const auto* frame = newest.end <= end ? &newest : history.at(end, kind);
-    if (!frame || end - frame->end > std::max(1000ms, 2 * (frame->end - frame->begin)))
-        return nullptr;
-    const bool scanned = kind == SubjectKind::process ? frame->coverage.processScan : frame->coverage.groupScan;
-    return scanned ? &ranking.prepare(history, *frame, scope) : nullptr;
+    const auto latest = [&](SubjectKind kind) -> const WorkFrame* {
+        const auto count = history.frameCount(kind);
+        if (!count)
+            return nullptr;
+        const auto& newest = history.frame(count - 1, kind);
+        const auto* frame = newest.end <= end ? &newest : history.at(end, kind);
+        if (!frame || end - frame->end > std::max(1000ms, 2 * (frame->end - frame->begin)))
+            return nullptr;
+        const bool scanned = kind == SubjectKind::process ? frame->coverage.processScan : frame->coverage.groupScan;
+        return scanned ? frame : nullptr;
+    };
+    if (!scope.lane.serial && (scope.resource == Resource::network || scope.resource == Resource::disk)) {
+        if (const auto* frame = latest(SubjectKind::process); frame && jobTransfers(*frame, scope))
+            return &ranking.prepare(history, *frame, scope);
+        if (scope.resource == Resource::network)
+            return nullptr;
+    }
+    const auto* frame = latest(contributorKind(history, scope));
+    return frame ? &ranking.prepare(history, *frame, scope) : nullptr;
 }
 } // namespace procglass

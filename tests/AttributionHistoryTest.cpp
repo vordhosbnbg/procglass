@@ -31,6 +31,91 @@ const WorkSample* find(const WorkloadHistory& h, std::size_t frame, unsigned pid
     }
     return nullptr;
 }
+bool processTransfers() {
+    AttributionCapture capture(100, 4);
+    std::array tasks{proc(20, 0, "job"), proc(21, 20, "reader"), proc(22, 20, "sender")};
+    const auto key = [&](unsigned i, unsigned slot, bool network) {
+        return TransferCounter::Key{tasks[i].key, static_cast<std::uint8_t>(slot), network};
+    };
+    std::array counters{TransferCounter{key(1, 2, false), 10000, 5000}, TransferCounter{key(2, 2, true), 5000, 2000},
+                        TransferCounter{key(0, 2, false)}, TransferCounter{key(2, 3, false)}};
+    TrackingSources tracked;
+    tracked.disks.set(2).set(3);
+    tracked.interfaces.set(2).set(3);
+    AttributionInput input{};
+    input.processes = tasks;
+    input.continuous = &tracked;
+    input.period = 100ms;
+    input.coverage = {.processScan = true, .source = WorkloadCounterSource::bpf};
+    input.transfers = {std::span(counters).first(2), tracked.disks, tracked.interfaces, 2};
+    const auto& work = capture.history();
+    capture.observe(0ms, 0ms, input);
+    input.transfers.counters = counters;
+    counters[0].input += 400;
+    counters[1].output += 300;
+    counters[2].output = 100;
+    counters[3].input = 600;
+    capture.observe(100ms, 100ms, input);
+    if (work.frame(0).coverage.transfers.disks.any() || work.frame(1).transfers.size() != 4)
+        return false;
+    WorkloadHistory saved;
+    work.publishTo(saved);
+    const auto job = find(saved, 1, 20)->subject;
+    const auto reader = find(saved, 1, 21)->subject;
+    const auto sender = find(saved, 1, 22)->subject;
+    HoverContributors hover;
+    const auto& frame = saved.frame(1);
+    const auto check = [&](ContributorScope scope, SubjectSlot leader, double rate) {
+        const auto& list = hover.prepare(saved, frame, scope);
+        return list.measured && !list.partial && list.count == 1 && list.ranked.front().subject.slot == job &&
+               list.ranked.front().amount == rate && hover.busiestMember(job) == leader;
+    };
+    if (!check({Resource::disk}, reader, 5000) || !check({.resource = Resource::network, .device = 2}, sender, 3000) ||
+        !check({.resource = Resource::disk, .device = 3}, sender, 6000))
+        return false;
+    const auto& idle = hover.prepare(saved, frame, {.resource = Resource::network, .device = 3});
+    if (!idle.measured || idle.count)
+        return false;
+    HardwareHistory hardware(8);
+    WorkloadRanking ranking;
+    ranking.prepare(saved, hardware, 100ms, 50ms, 100ms, Resource::disk);
+    if (!ranking.processTransfers() || ranking.observed() != 50ms || ranking.attributed() != 250)
+        return false;
+    ranking.prepare(saved, hardware, 100ms, 50ms, 100ms, Resource::disk, 3);
+    if (ranking.attributed() != 300)
+        return false;
+    ranking.prepare(saved, hardware, 100ms, 25ms, 25ms, Resource::network, 2);
+    if (ranking.attributed() != 300 || ranking.observed() != 100ms)
+        return false;
+    // The final bytes of a departed worker still belong to its recorded lifetime.
+    const auto old = saved.metadata(reader).ref;
+    tasks[1].key.started += 100;
+    counters[0].input += 250;
+    counters[1].output = 1;
+    tracked.disks.reset(3);
+    capture.observe(200ms, 200ms, input);
+    const auto& second = work.frame(2);
+    if (second.transfers.size() != 1 || second.transfers[0].subject != reader || second.transfers[0].input != 2500 ||
+        second.coverage.transfers.disks[3] || !second.coverage.transfers.partialInterfaces[2] ||
+        find(work, 2, 21)->subject == reader)
+        return false;
+    tracked.disks.set(3);
+    input.transfers.diskLoss++;
+    counters[0] = {key(1, 2, false), 50, 0};
+    capture.observe(300ms, 300ms, input);
+    const auto& next = work.frame(3);
+    if (!next.coverage.transfers.partialDisks[2] || next.transfers.size() != 1 || next.transfers[0].input != 500 ||
+        next.transfers[0].subject == reader)
+        return false;
+    counters[0].input += 10000;
+    capture.observe(700ms, 700ms, input);
+    if (work.frame(3).coverage.transfers.disks.any() || !work.frame(3).transfers.empty())
+        return false;
+    for (int tick = 8; tick < 13; ++tick)
+        capture.observe(tick * 100ms, tick * 100ms, input);
+    return !work.contains(old) && saved.contains(old) && check({Resource::disk}, reader, 5000);
+}
+
 bool extraDiskLifetimes() {
     AttributionCapture capture(100);
     std::array groups{CgroupObservation{42, 0, "/parent.service", {}, {}, {{3, {0, 0}}}},
@@ -353,6 +438,10 @@ bool schedulerContinuity() {
 int main() {
     if (!fastSourceTransitions() || !failedProcfsScan())
         return 1;
+    if (!processTransfers()) {
+        std::fputs("Process transfer history lost device or lifetime identity\n", stderr);
+        return 1;
+    }
     if (!extraDiskLifetimes())
         return 1;
     if (!independentServiceIntervals())
