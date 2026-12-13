@@ -13,7 +13,7 @@ struct Fixture {
     wl_display* client{};
     guint source{};
     int replies{}, dispatches{};
-    bool disconnected{};
+    bool disconnected{}, enterNestedLoop{}, deferred{};
     ~Fixture() {
         if (source)
             g_source_remove(source);
@@ -39,6 +39,14 @@ struct Fixture {
                 f.disconnected = condition & (G_IO_ERR | G_IO_HUP);
                 if (!f.disconnected)
                     wl_display_dispatch_pending(f.client);
+                if (f.enterNestedLoop) {
+                    f.enterNestedLoop = false;
+                    const auto before = f.dispatches;
+                    // Queue input during dispatch. A nested context must neither
+                    // drain it nor repeatedly report a ready display descriptor.
+                    f.deferred = f.sendReply() && !g_main_context_iteration(nullptr, false) &&
+                                 !g_main_context_iteration(nullptr, false) && f.dispatches == before;
+                }
                 return G_SOURCE_CONTINUE;
             },
             this);
@@ -78,8 +86,8 @@ int main() {
     if (sampleFd < 0)
         return 1;
     int samples = 0;
-    const auto sampleSource = g_unix_fd_add(
-        sampleFd, G_IO_IN,
+    const auto sampleSource = procglass::watchCaptureNotification(
+        sampleFd,
         [](int fd, GIOCondition, gpointer data) -> gboolean {
             eventfd_t count;
             if (eventfd_read(fd, &count) == 0)
@@ -96,6 +104,14 @@ int main() {
     }
     g_source_remove(sampleSource);
     close(sampleFd);
+    f.enterNestedLoop = true;
+    const auto previous = f.replies;
+    if (!f.sendReply() || !g_main_context_iteration(nullptr, false) || !f.deferred || f.replies != previous + 1 ||
+        !g_main_context_iteration(nullptr, false) || f.replies != previous + 2 ||
+        g_main_context_iteration(nullptr, false)) {
+        std::fputs("Nested dispatch consumed or lost Wayland input\n", stderr);
+        return 1;
+    }
     wl_display_destroy_clients(f.server);
     return g_main_context_iteration(nullptr, false) && f.disconnected ? 0 : 1;
 }

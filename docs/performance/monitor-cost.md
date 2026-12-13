@@ -171,6 +171,8 @@ A second ABBA comparison used the live source with one peak of each kind, six tr
 
 The headless overlay test checks 160 positions against ImGui, including a zero-length connector, fallback and changes to text, ink and antialiasing. On Xvfb with lavapipe and validation enabled, a warm-up launch avoided different startup sampling gaps. At 339 matching replay timestamps, 335 whole-window captures were byte-identical. The other four differed at one to six pixels by one level per 8-bit channel. Private KWin at 150% negotiated a 1350 × 900 buffer, with 255 frames using line parameters and 202 handling pointer input in a 375-frame trace. No Vulkan validation errors were observed. Fractional scaling was virtual. Native Windows drawing was untested.
 
+See the [0.16.0 live scrolling report](live-scrolling.md) for the event-loop changes, group comparison and capture stalls on the physical display.
+
 ## Collecting one snapshot per 100 ms
 
 An initial 19-second perf recording of the installed collector (3,090 cycle samples) put 23% in `copy_from_kernel_nofault`, 12% in `bpf_iter_task_next`, and another 31% in `get_pid_task`, `pid_nr_ns` and `radix_tree_next_chunk` combined. The original task iterator found every thread by ID, filtered for leaders, then walked each leader's thread group to add its CPU time. Direct reads of task fields alone left that first walk intact.

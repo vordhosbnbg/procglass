@@ -6,16 +6,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
-### R-079 · Reduce redundant Linux event-loop work and qualify live scrolling
-
-**Depends on** R-005, R-038, R-042, R-077, R-078. **Area** Linux desktop and performance. The [live profile](performance/monitor-cost.md#accounting-outside-paint) left about 20 CPU ms/s on the main thread outside painting and publication. This includes necessary work. Reprofile after the cursor change to avoid counting its savings twice.
-
-Separate GLib prepare, poll, check and dispatch, Wayland read coordination, SDL event pumping, capture notifications and timer rearming. Count useful versus empty wakes and repeated reads, writes and polls. Remove measured duplication and coalesce redundant notifications while preserving input order, frame callbacks, deadlines and fair capture progress. Retain the Wayland prepare/read/cancel pairing with other readers, prompt recovery from failed acquisition and X11 fallback. Avoid busy polling or a new periodic wake.
-
-**Accept when** before/after traces isolate a repeatable reduction in event-loop CPU and redundant work beyond R-077. Test simultaneous display and capture readiness, continuous input, idle and parked views, minimize, tray restore and quit. Preserve zero idle frame submissions, responsive input and sample coverage.
-
-**Group verification** Use interleaved Clang Release runs against 0.15.19 and each preceding increment. Repeat the [live workload](performance/monitor-cost.md#live-cpu-by-frame-type) on a physical 120 Hz display with six graphs and tray icons, animations on, 100 ms hardware and BPF scans, and a stationary pointer. Include startup and a full 30-second viewport, deterministic replay, fractional scaling and the affected R-005 modes. Separate instrumented diagnostics from timings. Report app and helper CPU, scheduled slices, RSS, per-frame costs, actual presentations, p95 spacing and gaps over 13 ms. Disclose timeouts and run variation. Confirm smooth refresh-paced scrolling without weakening sampling, visual fidelity or idle behavior. Record results and platform limits before closing the group.
-
 ## In progress
 
 ### R-011 · Arm a bounded high-resolution Linux capture
@@ -81,6 +71,18 @@ R-064 covers the native Arch package. R-065 establishes the hosted Release build
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-079 · Reduce redundant Linux event-loop work and qualify live scrolling
+
+**Depends on** R-005, R-038, R-042, R-077, R-078. **Area** Linux desktop and performance. The [live profile](performance/monitor-cost.md#accounting-outside-paint) left about 20 CPU ms/s on the main thread outside painting and publication. This includes necessary work. Reprofile after the cursor change to avoid counting its savings twice.
+
+Separate GLib prepare, poll, check and dispatch, Wayland read coordination, SDL event pumping, capture notifications and timer rearming. Count useful versus empty wakes and repeated reads, writes and polls. Remove measured duplication and coalesce redundant notifications while preserving input order, frame callbacks, deadlines and fair capture progress. Retain the Wayland prepare/read/cancel pairing with other readers, prompt recovery from failed acquisition and X11 fallback. Avoid busy polling or a new periodic wake.
+
+**Accept when** before/after traces isolate a repeatable reduction in event-loop CPU and redundant work beyond R-077. Test simultaneous display and capture readiness, continuous input, idle and parked views, minimize, tray restore and quit. Preserve zero idle frame submissions, responsive input and sample coverage.
+
+**Group verification** Use interleaved Clang Release runs against 0.15.19 and each preceding increment. Repeat the [live workload](performance/monitor-cost.md#live-cpu-by-frame-type) on a physical 120 Hz display with six graphs and tray icons, animations on, 100 ms hardware and BPF scans, and a stationary pointer. Include startup and a full 30-second viewport, deterministic replay, fractional scaling and the affected R-005 modes. Separate instrumented diagnostics from timings. Report app and helper CPU, scheduled slices, RSS, per-frame costs, actual presentations, p95 spacing and gaps over 13 ms. Disclose timeouts and run variation. Confirm smooth refresh-paced scrolling without weakening sampling, visual fidelity or idle behavior. Record results and platform limits before closing the group.
+
+**Done 2026-12-13 · 0.16.0** Closes the live scrolling CPU optimization group R-077 through R-079. Keeping display and capture descriptors registered eliminated about 255 empty iterations/s. The isolated Wayland test saved 2.81 CPU ms/s over 0.15.21. Linux Clang Debug and Release passed 31/31 each, including simultaneous input and nested dispatch in `app.wayland-events`. Verified physical 119.88 Hz scrolling, replay, parked and hidden windows, continuous dragging, acquisition retry and private Plasma lifecycle at the original 100 ms capture targets. Long disk-temperature reads still interrupted live capture. Automated physical tray restoration remains unverified, fractional scaling used private KWin and Windows was untested. See the [group report](performance/live-scrolling.md) for all runs, timeouts and limitations.
 
 ### R-078 · Eliminate overlay geometry uploads during scroll-only motion
 

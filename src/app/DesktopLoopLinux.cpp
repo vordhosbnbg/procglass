@@ -67,8 +67,8 @@ DesktopLoop::~DesktopLoop() {
     g_main_loop_unref(state_->loop);
 }
 void DesktopLoop::watchRecorder(std::intptr_t nativeNotification) {
-    state_->sample = g_unix_fd_add(
-        static_cast<int>(nativeNotification), G_IO_IN,
+    state_->sample = watchCaptureNotification(
+        static_cast<int>(nativeNotification),
         [](gint, GIOCondition, gpointer data) -> gboolean {
             const auto& handlers = static_cast<State*>(data)->callbacks;
             handlers.sample(handlers.context);
