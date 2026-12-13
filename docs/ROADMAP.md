@@ -6,6 +6,34 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
+### R-077 · Start SDL’s Wayland cursor worker only when needed
+
+**Depends on** R-042, R-060. **Area** Linux desktop. R-077 through R-079 form the live scrolling CPU optimization group. Keep animated scrolling at display refresh, 100 ms hardware and workload capture, and the existing input and tray behavior.
+
+The [cursor experiment](performance/monitor-cost.md#cursor-thread-experiment) found a second reader polling the display socket about 239 times/s with a stationary pointer. On KWin, skipping that worker reduced scheduled app slices from 1,045 to 486/s across eight runs. CPU ranges overlapped. Check actual cursor ownership before starting a worker. Use compositor-managed system shapes where available and ensure client-side animated cursors still advance when the rest of the app sleeps. Preserve a safe fallback when the shape protocol is absent or initialization fails.
+
+Keep the SDL integration reproducible offline with a clean submodule. If a local adaptation is needed, follow the [existing build integration](../cmake/SdlWaylandDamage.cmake), detect incompatible upstream changes and document the recheck in [Dependencies](DEPENDENCIES.md).
+
+**Accept when** a native stationary-pointer trace on the compositor shape path shows no redundant cursor reader and fewer scheduled slices. Compare CPU, polls and futex calls separately. Exercise pointer entry and exit, resize cursors, custom and animated cursors, fallback without the protocol, display scale changes, hide, reopen and shutdown. Verify Plasma tray interaction and idle behavior. Cover fallback and lifecycle decisions with focused tests.
+
+### R-078 · Eliminate overlay geometry uploads during scroll-only motion
+
+**Depends on** R-044, R-045, R-046, R-060. **Area** Vulkan renderer. With a [full 30-second viewport](performance/monitor-cost.md#full-30-second-viewport), 94.8% of scroll paints needed another command buffer. Transfer recording and packet cleanup averaged 30.4 µs. Draw command reuse alone misses that cost.
+
+Attribute remaining writes by overlay kind and invalidation reason, including moving peak connectors, edge clipping, tick labels and numerical readouts. Keep geometry resident and express changing positions and extents through bounded per-image parameters where practical. Respect in-flight image ownership, atlas and theme changes, scale, text and topology changes, and full redraw fallback. Preserve anti-aliasing, clipping, peak placement and correct damage. Distinguish genuine content changes from translation and account for parameter bytes separately.
+
+**Accept when** a warmed deterministic replay with moving and edge-clamped peaks shows zero overlay geometry upload bytes and no transfer command recording caused solely by motion. Test content invalidation, viewport edges, gaps, ring wrap, hover, selection and fractional scale. Check visual parity and Vulkan validation. Report command reuse, upload bytes, frame CPU and GPU draw time for scroll-only and sample paints, including any cost moved to sampling or retained memory.
+
+### R-079 · Reduce redundant Linux event-loop work and qualify live scrolling
+
+**Depends on** R-005, R-038, R-042, R-077, R-078. **Area** Linux desktop and performance. The [live profile](performance/monitor-cost.md#accounting-outside-paint) left about 20 CPU ms/s on the main thread outside painting and publication. This includes necessary work. Reprofile after the cursor change to avoid counting its savings twice.
+
+Separate GLib prepare, poll, check and dispatch, Wayland read coordination, SDL event pumping, capture notifications and timer rearming. Count useful versus empty wakes and repeated reads, writes and polls. Remove measured duplication and coalesce redundant notifications while preserving input order, frame callbacks, deadlines and fair capture progress. Retain the Wayland prepare/read/cancel pairing with other readers, prompt recovery from failed acquisition and X11 fallback. Avoid busy polling or a new periodic wake.
+
+**Accept when** before/after traces isolate a repeatable reduction in event-loop CPU and redundant work beyond R-077. Test simultaneous display and capture readiness, continuous input, idle and parked views, minimize, tray restore and quit. Preserve zero idle frame submissions, responsive input and sample coverage.
+
+**Group verification** Use interleaved Clang Release runs against 0.15.19 and each preceding increment. Repeat the [live workload](performance/monitor-cost.md#live-cpu-by-frame-type) on a physical 120 Hz display with six graphs and tray icons, animations on, 100 ms hardware and BPF scans, and a stationary pointer. Include startup and a full 30-second viewport, deterministic replay, fractional scaling and the affected R-005 modes. Separate instrumented diagnostics from timings. Report app and helper CPU, scheduled slices, RSS, per-frame costs, actual presentations, p95 spacing and gaps over 13 ms. Disclose timeouts and run variation. Confirm smooth refresh-paced scrolling without weakening sampling, visual fidelity or idle behavior. Record results and platform limits before closing the group.
+
 ## In progress
 
 ### R-011 · Arm a bounded high-resolution Linux capture
