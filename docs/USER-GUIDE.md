@@ -30,7 +30,11 @@ The **Contributors** view ranks the work recorded in a selected range. Open a co
 
 On Linux, use the member selector to inspect individual process lifetimes within a job. **Observed workloads** can filter a captured scan by executable, PID, or unit and shows the recorded command and ancestry. Service counters can include work from a process that started and exited between scans. [Capture cost and coverage](performance/attribution.md)
 
-**Settings → Hover contributors** sets the maximum number of contributors per list in the timeline and tray, from zero to three. CPU hover values in the timeline use cores. The Linux tray uses whole-machine percentages. Windows ranks RAM by process working set. Linux uses observed RSS. On Linux, Disk ranks units by read plus write throughput on the selected disk. On supported Linux NVIDIA drivers, GPU uses timestamped per-process utilization and VRAM uses a separate client memory snapshot. Network shows interface totals.
+**Settings → Hover contributors** sets the maximum number of contributors per list in the timeline and tray, from zero to three.
+
+On Linux, the CPU chart and tray rank jobs by their combined CPU use. Each row shows the path from the job root to its busiest process in that scan. For example, `bash → cmake → ninja → clang++` means that `clang++` used the most CPU in the job. The chart shows the root PID and the job total in cores. The tray shows the job's percentage of total machine capacity. Long paths use `…` to keep both ends visible.
+
+Windows ranks RAM by process working set. Linux uses observed RSS. On Linux, Disk ranks units by read plus write throughput on the selected disk. On supported Linux NVIDIA drivers, GPU uses timestamped per-process utilization and VRAM uses a separate client memory snapshot. Network shows interface totals.
 
 The hover overlay marks the observed contributor interval. The latest BPF CPU, GPU, and VRAM contributor readings can extend to the visible edge until another observation or a recorded gap arrives. Missing contributor data leaves gaps unshaded.
 

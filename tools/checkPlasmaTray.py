@@ -112,6 +112,7 @@ def exerciseTray(executable, live, trace, config):
 
             title, lines = waitFor(cpuDetails)
             assert title.startswith("CPU ") and title.endswith("%") and len(lines) == 3
+            assert all(" → " in line for line in lines), lines  # Replay jobs run their CPU work in children.
             shares = [float(line.rsplit(" - ", 1)[1].removesuffix("%")) for line in lines]
             assert shares == sorted(shares, reverse=True) and all(0 <= share <= 100 for share in shares)
             for label, unit in (("RAM", "B"), ("Disk", "B/s"), ("GPU", "%"), ("VRAM", "B"), ("Network", "B/s")):

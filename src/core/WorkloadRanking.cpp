@@ -69,7 +69,12 @@ const ContributorList& HoverContributors::prepare(const WorkloadHistory& work, c
         return list_;
     if (!scoped)
         totals_.assign(work.slots(), noReading);
-    for (const auto& sample : frame.samples) {
+    const bool cpuJobs = !scoped && scope.resource == Resource::cpu;
+    if (cpuJobs)
+        leaders_.assign(work.slots(), {});
+    static_assert(WorkloadHistory::samplesPerFrame <= UINT16_MAX);
+    for (std::size_t i = 0; i < frame.samples.size(); ++i) {
+        const auto& sample = frame.samples[i];
         const auto& m = work.metadata(sample.subject);
         const auto amount = measurement(sample, scope.resource);
         if (!std::isfinite(amount))
@@ -86,8 +91,16 @@ const ContributorList& HoverContributors::prepare(const WorkloadHistory& work, c
             list_.add({m.ref, amount});
         } else {
             const auto lane = owner(work, sample.subject, scope.resource);
-            if (lane != noSubject)
-                totals_[lane] = std::fmax(0., totals_[lane]) + amount;
+            if (lane == noSubject)
+                continue;
+            totals_[lane] = std::fmax(0., totals_[lane]) + amount;
+            if (cpuJobs && amount > 0) {
+                auto& leader = leaders_[lane];
+                if (leader.subject == noSubject ||
+                    ranksBefore({m.ref, amount},
+                                {work.metadata(leader.subject).ref, frame.samples[leader.sample].cpuCores}))
+                    leader = {sample.subject, static_cast<std::uint16_t>(i)};
+            }
         }
     }
     if (!scoped)

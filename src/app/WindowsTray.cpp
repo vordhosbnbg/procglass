@@ -1,4 +1,5 @@
 #include "app/WindowsTray.hpp"
+#include "app/ContributorName.hpp"
 #include "app/TrayGraph.hpp"
 #include "app/TrayReadings.hpp"
 #include "collect/windows/NativeHandle.hpp"
@@ -361,7 +362,8 @@ void WindowsTray::refreshTooltips(const CpuHistory& cpu, const HardwareHistory& 
             if (const auto* ranked = trayContributors(item.ranking, *workloads,
                                                       {.resource = item.row.resource, .device = item.row.slot}, end))
                 for (const auto& contributor : ranked->rows(count)) {
-                    const auto name = workloads->metadata(contributor.subject.slot).name();
+                    ContributorName label;
+                    const auto name = label.format(*workloads, item.ranking, contributor.subject.slot);
                     if (name.size() <= 60) {
                         appendTooltip(text, "\n");
                         appendTooltip(text, name);

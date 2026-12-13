@@ -1,6 +1,6 @@
 # ProcGlass roadmap
 
-Updated 2026-12-12. The Linux and Windows desktops record synchronized CPU, RAM, disk, network and supported GPU and VRAM history for the tray and Vulkan timeline. Linux uses the 100 ms BPF iterator when available and four-second procfs otherwise. Windows samples process CPU and working sets every 500 ms. Both support deterministic replay. [Build and run](../README.md) · [Ownership decision](architecture/0001-history-and-presentation.md)
+Updated 2026-12-13. The Linux and Windows desktops record synchronized CPU, RAM, disk, network and supported GPU and VRAM history for the tray and Vulkan timeline. Linux uses the 100 ms BPF iterator when available and four-second procfs otherwise. Windows samples process CPU and working sets every 500 ms. Both support deterministic replay. [Build and run](../README.md) · [Ownership decision](architecture/0001-history-and-presentation.md)
 
 Stable IDs survive reordering. **Pending** items describe the implementation path. **Exploration** items preserve a question, its prerequisites, and the evidence needed to adopt a solution. Move an item to **In progress** when work begins and to **Done** after its acceptance checks pass. Record the date, preset, checks run, and outstanding platform limits. Keep long results in a linked report when needed. Run `python3 tools/checkRoadmap.py` after moving or adding items.
 
@@ -702,6 +702,10 @@ Add a persistent integer **Hover contributors** setting from 0 through 3. On eac
 **Procfs hover follow-up, 2026-12-10 · 0.12.7.** CPU contributor shading uses the recorded bounds of each completed procfs scan. A failed scan leaves a gap, and the next successful read starts a new baseline. Both Clang presets passed 27/27, including failed-scan recovery and hover checks before and after the last completed scan. An isolated X11 run fell back to procfs after a missing helper socket. It shaded the 4.016–8.008 s scan, left the period after 8.008 s unshaded, and passed Vulkan validation.
 
 **RAM and Disk hover follow-up, 2026-12-10 · 0.12.8.** RAM shading follows process RSS scans. Disk shading follows the selected disk's cgroup I/O scans on the overview and uses the selected workload's contributor scan in the detail view. Each band stops at the recorded scan end. Gaps and scans without the relevant measurements remain unshaded, and measured zero qualifies for shading. Both Clang presets passed 27/27, including independent process and cgroup bounds, missing RSS and disk data, and selected-device coverage. The X11 replay showed both overlays with Vulkan validation clean.
+
+**CPU job paths, 2026-12-13 · 0.15.13.** The CPU overview and tray (R-059) still rank each job by its total. During the same scan reduction, keep the busiest measured process per job, breaking ties by earliest subject serial. Both tooltips walk the recorded parent links from that process back to the job root. The chart identifies the root PID. A 56-byte label keeps both endpoints and as much of the worker's ancestry as fits. Expanded member tracks still show individual processes.
+
+Both `linux-clang-debug` and `linux-clang-release` passed 30/30 tests, including a change of leader at constant job total, ties, group boundaries, and long UTF-8 paths. On Arch Linux under Xvfb with software Vulkan, live 100 ms strict BPF and procfs runs showed `bash → cmake → ninja → yes` in the rendered chart and the StatusNotifierItem tooltip read over a private session bus. Tray-only replay returned three job paths in descending CPU order. Native Plasma popup layout and Windows were untested.
 
 **Release group.** Version 0.8.0 completes R-031 through R-037.
 

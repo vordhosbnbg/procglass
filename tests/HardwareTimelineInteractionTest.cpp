@@ -919,6 +919,88 @@ bool sameVertices(const ImDrawList& list, const std::vector<ImDrawVert>& expecte
             std::memcmp(list.VtxBuffer.Data, expected.data(), expected.size() * sizeof(ImDrawVert)) == 0);
 }
 
+std::string contributorTooltip(const procglass::WorkloadHistory& work, procglass::HoverContributors& ranking,
+                               procglass::ContributorScope scope, procglass::Milliseconds time) {
+    using namespace procglass;
+    using namespace std::chrono_literals;
+    const auto observation = hoveredContributors(&work, scope, time, {0ms, 3s}, true, ranking);
+    ImGui::NewFrame();
+    ImGui::Begin("Contributor hover fixture");
+    ImGui::LogToBuffer();
+    TooltipText text;
+    writeContributors(text, &work, scope, ranking, 1, true, nullptr, observation);
+    std::string result{ImGui::GetCurrentContext()->LogBuffer.c_str()};
+    ImGui::LogFinish();
+    ImGui::End();
+    ImGui::Render();
+    return result;
+}
+
+bool cpuJobContributors() {
+    using namespace procglass;
+    using namespace std::chrono_literals;
+    WorkloadHistory work;
+    work.beginFrame(0ms, 1s);
+    const auto process = [&](const char* name, SubjectSlot parent, LaneBoundary boundary = LaneBoundary::inherited) {
+        const auto slot = work.create(SubjectKind::process, parent, boundary);
+        work.metadata(slot).command = name;
+        work.metadata(slot).process.pid = 100 + slot;
+        return slot;
+    };
+    const auto terminal = process("terminal", noSubject, LaneBoundary::root);
+    const auto shell = process("bash", terminal, LaneBoundary::processGroup);
+    const auto cmake = process("cmake", shell);
+    const auto ninja = process("ninja", cmake);
+    const auto compiler = process("clang++", ninja);
+    const auto job = work.metadata(shell).ref;
+    // The competing job beats every individual worker. Only the job total wins.
+    const auto sample = [&](double root, double build, double driver, double worker) {
+        work.coverage().processScan = true;
+        work.record({.subject = terminal, .cpuCores = .75});
+        work.record({.subject = compiler, .cpuCores = worker, .residentBytes = 512});
+        work.record({.subject = ninja, .cpuCores = driver});
+        work.record({.subject = cmake, .cpuCores = build});
+        work.record({.subject = shell, .cpuCores = root});
+    };
+    sample(.125, .125, .25, .5);
+    work.beginFrame(1s, 2s);
+    sample(.0, noReading, .5, .5); // Earlier subject wins the tie despite reverse scan order.
+    work.beginFrame(2s, 3s);
+    sample(1, .0, .0, .0);
+
+    HoverContributors ranking;
+    const ContributorScope cpu{Resource::cpu};
+    const auto root = contributorTooltip(work, ranking, cpu, 2500ms);
+    const auto tie = contributorTooltip(work, ranking, cpu, 1500ms);
+    const auto full = contributorTooltip(work, ranking, cpu, 500ms);
+    if (!root.contains("bash  PID 101") || root.contains("→") || !tie.contains("bash → cmake → ninja  Job PID 101") ||
+        tie.contains("clang++") || !full.contains("bash → cmake → ninja → clang++  Job PID 101   1.000 cores") ||
+        full.contains("terminal"))
+        return false;
+
+    ContributorName label;
+    const auto* tray = trayContributors(ranking, work, cpu, 500ms);
+    if (!tray || tray->count != 2 || tray->ranked[0].subject != job || tray->ranked[0].amount != 1 ||
+        label.format(work, ranking, shell) != "bash → cmake → ninja → clang++" ||
+        label.format(work, ranking, terminal) != "terminal")
+        return false;
+    const auto member = contributorTooltip(work, ranking, {Resource::cpu, job}, 500ms);
+    const auto ram = contributorTooltip(work, ranking, {Resource::memory}, 500ms);
+    if (!member.contains("clang++  PID 104") || member.contains("→") || !ram.contains("bash  PID 101") ||
+        ram.contains("→"))
+        return false;
+
+    work.metadata(cmake).command.assign(80, 'a');
+    ranking.prepare(work, work.frame(0), cpu);
+    if (label.format(work, ranking, shell) != "bash → … → ninja → clang++")
+        return false;
+    work.metadata(shell).command = "абвгдежзийклмнопрстуфхцчшщъьюя";
+    work.metadata(compiler).command.assign(80, 'c');
+    const auto clipped = label.format(work, ranking, shell);
+    return clipped.starts_with("абвгдежзи… → … → c") && clipped.ends_with("c…") &&
+           clipped.size() <= ContributorName::capacity;
+}
+
 bool gpuContributorLists() {
     using namespace procglass;
     using namespace std::chrono_literals;
@@ -937,17 +1019,7 @@ bool gpuContributorLists() {
     const auto tooltip = [&](bool counters, Milliseconds time) {
         auto current = scope;
         current.gpuCounters = counters;
-        const auto observation = hoveredContributors(&work, current, time, {0ms, 1s}, true, ranking);
-        ImGui::NewFrame();
-        ImGui::Begin("GPU hover fixture");
-        ImGui::LogToBuffer();
-        TooltipText text;
-        writeContributors(text, &work, current, ranking, 1, true, nullptr, observation);
-        std::string result{ImGui::GetCurrentContext()->LogBuffer.c_str()};
-        ImGui::LogFinish();
-        ImGui::End();
-        ImGui::Render();
-        return result;
+        return contributorTooltip(work, ranking, current, time);
     };
     const auto both = tooltip(true, 550ms);
     const auto busy = tooltip(false, 550ms);
@@ -2146,6 +2218,7 @@ int main() {
     const bool peaksMatch = cachedChartGlyphs() && cachedPeakLabels();
     const bool retained = retainedOverview(history) && liveObservationCrossing();
     const bool hoverMatches = retainedHover();
+    const bool cpuJobs = cpuJobContributors();
     const bool hoverBands = gpuContributorLists() && timedContributorHover() && ramAndDiskHoverIntervals() &&
                             cpuHoverBand(procglass::WorkloadCounterSource::bpf) &&
                             cpuHoverBand(procglass::WorkloadCounterSource::procfs);
@@ -2177,6 +2250,10 @@ int main() {
     }
     if (!hoverMatches) {
         std::fputs("Retained hover diverged from the inspected reading or contributor scan\n", stderr);
+        return 1;
+    }
+    if (!cpuJobs) {
+        std::fputs("CPU tooltips lost the job total or busiest process ancestry\n", stderr);
         return 1;
     }
     if (!hoverBands) {

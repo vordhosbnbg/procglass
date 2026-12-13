@@ -1,5 +1,6 @@
 #include "app/PlasmaTray.hpp"
 
+#include "app/ContributorName.hpp"
 #include "app/MetricFormat.hpp"
 #include "app/TrayGraph.hpp"
 #include "app/TrayReadings.hpp"
@@ -37,18 +38,20 @@ int trayExtent() {
     return TrayGraph::defaultExtent;
 }
 using namespace std::chrono_literals;
-constexpr unsigned contributorNameLimit = 56;
+constexpr auto contributorNameLimit = ContributorName::capacity;
 using ContributorLines = std::array<char, 2 * (48 + 3 * (contributorNameLimit + Label{}.size() + 4))>;
-ContributorLines formatContributors(const WorkloadHistory& work, const ContributorList& ranked, unsigned count,
-                                    TrayReading reading, const ContributorList* memory) {
+ContributorLines formatContributors(const WorkloadHistory& work, const HoverContributors& ranking,
+                                    const ContributorList& ranked, unsigned count, TrayReading reading,
+                                    const ContributorList* memory) {
     ContributorLines lines{};
     auto* out = lines.data();
     const auto append = [&](const ContributorList& ranked, const char* heading) {
         if (heading && !ranked.rows(count).empty())
             out +=
                 std::snprintf(out, lines.data() + lines.size() - out, "%s%s", out == lines.data() ? "" : "\n", heading);
+        ContributorName label;
         for (const auto& entry : ranked.rows(count)) {
-            auto name = work.metadata(entry.subject.slot).name().substr(0, contributorNameLimit);
+            auto name = label.format(work, ranking, entry.subject.slot).substr(0, contributorNameLimit);
             const char* valid = name.data();
             if (!name.empty() && !g_utf8_validate(name.data(), name.size(), &valid))
                 name = name.substr(0, valid - name.data());
@@ -371,7 +374,7 @@ void PlasmaTray::refreshTooltips(const CpuHistory& cpu, const HardwareHistory& h
                 const auto* memory = counters ? trayContributors(item->ranking, *workloads, item->scope, end,
                                                                  ClientMetric::memoryActivity)
                                               : nullptr;
-                details = formatContributors(*workloads, *ranked, count, reading, memory);
+                details = formatContributors(*workloads, item->ranking, *ranked, count, reading, memory);
             }
         item->tooltipChanged = heading != item->tooltipTitle || details != item->tooltipDetails;
         item->tooltipTitle = heading;

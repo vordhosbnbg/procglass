@@ -1,4 +1,5 @@
 #pragma once
+#include "app/ContributorName.hpp"
 #include "app/MetricFormat.hpp"
 #include "app/TimelineView.hpp"
 #include "app/TooltipText.hpp"
@@ -84,14 +85,16 @@ inline void writeContributors(TooltipText& out, const WorkloadHistory* work, Con
                                                                  : Unit::bytes;
             const auto writeRows = [&](const ContributorList& list) {
                 const auto rows = list.rows(count);
+                ContributorName label;
                 for (const auto& entry : rows) {
                     const auto& m = work->metadata(entry.subject.slot);
-                    const auto name = m.name();
+                    const auto name = label.format(*work, ranking, entry.subject.slot);
                     const auto value = formatValue(entry.amount, unit);
-                    if (m.kind == SubjectKind::process)
-                        out.line(out.normal, "%.*s  PID %u   %s", int(name.size()), name.data(), m.process.pid,
+                    if (m.kind == SubjectKind::process) {
+                        const auto pidLabel = ranking.busiestCpuMember(m.ref.slot) == m.ref.slot ? "PID" : "Job PID";
+                        out.line(out.normal, "%.*s  %s %u   %s", int(name.size()), name.data(), pidLabel, m.process.pid,
                                  value.data());
-                    else
+                    } else
                         out.line(out.normal, "%.*s   %s", int(name.size()), name.data(), value.data());
                 }
                 if (list.partial)

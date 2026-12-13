@@ -18,14 +18,25 @@ class HoverContributors {
     const ContributorList& prepare(const WorkloadHistory& work, const WorkFrame& frame, ContributorScope scope);
     const ContributorList& prepareDevice(const WorkloadHistory& work, const DeviceWorkFrame& frame,
                                          ContributorScope scope, ClientMetric metric = ClientMetric::primary);
+    // Only grouped CPU rows have a distinct busiest member. Other rows describe themselves.
+    [[nodiscard]] SubjectSlot busiestCpuMember(SubjectSlot root) const {
+        return scope_.resource == Resource::cpu && !scope_.lane.serial && root < leaders_.size()
+                   ? leaders_[root].subject
+                   : root;
+    }
 
   private:
+    struct CpuLeader {
+        SubjectSlot subject{noSubject};
+        std::uint16_t sample{}; // Index used only while ranking this scan.
+    };
     const WorkloadHistory* history_{};
     std::uint64_t revision_{};
     std::uint64_t frameId_{};
     ContributorScope scope_;
     ContributorList list_, memoryActivity_;
     std::vector<double> totals_;
+    std::vector<CpuLeader> leaders_;
 };
 
 // CPU ranks observed job families in core-seconds. Disk ranks units in selected-device bytes.
