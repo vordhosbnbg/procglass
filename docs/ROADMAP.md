@@ -1078,6 +1078,8 @@ Use a repeatable Release workload with ProcGlass absent, sampler only, tray only
 
 **App and collector profile, 2026-12-13 · 0.15.19.** In [24 matched Release runs](performance/monitor-cost.md#paired-desktop-and-collector-runs) at 100 ms with six tray graphs, combined CPU fell 30% in the unopened tray and 22% parked compared with 0.15.15. Live CPU was within the observed variation at 119.88 Hz. Two baseline runs logged helper timeouts. Desktop Clang Debug and Release passed 30/30 each and the Release collector passed 21/21. Verified live Linux counters and rendering at 2× scale. Older kernels, fractional scaling and Windows were not retested.
 
+**Live CPU breakdown, 2026-12-13 · 0.15.19.** [Per-frame CPU and kernel traces](performance/monitor-cost.md#live-cpu-by-frame-type) on the same 119.88 Hz Linux desktop after disabling implicit validation measured 31.10 CPU ms/s in scroll paints and 5.24 ms/s in data paints with the 30-second viewport full. A local SDL experiment reduced app scheduling from 1,045 to 486 slices/s over eight runs. CPU ranges overlapped. Custom cursors, fallback compositors and shutdown still need verification before adopting it. No shipped code or submodule changes.
+
 ### R-004 · Open, scrub, and pin the CPU timeline
 
 **Depends on** R-002, R-003. **Area** UI and renderer.

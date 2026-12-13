@@ -36,7 +36,98 @@ An asterisk marks a helper timeout logged during a launch, including warm-up. Ex
 
 With validation disabled, a separate 24-second live `perf record -e cycles:u` on 0.15.19 collected 16k samples. The app executable accounted for 38.0% of sampled userspace cycles, libc 22.1%, NVIDIA's graphics library 19.9%, Wayland 6.6%, GLib 6.1% and D-Bus 2.4%. This profile excludes kernel time. Libraries include work invoked by ProcGlass, so these percentages cannot distinguish avoidable calls from necessary ones.
 
-The largest individual first-party symbols were process identity resolution (3.25%), merging counters with metadata (2.39%) and copying subject records (1.93%). Each of queuing overlays, preparing mesh draws and selecting recorded peaks was close to 1%. A useful next experiment would measure time in the driver and system calls separately for sample frames and scroll-only frames, with simultaneous CPU clock readings. The data here cannot attribute the higher app CPU in the live comparison to one function.
+The largest individual first-party symbols were process identity resolution (3.25%), merging counters with metadata (2.39%) and copying subject records (1.93%). Each of queuing overlays, preparing mesh draws and selecting recorded peaks was close to 1%. The [follow-up profile](#live-cpu-by-frame-type) separates driver and kernel work by frame type. It does not control CPU clocks. The data here cannot attribute the higher app CPU in the live comparison to one function.
+
+## Live CPU by frame type
+
+On 2026-12-13 the same Clang Release 0.15.19 desktop and collector were profiled after removing the user-wide validation override. The Vulkan loader stopped inserting Khronos validation and the benchmark processes had no validation library mapped. The display ran at 119.88 Hz with 2× scaling and the client covered 1800 × 1200 physical pixels. Hardware and workloads sampled every 100 ms, with the manual BPF helper, NVIDIA counters, six tray graphs on an isolated watcher, a stationary pointer outside the charts and animated live scrolling.
+
+Two 24-second runs after six seconds of warm-up submitted 5,759 frames. Average CPU was 94.47 ms/s for the app and 10.99 ms/s for the collector, or 10.55% of one logical core combined. The following table measures the **main thread inside paint**. Other threads and time between paints are accounted for separately.
+
+| Paint type | Count | Per second | Mean CPU µs | Median µs | p95 µs | CPU ms/s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Scroll only | 5,221 | 108.69 | 251 | 257 | 399 | 27.33 |
+| New hardware or workload data | 538 | 11.20 | 430 | 473 | 560 | 4.82 |
+
+Classification uses the accumulated causes at the start of paint. Of the 538 data paints, 423 combined hardware and workload changes, 58 had hardware alone and 57 had workload data alone. Separate notifications occasionally landed on opposite sides of a refresh. All the remaining paints were animation ticks alone. The extra cost of processing data during paint was about 179 µs per data paint, or 2.0 ms/s above an animation-only paint at every refresh. At a fixed refresh rate, replacing all 57 workload-only paints (370 µs mean) with ordinary scroll paints would recover about 0.14 ms/s before accounting for any deferred work.
+
+| Mean main-thread CPU µs | Scroll only | New data |
+| --- | ---: | ---: |
+| Prepare timeline and chart overlays | 42.4 | 176.9 |
+| Acquire swapchain image | 32.4 | 34.5 |
+| Check acquisition and wait for image fence | 3.9 | 4.2 |
+| Prepare UI and drawing plan | 18.0 | 22.4 |
+| Record transfers when required and finish packet | 11.9 | 47.2 |
+| Reset fence and submit | 60.8 | 64.2 |
+| Damage, frame callback and bookkeeping | 8.2 | 7.5 |
+| Present | 73.8 | 73.2 |
+
+Acquire, fence, submit and present together used about 171 µs on a scroll paint and 176 µs on a data paint. Their combined wall times averaged 174 and 179 µs. Most of the time inside those calls was spent running. Waiting for the per-image fence alone accounts for under 0.5 CPU ms/s, and the fence protects resources reused by the CPU.
+
+### Accounting outside paint
+
+| Work | CPU ms/s |
+| --- | ---: |
+| Main thread, all paints | 32.15 |
+| Main thread, snapshot publication and tray work | 3.52 |
+| Main thread, remaining time including events and dispatch | 20.68 |
+| Capture thread | 21.09 |
+| Metadata worker | 3.85 |
+| SDL Wayland cursor thread | 9.94 |
+| NVIDIA update thread | 2.54 |
+| Other app threads, including D-Bus | 0.71 |
+| Separate BPF helper | 10.99 |
+
+A local diagnostic link stored monotonic and thread CPU timestamps in a bounded shared mapping, with no logging during paint. Per-thread totals used Linux scheduler runtime deltas. The residual is the main-thread total less the timed scopes. Two separate 17-second controls with only the outer paint and snapshot timers measured 252 and 437 µs mean scroll and data CPU, respectively. All four timing runs had six registrations and no logged helper timeout. Scheduling and CPU frequency can change between runs. This accounting excludes Plasma, KWin and CPU charged to unrelated tasks.
+
+### Driver and kernel work
+
+A separate 29-second system and userspace cycle profile of the app collected 26,952 samples. Match each main-thread timestamp to the corresponding interval with the monotonic clock and weight each sample by its recorded period. Kernel execution including NVIDIA modules accounted for 55% of app cycles. For scroll paints, 29% landed in other kernel code, 10% in NVIDIA kernel modules, 28% in NVIDIA userspace, 20% in the app binary and 13% in other libraries. Data paints spent 24% in the kernel including NVIDIA, 22% in NVIDIA userspace and 37% in the app binary. These cycle shares are sensitive to CPU frequency and probe overhead.
+
+A separate 14-second syscall trace covered 1,671 submitted frames. Every frame paid for the following operations on the main thread. The graphics request names match the installed DRM and NVIDIA 620.85.02 ioctl headers. Clock reads for the timing probes are excluded.
+
+| Scope | Graphics requests per frame | Other recurring calls per frame |
+| --- | --- | --- |
+| Acquire | DRM timeline wait and NVIDIA get sync FD | Two close-on-exec descriptor duplications, two closes and one dup |
+| Submit | NVIDIA semaphore surface fence wait | Two close-on-exec descriptor duplications and three closes |
+| Present | NVIDIA export to sync object point | One close, one poll and one sendmsg |
+
+These 17 calls recur even when the draw command buffer is reused. A wait request alone does not establish that the CPU blocked. Reducing the number of chart primitives cannot remove this synchronization sequence while continuing to acquire, submit and present one image per refresh through this driver path.
+
+### Cursor thread experiment
+
+The pinned SDL backend starts a Wayland cursor animation thread in `Wayland_InitMouse`. It polls the same display socket as the application, even with a stationary pointer. KWin advertised `wp_cursor_shape_manager_v1` version 2. A local test link used the existing compositor shape path and skipped starting the worker when this manager was present. No SDL checkout or production binary was modified.
+
+In the 14-second baseline trace the cursor thread made 239 ppoll, 231 recvmsg and 442 futex calls per second. Without this worker, main-thread recvmsg calls rose from 247 to 469 per second and main-thread futex calls fell from 461 to 12 per second. The read work moved to the main thread. The extra reader and much of its coordination disappeared. The prototype syscall run logged a helper timeout, so use it to identify changes in the display path only.
+
+Interleaved runs used the outer timers, six seconds of warm-up and 18 seconds of measurement. Order was ABBA BAAB, where A is stock and B is the local prototype. An asterisk marks a helper timeout during that launch. The seventh launch also received a burst of input. All runs are included.
+
+| App | CPU ms/s in run order | Mean CPU ms/s | Scheduled slices/s | Submissions/s |
+| --- | --- | ---: | ---: | ---: |
+| Stock | 93.31\* / 65.65 / 76.26 / 65.36\* | 75.14 | 1,045 | 118.03 |
+| Compositor cursor | 69.77 / 72.03\* / 65.04 / 75.39 | 70.56 | 486 | 118.73 |
+
+The scheduling effect is consistent across the runs. CPU ranges overlap, so the 4.58 ms/s average saving is tentative. In separate seven-second Wayland feedback traces, stock presented 823 frames (p95 interval 8.496 ms, 19 intervals over 13 ms) and the prototype presented 842 (8.405 ms, none over 13 ms). These short traces show the prototype can sustain the target cadence. They cannot establish a lasting change in frame pacing.
+
+The most promising experiment to carry forward is lazy cursor worker startup in SDL, limited to actual client-side cursor animation. A production change needs cursor and input checks, including resize, custom and animated cursors, fallback without the shape protocol and shutdown. A second target is the extra upload command buffer. The timing runs recorded one on 36.6% of scroll paints. In the shorter stock feedback trace 754 of 756 scroll paints reused draw commands, with no history or grid uploads, yet every one uploaded some overlay vertices. Measure replacing changing overlay geometry with per-image parameters, keeping the existing fallback and invalidation on content changes. The measured transfer and packet cost bounds the direct savings in that phase.
+
+
+### Full 30-second viewport
+
+A final pair warmed up for 34 seconds before measuring 24 seconds with the detailed phase timers. Both had all six graphs, validation off and no recorded helper timeout. The earlier runs include the period when the viewport was still filling.
+
+| Metric | Stock | Cursor prototype |
+| --- | ---: | ---: |
+| App CPU ms/s | 93.22 | 79.09 |
+| Helper CPU ms/s | 9.17 | 9.84 |
+| Scheduled app slices/s | 952 | 482 |
+| Frames submitted/s | 119.69 | 119.67 |
+| Scroll-only CPU, µs/paint and ms/s | 287 / 31.10 | 254 / 27.67 |
+| New-data CPU, µs/paint and ms/s | 470 / 5.24 | 436 / 4.72 |
+
+On stock, the 2,606 scroll paints averaged 55.7 µs preparing charts, 18.4 µs for UI and draw plans, 30.4 µs in transfer recording and packet cleanup, 173.9 µs in acquire, fence, submit and present, and 8.1 µs in remaining bookkeeping. The corresponding 268 data paints averaged 210.9, 23.4, 49.2, 179.3 and 7.3 µs. Together the Vulkan calls accounted for about 20.9 CPU ms/s.
+
+An extra command buffer was needed on 94.8% of stock scroll paints and 64.0% with the prototype. Live histories and CPU clocks varied between launches. This pair demonstrates the cost of the full viewport and the range of transfer work. It cannot isolate the effect of the cursor thread on painting.
 
 ## Collecting one snapshot per 100 ms
 
@@ -75,7 +166,7 @@ The final 0.15.16 helper also matched 429 stable lifetimes and 189 stable reside
 
 The desktop had a user-wide LunarG override injecting Khronos validation, including into the installed app. In an initial 24-second live userspace profile, 22.2% of sampled cycles were in the validation library, 30.3% in the app binary, 19.5% in libc and 15.5% in NVIDIA's graphics library. These shares describe where cycles landed, including time inside libraries, and cannot predict how much CPU disabling validation saves.
 
-Set `DISABLE_VK_LAYER_LUNARG_override=1` for the measurement processes and confirm the layer is absent from their memory maps. This leaves the desktop override intact. On the original Release app with a second installed instance open, a short live run with validation used 92 ms/s and about 1,321 scheduled slices/s versus 83–93 ms/s and 923–931 slices/s across two runs without it. Layer injection affects scheduling. The CPU times overlap.
+The original comparison set `DISABLE_VK_LAYER_LUNARG_override=1` for the measurement processes and verified the library was absent from their memory maps. The desktop override was removed before the follow-up profile. On the original Release app with a second installed instance open, a short live run with validation used 92 ms/s and about 1,321 scheduled slices/s versus 83–93 ms/s and 923–931 slices/s across two runs without it. Layer injection affects scheduling. The CPU times overlap.
 
 For GPU diagnostics, a local instrumented Release link wrote top-of-pipe and bottom-of-pipe Vulkan timestamps bracketing the render pass in both command paths. Each swapchain image owned two queries, read after its existing fence, with a reported period of 1 ns. These measure the app's draw pass, excluding separate transfer commands, presentation and KWin. The timestamps, scripted input and tracing are absent from production builds.
 
