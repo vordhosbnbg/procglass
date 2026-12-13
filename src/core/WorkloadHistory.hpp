@@ -164,6 +164,9 @@ class WorkloadHistory {
     }
     [[nodiscard]] SubjectSlot owningUnit(SubjectSlot group) const;
     [[nodiscard]] bool contains(SubjectRef ref) const;
+    [[nodiscard]] std::uint64_t retiredSubjects() const {
+        return (nextSerial_ - 1) - (subjects_.size() - free_.size());
+    }
     [[nodiscard]] std::size_t slots() const {
         return subjects_.size();
     }

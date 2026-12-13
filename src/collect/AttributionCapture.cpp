@@ -57,8 +57,11 @@ SubjectSlot AttributionCapture::processIdentity(std::size_t index, unsigned dept
     const auto& p = *node.observation;
     const auto invocation = invocationText(p);
     const auto cgroup = p.cgroup.size() <= 1024 ? std::string_view(p.cgroup) : std::string_view{};
-    const auto parentNode = std::ranges::lower_bound(processNodes_, p.parent, {},
-                                                     [](const ProcessNode& n) { return n.observation->key.pid; });
+    const auto hint = parentIndex_[p.parent % parentIndex_.size()];
+    auto parentNode = hint ? processNodes_.begin() + (hint - 1) : processNodes_.end();
+    if (hint && parentNode->observation->key.pid != p.parent)
+        parentNode = std::ranges::lower_bound(processNodes_, p.parent, {},
+                                              [](const ProcessNode& n) { return n.observation->key.pid; });
     const bool parentObserved = parentNode != processNodes_.end() && parentNode->observation->key.pid == p.parent;
     SubjectSlot parent = noSubject;
     const auto known = knownProcesses_.find(p.key);
@@ -141,7 +144,13 @@ void AttributionCapture::processSamples(const AttributionInput& input, double se
         for (const auto& p :
              input.processes.first(std::min<std::size_t>(input.processes.size(), ProcessObservation::limit)))
             processNodes_.push_back({&p});
-    std::ranges::sort(processNodes_, {}, [](const ProcessNode& n) { return n.observation->key; });
+    const auto key = [](const ProcessNode& n) { return n.observation->key; };
+    if (!std::ranges::is_sorted(processNodes_, {}, key))
+        std::ranges::sort(processNodes_, {}, key);
+    parentIndex_.fill(0);
+    for (auto i = processNodes_.size(); i > 0; --i)
+        parentIndex_[key(processNodes_[i - 1]).pid % parentIndex_.size()] = static_cast<std::uint16_t>(i);
+    auto prev = previousProcesses_.begin();
     const bool scheduler = input.coverage.source == WorkloadCounterSource::scheduler;
     const bool bpf = input.coverage.source == WorkloadCounterSource::bpf || scheduler;
     const auto ticks = bpf ? 1000000000L : ticks_;
@@ -153,7 +162,9 @@ void AttributionCapture::processSamples(const AttributionInput& input, double se
         const auto ref = history_.metadata(slot).ref;
         WorkSample sample{slot};
         const auto cpu = bpf ? p.cpuNanoseconds : std::optional{p.cpuTicks};
-        const auto prev = std::ranges::lower_bound(previousProcesses_, p.key, {}, &ProcessState::key);
+        // The two scans are sorted by lifetime, including before and after PID reuse.
+        while (prev != previousProcesses_.end() && prev->key < p.key)
+            ++prev;
         if (prev != previousProcesses_.end() && prev->key == p.key && seconds > 0) {
             if (ticks > 0)
                 sample.cpuCores = rate(prev->cpu, cpu, seconds) / ticks;
@@ -432,7 +443,10 @@ void AttributionCapture::observe(Milliseconds boot, Milliseconds awake, const At
     history_.coverage() = input.coverage;
     if (input.processes.size() > ProcessObservation::limit)
         history_.coverage().omitted += input.processes.size() - ProcessObservation::limit;
-    std::erase_if(knownProcesses_, [&](const auto& p) { return !history_.contains(p.second); });
+    if (history_.retiredSubjects() != retiredAtPrune_) {
+        std::erase_if(knownProcesses_, [&](const auto& p) { return !history_.contains(p.second); });
+        retiredAtPrune_ = history_.retiredSubjects();
+    }
     const double seconds = contiguous ? elapsed.count() / 1000.0 : 0;
     processSamples(input, seconds);
     transferSamples(input, seconds);

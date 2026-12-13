@@ -101,6 +101,9 @@ class AttributionCapture {
     void groupSamples(const ServiceAttributionInput& input, double seconds);
     WorkloadHistory history_;
     std::vector<ProcessNode> processNodes_;
+    // One-based hints into this scan, with sorted lookup on PID hash collisions.
+    std::array<std::uint16_t, 2 * ProcessObservation::limit> parentIndex_;
+    std::uint64_t retiredAtPrune_{};
     std::vector<TransferCounter> previousTransfers_;
     TransferScan previousScan_;
     std::vector<GroupNode> groupNodes_;

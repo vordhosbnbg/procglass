@@ -31,6 +31,40 @@ const WorkSample* find(const WorkloadHistory& h, std::size_t frame, unsigned pid
     }
     return nullptr;
 }
+bool processJoin() {
+    AttributionCapture capture(100, 2);
+    // The parents share an index bucket. Submit the first scan in reverse order.
+    constexpr unsigned other = 10 + 2 * ProcessObservation::limit;
+    std::array tasks{proc(other + 1, other, "second"), proc(other, 0, "root-b"), proc(11, 10, "first"),
+                     proc(10, 0, "root-a")};
+    AttributionInput input{};
+    input.processes = tasks;
+    input.coverage.processScan = true;
+    capture.observe(0ms, 0ms, input);
+    std::ranges::reverse(tasks);
+    tasks[1].cpuTicks += 50;
+    ++tasks[3].key.started;
+    capture.observe(1s, 1s, input);
+    const auto& history = capture.history();
+    const auto* a = find(history, 1, 11);
+    const auto* b = find(history, 1, other + 1);
+    if (!a || !b || a->cpuCores != .5 || std::isfinite(b->cpuCores))
+        return false;
+    const auto parentA = history.metadata(a->subject).parent;
+    const auto parentB = history.metadata(b->subject).parent;
+    if (parentA == noSubject || parentB == noSubject || history.metadata(parentA).process.pid != 10 ||
+        history.metadata(parentB).process.pid != other)
+        return false;
+    input.processes = {};
+    capture.observe(2s, 2s, input);
+    capture.observe(3s, 3s, input);
+    if (history.retiredSubjects() != 5)
+        return false;
+    input.processes = tasks;
+    capture.observe(4s, 4s, input);
+    return history.retiredSubjects() == 5 && history.slots() == 5 && history.frame(1).samples.size() == 4;
+}
+
 bool processTransfers() {
     AttributionCapture capture(100, 4);
     std::array tasks{proc(20, 0, "job"), proc(21, 20, "reader"), proc(22, 20, "sender")};
@@ -436,7 +470,7 @@ bool schedulerContinuity() {
 }
 } // namespace
 int main() {
-    if (!fastSourceTransitions() || !failedProcfsScan())
+    if (!processJoin() || !fastSourceTransitions() || !failedProcfsScan())
         return 1;
     if (!processTransfers()) {
         std::fputs("Process transfer history lost device or lifetime identity\n", stderr);

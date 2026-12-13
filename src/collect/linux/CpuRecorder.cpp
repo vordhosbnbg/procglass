@@ -95,7 +95,7 @@ class InvocationCache {
     }
 
     void receive(Milliseconds elapsed, Milliseconds origin) {
-        readyCount_ = 0;
+        readyCount_ = freshCount_ = refreshCount_ = 0;
         if (elapsed >= pruneAt_) {
             std::erase_if(cache_, [&](const auto& entry) { return elapsed - entry.second.lastSeen > 2s; });
             pruneAt_ = elapsed + 1s;
@@ -131,28 +131,27 @@ class InvocationCache {
         }
         auto& cached = entry->second;
         cached.lastSeen = elapsed;
+        if (elapsed >= cached.nextRead) {
+            // Collect both priorities while the entry is hot. No second walk of the process table.
+            const bool known = cached.observation.invocationObserved.has_value();
+            auto& count = known ? refreshCount_ : freshCount_;
+            if (count < Worker::batchLimit)
+                (known ? refresh_ : fresh_)[count++] = {key, &cached};
+        }
         return cached.observation.invocationObserved ? &cached.observation : nullptr;
     }
 
-    void submit(std::span<const collector::ProcessCounters> processes, Milliseconds elapsed) {
+    void submit(Milliseconds elapsed) {
+        if (!freshCount_ && !refreshCount_)
+            return;
         std::array<Request, Worker::batchLimit> requests;
-        unsigned count = 0;
-        // Give first sightings priority over revalidation of known invocations.
-        for (const bool revalidate : {false, true}) {
-            for (const auto& process : processes) {
-                if (count == requests.size())
-                    break;
-                const ProcessKey key{process.pid, process.startTicks};
-                const auto entry = cache_.find(key);
-                if (entry != cache_.end() && elapsed >= entry->second.nextRead &&
-                    entry->second.observation.invocationObserved.has_value() == revalidate)
-                    requests[count++] = {key, readMembership_};
-            }
-        }
-        const auto batch = std::span(requests).first(count);
-        if (worker_.submit(batch))
-            for (const auto request : batch)
-                cache_.find(request.key)->second.nextRead = elapsed + 1s;
+        const auto count = std::min<unsigned>(requests.size(), freshCount_ + refreshCount_);
+        const auto candidate = [&](unsigned i) { return i < freshCount_ ? fresh_[i] : refresh_[i - freshCount_]; };
+        for (unsigned i = 0; i < count; ++i)
+            requests[i] = {candidate(i).key, readMembership_};
+        if (worker_.submit(std::span(requests).first(count)))
+            for (unsigned i = 0; i < count; ++i)
+                candidate(i).entry->nextRead = elapsed + 1s;
     }
 
   private:
@@ -165,6 +164,14 @@ class InvocationCache {
         ProcessObservation observation;
         Milliseconds lastSeen{}, nextRead{};
     };
+    // Node addresses survive unordered_map growth. Pruning precedes collection and
+    // the background thread only receives keys, never pointers into the cache.
+    struct Candidate {
+        ProcessKey key;
+        Entry* entry;
+    };
+    std::array<Candidate, Worker::batchLimit> fresh_, refresh_;
+    unsigned freshCount_{}, refreshCount_{};
     static constexpr unsigned limit = 2 * ProcessScan::limit;
     bool readMembership_;
     std::unordered_map<ProcessKey, Entry, ProcessKeyHash> cache_;
@@ -366,7 +373,12 @@ struct CpuRecorder::WorkloadSampler {
             auto& out = merged[i];
             const ProcessKey key{row.pid, row.startTicks};
             if (const auto* invocation = invocations->observe(key, elapsed)) {
-                out = *invocation;
+                // Rows often stay in the same position for thousands of samples. A
+                // discovery or periodic metadata refresh supplies a new observation time.
+                if (out.key != key || out.invocationObserved != invocation->invocationObserved)
+                    out = *invocation;
+                else if (discovery && !(row.available & collector::cgroup))
+                    out.cgroup.clear();
             } else {
                 out.key = key;
                 out.parent = out.group = out.session = 0;
@@ -384,7 +396,7 @@ struct CpuRecorder::WorkloadSampler {
             out.io = row.available & collector::storage ? std::optional{ProcessIo{row.readBytes, row.writtenBytes}}
                                                         : std::nullopt;
         }
-        invocations->submit(std::span(*records).first(snapshot.count), elapsed);
+        invocations->submit(elapsed);
         return merged;
     }
 
