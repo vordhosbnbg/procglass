@@ -54,3 +54,18 @@ These short samples share a desktop and adjacent frames are correlated. Clock re
 In separate 12-second real-data traces, the original and updated apps submitted 1,439 and 1,440 frames. Wayland reported 1,434 and 1,430 presentations, p95 spacing 8.406 and 8.420 ms. Five and eleven gaps respectively exceeded 13 ms. This sustained roughly 119 presented frames/s with occasional misses. Median draw time was 113.8 versus 111.3 µs at different median clocks. Both parked traces submitted zero frames for seven seconds while capture continued. The parked control pinned the timeline one second back after four seconds and kept the cursor outside the plots.
 
 Vulkan validation under Xvfb with lavapipe reported no errors on deterministic replay. The check sampled the entire left margin of the canvas below the title bar at x = 0, y = 48…591. Both builds returned RGB `040509`, `f7f9fc`, then `040509` across two Ctrl+T transitions. The draw-plan regression covers split, contiguous and exact-end ranges.
+
+## Publishing five minutes of workload history
+
+Publishing to a visible reader previously walked the full frame ring even when all but one completed frame were already present. In 0.15.19 the writer checks the previous newest frame's globally unique ID and position against the revision delta. With a matching overlap it revisits the oldest frame for clipping, the previous newest frame for late data and all new frames. Other readers take the complete scan. Each reader still owns its data and the optimization adds no retained memory. Tray-only sampling skips this publication entirely.
+
+A focused Clang 23.1.5 `-O3 -DNDEBUG` harness used 420 processes with owned command, executable, arguments and cgroup strings. It reserved sample capacity, filled 100 ms frames and warmed the destination before timing `publishTo` with the thread CPU clock. The runs alternated A/B/B/A, with results shown in execution order within each build. Static runs repeated the same publication 2,000 times. The last row appended a new frame before each of 3,000 publications and excluded append time.
+
+| Publication | 0.15.18 µs/call | 0.15.19 µs/call |
+| --- | ---: | ---: |
+| 100 frames | 16.08 / 15.98 | 12.15 / 12.26 |
+| 301 frames | 21.68 / 19.22 | 12.16 / 12.20 |
+| 3,000 frames | 52.27 / 52.20 | 11.90 / 12.24 |
+| Five minutes, one new frame | 53.03 / 50.57 | 13.96 / 14.48 |
+
+At ten publications/s that last difference is about 0.38 CPU ms/s. The check covers clipping, early publication followed by more samples, wrapping, a delayed reader that misses a full ring and a different capture at the same revision.

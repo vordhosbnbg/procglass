@@ -31,6 +31,44 @@ const WorkSample* find(const WorkloadHistory& h, std::size_t frame, unsigned pid
     }
     return nullptr;
 }
+bool incrementalFrames() {
+    WorkloadHistory source(6), reader(6), delayed(2);
+    const auto append = [](WorkloadHistory& history, int tick, double value) {
+        history.beginFrame(tick * 100ms, (tick + 1) * 100ms);
+        const auto slot = history.create(SubjectKind::process, noSubject, LaneBoundary::root);
+        history.record(WorkSample{slot, value});
+    };
+    for (int i = 0; i < 5; ++i)
+        append(source, i, i);
+    if (source.publishTo(reader) != 5 || source.publishTo(delayed) != 5)
+        return false;
+    // The old tail was published early, then gained coverage and another sample.
+    source.coverage().omitted = 17;
+    const auto extra = source.create(SubjectKind::process, noSubject, LaneBoundary::root);
+    source.record(WorkSample{extra, 42});
+    append(source, 5, 5);
+    source.advance(300s + 50ms);
+    if (source.publishTo(reader) != 2 || reader.frame(0).begin != 50ms || reader.frame(4).coverage.omitted != 17 ||
+        reader.frame(4).samples.size() != 2 || reader.frame(4).samples.back().cpuCores != 42 ||
+        delayed.frame(0).begin != 0ms || delayed.frame(4).samples.size() != 1)
+        return false;
+    // A wrap can retain a partial overlap. A slower reader can miss the whole ring.
+    for (int i = 6; i < 13; ++i) {
+        append(source, i, i);
+        if (source.publishTo(reader) != 1 || reader.frame(0).samples[0].cpuCores != i - 5)
+            return false;
+    }
+    if (source.publishTo(delayed) != 6 || delayed.frame(0).samples[0].cpuCores != 7)
+        return false;
+    // Identical positions and revisions in another capture do not imply shared records.
+    WorkloadHistory replacement(6);
+    for (int i = 0; i < 13; ++i)
+        append(replacement, i, 100 + i);
+    if (replacement.publishTo(reader) != 6 || reader.frame(2).samples[0].cpuCores != 109)
+        return false;
+    return source.publishTo(reader) == 6 && reader.frame(2).samples[0].cpuCores == 9;
+}
+
 bool processJoin() {
     AttributionCapture capture(100, 2);
     // The parents share an index bucket. Submit the first scan in reverse order.
@@ -470,7 +508,7 @@ bool schedulerContinuity() {
 }
 } // namespace
 int main() {
-    if (!processJoin() || !fastSourceTransitions() || !failedProcfsScan())
+    if (!incrementalFrames() || !processJoin() || !fastSourceTransitions() || !failedProcfsScan())
         return 1;
     if (!processTransfers()) {
         std::fputs("Process transfer history lost device or lifetime identity\n", stderr);

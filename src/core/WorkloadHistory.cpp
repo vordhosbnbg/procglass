@@ -54,7 +54,8 @@ WorkloadHistory::WorkloadHistory(unsigned capacity, unsigned serviceCapacity)
     free_.reserve(catalogLimit);
 }
 unsigned WorkloadHistory::FrameSeries::publishTo(FrameSeries& destination) const {
-    if (destination.frames.size() != frames.size()) {
+    const bool sameCapacity = destination.frames.size() == frames.size();
+    if (!sameCapacity) {
         destination.frames.resize(frames.size());
         destination.sampleCapacity = destination.transferCapacity = 0;
     }
@@ -62,8 +63,7 @@ unsigned WorkloadHistory::FrameSeries::publishTo(FrameSeries& destination) const
         destination.reserveSamples(sampleCapacity);
     destination.reserveTransfers(transferCapacity);
     unsigned copied = 0;
-    auto i = first;
-    for (std::size_t n = 0; n < count; ++n) {
+    const auto copyFrame = [&](std::size_t i) {
         const auto& src = frames[i];
         auto& dst = destination.frames[i];
         if (src.id != dst.id) {
@@ -79,6 +79,25 @@ unsigned WorkloadHistory::FrameSeries::publishTo(FrameSeries& destination) const
             dst.end = src.end;
             dst.coverage = src.coverage;
         }
+    };
+    // A globally unique ID at the previous writer position proves shared history.
+    // Revisit that scan (possibly still growing) and the oldest (possibly clipped).
+    // Only completed frames strictly between them are immutable.
+    std::size_t start = 0;
+    if (sameCapacity && revision >= destination.revision) {
+        const auto added = revision - destination.revision;
+        if (added < count && count - added <= destination.count) {
+            const auto prior = count - added - 1;
+            if (prior > 1 && (first + prior) % frames.size() == destination.current &&
+                frames[destination.current].id == destination.frames[destination.current].id) {
+                copyFrame(first);
+                start = prior;
+            }
+        }
+    }
+    auto i = start ? destination.current : first;
+    for (auto n = start; n < count; ++n) {
+        copyFrame(i);
         if (++i == frames.size())
             i = 0;
     }
