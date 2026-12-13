@@ -129,6 +129,23 @@ On stock, the 2,606 scroll paints averaged 55.7 µs preparing charts, 18.4 µs f
 
 An extra command buffer was needed on 94.8% of stock scroll paints and 64.0% with the prototype. Live histories and CPU clocks varied between launches. This pair demonstrates the cost of the full viewport and the range of transfer work. It cannot isolate the effect of the cursor thread on painting.
 
+### Lazy Wayland cursor startup
+
+On 2026-12-13, 0.15.20 moved worker creation to the first client cursor with multiple frames. System shapes and static images need no dedicated reader. After a client animation starts, its worker stays until SDL shutdown, even if the pointer becomes stationary. A failure leaves the callback on the main queue, where animation depends on event pumping.
+
+These are interleaved Clang Release runs of the [live workload](#live-cpu-by-frame-type), with outer paint markers to count submissions. Each had five seconds of warm-up and 13 seconds of measurement. The first launch logged a helper timeout. All four are included.
+
+| Version in run order | App CPU ms/s | Helper CPU ms/s | App slices/s | App RSS MiB | Submissions/s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 0.15.19 | 103.12 | 18.37 | 920 | 310 | 118.50 |
+| 0.15.20 | 92.35 | 11.27 | 445 | 349 | 119.92 |
+| 0.15.20 | 90.41 | 10.27 | 485 | 310 | 119.83 |
+| 0.15.19 | 96.22 | 10.87 | 950 | 310 | 119.89 |
+
+In a separate 10-second perf syscall count on each unmodified binary, the cursor reader disappeared. Across all app threads, ppoll fell from 1,028 to 787/s and futex from 1,181 to 337/s. Poll stayed at 399/s and recvmsg at 490/s. The repeatable effect was fewer scheduled slices. CPU varies with load and clocks. One of four earlier trials without submission counts had only 2.2 ms/s of main-thread CPU on 0.15.19, so those trials could not establish comparable rendering activity.
+
+The [cursor probe](../DEPENDENCIES.md) passed on isolated KWin at 100% and 150%, including pointer leave and re-entry, resize, static and animated custom images, animation while sleeping, hide, reopen and shutdown. A local link suppressed the shape protocol and another forced first worker startup to fail. Both buffers cycled on the default queue with pumping after failure and on the worker without pumping after retry. The full Plasma tray check passed in a private KWin session including hidden capture without submissions, icon toggles, minimize, restore and quit. On the physical desktop the same script timed out waiting for restoration with both versions. The physical comparison covers normal live use, without a successful automated restore check there.
+
 ## Collecting one snapshot per 100 ms
 
 An initial 19-second perf recording of the installed collector (3,090 cycle samples) put 23% in `copy_from_kernel_nofault`, 12% in `bpf_iter_task_next`, and another 31% in `get_pid_task`, `pid_nr_ns` and `radix_tree_next_chunk` combined. The original task iterator found every thread by ID, filtered for leaders, then walked each leader's thread group to add its CPU time. Direct reads of task fields alone left that first walk intact.

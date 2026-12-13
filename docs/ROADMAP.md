@@ -6,16 +6,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
-### R-077 · Start SDL’s Wayland cursor worker only when needed
-
-**Depends on** R-042, R-060. **Area** Linux desktop. R-077 through R-079 form the live scrolling CPU optimization group. Keep animated scrolling at display refresh, 100 ms hardware and workload capture, and the existing input and tray behavior.
-
-The [cursor experiment](performance/monitor-cost.md#cursor-thread-experiment) found a second reader polling the display socket about 239 times/s with a stationary pointer. On KWin, skipping that worker reduced scheduled app slices from 1,045 to 486/s across eight runs. CPU ranges overlapped. Check actual cursor ownership before starting a worker. Use compositor-managed system shapes where available and ensure client-side animated cursors still advance when the rest of the app sleeps. Preserve a safe fallback when the shape protocol is absent or initialization fails.
-
-Keep the SDL integration reproducible offline with a clean submodule. If a local adaptation is needed, follow the [existing build integration](../cmake/SdlWaylandDamage.cmake), detect incompatible upstream changes and document the recheck in [Dependencies](DEPENDENCIES.md).
-
-**Accept when** a native stationary-pointer trace on the compositor shape path shows no redundant cursor reader and fewer scheduled slices. Compare CPU, polls and futex calls separately. Exercise pointer entry and exit, resize cursors, custom and animated cursors, fallback without the protocol, display scale changes, hide, reopen and shutdown. Verify Plasma tray interaction and idle behavior. Cover fallback and lifecycle decisions with focused tests.
-
 ### R-078 · Eliminate overlay geometry uploads during scroll-only motion
 
 **Depends on** R-044, R-045, R-046, R-060. **Area** Vulkan renderer. With a [full 30-second viewport](performance/monitor-cost.md#full-30-second-viewport), 94.8% of scroll paints needed another command buffer. Transfer recording and packet cleanup averaged 30.4 µs. Draw command reuse alone misses that cost.
@@ -99,6 +89,18 @@ R-064 covers the native Arch package. R-065 establishes the hosted Release build
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-077 · Start SDL’s Wayland cursor worker only when needed
+
+**Depends on** R-042, R-060. **Area** Linux desktop. R-077 through R-079 form the live scrolling CPU optimization group. Keep animated scrolling at display refresh, 100 ms hardware and workload capture, and the existing input and tray behavior.
+
+The [cursor experiment](performance/monitor-cost.md#cursor-thread-experiment) found a second reader polling the display socket about 239 times/s with a stationary pointer. On KWin, skipping that worker reduced scheduled app slices from 1,045 to 486/s across eight runs. CPU ranges overlapped. Check actual cursor ownership before starting a worker. Use compositor-managed system shapes where available and ensure client-side animated cursors still advance when the rest of the app sleeps. Preserve a safe fallback when the shape protocol is absent or initialization fails.
+
+Keep the SDL integration reproducible offline with a clean submodule. If a local adaptation is needed, follow the [existing build integration](../cmake/SdlWaylandDamage.cmake), detect incompatible upstream changes and document the recheck in [Dependencies](DEPENDENCIES.md).
+
+**Accept when** a native stationary-pointer trace on the compositor shape path shows no redundant cursor reader and fewer scheduled slices. Compare CPU, polls and futex calls separately. Exercise pointer entry and exit, resize cursors, custom and animated cursors, fallback without the protocol, display scale changes, hide, reopen and shutdown. Verify Plasma tray interaction and idle behavior. Cover fallback and lifecycle decisions with focused tests.
+
+**Done 2026-12-13 · 0.15.20** Linux Clang Debug and Release passed 30/30 each. The native cursor probe passed on private KWin at 100% and 150%, with separate missing-protocol and failed-start checks. On physical KWin at 119.88 Hz the stationary cursor reader disappeared and scheduled app slices fell from 920–950 to 445–485/s. The Plasma lifecycle check passed in isolation. Automated restoration on the physical desktop timed out on both builds. See [measurements and limitations](performance/monitor-cost.md#lazy-wayland-cursor-startup).
 
 ### R-076 · Verify and publish both Windows packages
 

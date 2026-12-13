@@ -27,6 +27,7 @@ if(PROCGLASS_STAGE_PACKAGES)
     endforeach()
 endif()
 include("${CMAKE_CURRENT_LIST_DIR}/SdlWaylandDamage.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/SdlWaylandCursor.cmake")
 
 set(imguiDir "${externalDir}/imgui")
 add_library(procglass_imgui STATIC
