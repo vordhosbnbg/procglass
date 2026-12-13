@@ -1,4 +1,5 @@
 #include "collect/linux/CollectorProtocol.hpp"
+#include "collect/linux/DeviceIo.hpp"
 #include "collect/linux/SchedulerEvents.hpp"
 #include "collect/linux/TaskIterator.hpp"
 
@@ -186,12 +187,19 @@ int serve(int listener, std::optional<uid_t> uid, auto& backend, int signals) {
     const auto monitorGroup = group ? std::optional(group->gr_gid) : std::nullopt;
     std::array<ProcessCounters, recordLimit> records{};
     std::array<File, 8> clients;
+    std::array<bool, clients.size()> wantsIo{};
+    std::optional<DeviceIo> io;
     for (;;) {
         std::array<pollfd, clients.size() + 2> pollItems{};
         pollItems[0] = {signals, POLLIN, 0};
         pollItems[1] = {listener, POLLIN, 0};
-        for (std::size_t i = 0; i < clients.size(); ++i)
+        for (std::size_t i = 0; i < clients.size(); ++i) {
             pollItems[i + 2] = {clients[i].get(), POLLIN, 0};
+            if (!clients[i])
+                wantsIo[i] = false;
+        }
+        if (std::ranges::none_of(wantsIo, std::identity{}))
+            io.reset();
         const bool idle = std::ranges::none_of(clients, [](const File& client) { return bool(client); });
         if constexpr (requires { backend.quiesce(); })
             if (idle)
@@ -219,11 +227,16 @@ int serve(int listener, std::optional<uid_t> uid, auto& backend, int signals) {
                         client.reset();
                     continue;
                 }
+                wantsIo[i] = request->fields & deviceIo;
+                if (wantsIo[i] && !io)
+                    io.emplace();
                 const auto result = backend.sample(*request, records);
                 if (!result)
                     report("sample process counters", result.error());
                 const auto reply = result.value_or(SnapshotHeader{.request = *request, .status = Status::unavailable});
-                if (!sendSnapshot(client.get(), reply, std::span(records).first(reply.count)))
+                const auto tasks = std::span(records).first(reply.count);
+                const auto* batch = wantsIo[i] ? &io->sample(reply, tasks) : nullptr;
+                if (!sendSnapshot(client.get(), reply, tasks, batch))
                     client.reset();
             }
         }
@@ -260,6 +273,10 @@ int main(int argc, char** argv) {
         const auto result = iterator.sample({.fields = cpu | cgroup | resident}, records);
         if (!result)
             return report("sample the task iterator", result.error());
+        DeviceIo io;
+        const auto& activity = io.sample(*result, std::span(records).first(result->count));
+        std::printf("Block submissions: %s, TCP/UDP: %s\n", activity.sources & block ? "available" : "unavailable",
+                    activity.sources & network ? "available" : "unavailable");
         const auto residentCount = std::ranges::count_if(std::span(records).first(result->count),
                                                          [](const auto& row) { return row.available & resident; });
         std::printf("%u process records, %u missing CPU values, %td RSS readings, %u or more omitted\n", result->count,

@@ -68,6 +68,44 @@ bool protocol(int client, int server) {
     return attempted && unavailable && unavailable->status == Status::unavailable;
 }
 
+bool ioExtension(int client, int server) {
+    const Request request{.fields = cpu | deviceIo, .sequence = 44};
+    SnapshotHeader reply{.request = request, .count = recordLimit};
+    std::array<ProcessCounters, recordLimit> records{};
+    for (auto& row : records)
+        row.pid = 1;
+    IoBatch io{.count = IoBatch::limit, .sources = block | network, .blockLoss = 7, .records = {}};
+    for (auto& row : io.records)
+        row = {42, 3, 10, 55, 22, 1, block};
+    io.records.back().source = network;
+    IoBatch received{};
+    if (!sendRequest(client, request) || !receiveRequest(server) || !sendSnapshot(server, reply, records, &io) ||
+        !receiveSnapshot(client, request, records, &received) || received.count != io.count ||
+        received.blockLoss != 7 || received.records.back().source != network || received.records[0].input != 55)
+        return false;
+    reply.count = 0;
+    io.count = 0;
+    if (!sendSnapshot(server, reply, {}, &io) || !receiveSnapshot(client, request, records, &received) ||
+        received.count)
+        return false;
+    io.count = 1;
+    io.sources = network;
+    if (sendSnapshot(server, reply, {}, &io) || sendSnapshot(server, reply, {}) ||
+        sendRequest(client, {.fields = cpu | deviceIo | scheduler}).error_or(0) ||
+        receiveRequest(server).error_or(0) != EPROTO)
+        return false;
+    // A reply advertising the extension cannot omit it or trust a forged row count.
+    if (send(server, &reply, sizeof(reply), 0) != sizeof(reply) ||
+        receiveSnapshot(client, request, records, &received).error_or(0) != EPROTO)
+        return false;
+    struct {
+        SnapshotHeader header;
+        std::uint32_t fields[4];
+    } truncated{reply, {IoBatch::limit + 1, block, 0, 0}};
+    return send(server, &truncated, sizeof(truncated), 0) == sizeof(truncated) &&
+           receiveSnapshot(client, request, records, &received).error_or(0) == EPROTO;
+}
+
 bool clientRoundTrip() {
     char directory[] = "/tmp/procglass-client-XXXXXX";
     if (!mkdtemp(directory))
@@ -108,7 +146,7 @@ int main() {
     int sockets[2];
     if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sockets) != 0)
         return 1;
-    const bool ok = protocol(sockets[0], sockets[1]);
+    const bool ok = protocol(sockets[0], sockets[1]) && ioExtension(sockets[0], sockets[1]);
     close(sockets[1]);
     const bool closed = receiveSnapshot(sockets[0], Request{.sequence = 32}, {}).error_or(0) == ECONNRESET;
     close(sockets[0]);

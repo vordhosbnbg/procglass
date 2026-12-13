@@ -28,6 +28,15 @@ The development listener lives at `/run/procglass-dev/collector.sock`. The direc
 
 The iterator walks the CPU scheduler records of live threads and includes runtime already folded into the thread group for exited threads. It omits the CPU value when the thread group changes while it is being counted or exceeds the per-group work bound. When the transport record limit is reached, truncation reports a lower bound on omitted records. Kernel load and iterator failures appear in the helper log. Field parity and end-to-end performance qualification are tracked in roadmap items R-047 through R-049.
 
+## Device I/O counters
+
+`--check` also tests the independent block and network programs. Each source can be unavailable on kernels without the corresponding BTF types, tracing support or function targets. CPU, membership and RSS remain usable. A client requests the optional `deviceIo` field to attach the programs. The helper detaches them when the last requesting client disconnects. Older requests retain their original format.
+
+- **Block submissions** measure read and write bytes submitted through `submit_bio` by the calling process. A partition submission appears on both the partition and its whole disk, keyed by major/minor and disk sequence. Never add those views together. Writeback may appear under a kernel worker. Cached reads can avoid the block layer entirely.
+- **Network** measures TCP bytes accepted by send and returned by receive, using the socket's cached route and receive interface. UDP uses the packet route at submission and the input interface at consumption. The collector skips peek reads. It counts payload rather than wire overhead or retransmission volume. A route change, offload, unsupported socket path or missing interface can leave part of the traffic unattributed. Interface indices are scoped to the network namespace. The helper exports counters only, without addresses, ports or packet contents.
+
+Each source holds at most 512 process-lifetime and device pairs. The helper preserves cumulative counters for independent readers and retires exited lifetimes after two seconds without activity and a complete task scan. A full table or an unresolved device increments the source's loss counter. The desktop can distinguish losses from missing programs and measured idle.
+
 ## Systemd deployment
 
 The Arch `procglass` package includes both executables, the system units and the group definition. Installing it enables the system socket. Starting ProcGlass from an active local login activates the helper without additional setup. [Install ProcGlass on Arch](PACKAGING.md#install-on-arch-linux-x86-64)
