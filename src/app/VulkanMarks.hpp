@@ -1,14 +1,15 @@
 #pragma once
 #include "app/ChartOverlay.hpp"
 #include "app/DeviceBuffer.hpp"
+#include "app/DrawPlan.hpp"
 #include <array>
 #include <cstdint>
 #include <deque>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace procglass {
-class DrawPlan;
 // A frame references the active prefix of the mesh arena. Shapes retain their offsets across translations.
 class VulkanMarks final : public ChartOverlay {
   public:
@@ -17,6 +18,7 @@ class VulkanMarks final : public ChartOverlay {
     void destroy();
     void beginFrame();
     bool queue(ImDrawList& list, const OverlayMark& mark) override;
+    bool prepareFallback();
     [[nodiscard]] bool atlasCurrent() const;
     [[nodiscard]] bool needsUpload() const {
         return dirty_;
@@ -39,6 +41,7 @@ class VulkanMarks final : public ChartOverlay {
         Shape shape;
         std::array<char, maxText> text{};
         ImVec2 base{}, shift{};
+        std::optional<DrawPlan::TexturedLine> line;
         unsigned offset{}, bytes{}, firstIndex{}, count{};
         bool dirty{};
     };

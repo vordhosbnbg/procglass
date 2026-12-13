@@ -119,16 +119,50 @@ bool VulkanMarks::queue(ImDrawList& list, const OverlayMark& source) {
         shape.width = stableExtent(shape.width, slot.shape.width, mark.origin.x, mark.end.x);
         shape.height = stableExtent(shape.height, slot.shape.height, mark.origin.y, mark.end.y);
     }
+    slot.line.reset();
+    // Keep ImGui's indices, UVs and ink. A clamped peak changes the length
+    // and angle of its connector on every tick, but its topology is fixed.
+    constexpr auto textured = ImDrawListFlags_AntiAliasedLines | ImDrawListFlags_AntiAliasedLinesUseTex;
+    if (mark.kind == OverlayMark::Kind::line && (shape.flags & textured) == textured && shape.fringe == 1.f &&
+        slot.count == 6 && count_ < reusable_ && offset == slot.offset &&
+        (shape.width != slot.shape.width || shape.height != slot.shape.height)) {
+        auto resident = shape;
+        resident.width = slot.shape.width;
+        resident.height = slot.shape.height;
+        if (resident == slot.shape) {
+            slot.line = DrawPlan::TexturedLine{mark.origin, mark.end};
+            shape = resident;
+            if (auto* work = FrameWork::current)
+                ++work->lineUpdates;
+        }
+    }
     if (count_ >= reusable_ || offset != slot.offset || shape != slot.shape ||
         (mark.text && std::strcmp(mark.text, slot.text.data()) != 0)) {
         if (!build(slot, mark, shape, offset))
             return false;
     }
-    slot.shift = {mark.origin.x - slot.base.x, mark.origin.y - slot.base.y};
+    slot.shift = slot.line ? ImVec2{} : ImVec2{mark.origin.x - slot.base.x, mark.origin.y - slot.base.y};
     dirty_ |= slot.dirty && slot.bytes;
     used_ = offset + slot.bytes;
     ++count_;
     append(list);
+    return true;
+}
+bool VulkanMarks::prepareFallback() {
+    // A cached draw can fail after layout. The stock ImGui shader only
+    // supports translation, so materialize deferred lines in their old slots.
+    for (auto& slot : std::span(slots_).first(count_)) {
+        if (!slot.line)
+            continue;
+        const auto [a, b] = *slot.line;
+        auto shape = slot.shape;
+        shape.width = b.x - a.x;
+        shape.height = b.y - a.y;
+        if (!build(slot, {OverlayMark::Kind::line, a, b, shape.color}, shape, slot.offset))
+            return false;
+        slot.line.reset();
+        dirty_ = true;
+    }
     return true;
 }
 void VulkanMarks::append(ImDrawList& list) {
@@ -169,7 +203,8 @@ bool VulkanMarks::describe(DrawPlan& plan, const ImDrawCmd& cmd) {
     const auto texture = reinterpret_cast<VkDescriptorSet>(self.atlas_->TexID);
     for (const auto& slot : std::span(self.slots_).subspan(batch.begin, batch.end - batch.begin))
         plan.mesh(self.storage_.handle, 0, self.storage_.handle, 0, texture, plan.translation(slot.shift), slot.count,
-                  slot.firstIndex, static_cast<int>(slot.offset / sizeof(ImDrawVert)));
+                  slot.firstIndex, static_cast<int>(slot.offset / sizeof(ImDrawVert)),
+                  slot.line ? &*slot.line : nullptr);
     return true;
 }
 void VulkanMarks::draw(const ImDrawList*, const ImDrawCmd* cmd) {

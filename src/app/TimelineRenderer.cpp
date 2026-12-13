@@ -265,13 +265,17 @@ bool TimelineRenderer::present(DisplayFrameClock* clock) {
         drawing = cached_.prepare(frame, target_.pass, target_.extent, plan_, canvas);
     const bool fresh = !drawing || uploadCharts || ui_->needsUpload();
     if (fresh) {
+        if (!drawing && !charts_.prepareFallback())
+            return false;
+        if (auto* work = FrameWork::current; work && drawing)
+            ++work->transferRecords;
         VkCommandBufferBeginInfo begin{};
         begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         if (!checked(vkResetCommandPool(device_, frame.pool, 0), "command pool") ||
             !checked(vkBeginCommandBuffer(frame.command, &begin), "begin frame"))
             return false;
-        if (uploadCharts)
+        if (uploadCharts || (!drawing && charts_.needsUpload()))
             charts_.upload(frame.command);
         ui_->upload(frame.command);
         if (!drawing) {

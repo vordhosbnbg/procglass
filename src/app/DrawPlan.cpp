@@ -1,8 +1,27 @@
 #include "app/DrawPlan.hpp"
 #include <algorithm>
 #include <cstring>
+#include <imgui_internal.h>
 
 namespace procglass {
+namespace {
+// Match the pinned ImGui AddLine pixel centre and the two open ends of its
+// one-pixel textured stroke. The second normal includes AddPolyline's join
+// correction, even for two points. Scaling a cached quad would stretch its AA.
+void setLine(DrawPlan::Params& p, const DrawPlan::TexturedLine& line, int base) {
+    const ImVec2 a{line.from.x + .5f, line.from.y + .5f};
+    const ImVec2 b{line.to.x + .5f, line.to.y + .5f};
+    ImVec2 normal{b.y - a.y, a.x - b.x};
+    const float inv = ImInvLength(normal, 0.f);
+    normal = {normal.x * inv, normal.y * inv};
+    const float length2 = normal.x * normal.x + normal.y * normal.y;
+    const float fix = length2 > .000001f ? std::min(1.f / length2, 100.f) : 1.f;
+    const std::array stroke{a, b, ImVec2{normal.x * 1.5f, normal.y * 1.5f},
+                            ImVec2{normal.x * fix * 1.5f, normal.y * fix * 1.5f}};
+    std::memcpy(p.view.data() + 4, stroke.data(), sizeof(stroke));
+    p.view[12] = static_cast<unsigned>(base) + 1;
+}
+} // namespace
 void DrawPlan::begin(const ImDrawData& data) {
     pos_ = data.DisplayPos;
     size_ = data.DisplaySize;
@@ -36,7 +55,8 @@ DrawPlan::Params* DrawPlan::add(Bindings value) {
     return &params.emplace_back();
 }
 void DrawPlan::mesh(VkBuffer vertex, VkDeviceSize vertices, VkBuffer index, VkDeviceSize indices,
-                    VkDescriptorSet texture, ImVec2 translation, unsigned count, unsigned first, int base) {
+                    VkDescriptorSet texture, ImVec2 translation, unsigned count, unsigned first, int base,
+                    const TexturedLine* line) {
     if (!count)
         return;
     if (!vertex || !index || !texture) {
@@ -52,6 +72,8 @@ void DrawPlan::mesh(VkBuffer vertex, VkDeviceSize vertices, VkBuffer index, VkDe
     if (auto* p = add({Pipeline::mesh, vertex, index, vertices, 0, indexType, clip_, texture})) {
         const std::array transform{scale_, translation};
         std::memcpy(p->view.data(), transform.data(), sizeof(transform));
+        if (line)
+            setLine(*p, *line, base);
         p->draws[0] = {count, 1, first, base, 0};
     }
 }

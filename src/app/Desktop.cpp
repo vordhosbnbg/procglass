@@ -525,7 +525,7 @@ class Desktop {
                      "number_bytes=%zu plot_buffer_maps=%u peak_rankings=%u peak_formats=%u peak_measures=%u "
                      "peak_placements=%u glyph_runs=%u peak_cache_bytes=%zu grid_meshes=%u grid_bytes=%zu "
                      "overlay_meshes=%u overlay_bytes=%zu command_reuses=%u command_records=%u parameter_bytes=%zu "
-                     "row_reuses=%u damage_rects=%u\n",
+                     "row_reuses=%u damage_rects=%u line_updates=%u transfer_records=%u\n",
                      start, DesktopLoop::nowUs() - start, causes, timeline_.displayedRange().begin != range.begin,
                      work.plotScans, work.tessellations, work.chartVertices, work.layouts, work.geometryBytes,
                      allocations() - before, work.submissions, work.presents, work.scalarReadings, work.peakReadings,
@@ -534,7 +534,7 @@ class Desktop {
                      work.plotBufferMaps, work.peakRankings, work.peakFormats, work.peakMeasures, work.peakPlacements,
                      work.glyphRuns, work.peakCacheBytes, work.gridMeshes, work.gridBytes, work.overlayMeshes,
                      work.overlayBytes, work.commandReuses, work.commandRecords, work.parameterBytes, work.rowReuses,
-                     work.damageRects);
+                     work.damageRects, work.lineUpdates, work.transferRecords);
     }
 
     void paint(unsigned causes) {

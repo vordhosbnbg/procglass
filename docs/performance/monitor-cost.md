@@ -146,6 +146,31 @@ In a separate 10-second perf syscall count on each unmodified binary, the cursor
 
 The [cursor probe](../DEPENDENCIES.md) passed on isolated KWin at 100% and 150%, including pointer leave and re-entry, resize, static and animated custom images, animation while sleeping, hide, reopen and shutdown. A local link suppressed the shape protocol and another forced first worker startup to fail. Both buffers cycled on the default queue with pumping after failure and on the worker without pumping after retry. The full Plasma tray check passed in a private KWin session including hidden capture without submissions, icon toggles, minimize, restore and quit. On the physical desktop the same script timed out waiting for restoration with both versions. The physical comparison covers normal live use, without a successful automated restore check there.
 
+### Resident peak connectors
+
+On 2026-12-13, a 13-second 0.15.20 diagnostic after 33 seconds of warm-up tagged each overlay rebuild by kind and reason on the [live workload](#live-cpu-by-frame-type). Of 137,768 overlay bytes on animation-only ticks, 120,428 came from 1,309 changes in line extent. Each 92-byte update could require recording an extra command buffer. Changing peak text cost 10,580 bytes, background resizing 1,368, color changes 452 and rebuilding subsequent slots after a size change 4,940. No ruler text changed in that window. Tick translation and clipping reuse the text geometry until a label enters, leaves or changes. Readouts used a separate buffer on 112 of 1,379 ticks. An animation tick can cross an observation boundary and change visible values between capture notifications.
+
+0.15.21 keeps the four textured stroke vertices, indices and atlas coordinates resident. A changing connector uses endpoints and two antialiasing normals in the existing 176-byte fenced draw entry. No extra GPU buffer or larger per-frame copy is needed. A slot retains two endpoints and an optional tag on the CPU, increasing the x86-64 slot from 224 to 240 bytes, or 10 KiB extra for 640 active slots. The 512 KiB geometry limit is unchanged. Other stroke topologies, changed style, text, atlas and layout still rebuild as needed. When the cached draw is unavailable the stock backend receives freshly materialized lines.
+
+Interleaved Clang Release diagnostics (ABBA) used 32 seconds of prefilled deterministic replay, 100 ms hardware, six graphs, three chart and three thermal peaks per row, animations on, and no pointer input. Each launch measured 17 seconds after six seconds of warm-up on physical KWin at 119.88 Hz, 1800 × 1200 pixels. Timings include tracing and per-image Vulkan timestamp queries. GPU times cover the draw pass only. The table shows means over all submitted paints of each type, including real content changes.
+
+| 0.15.20 → 0.15.21 | Animation tick alone | New data |
+| --- | ---: | ---: |
+| Paints | 3,738 → 3,736 | 340 → 340 |
+| CPU µs/paint | 378 → 358 | 483 → 459 |
+| Transfer recording and packet cleanup µs/paint | 19.0 → 6.8 | 47.7 → 44.5 |
+| GPU draw µs/paint | 30.69 → 30.00 | 30.69 → 30.07 |
+| Draw commands reused | 3,687 → 3,685 | 330 → 330 |
+| Extra command buffer | 39.30% → 7.23% | 100% → 100% |
+| Overlay bytes/paint | 272 → 231 | 1,131 → 1,094 |
+| Parameter bytes/paint | 20,727 → 20,728 | 20,675 → 20,675 |
+
+Of the moving ticks reusing all six unchanged rows, 1,167 of 3,395 previously uploaded overlays. **All 3,391 after the change had zero overlay bytes and zero transfer recordings**, including 3,194 using line parameters. Every remaining animation tick with a transfer or overlay upload also updated numbers. Two ticks used full fallback. The two builds presented 4,076 and 4,077 frames respectively, p95 intervals 8.401 and 8.396 ms, four intervals over 13 ms each. A separate one-peak replay rarely changed connector lengths in the measured window. It already had zero overlay uploads on unchanged rows before the change.
+
+A second ABBA comparison used the live source with one peak of each kind, six tray icons and 100 ms BPF scans, 34 seconds of warm-up and 16 seconds per run. Timers were in memory without frame logging or GPU queries. App CPU in order was 73.52, 84.33, 83.42 and 85.12 ms/s, helper CPU 9.21, 9.60, 9.75 and 10.00 ms/s. The first launch logged two helper timeouts. Submissions ranged from 119.3 to 119.9/s, scheduled app slices from 455 to 462/s and RSS from 322 to 359 MiB. The extra-buffer rate on scroll fell from 15.24% to 8.38%. Mean paint CPU rose from 267 to 285 µs for scrolling and 421 to 481 µs for new data. The live histories, helper behavior and CPU clocks varied. These runs show a reduction in recording work without establishing a whole-app CPU saving.
+
+The headless overlay test checks 160 positions against ImGui, including a zero-length connector, fallback and changes to text, ink and antialiasing. On Xvfb with lavapipe and validation enabled, a warm-up launch avoided different startup sampling gaps. At 339 matching replay timestamps, 335 whole-window captures were byte-identical. The other four differed at one to six pixels by one level per 8-bit channel. Private KWin at 150% negotiated a 1350 × 900 buffer, with 255 frames using line parameters and 202 handling pointer input in a 375-frame trace. No Vulkan validation errors were observed. Fractional scaling was virtual. Native Windows drawing was untested.
+
 ## Collecting one snapshot per 100 ms
 
 An initial 19-second perf recording of the installed collector (3,090 cycle samples) put 23% in `copy_from_kernel_nofault`, 12% in `bpf_iter_task_next`, and another 31% in `get_pid_task`, `pid_nr_ns` and `radix_tree_next_chunk` combined. The original task iterator found every thread by ID, filtered for leaders, then walked each leader's thread group to add its CPU time. Direct reads of task fields alone left that first walk intact.

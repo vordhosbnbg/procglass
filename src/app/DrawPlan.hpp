@@ -27,13 +27,16 @@ class DrawPlan {
         std::array<std::uint32_t, 32> view{};
         std::array<VkDrawIndexedIndirectCommand, 2> draws{};
     };
+    struct TexturedLine {
+        ImVec2 from, to;
+    };
     static_assert(sizeof(Params) == 176 && offsetof(Params, draws) == 128);
     void begin(const ImDrawData& data);
     enum class Clip { chart, imgui };
     bool clip(const ImVec4& bounds, Clip source = Clip::chart);
     std::array<unsigned, 2> viewport{};
     void mesh(VkBuffer vertex, VkDeviceSize vertices, VkBuffer index, VkDeviceSize indices, VkDescriptorSet texture,
-              ImVec2 translation, unsigned count, unsigned first, int base);
+              ImVec2 translation, unsigned count, unsigned first, int base, const TexturedLine* line = nullptr);
     void scalar(VkBuffer instances, VkBuffer indices, std::span<const std::byte, 128> view, unsigned first,
                 unsigned count, unsigned capacity, unsigned skip, unsigned indexCount);
     [[nodiscard]] ImVec2 translation(ImVec2 shift = {}) const {

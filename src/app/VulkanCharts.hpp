@@ -42,6 +42,9 @@ class VulkanCharts final : public ChartPainter {
     bool atlasCurrent() const {
         return marks_.atlasCurrent();
     }
+    bool prepareFallback() {
+        return marks_.prepareFallback();
+    }
     bool queueGrid(unsigned index, ImDrawList& list, const GridStyle& style, TimeRange range) override {
         return grid_.queue(device_, memory_, index, list, style, range);
     }

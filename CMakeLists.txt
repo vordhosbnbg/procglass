@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(ProcGlass VERSION 0.15.20 LANGUAGES C CXX)
+project(ProcGlass VERSION 0.15.21 LANGUAGES C CXX)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 option(PROCGLASS_BUILD_APP "Build the executable and its desktop dependencies" ON)
@@ -401,6 +401,11 @@ if(BUILD_TESTING)
         target_link_libraries(procglass_draw_plan_test PRIVATE procglass_core procglass_imgui)
         configureProcGlassTarget(procglass_draw_plan_test)
         add_test(NAME app.draw-plan COMMAND procglass_draw_plan_test)
+
+        add_executable(procglass_overlay_test tests/OverlayTest.cpp src/app/DrawPlan.cpp src/app/VulkanMarks.cpp)
+        target_link_libraries(procglass_overlay_test PRIVATE procglass_core procglass_imgui)
+        configureProcGlassTarget(procglass_overlay_test)
+        add_test(NAME app.overlay COMMAND procglass_overlay_test)
 
         add_executable(procglass_typography_test tests/TypographyTest.cpp)
         target_include_directories(procglass_typography_test PRIVATE src)

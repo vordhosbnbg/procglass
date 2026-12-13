@@ -6,14 +6,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
-### R-078 · Eliminate overlay geometry uploads during scroll-only motion
-
-**Depends on** R-044, R-045, R-046, R-060. **Area** Vulkan renderer. With a [full 30-second viewport](performance/monitor-cost.md#full-30-second-viewport), 94.8% of scroll paints needed another command buffer. Transfer recording and packet cleanup averaged 30.4 µs. Draw command reuse alone misses that cost.
-
-Attribute remaining writes by overlay kind and invalidation reason, including moving peak connectors, edge clipping, tick labels and numerical readouts. Keep geometry resident and express changing positions and extents through bounded per-image parameters where practical. Respect in-flight image ownership, atlas and theme changes, scale, text and topology changes, and full redraw fallback. Preserve anti-aliasing, clipping, peak placement and correct damage. Distinguish genuine content changes from translation and account for parameter bytes separately.
-
-**Accept when** a warmed deterministic replay with moving and edge-clamped peaks shows zero overlay geometry upload bytes and no transfer command recording caused solely by motion. Test content invalidation, viewport edges, gaps, ring wrap, hover, selection and fractional scale. Check visual parity and Vulkan validation. Report command reuse, upload bytes, frame CPU and GPU draw time for scroll-only and sample paints, including any cost moved to sampling or retained memory.
-
 ### R-079 · Reduce redundant Linux event-loop work and qualify live scrolling
 
 **Depends on** R-005, R-038, R-042, R-077, R-078. **Area** Linux desktop and performance. The [live profile](performance/monitor-cost.md#accounting-outside-paint) left about 20 CPU ms/s on the main thread outside painting and publication. This includes necessary work. Reprofile after the cursor change to avoid counting its savings twice.
@@ -89,6 +81,16 @@ R-064 covers the native Arch package. R-065 establishes the hosted Release build
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-078 · Eliminate overlay geometry uploads during scroll-only motion
+
+**Depends on** R-044, R-045, R-046, R-060. **Area** Vulkan renderer. With a [full 30-second viewport](performance/monitor-cost.md#full-30-second-viewport), 94.8% of scroll paints needed another command buffer. Transfer recording and packet cleanup averaged 30.4 µs. Draw command reuse alone misses that cost.
+
+Attribute remaining writes by overlay kind and invalidation reason, including moving peak connectors, edge clipping, tick labels and numerical readouts. Keep geometry resident and express changing positions and extents through bounded per-image parameters where practical. Respect in-flight image ownership, atlas and theme changes, scale, text and topology changes, and full redraw fallback. Preserve anti-aliasing, clipping, peak placement and correct damage. Distinguish genuine content changes from translation and account for parameter bytes separately.
+
+**Accept when** a warmed deterministic replay with moving and edge-clamped peaks shows zero overlay geometry upload bytes and no transfer command recording caused solely by motion. Test content invalidation, viewport edges, gaps, ring wrap, hover, selection and fractional scale. Check visual parity and Vulkan validation. Report command reuse, upload bytes, frame CPU and GPU draw time for scroll-only and sample paints, including any cost moved to sampling or retained memory.
+
+**Done 2026-12-13 · 0.15.21** Linux Clang Debug and Release passed 31/31 each, including overlay parity, content invalidation, gap and wrap, hover, selection and damage tests. In the three-peak replay none of the 3,391 unchanged-row scroll paints uploaded overlays or recorded transfers. X11 pixel comparisons and private KWin at 150% passed with Vulkan validation. Native Windows was untested. See [measurements, rounding and live variability](performance/monitor-cost.md#resident-peak-connectors).
 
 ### R-077 · Start SDL’s Wayland cursor worker only when needed
 
