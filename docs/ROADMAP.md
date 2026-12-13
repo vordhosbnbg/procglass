@@ -1076,6 +1076,8 @@ Use a repeatable Release workload with ProcGlass absent, sampler only, tray only
 
 **Live graph profile, 2026-12-07.** In 0.8.0, a 1200 × 820 Release window followed 30 seconds of live data with six default rows, 100 ms sampling, one peak label and a stationary pointer. On an i7-5820K and RTX 3080 Ti under KWin Wayland at 60 Hz, a backend counter recorded 16 indexed Vulkan draws in each of 480 frames. The median whole frame contained 38,114 vertices, 80,769 indices and 923,818 bytes of geometry. A separate Callgrind run attributed 45.6% of user-space instructions to painting chart series and 22.1% to the ImGui Vulkan draw-data path, predominantly buffer copies. These measurements provide a baseline for refresh-paced chart rendering.
 
+**App and collector profile, 2026-12-13 · 0.15.19.** In [24 matched Release runs](performance/monitor-cost.md#paired-desktop-and-collector-runs) at 100 ms with six tray graphs, combined CPU fell 30% in the unopened tray and 22% parked compared with 0.15.15. Live CPU was within the observed variation at 119.88 Hz. Two baseline runs logged helper timeouts. Desktop Clang Debug and Release passed 30/30 each and the Release collector passed 21/21. Verified live Linux counters and rendering at 2× scale. Older kernels, fractional scaling and Windows were not retested.
+
 ### R-004 · Open, scrub, and pin the CPU timeline
 
 **Depends on** R-002, R-003. **Area** UI and renderer.

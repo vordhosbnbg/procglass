@@ -2,6 +2,42 @@
 
 Measured on 2026-12-13 on Arch Linux 7.3.8-zen1, i7-5820K (12 logical CPUs), RTX 3080 Ti, NVIDIA 620.85.02 and Plasma Wayland at 3840 × 2160, 119.88 Hz, 2× scale. The baseline is Clang Release 0.15.15 (`7c9ef18`). A CPU cost of 10 ms/s means 1% of one logical core. Timing thresholds are specific to this machine.
 
+## Paired desktop and collector runs
+
+The collector used 52–56% less CPU across the three modes. Its savings carried through to the tray and parked views. Following live, the app used 7.34 ms/s more CPU on average despite executing fewer userspace instructions. That absorbed most of the collector saving. The combined live change is small relative to the spread of the runs.
+
+| Mode | App CPU ms/s | Collector CPU ms/s | Combined CPU ms/s | Change |
+| --- | ---: | ---: | ---: | ---: |
+| Tray before opening | 31.37 → 27.75 | 23.43 → 10.51 | 54.79 → 38.26 | −30.2% |
+| Parked in history | 34.19 → 35.08 | 25.05 → 11.08 | 59.24 → 46.15 | −22.1% |
+| Following live | 88.04 → 95.38 | 20.23 → 9.70 | 108.27 → 105.08 | −2.9% |
+
+| Mode | Combined RSS MiB | Combined scheduled slices/s | App instructions, millions/s |
+| --- | ---: | ---: | ---: |
+| Tray before opening | 60.83 → 60.62 | 87.25 → 82.85 | 9.85 → 7.39 |
+| Parked in history | 311.82 → 320.95 | 90.38 → 88.42 | 13.44 → 10.68 |
+| Following live | 311.77 → 311.35 | 1,027.55 → 967.82 | 37.87 → 35.23 |
+
+Compare `7c9ef18` (0.15.15) with `892ce89` (0.15.19). Both the desktop and the matching helper used Clang 23.1.5 Release. Each helper ran in manual mode on the same socket, once for each block of six fresh app launches. Run the baseline block, the updated block twice, then the baseline block again. Each block runs tray, parked, live, live, parked, tray. Allow five seconds to warm up and measure for eleven seconds per launch. The tables include all four observations per build and mode.
+
+The desktop used 100 ms hardware and workload sampling, NVIDIA counters, animated transitions, a 30-second viewport and six tray graphs. A private D-Bus watcher accepted all six registrations. This isolates the app from Plasma's icon fetches. The tray used the ordinary Release app. For the 1800 × 1200 visible client a local test build kept the pointer outside the graphs. In parked mode it pinned the view one second back after four seconds. The GPU timestamp instrumentation below was off. The installed instance was closed.
+
+The CPU totals sum app and helper scheduled time, including kernel execution charged to their threads. They exclude KWin, other clients, and I/O hooks running on behalf of other processes. RSS is the sum of both processes at the end of each run, including mapped graphics resources. Scheduled slices come from `/proc/PID/task/TID/schedstat`. `perf stat` counted app userspace instructions during ten seconds of each observation.
+
+| Combined CPU ms/s, in run order | 0.15.15 | 0.15.19 |
+| --- | --- | --- |
+| Tray | 52.37 / 39.10* / 57.34 / 70.35 | 34.81 / 39.92 / 37.40 / 40.92 |
+| Parked | 55.91 / 42.10 / 71.84* / 67.12 | 46.33 / 40.83 / 48.33 / 49.12 |
+| Live | 104.69 / 86.77 / 122.26 / 119.36 | 105.65 / 86.28 / 119.41 / 108.98 |
+
+An asterisk marks a helper timeout logged during a launch, including warm-up. Excluding both sides of each affected pair gives 60.02 → 37.71 ms/s in the tray and 55.04 → 45.43 ms/s parked. Neither live block logged a timeout. An earlier exploratory comparison using a packaged service on one side logged timeouts on both versions. It is excluded from the tables. These runs do not establish the timeout cause or a reliability improvement.
+
+### Remaining live work
+
+With validation disabled, a separate 24-second live `perf record -e cycles:u` on 0.15.19 collected 16k samples. The app executable accounted for 38.0% of sampled userspace cycles, libc 22.1%, NVIDIA's graphics library 19.9%, Wayland 6.6%, GLib 6.1% and D-Bus 2.4%. This profile excludes kernel time. Libraries include work invoked by ProcGlass, so these percentages cannot distinguish avoidable calls from necessary ones.
+
+The largest individual first-party symbols were process identity resolution (3.25%), merging counters with metadata (2.39%) and copying subject records (1.93%). Each of queuing overlays, preparing mesh draws and selecting recorded peaks was close to 1%. A useful next experiment would measure time in the driver and system calls separately for sample frames and scroll-only frames, with simultaneous CPU clock readings. The data here cannot attribute the higher app CPU in the live comparison to one function.
+
 ## Collecting one snapshot per 100 ms
 
 An initial 19-second perf recording of the installed collector (3,090 cycle samples) put 23% in `copy_from_kernel_nofault`, 12% in `bpf_iter_task_next`, and another 31% in `get_pid_task`, `pid_nr_ns` and `radix_tree_next_chunk` combined. The original task iterator found every thread by ID, filtered for leaders, then walked each leader's thread group to add its CPU time. Direct reads of task fields alone left that first walk intact.
@@ -37,7 +73,9 @@ The final 0.15.16 helper also matched 429 stable lifetimes and 189 stable reside
 
 0.15.18 uses the Vulkan attachment clear for the opaque canvas. Both the cached and fallback render passes use the same packed theme color. Cached commands include that color in their identity. Previously the pass cleared the surface and ImGui painted a second full-window rectangle over it. In addition, a scalar series now records its second indirect draw only when the visible samples wrap around the end of the ring. Entering or leaving a split range requires one new command recording per affected swapchain image.
 
-The desktop had a user-wide LunarG override injecting Khronos validation, including into the installed app. Set `DISABLE_VK_LAYER_LUNARG_override=1` for the measurement processes and confirm the layer is absent from their memory maps. This leaves the desktop override intact. On the original Release app with a second installed instance open, a short live run with validation used 92 ms/s and about 1,321 scheduled slices/s versus 83–93 ms/s and 923–931 slices/s across two runs without it. Layer injection affects scheduling. The CPU times overlap.
+The desktop had a user-wide LunarG override injecting Khronos validation, including into the installed app. In an initial 24-second live userspace profile, 22.2% of sampled cycles were in the validation library, 30.3% in the app binary, 19.5% in libc and 15.5% in NVIDIA's graphics library. These shares describe where cycles landed, including time inside libraries, and cannot predict how much CPU disabling validation saves.
+
+Set `DISABLE_VK_LAYER_LUNARG_override=1` for the measurement processes and confirm the layer is absent from their memory maps. This leaves the desktop override intact. On the original Release app with a second installed instance open, a short live run with validation used 92 ms/s and about 1,321 scheduled slices/s versus 83–93 ms/s and 923–931 slices/s across two runs without it. Layer injection affects scheduling. The CPU times overlap.
 
 For GPU diagnostics, a local instrumented Release link wrote top-of-pipe and bottom-of-pipe Vulkan timestamps bracketing the render pass in both command paths. Each swapchain image owned two queries, read after its existing fence, with a reported period of 1 ns. These measure the app's draw pass, excluding separate transfer commands, presentation and KWin. The timestamps, scripted input and tracing are absent from production builds.
 
