@@ -6,6 +6,7 @@
 
 struct bpf_object;
 struct bpf_link;
+struct TaskBatch;
 
 namespace procglass::collector {
 
@@ -23,6 +24,7 @@ class TaskIterator {
     int configuration_{-1};
     std::uint32_t sampleFields_{};
     bool residentSupported_{};
+    TaskBatch* batch_{};
 };
 
 } // namespace procglass::collector

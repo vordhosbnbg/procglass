@@ -81,9 +81,15 @@ extern struct task_struct* bpf_iter_task_next(struct bpf_iter_task*) __ksym;
 extern void bpf_iter_task_destroy(struct bpf_iter_task*) __ksym;
 extern void bpf_rcu_read_lock(void) __ksym;
 extern void bpf_rcu_read_unlock(void) __ksym;
+extern struct task_struct* bpf_task_acquire(struct task_struct*) __ksym;
+extern void bpf_task_release(struct task_struct*) __ksym;
 
-enum { BPF_TASK_ITER_PROC_THREADS = 2, threadLimit = 2048 };
+enum { BPF_TASK_ITER_ALL_PROCS = 0, BPF_TASK_ITER_PROC_THREADS = 2, threadLimit = 2048 };
+#ifdef PROCGLASS_TASK_BATCH
+struct TaskBatch batch;
+#else
 volatile unsigned int sampleFields;
+#endif
 
 #ifdef PROCGLASS_TASK_RESIDENT
 struct bpf_iter_task_vma {
@@ -96,13 +102,13 @@ extern void bpf_iter_task_vma_destroy(struct bpf_iter_task_vma*) __ksym;
 
 static __always_inline unsigned long long readResidentPages(struct task_struct* task) {
     // Test for an address space before opening the iterator. Only dereference the address space the iterator pins.
-    if (!BPF_CORE_READ(task, mm))
+    if (!task->mm)
         return noResidentPages;
     struct bpf_iter_task_vma iter;
     unsigned long long pages = noResidentPages;
     if (!bpf_iter_task_vma_new(&iter, task, 0)) {
         const struct vm_area_struct* mapping = bpf_iter_task_vma_next(&iter);
-        const struct mm_struct* mm = mapping ? BPF_CORE_READ(mapping, vm_mm) : 0;
+        const struct mm_struct* mm = mapping ? mapping->vm_mm : 0;
         long long file = 0, anon = 0, shared = 0;
         // Match /proc/PID/stat: read the positive global counts for file, anonymous and shared pages.
         if (mm && !bpf_core_read(&file, sizeof(file), &mm->rss_stat[0].count) &&
@@ -117,7 +123,7 @@ static __always_inline unsigned long long readResidentPages(struct task_struct* 
 
 static __always_inline void readGroupCpu(struct task_struct* leader, struct TaskRow* row) {
     bpf_rcu_read_lock();
-    struct signal_struct* signal = BPF_CORE_READ(leader, signal);
+    struct signal_struct* signal = leader->signal;
     if (!signal)
         goto done;
 
@@ -132,9 +138,8 @@ static __always_inline void readGroupCpu(struct task_struct* leader, struct Task
     // Reject a sample if an exit raced the split or if the group exceeded the work bound.
     struct task_struct* thread;
     bpf_for_each(task, thread, leader, BPF_TASK_ITER_PROC_THREADS) {
-        unsigned long long current = 0;
-        if (++threads > threadLimit || bpf_core_read(&current, sizeof(current), &thread->se.sum_exec_runtime) ||
-            total + current < total)
+        const unsigned long long current = thread->se.sum_exec_runtime;
+        if (++threads > threadLimit || total + current < total)
             goto done;
         total += current;
     }
@@ -148,21 +153,15 @@ done:
     bpf_rcu_read_unlock();
 }
 
-SEC("iter/task")
-int sampleTasks(struct bpf_iter__task* context) {
-    struct task_struct* task = context->task;
-    if (!task)
-        return 0;
-    int pid = BPF_CORE_READ(task, pid);
-    if (pid <= 0 || pid != BPF_CORE_READ(task, tgid))
-        return 0;
+static __always_inline void readTask(struct task_struct* task, struct ResidentTaskRow* result, unsigned int fields) {
+    int pid = task->pid;
+    if (pid <= 0 || pid != task->tgid)
+        return;
 
-    struct ResidentTaskRow result = {.task.pid = pid};
-    struct TaskRow* row = &result.task;
-    if (bpf_core_read(&row->startedNs, sizeof(row->startedNs), &task->start_boottime))
-        return 0;
+    result->task.pid = pid;
+    struct TaskRow* row = &result->task;
+    row->startedNs = task->start_boottime;
     readGroupCpu(task, row);
-    const unsigned int fields = sampleFields;
     if ((fields & taskCgroup) && bpf_core_field_exists(task->cgroups) &&
         bpf_core_field_exists(struct css_set, dfl_cgrp) && bpf_core_field_exists(struct cgroup, kn) &&
         bpf_core_field_exists(struct kernfs_node, id)) {
@@ -171,13 +170,50 @@ int sampleTasks(struct bpf_iter__task* context) {
         bpf_rcu_read_unlock();
     }
 #ifdef PROCGLASS_TASK_RESIDENT
-    if (fields & taskResident) {
-        result.residentPages = readResidentPages(task);
-        bpf_seq_write(context->meta->seq, &result, sizeof(result));
-        return 0;
-    }
+    if (fields & taskResident)
+        result->residentPages = readResidentPages(task);
 #endif
-    bpf_seq_write(context->meta->seq, row, sizeof(*row));
+}
+
+SEC("iter/task")
+int sampleTasks(struct bpf_iter__task* context) {
+    struct task_struct* trigger = context->task;
+    if (!trigger)
+        return 0;
+#ifdef PROCGLASS_TASK_BATCH
+    // A link filtered to the helper's own TID invokes this once per read. Walk leaders
+    // directly under RCU instead of doing a separate PID lookup for every thread.
+    const unsigned int fields = batch.fields;
+    bpf_rcu_read_lock();
+    struct task_struct* leader;
+    batch.count = 0;
+    bpf_for_each(task, leader, (struct task_struct*)0, BPF_TASK_ITER_ALL_PROCS) {
+        // Reload the bounded index so the verifier need not unroll 2048 iterations.
+        const unsigned int count = *(volatile unsigned int*)&batch.count;
+        if (count >= batchLimit) {
+            batch.count = batchLimit + 1;
+            break;
+        }
+        struct ResidentTaskRow result = {};
+        // Both the thread and VMA iterators need a referenced task.
+        struct task_struct* pinned = bpf_task_acquire(leader);
+        if (!pinned)
+            continue;
+        readTask(pinned, &result, fields);
+        bpf_task_release(pinned);
+        if (result.task.pid) {
+            batch.rows[count] = result;
+            batch.count = count + 1;
+        }
+    }
+    bpf_rcu_read_unlock();
+#else
+    struct ResidentTaskRow result = {};
+    const unsigned int fields = sampleFields;
+    readTask(trigger, &result, fields);
+    if (result.task.pid)
+        bpf_seq_write(context->meta->seq, &result, fields & taskResident ? sizeof(result) : sizeof(result.task));
+#endif
     return 0;
 }
 

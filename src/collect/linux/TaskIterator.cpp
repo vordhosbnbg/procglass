@@ -21,7 +21,11 @@ constexpr unsigned char programBytes[]{
 constexpr unsigned char residentProgramBytes[]{
 #include "TasksResidentBpf.inc"
 };
+constexpr unsigned char batchProgramBytes[]{
+#include "TasksBatchBpf.inc"
+};
 constexpr std::uint64_t nsPerSecond = 1000000000;
+static_assert(batchLimit == recordLimit);
 static_assert(sizeof(TaskRow) == 32);
 static_assert(sizeof(ResidentTaskRow) == 40);
 
@@ -50,7 +54,7 @@ std::expected<void, int> TaskIterator::attach() {
         return std::unexpected(EINVAL);
     if (link_)
         return {};
-    const auto load = [&](std::span<const unsigned char> bytes) -> std::expected<void, int> {
+    const auto load = [&](std::span<const unsigned char> bytes, bool batch = false) -> std::expected<void, int> {
         object_.reset(bpf_object__open_mem(bytes.data(), bytes.size(), nullptr));
         if (!object_)
             return std::unexpected(errno);
@@ -62,12 +66,34 @@ std::expected<void, int> TaskIterator::attach() {
         configuration_ = bpf_object__find_map_fd_by_name(object_.get(), ".bss");
         if (configuration_ < 0)
             return std::unexpected(-configuration_);
-        link_.reset(bpf_program__attach_iter(program, nullptr));
+        // One trigger per snapshot. Only the streaming fallback needs unfiltered iter/task.
+        union bpf_iter_link_info target{};
+        target.task.tid = getpid();
+        bpf_iter_attach_opts options{};
+        options.sz = sizeof(options);
+        options.link_info = &target;
+        options.link_info_len = sizeof(target);
+        link_.reset(bpf_program__attach_iter(program, batch ? &options : nullptr));
         if (!link_)
             return std::unexpected(errno);
         return {};
     };
     if (pageSize_ > 0) {
+        // libbpf remaps the initial BSS image onto the live map on load. The object
+        // owns that mapping for the lifetime of the link. Fall back on older kernels.
+        if (load(batchProgramBytes, true)) {
+            std::size_t size{};
+            auto* data = bpf_object__find_map_by_name(object_.get(), ".bss");
+            auto* mapped = data && (bpf_map__map_flags(data) & BPF_F_MMAPABLE)
+                               ? static_cast<TaskBatch*>(bpf_map__initial_value(data, &size))
+                               : nullptr;
+            if (mapped && size == sizeof(TaskBatch)) {
+                batch_ = mapped;
+                residentSupported_ = true;
+                return {};
+            }
+            link_.reset();
+        }
         const auto result = load(residentProgramBytes);
         if (result) {
             residentSupported_ = true;
@@ -87,7 +113,11 @@ std::expected<SnapshotHeader, int> TaskIterator::sample(Request request, std::sp
     const bool includeResident = residentSupported_ && (request.fields & resident);
     const std::uint32_t sampleFields =
         ((request.fields & cgroup) ? taskCgroup : 0u) | (includeResident ? taskResident : 0u);
-    if (sampleFields != sampleFields_) {
+    if (batch_) {
+        // The helper serves one snapshot at a time. An absent trigger must never replay old rows.
+        batch_->fields = sampleFields;
+        batch_->count = UINT32_MAX;
+    } else if (sampleFields != sampleFields_) {
         // The helper serves one snapshot at a time. Consecutive requests for the same fields need no map update.
         const std::uint32_t key = 0;
         if (const int result = bpf_map_update_elem(configuration_, &key, &sampleFields, BPF_ANY); result)
@@ -98,57 +128,82 @@ std::expected<SnapshotHeader, int> TaskIterator::sample(Request request, std::sp
     Iteration stream{bpf_iter_create(bpf_link__fd(link_.get()))};
     if (stream.fd < 0)
         return std::unexpected(errno);
-    // read() may end inside a record. Retain the suffix for the next chunk.
-    const auto rowSize = includeResident ? sizeof(ResidentTaskRow) : sizeof(TaskRow);
-    std::array<unsigned char, 4096 + sizeof(ResidentTaskRow)> chunk;
-    std::size_t tail = 0;
-    bool full = false;
-    while (!full) {
-        const auto bytes = read(stream.fd, chunk.data() + tail, 4096);
-        if (bytes < 0) {
-            if (errno == EINTR)
-                continue;
+    const auto append = [&](const ResidentTaskRow& result) {
+        const auto& row = result.task;
+        if (!row.pid || row.cpuAvailable > 1)
+            return false;
+        auto& record = records[header.count++];
+        const auto start = row.startedNs / nsPerSecond * ticks_ + row.startedNs % nsPerSecond * ticks_ / nsPerSecond;
+        record = {.startTicks = start,
+                  .cpuNs = row.cpuNs,
+                  .cgroupId = row.cgroupId,
+                  .pid = row.pid,
+                  .available = (row.cpuAvailable ? cpu : 0u) | (row.cgroupId ? cgroup : 0u)};
+        if (includeResident) {
+            const auto pages = result.residentPages;
+            if (pages != noResidentPages && pages <= std::numeric_limits<std::uint64_t>::max() / pageSize_) {
+                record.residentBytes = pages * pageSize_;
+                record.available |= resident;
+            }
+        }
+        header.unavailable += !row.cpuAvailable;
+        return true;
+    };
+    if (batch_) {
+        // read() runs the program synchronously. All output is in the shared map.
+        char unused;
+        ssize_t bytes;
+        do {
+            bytes = read(stream.fd, &unused, 1);
+        } while (bytes < 0 && errno == EINTR);
+        if (bytes < 0)
             return std::unexpected(errno);
-        }
-        if (!bytes) {
-            if (tail)
-                return std::unexpected(EPROTO);
-            break;
-        }
-        const auto used = tail + bytes;
-        std::size_t offset = 0;
-        for (; offset + rowSize <= used; offset += rowSize) {
-            if (header.count == records.size()) {
-                // The caller knows at least one record was omitted. Stop reading at the transport bound.
+        if (bytes || batch_->count > batchLimit + 1)
+            return std::unexpected(EPROTO);
+        for (unsigned i = 0; i < batch_->count; ++i) {
+            if (i == records.size() || i == batchLimit) {
                 header.omitted = 1;
-                full = true;
                 break;
             }
-            TaskRow row;
-            std::memcpy(&row, chunk.data() + offset, sizeof(row));
-            if (!row.pid || row.cpuAvailable > 1)
+            if (!append(batch_->rows[i]))
                 return std::unexpected(EPROTO);
-            auto& record = records[header.count++];
-            const auto start =
-                row.startedNs / nsPerSecond * ticks_ + row.startedNs % nsPerSecond * ticks_ / nsPerSecond;
-            record = {.startTicks = start,
-                      .cpuNs = row.cpuNs,
-                      .cgroupId = row.cgroupId,
-                      .pid = row.pid,
-                      .available = (row.cpuAvailable ? cpu : 0u) | (row.cgroupId ? cgroup : 0u)};
-            if (includeResident) {
-                std::uint64_t pages;
-                std::memcpy(&pages, chunk.data() + offset + sizeof(row), sizeof(pages));
-                if (pages != noResidentPages && pages <= std::numeric_limits<std::uint64_t>::max() / pageSize_) {
-                    record.residentBytes = pages * pageSize_;
-                    record.available |= resident;
-                }
-            }
-            header.unavailable += !row.cpuAvailable;
         }
-        if (!full) {
-            tail = used - offset;
-            std::memmove(chunk.data(), chunk.data() + offset, tail);
+    } else {
+        // read() may end inside a record. Retain the suffix for the next chunk.
+        const auto rowSize = includeResident ? sizeof(ResidentTaskRow) : sizeof(TaskRow);
+        std::array<unsigned char, 4096 + sizeof(ResidentTaskRow)> chunk;
+        std::size_t tail = 0;
+        bool full = false;
+        while (!full) {
+            const auto bytes = read(stream.fd, chunk.data() + tail, 4096);
+            if (bytes < 0) {
+                if (errno == EINTR)
+                    continue;
+                return std::unexpected(errno);
+            }
+            if (!bytes) {
+                if (tail)
+                    return std::unexpected(EPROTO);
+                break;
+            }
+            const auto used = tail + bytes;
+            std::size_t offset = 0;
+            for (; offset + rowSize <= used; offset += rowSize) {
+                if (header.count == records.size()) {
+                    // The caller knows at least one record was omitted. Stop reading at the transport bound.
+                    header.omitted = 1;
+                    full = true;
+                    break;
+                }
+                ResidentTaskRow result{};
+                std::memcpy(&result, chunk.data() + offset, rowSize);
+                if (!append(result))
+                    return std::unexpected(EPROTO);
+            }
+            if (!full) {
+                tail = used - offset;
+                std::memmove(chunk.data(), chunk.data() + offset, tail);
+            }
         }
     }
     header.bootEndNs = now(CLOCK_BOOTTIME);

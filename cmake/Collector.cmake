@@ -65,12 +65,13 @@ function(bundleCollectorProgram name source rows)
 endfunction()
 bundleCollectorProgram(Tasks Tasks TaskRow.h)
 bundleCollectorProgram(TasksResident Tasks TaskRow.h -DPROCGLASS_TASK_RESIDENT)
+bundleCollectorProgram(TasksBatch Tasks TaskRow.h -DPROCGLASS_TASK_RESIDENT -DPROCGLASS_TASK_BATCH)
 bundleCollectorProgram(Runtime Runtime RuntimeRows.h)
 bundleCollectorProgram(BlockIo DeviceIo DeviceRows.h)
 bundleCollectorProgram(NetworkIo DeviceIo DeviceRows.h -DPROCGLASS_NETWORK)
 
 add_executable(procglass-collector src/collect/linux/CollectorMain.cpp src/collect/linux/TaskIterator.cpp
-    src/collect/linux/SchedulerEvents.cpp src/collect/linux/DeviceIo.cpp "${libbpfArchive}" "${TasksHeader}" "${TasksResidentHeader}" "${RuntimeHeader}"
+    src/collect/linux/SchedulerEvents.cpp src/collect/linux/DeviceIo.cpp "${libbpfArchive}" "${TasksHeader}" "${TasksResidentHeader}" "${TasksBatchHeader}" "${RuntimeHeader}"
     "${BlockIoHeader}" "${NetworkIoHeader}")
 target_include_directories(procglass-collector PRIVATE "${collectorBuild}")
 target_include_directories(procglass-collector SYSTEM PRIVATE "${libbpfHeaders}")

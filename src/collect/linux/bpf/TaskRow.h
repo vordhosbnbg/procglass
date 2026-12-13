@@ -16,3 +16,9 @@ struct ResidentTaskRow {
 
 static const unsigned long long noResidentPages = ~0ULL;
 enum TaskFields { taskCgroup = 1, taskResident = 2 };
+
+enum { batchLimit = 2048 };
+struct TaskBatch {
+    unsigned int fields, count;
+    struct ResidentTaskRow rows[batchLimit];
+};
