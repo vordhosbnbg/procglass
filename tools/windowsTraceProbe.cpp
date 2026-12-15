@@ -1,7 +1,8 @@
-// Optional ETW qualification only. No payloads, names, process IDs or event logs are retained.
+// Optional ETW qualification only. Never persist payloads, names, IDs or event logs.
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include "collect/windows/CaptureClock.hpp"
+#include "windowsTraceWorker.hpp"
 #include <windows.h>
 
 #include <evntrace.h>
@@ -45,6 +46,7 @@ Anchor calibrate(const CaptureClock& clock) {
     return {reading, before.QuadPart + width / 2, width};
 }
 struct Volume {
+    probe::WorkerEvents worker;
     unsigned long long events{}, bytes{}, starts{}, ends{}, switches{}, threads{};
     LONGLONG first{}, last{};
 };
@@ -59,9 +61,11 @@ void WINAPI countEvent(EVENT_RECORD* record) {
     volume.bytes += record->UserDataLength;
     const auto opcode = header.EventDescriptor.Opcode;
     if (header.ProviderId == processId) {
+        volume.worker.observe(*record, true);
         volume.starts += opcode == EVENT_TRACE_TYPE_START;
         volume.ends += opcode == EVENT_TRACE_TYPE_END;
     } else if (header.ProviderId == threadId) {
+        volume.worker.observe(*record, false);
         volume.switches += opcode == contextSwitch;
         volume.threads += opcode == EVENT_TRACE_TYPE_START || opcode == EVENT_TRACE_TYPE_END;
     }
@@ -144,7 +148,7 @@ int failure(const char* operation, ULONG code) {
     std::fprintf(stderr, "%s failed (%lu)%s\n", operation, code, code == ERROR_ACCESS_DENIED ? " access denied" : "");
     return 1;
 }
-int measure() {
+int measure(bool verifyWorker) {
     GUID guid{};
     wchar_t name[64] = L"ProcGlass-";
     LARGE_INTEGER hz{};
@@ -174,6 +178,16 @@ int measure() {
     auto stream = OpenTraceW(&log);
     if (stream == INVALID_PROCESSTRACE_HANDLE)
         return failure("OpenTrace", GetLastError());
+    // Subscribe before creating the child. Queue its start in ETW while obtaining the
+    // original handles, then give the consumer an immutable pair of expected IDs.
+    probe::Worker worker;
+    if (verifyWorker) {
+        if (const auto error = worker.start()) {
+            CloseTrace(stream);
+            return failure("CreateProcess", error);
+        }
+        volume.worker.expected = worker.identity;
+    }
     std::atomic<ULONG> readerStatus{ERROR_IO_PENDING};
     std::thread consumer;
     try {
@@ -189,6 +203,8 @@ int measure() {
     bool aligned = true;
     while (!interrupted && readerStatus == ERROR_IO_PENDING) {
         Sleep(100);
+        if (verifyWorker)
+            worker.poll();
         const auto now = calibrate(clock);
         aligned = origin.aligned(now, hz.QuadPart);
         if (!aligned || now.reading.boot - origin.reading.boot >= 10s)
@@ -231,7 +247,16 @@ int measure() {
         return failure("ETW query or budget", poll);
     if (readerStatus)
         return failure("ProcessTrace", readerStatus);
-    return aligned && volume.switches && !interrupted && end.reading.boot - origin.reading.boot >= 10s ? 0 : 1;
+    const bool complete = aligned && volume.switches && !interrupted && end.reading.boot - origin.reading.boot >= 10s;
+    if (verifyWorker) {
+        const auto& events = volume.worker;
+        const bool matched = complete && worker.valid() && events.matches(worker.before, worker.created, worker.after);
+        std::printf("worker_match=%d skipped_lifetime_events=%u ambiguous=%d\n", int(matched), events.skipped,
+                    int(events.ambiguous));
+        if (!matched)
+            return 1;
+    }
+    return complete ? 0 : 1;
 }
 
 unsigned stops{};
@@ -252,6 +277,75 @@ ULONG WINAPI fakeStart(TRACEHANDLE* handle, LPCWSTR name, EVENT_TRACE_PROPERTIES
     *handle = 7;
     return ERROR_SUCCESS;
 }
+bool workerTest() {
+    probe::Worker worker;
+    if (worker.start())
+        return false;
+    worker.poll(5000);
+    if (!worker.valid())
+        return false;
+
+    for (const auto width : {EVENT_HEADER_FLAG_32_BIT_HEADER, EVENT_HEADER_FLAG_64_BIT_HEADER}) {
+        Volume volume;
+        volume.worker.expected = worker.identity;
+        EVENT_RECORD record{};
+        record.UserContext = &volume;
+        auto& h = record.EventHeader;
+        // The header can refer to the parent instead of the new worker.
+        h.ProcessId = GetCurrentProcessId();
+        h.ThreadId = GetCurrentThreadId();
+        h.Flags = static_cast<USHORT>(EVENT_HEADER_FLAG_CLASSIC_HEADER | width);
+        h.EventDescriptor.Version = 4;
+        std::array<DWORD, 3> payload{};
+        record.UserData = payload.data();
+        record.UserDataLength = sizeof(payload);
+        const auto send = [&](bool process, UCHAR op, LONGLONG qpc) {
+            h.ProviderId = process ? processId : threadId;
+            h.TimeStamp.QuadPart = qpc;
+            h.EventDescriptor.Opcode = op;
+            countEvent(&record);
+        };
+        auto& events = volume.worker;
+        payload[width == EVENT_HEADER_FLAG_32_BIT_HEADER ? 1 : 2] = worker.identity.pid;
+        send(true, EVENT_TRACE_TYPE_DC_START, 80);
+        record.UserDataLength = 7;
+        send(true, EVENT_TRACE_TYPE_START, 90);
+        record.UserDataLength = sizeof(payload);
+        h.EventDescriptor.Version = 7;
+        send(true, EVENT_TRACE_TYPE_START, 95);
+        if (events.skipped != 2 || events.process.start)
+            return false;
+        events = {};
+        events.expected = worker.identity;
+        h.EventDescriptor.Version = 4;
+        send(true, EVENT_TRACE_TYPE_START, 100);
+        send(true, EVENT_TRACE_TYPE_END, 200);
+        if (events.matches(90, 110, 210))
+            return false;
+        payload = {worker.identity.pid + 1, worker.identity.tid, 0};
+        send(false, EVENT_TRACE_TYPE_START, 115); // same TID in a different process
+        payload[0] = worker.identity.pid;
+        h.EventDescriptor.Version = 2;
+        send(false, EVENT_TRACE_TYPE_START, 120);
+        send(false, EVENT_TRACE_TYPE_END, 190);
+        if (!events.matches(90, 110, 210) || events.matches(101, 110, 210) || events.matches(90, 99, 210) ||
+            events.matches(90, 110, 199))
+            return false;
+        auto invalid = events;
+        invalid.skipped = 1;
+        if (invalid.matches(90, 110, 210))
+            return false;
+        invalid = events;
+        invalid.thread.end = 201;
+        if (invalid.matches(90, 110, 210))
+            return false;
+        send(false, EVENT_TRACE_TYPE_START, 195); // reused TID, ambiguous
+        if (events.matches(90, 110, 210))
+            return false;
+    }
+    return true;
+}
+
 bool selfTest() {
     Budget budget;
     {
@@ -312,11 +406,16 @@ bool selfTest() {
 } // namespace
 int main(int argc, char** argv) {
     const std::string_view mode = argc == 2 ? argv[1] : "";
+    if (mode == "--worker") {
+        Sleep(40);
+        return 0;
+    }
     if (mode == "--self-test")
-        return selfTest() ? 0 : 1;
-    if (mode == "--arm")
-        return measure();
-    std::fputs("Use --self-test for synthetic events or --arm for 10 seconds of system process and scheduler events.\n",
+        return selfTest() && workerTest() ? 0 : 1;
+    if (mode == "--arm" || mode == "--arm-worker")
+        return measure(mode == "--arm-worker");
+    std::fputs("Use --self-test for a local worker and synthetic events. --arm and --arm-worker collect 10 seconds of "
+               "system process and scheduler events. --arm-worker also checks a short worker's lifetime.\n",
                stderr);
     return 2;
 }

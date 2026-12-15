@@ -42,6 +42,8 @@ Evaluate disk and network sources independently. Identify the process lifetime, 
 
 **Progress 2026-12-15 · 0.16.9** Added a [standalone ETW qualification probe](performance/windows.md#optional-trace-qualification) with a ten-second limit. Synthetic checks cover denied startup, automatic and explicit stop, event and buffer loss, the 4 MiB budget, suspend and QPC alignment. Windows Clang Debug 30/30, Release 31/31, MSVC headless Release 20/20 and MSVC package 30/30 passed. An invocation without arguments refused to start a session. No live trace, disk events or network events were collected. Real event volume, lifetime joins and resource identity are still unverified.
 
+**Progress 2026-12-15 · 0.16.13** The [optional worker check](performance/windows.md#optional-trace-qualification) compares process and thread lifetime events with the handles returned when launching a short child. The self-test uses real handles and synthetic events. Windows Clang Release 31/31, Debug 30/30, MSVC package 30/30 and MSVC headless Release 20/20 passed. Five additional runs of the focused test passed in both Clang presets and MSVC headless. No live trace was started. Local disk schemas include issuing thread information. The 17 TCP and eight UDP classes checked lack interface identity. A native lifetime match, loss and volume checks, device joins and controlled multi-device tests remain open.
+
 ### R-011 · Arm a bounded high-resolution Linux capture
 
 **Depends on** R-005, R-008. **Area** Tracing. Decide which additional detail is affordable during a bounded recording.
