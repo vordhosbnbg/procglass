@@ -3,6 +3,11 @@
 #include <memory>
 
 namespace procglass::windows {
+namespace detail {
+// PID-sorted live processes. Previously classified lifetimes keep their original boundary.
+void assignJobBoundaries(std::span<ProcessObservation> processes);
+} // namespace detail
+
 struct ProcessCoverage {
     WorkCoverage work{.source = WorkloadCounterSource::windows};
     unsigned discovered{};

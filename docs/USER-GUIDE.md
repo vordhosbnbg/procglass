@@ -26,9 +26,9 @@ The broadcast icon in the title bar lights up when **Follow live** is on. Click 
 
 The **Interval** view reports CPU work in core-seconds, integrates throughput into bytes, and shows memory at the start, peak, end, and net change. The resource selector keeps the time range while switching charts. **Compare previous interval** compares the immediately preceding range of the same length. Partial coverage is labeled with the observed duration. A pinned instant shows the bounds of its recorded sample.
 
-The **Contributors** view ranks the work recorded in a selected range. Open a contributor to see its resource tracks. **Observed workloads** shows recorded processes and missed rows. Windows records CPU and working sets for individual processes without collecting command lines, ancestry, service membership or per-process disk and GPU usage.
+The **Contributors** view ranks the work recorded in a selected range. Open a contributor to see its resource tracks. Use the member selector to inspect individual process lifetimes within a job. **Observed workloads** shows recorded processes and missed rows. Windows uses [observed parent lifetimes](WINDOWS.md) to group jobs and keeps the original ancestry when a parent exits.
 
-On Linux, use the member selector to inspect individual process lifetimes within a job. **Observed workloads** can filter a captured scan by executable, PID, or unit and shows the recorded command and ancestry. Service counters can include work from a process that started and exited between scans. [Capture cost and coverage](performance/attribution.md)
+On Linux, **Observed workloads** can filter a captured scan by executable, PID, or unit and shows the recorded command and ancestry. Service counters can include work from a process that started and exited between scans. [Capture cost and coverage](performance/attribution.md)
 
 **Settings → Hover contributors** sets the maximum number of contributors per list in the timeline and tray, from zero to three.
 
@@ -41,7 +41,7 @@ With the Linux [BPF helper](BPF-COLLECTOR.md#device-io-counters), **Disk** and *
 
 If these counters are unavailable, Disk can still show services and scopes where Linux provides per-device cgroup accounting. Network then shows interface totals alone. **Partial process coverage** means some activity could not be assigned or retained.
 
-Windows ranks RAM by process working set. Linux uses observed RSS. On supported Linux NVIDIA drivers, GPU uses timestamped per-process utilization and VRAM uses a separate client memory snapshot.
+Windows ranks RAM by the sum of observed working sets per job. Linux uses observed RSS. Both can count shared pages more than once. On supported Linux NVIDIA drivers, GPU uses timestamped per-process utilization and VRAM uses a separate client memory snapshot.
 
 The hover overlay marks the observed contributor interval. The latest BPF CPU, GPU, and VRAM contributor readings can extend to the visible edge until another observation or a recorded gap arrives. Missing contributor data leaves gaps unshaded.
 

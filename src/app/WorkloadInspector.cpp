@@ -71,7 +71,7 @@ void WorkloadInspector::drawIdentity(const WorkloadHistory& history, SubjectSlot
         }
         ImGui::TextWrapped("Grouped at the %s.", reason(history.metadata(identity.lane).boundary));
         if (identity.reparented)
-            ImGui::TextWrapped("Parent changed during capture. The job uses the original observed ancestry.");
+            ImGui::TextWrapped("The job retains its original ancestry after a parent change or PID reuse.");
         ValueFont values;
         if (!identity.executable.empty())
             ImGui::TextWrapped("%s%s", identity.executable.c_str(), identity.executableClipped ? " [clipped]" : "");
@@ -98,8 +98,7 @@ void WorkloadInspector::drawIdentity(const WorkloadHistory& history, SubjectSlot
     }
 }
 void WorkloadInspector::draw(const WorkloadHistory& history, TimeRange selection) {
-    const bool windows = history.frameCount() &&
-                         history.frame(history.frameCount() - 1).coverage.source == WorkloadCounterSource::windows;
+    const bool windows = history.hasWindowsProcesses();
     bool changed = false;
     if (windows) {
         changed = groups_;
@@ -198,12 +197,14 @@ void WorkloadInspector::draw(const WorkloadHistory& history, TimeRange selection
                 ImGui::TextUnformatted("CPU  n/a");
             if (process) {
                 ImGui::SameLine();
-                ImGui::Text("Resident  %s", formatValue(row.residentBytes, Unit::bytes).data());
+                ImGui::Text("%s  %s", windows ? "Working set" : "Resident",
+                            formatValue(row.residentBytes, Unit::bytes).data());
             }
-            ImGui::TextWrapped("%s  read %s  /  write %s",
-                               process ? "Task I/O, all devices" : "Cgroup I/O, selected disk",
-                               formatValue(row.readRate, Unit::bytesPerSecond).data(),
-                               formatValue(row.writeRate, Unit::bytesPerSecond).data());
+            if (!windows)
+                ImGui::TextWrapped("%s  read %s  /  write %s",
+                                   process ? "Task I/O, all devices" : "Cgroup I/O, selected disk",
+                                   formatValue(row.readRate, Unit::bytesPerSecond).data(),
+                                   formatValue(row.writeRate, Unit::bytesPerSecond).data());
         }
     } else if (selected_.serial)
         ImGui::TextUnformatted("Selected identity has expired.");
@@ -214,7 +215,7 @@ void WorkloadInspector::draw(const WorkloadHistory& history, TimeRange selection
         ImGui::TextWrapped("Observed %zu matching processes. Missed %u. Omitted %u.", rows_.size(), c.missedProcesses,
                            c.omitted);
         ImGui::TextDisabled("Process disk and service attribution are not recorded.");
-        ImGui::TextDisabled("Independent process lanes; command lines and ancestry are not recorded.");
+        ImGui::TextDisabled("Jobs use observed parent lifetimes. Command lines are unavailable.");
         if (c.missingTaskMemory)
             ImGui::TextDisabled("%u unavailable process working sets", c.missingTaskMemory);
     } else

@@ -8,17 +8,9 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 **Implementation goal · Windows workload attribution and diagnostics (R-080 through R-084)**
 
-After a spike on Windows 11 x64, a user can select the recorded interval, identify the responsible jobs and workers where the evidence allows, and see which activity the recorder could not attribute. Implement the five items below in priority order. Keep ordinary monitoring usable without elevation, tracing or a background service. Follow the [platform capture decision](architecture/0004-platform-capture.md) and keep [Event Tracing for Windows (ETW) optional](architecture/0005-windows-optional-tracing.md).
+After a spike on Windows 11 x64, a user can select the recorded interval, identify the responsible jobs and workers where the evidence allows, and see which activity the recorder could not attribute. Implement R-080 through R-084 in priority order. Keep ordinary monitoring usable without elevation, tracing or a background service. Follow the [platform capture decision](architecture/0004-platform-capture.md) and keep [Event Tracing for Windows (ETW) optional](architecture/0005-windows-optional-tracing.md).
 
 **Group verification** Exercise a parallel build, short-lived workers, simultaneous disk and network transfers, and a GPU workload. Reopen from the tray and inspect the same five-minute history, including gaps and partial coverage. Verify that missing optional sources leave the existing charts usable. Run Windows Clang Debug and Release CTest, the affected MSVC checks and Linux Clang Debug and Release for shared changes. Compare affected R-005 modes with the [Windows baseline](performance/windows.md). Close the group when all five items pass their acceptance checks, the [Windows guide](WINDOWS.md) describes the shipped capabilities and limits, and the roadmap records the completing minor release.
-
-### R-080 · Group Windows processes into jobs and inspect individual workers
-
-**Depends on** R-070, R-071, R-072. **Area** Windows process capture and contributors.
-
-Capture parent identity alongside PID and creation time. Validate that the observed parent lifetime could have created the child. Define job boundaries for launchers, sibling builds and detached workers. Preserve observed ancestry after a parent exits and keep a process independent when the relationship is uncertain. Retain the individual CPU and working-set readings behind each job total.
-
-**Accept when** two simultaneous builds with identically named workers remain separate. Verify job totals, the busiest CPU worker, member drill-down and consistent tray and timeline rankings. Test PID reuse, missing or protected parents, parent exit, ring wrap and delayed readers. Label Windows working sets and explain shared-page counting. Preserve Linux grouping and replay.
 
 ### R-081 · Measure and improve Windows process sampling resolution
 
@@ -117,6 +109,16 @@ R-064 covers the native Arch package. R-065 establishes the hosted Release build
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-080 · Group Windows processes into jobs and inspect individual workers
+
+**Depends on** R-070, R-071, R-072. **Area** Windows process capture and contributors.
+
+Capture parent identity alongside PID and creation time. Validate that the observed parent lifetime could have created the child. Define job boundaries for launchers, sibling builds and detached workers. Preserve observed ancestry after a parent exits and keep a process independent when the relationship is uncertain. Retain the individual CPU and working-set readings behind each job total.
+
+**Accept when** two simultaneous builds with identically named workers remain separate. Verify job totals, the busiest CPU worker, member drill-down and consistent tray and timeline rankings. Test PID reuse, missing or protected parents, parent exit, ring wrap and delayed readers. Label Windows working sets and explain shared-page counting. Preserve Linux grouping and replay.
+
+**Verified 2026-12-15 · 0.16.2** Two simultaneous three-way CMake builds produced two distinct jobs with active Clang workers. The delayed-reader probe retained 41,005 of 41,005 ms of hardware coverage and 76 scans with matching CPU deltas. Windows Clang Debug 28/28, Release 29/29 and MSVC headless Release 18/18 cover parent lifetime checks, unavailable parents, exit, reuse, a missed worker scan, wrap, owned publication, job and member sums, tray and hover rankings and replay where available. Linux native checks still need a Linux host. See the [grouping rules](WINDOWS.md).
 
 ### R-079 · Reduce redundant Linux event-loop work and qualify live scrolling
 

@@ -76,8 +76,10 @@ SubjectSlot AttributionCapture::processIdentity(std::size_t index, unsigned dept
         reparented = old.reparented || (!pending && old.parentPid != p.parent) ||
                      (old.parent != noSubject && parentObserved &&
                       history_.metadata(old.parent).process != parentNode->observation->key);
-        const bool sameBoundary =
-            grouping_ == ProcessGrouping::posix || !p.laneBoundary || old.boundary == *p.laneBoundary;
+        // A returning worker may have lost its parent while unobservable. Keep the retained
+        // ancestry and identity even if the scanner can now only classify it as a root.
+        const bool sameBoundary = grouping_ == ProcessGrouping::posix || !p.laneBoundary ||
+                                  old.boundary == *p.laneBoundary || (reparented && old.parent != noSubject);
         if (!resolving && sameBoundary && old.groupId == p.cgroupId && old.command == invocation.command &&
             old.executable == invocation.executable && old.arguments == invocation.arguments && old.cgroup == cgroup &&
             old.executableClipped == invocation.executableClipped &&

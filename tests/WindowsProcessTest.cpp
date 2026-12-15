@@ -1,7 +1,10 @@
+#include "app/ContributorName.hpp"
+#include "app/TrayReadings.hpp"
 #include "collect/AttributionCapture.hpp"
 #include "collect/windows/NativeHandle.hpp"
 #include "collect/windows/NativeText.hpp"
 #include "collect/windows/ProcessScan.hpp"
+#include "core/WorkloadTracks.hpp"
 
 #include <algorithm>
 #include <array>
@@ -97,6 +100,92 @@ bool textBoundaries() {
     const wchar_t invalid[]{static_cast<wchar_t>(0xD800), L'a'};
     return windows::detail::assignUtf8<63>(text, {invalid, 2}) && text.empty();
 }
+bool checkJobs() {
+    // Two builds in one shell, one with an intermediate command interpreter. The PID order
+    // deliberately differs from the creation order.
+    std::array<ProcessObservation, 10> rows;
+    const auto set = [&](unsigned index, unsigned started, unsigned parent, const char* name) {
+        auto& row = rows[index];
+        row.key = {index + 1, started};
+        row.parent = parent;
+        row.command = name;
+        row.residentBytes = 1024;
+    };
+    set(0, 40, 4, "clang.exe");
+    set(1, 10, 0, "PWSH.EXE");
+    set(2, 20, 2, "cmake.exe");
+    set(3, 30, 7, "cmd.exe");
+    set(4, 21, 2, "cmake.exe");
+    set(5, 41, 5, "clang.exe");
+    set(6, 25, 3, "ninja.exe");
+    set(7, 45, 99, "orphan.exe");
+    set(8, 15, 5, "older.exe");
+    set(9, 21, 5, "ambiguous.exe");
+    windows::detail::assignJobBoundaries(rows);
+    if (rows[7].parent || rows[8].parent || rows[9].parent)
+        return false;
+    AttributionCapture capture(10000000, 3, ProcessGrouping::explicitBoundaries);
+    AttributionInput input{rows, {.processScan = true, .source = WorkloadCounterSource::windows}};
+    input.period = 500ms;
+    capture.observe(0ms, 0ms, input);
+    rows[0].cpuTicks = 4000000;
+    rows[2].cpuTicks = 1000000;
+    rows[5].cpuTicks = 3000000;
+    capture.observe(500ms, 500ms, input);
+    const auto& work = capture.history();
+    const auto* frame = work.at(250ms);
+    if (!frame || !work.hasWindowsProcesses())
+        return false;
+    HoverContributors hover, tray;
+    const auto& ranked = hover.prepare(work, *frame, {Resource::cpu});
+    const auto* tooltip = trayContributors(tray, work, {Resource::cpu}, 500ms);
+    if (ranked.count != 2 || !tooltip || tooltip->count != 2)
+        return false;
+    const auto job = ranked.ranked[0].subject;
+    const auto worker = work.metadata(hover.busiestMember(job.slot)).ref;
+    ContributorName label;
+    if (work.metadata(job.slot).process.pid != 3 || work.metadata(worker.slot).process.pid != 1 ||
+        work.metadata(ranked.ranked[1].subject.slot).process.pid != 5 || ranked.ranked[0].amount != 1 ||
+        ranked.ranked[1].amount != .6 || tooltip->ranked[0].subject != job ||
+        label.format(work, tray, job.slot) != "cmake.exe → ninja.exe → cmd.exe → clang.exe")
+        return false;
+    WorkloadTracks tracks;
+    tracks.prepare(work, job);
+    const auto* total = tracks.at(250ms);
+    if (!total || (*total)[WorkMetric::resident].sum != 4096 || (*total)[WorkMetric::cpu].sum != 1)
+        return false;
+    tracks.prepare(work, job, worker);
+    const auto* individual = tracks.at(250ms);
+    if (!individual || (*individual)[WorkMetric::resident].sum != 1024 || (*individual)[WorkMetric::cpu].sum != .8)
+        return false;
+    WorkloadHistory saved;
+    work.publishTo(saved);
+    // The parent exits and its PID is reused by an unrelated process. The surviving worker
+    // must keep its original root even after all parent observations have wrapped.
+    input.processes = std::span(rows).first(1);
+    capture.observe(1000ms, 1000ms, input);
+    rows[3].key.started = 55;
+    rows[3].parent = 0;
+    rows[3].laneBoundary = LaneBoundary::root;
+    input.processes = std::span(rows).first(4);
+    for (auto time : {1500ms, 2000ms, 2500ms, 3000ms}) {
+        rows[0].cpuTicks += 5000000;
+        capture.observe(time, time, input);
+    }
+    const auto* latest = trayContributors(tray, work, {Resource::cpu}, 3000ms);
+    if (!latest || latest->count != 1 || latest->ranked[0].subject != job)
+        return false;
+    input.processes = {};
+    capture.observe(3500ms, 3500ms, input);
+    rows[0].parent = 0;
+    rows[0].laneBoundary = LaneBoundary::root;
+    input.processes = std::span(rows).first(1);
+    capture.observe(4000ms, 4000ms, input);
+    capture.observe(4500ms, 4500ms, input);
+    return work.contains(worker) && work.at(4250ms)->samples.front().subject == worker.slot &&
+           work.metadata(work.metadata(worker.slot).parent).process.started == 30 && !work.at(250ms) &&
+           saved.at(250ms) && saved.contains(worker) && saved.metadata(worker.slot).lane == job.slot;
+}
 bool checkProcesses() {
     Fixture fixture;
     SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
@@ -127,8 +216,8 @@ bool checkProcesses() {
     if (!child || !GetProcessTimes(fixture.process.get(), &created, &exited, &kernel, &user) ||
         child->key.started != ticks(created) || child->cpuTicks > ticks(kernel) + ticks(user) ||
         !child->residentBytes || *child->residentBytes < 16 * 1024 * 1024 || child->command.empty() ||
-        child->executable.find('\\') != std::string::npos || child->parent || child->io || !child->cgroup.empty() ||
-        child->laneBoundary != LaneBoundary::root)
+        child->executable.find('\\') != std::string::npos || child->parent != GetCurrentProcessId() || child->io ||
+        !child->cgroup.empty() || child->laneBoundary != LaneBoundary::inherited)
         return false;
     const auto key = child->key;
     const auto cpu = child->cpuTicks;
@@ -196,5 +285,9 @@ bool checkProcesses() {
 int main(int argc, char** argv) {
     if (argc == 4 && std::string_view(argv[1]) == "--fixture")
         return worker(argv[2], argv[3]);
+    if (!checkJobs()) {
+        std::fputs("Windows job grouping or retained ancestry failed\n", stderr);
+        return 1;
+    }
     return textBoundaries() && checkProcesses() ? 0 : 1;
 }

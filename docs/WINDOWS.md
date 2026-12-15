@@ -12,7 +12,11 @@ You can also open `procglass.exe` again to bring back the running timeline with 
 
 Use the pencil in the title bar to choose graphs and the pushpin beside each chart to toggle its notification icon. The gear opens Settings for close and startup behavior. Preferences are stored in `%LOCALAPPDATA%\ProcGlass\settings.ini`.
 
-The Windows port records machine CPU, physical RAM, physical disk transfers and network interface traffic. It records process CPU and working sets for processes it can read and reports missed rows. Hardware sampling starts at 100 ms. Process sampling runs every 500 ms. Short-lived processes can finish between samples. Device discovery runs at startup. Restart ProcGlass to discover newly attached devices. Command lines, process ancestry, and process disk attribution are outside the scope of the Windows process source.
+The Windows port records machine CPU, physical RAM, physical disk transfers and network interface traffic. Hardware sampling starts at 100 ms. Process sampling runs every 500 ms. Short-lived processes can finish between samples. Device discovery runs at startup. Restart ProcGlass to discover newly attached devices.
+
+On the CPU chart, hover to follow a job to its busiest worker. Select an interval and open **Contributors** to inspect individual members. Each job sums observed process CPU and working sets. Shared pages can count in several working sets, so their sum can exceed physical RAM in use. **Observed workloads** reports missed processes and missing readings.
+
+Jobs are inferred from the process tree. Programs started by common shells, desktop launchers and service hosts start separate jobs. Sibling builds stay separate and nested build tools and compiler workers stay together. ProcGlass keeps observed ancestry after a parent exits, including for detached children. A worker first seen without an identifiable, strictly older parent starts its own job. Command lines and per-process disk traffic are unavailable.
 
 GPU busy and dedicated VRAM are available on supported NVIDIA drivers with NVML. Windows GPU process attribution, shared GPU memory, other GPU vendors and temperatures are unavailable in this version. [Driver metrics](https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html)
 

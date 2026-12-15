@@ -46,7 +46,9 @@ inline ContributorObservation hoveredContributors(const WorkloadHistory* work, C
                 result.highlight = highlight(result.scan->begin, result.scan->end);
         } else if (const auto count = work->frameCount(kind);
                    scope.resource == Resource::cpu && kind == SubjectKind::process && count) {
-            if (result.scan && result.scan->coverage.source == WorkloadCounterSource::procfs &&
+            if (result.scan &&
+                (result.scan->coverage.source == WorkloadCounterSource::procfs ||
+                 result.scan->coverage.source == WorkloadCounterSource::windows) &&
                 result.scan->coverage.processScan) {
                 result.highlight = highlight(result.scan->begin, result.scan->end);
                 return result;
@@ -133,6 +135,8 @@ inline void writeContributors(TooltipText& out, const WorkloadHistory* work, Con
                     out.line(out.muted, "Sampled SM activity per process");
                 else if (scope.resource == Resource::vram)
                     out.line(out.muted, "Per-process VRAM snapshot");
+                else if (scope.resource == Resource::memory && work->hasWindowsProcesses())
+                    out.line(out.muted, "Job working sets · shared pages may repeat");
                 writeRows(primary);
             }
         }

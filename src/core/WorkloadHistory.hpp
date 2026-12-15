@@ -128,6 +128,9 @@ class WorkloadHistory {
     static constexpr Milliseconds retention = std::chrono::minutes(5);
     static constexpr unsigned fastFrameLimit = 3001, transfersPerFrame = 256;
     explicit WorkloadHistory(unsigned capacity = frameLimit, unsigned serviceCapacity = frameLimit);
+    [[nodiscard]] bool hasWindowsProcesses() const {
+        return frameCount() && frame(frameCount() - 1).coverage.source == WorkloadCounterSource::windows;
+    }
     // Publish owned frame storage. Returns the number of numeric sample records copied.
     unsigned publishTo(WorkloadHistory& destination) const;
     [[nodiscard]] std::uint64_t publicationId() const {

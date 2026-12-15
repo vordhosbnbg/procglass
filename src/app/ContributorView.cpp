@@ -47,8 +47,8 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
         if (ranking_.partialTransfers())
             ImGui::TextDisabled("Partial process coverage");
     } else if (resource == Resource::memory)
-        ImGui::TextWrapped(
-            "Mean observed process RSS over the selection. Shared pages can appear in several processes.");
+        ImGui::TextWrapped("Mean sum of observed %s per job over the selection. Shared pages can count more than once.",
+                           work.hasWindowsProcesses() ? "working sets" : "process RSS values");
     else {
         {
             ValueFont values;

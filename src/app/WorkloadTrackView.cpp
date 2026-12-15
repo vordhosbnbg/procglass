@@ -299,10 +299,14 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
             ImGui::SameLine();
         ImGui::TextDisabled("%s", observed);
     }
-    const char* ioLabel = process ? (member_.serial ? "Task I/O, all devices" : "Job root I/O, all devices")
-                                  : (member_.serial ? "Cgroup residual I/O, selected disk" : "Unit I/O, selected disk");
+    const bool windows = work.hasWindowsProcesses();
+    const char* ioLabel = windows ? "Task I/O unavailable"
+                          : process
+                              ? (member_.serial ? "Task I/O, all devices" : "Job root I/O, all devices")
+                              : (member_.serial ? "Cgroup residual I/O, selected disk" : "Unit I/O, selected disk");
     const std::array sources{member_.serial ? "Selected member" : (process ? "Whole job" : "Whole unit"), ioLabel,
-                             member_.serial ? "Task RSS" : "Observed task RSS sum"};
+                             windows ? (member_.serial ? "Working set" : "Working set sum")
+                                     : (member_.serial ? "Task RSS" : "Observed task RSS sum")};
     rowCount_ = process ? 3 : 2;
     rows_ = {};
     preparedRange_ = {};
@@ -398,8 +402,10 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
             textLine(coverageLabel(sample_[WorkMetric::cpu]), coveragePos_);
     }
     ImGui::TextWrapped(
-        "%s", process ? "Task I/O includes waited-for children. Shared pages can occur in multiple RSS readings."
-                      : "Unit storage and CPU exclude separately attributed nested units. Unit RSS was not captured.");
+        "%s", windows ? "Shared pages can occur in multiple working sets."
+              : process
+                  ? "Task I/O includes waited-for children. Shared pages can occur in multiple RSS readings."
+                  : "Unit storage and CPU exclude separately attributed nested units. Unit RSS was not captured.");
     if (hovered && !ImGui::IsMouseDown(ImGuiMouseButton_Middle) && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
         return inspected;
     return {};
