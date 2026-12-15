@@ -12,6 +12,8 @@
 #include <cmath>
 #include <cstdio>
 #include <evntcons.h>
+#include <filesystem>
+#include <memory>
 #include <objbase.h>
 #include <psapi.h>
 #include <string_view>
@@ -144,29 +146,34 @@ BOOL WINAPI onInterrupt(DWORD type) {
     interrupted = true;
     return TRUE;
 }
-int failure(const char* operation, ULONG code) {
-    std::fprintf(stderr, "%s failed (%lu)%s\n", operation, code, code == ERROR_ACCESS_DENIED ? " access denied" : "");
+int failure(const char* operation, ULONG code, std::FILE* out = stderr) {
+    std::fprintf(out, "%s failed (%lu)%s\n", operation, code, code == ERROR_ACCESS_DENIED ? " access denied" : "");
     return 1;
 }
-int measure(bool verifyWorker) {
+int measure(bool verifyWorker, std::FILE* output = stdout) {
+    const auto errorResult = [&](const char* what, ULONG code) {
+        return failure(what, code, output == stdout ? stderr : output);
+    };
+    FILETIME created{}, exited{}, kernelBefore{}, userBefore{};
+    if (!GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernelBefore, &userBefore))
+        return errorResult("GetProcessTimes", GetLastError());
     GUID guid{};
     wchar_t name[64] = L"ProcGlass-";
     LARGE_INTEGER hz{};
-    if (FAILED(CoCreateGuid(&guid)) || !StringFromGUID2(guid, name + 10, 54) || !QueryPerformanceFrequency(&hz) ||
-        !SetConsoleCtrlHandler(onInterrupt, TRUE))
+    if (FAILED(CoCreateGuid(&guid)) || !StringFromGUID2(guid, name + 10, 54) || !QueryPerformanceFrequency(&hz))
         return 1;
     CaptureClock clock;
     const auto origin = calibrate(clock);
-    std::printf("session=%ls duration_ms=10000 stop=Ctrl+C\n", name);
-    std::fflush(stdout);
+    std::fprintf(output, "session=%ls duration_ms=10000 stop=Ctrl+C\n", name);
+    std::fflush(output);
     Session session(guid);
     if (auto code = session.start(name))
-        return failure("StartTrace", code);
+        return errorResult("StartTrace", code);
     Budget budget;
     if (auto code = session.inspect(budget)) {
-        std::fprintf(stderr, "initial kernel_KiB=%llu lost_events=%lu lost_buffers=%lu\n", budget.peakKiB, budget.lost,
+        std::fprintf(output, "initial kernel_KiB=%llu lost_events=%lu lost_buffers=%lu\n", budget.peakKiB, budget.lost,
                      budget.buffers);
-        return failure("ETW initial budget", code);
+        return errorResult("ETW initial budget", code);
     }
     Volume volume;
     EVENT_TRACE_LOGFILEW log{};
@@ -177,14 +184,14 @@ int measure(bool verifyWorker) {
     log.EventRecordCallback = countEvent;
     auto stream = OpenTraceW(&log);
     if (stream == INVALID_PROCESSTRACE_HANDLE)
-        return failure("OpenTrace", GetLastError());
+        return errorResult("OpenTrace", GetLastError());
     // Subscribe before creating the child. Queue its start in ETW while obtaining the
     // original handles, then give the consumer an immutable pair of expected IDs.
     probe::Worker worker;
     if (verifyWorker) {
         if (const auto error = worker.start()) {
             CloseTrace(stream);
-            return failure("CreateProcess", error);
+            return errorResult("CreateProcess", error);
         }
         volume.worker.expected = worker.identity;
     }
@@ -197,7 +204,7 @@ int measure(bool verifyWorker) {
         });
     } catch (const std::system_error&) {
         CloseTrace(stream);
-        return failure("ETW consumer", ERROR_NOT_ENOUGH_MEMORY);
+        return errorResult("ETW consumer", ERROR_NOT_ENOUGH_MEMORY);
     }
     ULONG poll{};
     bool aligned = true;
@@ -222,41 +229,84 @@ int measure(bool verifyWorker) {
     if (!stop)
         CloseTrace(stream);
     aligned = aligned && origin.aligned(end, hz.QuadPart);
-    FILETIME created{}, exited{}, kernel{}, user{};
+    FILETIME kernel{}, user{};
     PROCESS_MEMORY_COUNTERS memory{};
     if (GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user) &&
         GetProcessMemoryInfo(GetCurrentProcess(), &memory, sizeof(memory))) {
         const auto cpuMs = [](FILETIME t) {
             return ((static_cast<ULONGLONG>(t.dwHighDateTime) << 32) | t.dwLowDateTime) / 10000.;
         };
-        std::printf("probe_kernel_ms=%.2f probe_user_ms=%.2f peak_working_KiB=%zu\n", cpuMs(kernel), cpuMs(user),
-                    memory.PeakWorkingSetSize / 1024);
+        std::fprintf(output, "probe_kernel_ms=%.2f probe_user_ms=%.2f peak_working_KiB=%zu\n",
+                     cpuMs(kernel) - cpuMs(kernelBefore), cpuMs(user) - cpuMs(userBefore),
+                     memory.PeakWorkingSetSize / 1024);
     }
-    std::printf(
+    std::fprintf(
+        output,
         "elapsed_ms=%lld interrupted=%d aligned=%d kernel_peak_KiB=%llu lost_events=%lu lost_buffers=%lu "
         "events=%llu payload_bytes=%llu process_starts=%llu process_exits=%llu thread_events=%llu switches=%llu\n",
         static_cast<long long>((end.reading.boot - origin.reading.boot).count()), int(interrupted.load()), int(aligned),
         budget.peakKiB, budget.lost, budget.buffers, volume.events, volume.bytes, volume.starts, volume.ends,
         volume.threads, volume.switches);
     if (aligned && volume.events)
-        std::printf("first_ms=%.3f last_ms=%.3f\n", origin.elapsedMs(volume.first, hz.QuadPart),
-                    origin.elapsedMs(volume.last, hz.QuadPart));
+        std::fprintf(output, "first_ms=%.3f last_ms=%.3f\n", origin.elapsedMs(volume.first, hz.QuadPart),
+                     origin.elapsedMs(volume.last, hz.QuadPart));
     if (stop)
-        return failure("ETW stop or budget", stop);
+        return errorResult("ETW stop or budget", stop);
     if (poll)
-        return failure("ETW query or budget", poll);
+        return errorResult("ETW query or budget", poll);
     if (readerStatus)
-        return failure("ProcessTrace", readerStatus);
+        return errorResult("ProcessTrace", readerStatus);
+    Properties check(guid);
+    const auto status = ControlTraceW(0, name, &check.data, EVENT_TRACE_CONTROL_QUERY);
+    if (status != ERROR_WMI_INSTANCE_NOT_FOUND)
+        return errorResult("Session still present or query failed", status);
+    std::fprintf(output, "session_gone=1\n");
     const bool complete = aligned && volume.switches && !interrupted && end.reading.boot - origin.reading.boot >= 10s;
     if (verifyWorker) {
         const auto& events = volume.worker;
         const bool matched = complete && worker.valid() && events.matches(worker.before, worker.created, worker.after);
-        std::printf("worker_match=%d skipped_lifetime_events=%u ambiguous=%d\n", int(matched), events.skipped,
-                    int(events.ambiguous));
+        std::fprintf(output, "worker_match=%d skipped_lifetime_events=%u ambiguous=%d\n", int(matched), events.skipped,
+                     int(events.ambiguous));
         if (!matched)
             return 1;
     }
     return complete ? 0 : 1;
+}
+
+// A single explicit arm for two sets of ten independent ten-second trials.
+// Keep the workload outside this process so that only the probe needs trace permissions.
+template <class Trial> bool runSeries(Trial trial) {
+    for (unsigned phase = 0; phase < 2; ++phase) {
+        for (unsigned iteration = 0; iteration < 10; ++iteration) {
+            if (interrupted || !trial(phase, iteration))
+                return false;
+        }
+    }
+    return true;
+}
+int series() {
+    std::array<wchar_t, 32768> module{};
+    const auto length = GetModuleFileNameW(nullptr, module.data(), static_cast<DWORD>(module.size()));
+    if (!length || length >= module.size())
+        return 1;
+    auto file = std::filesystem::path(module.data()).parent_path() /
+                (L"etw-qualification-" + std::to_wstring(GetCurrentProcessId()) + L".txt");
+    // Never truncate an existing path, and never accept a destination supplied on the command line.
+    std::FILE* output{};
+    if (_wfopen_s(&output, file.c_str(), L"wx") || !output)
+        return failure("Create qualification report", ERROR_OPEN_FAILED);
+    const std::unique_ptr<std::FILE, decltype(&std::fclose)> owner(output, &std::fclose);
+    std::printf("Aggregate report: %ls\n", file.c_str());
+    const bool success = runSeries([&](unsigned phase, unsigned iteration) {
+        const bool worker = iteration != 0;
+        std::fprintf(output, "phase=%u trial=%u worker=%d\n", phase + 1, iteration + 1, int(worker));
+        if (std::fflush(output) || std::ferror(output))
+            return false;
+        const int result = measure(worker, output);
+        std::fprintf(output, "trial_exit=%d\n", result);
+        return !std::fflush(output) && !std::ferror(output) && !result;
+    });
+    return success ? 0 : 1;
 }
 
 unsigned stops{};
@@ -347,6 +397,12 @@ bool workerTest() {
 }
 
 bool selfTest() {
+    unsigned called{};
+    if (!runSeries([&](unsigned phase, unsigned index) { return called++ == phase * 10 + index; }) || called != 20)
+        return false;
+    called = 0;
+    if (runSeries([&](unsigned, unsigned) { return ++called != 3; }) || called != 3)
+        return false;
     Budget budget;
     {
         Session denied({}, fakeControl);
@@ -412,10 +468,14 @@ int main(int argc, char** argv) {
     }
     if (mode == "--self-test")
         return selfTest() && workerTest() ? 0 : 1;
-    if (mode == "--arm" || mode == "--arm-worker")
-        return measure(mode == "--arm-worker");
+    if (mode == "--arm" || mode == "--arm-worker" || mode == "--arm-series") {
+        if (!SetConsoleCtrlHandler(onInterrupt, TRUE))
+            return failure("SetConsoleCtrlHandler", GetLastError());
+        return mode == "--arm-series" ? series() : measure(mode == "--arm-worker");
+    }
     std::fputs("Use --self-test for a local worker and synthetic events. --arm and --arm-worker collect 10 seconds of "
-               "system process and scheduler events. --arm-worker also checks a short worker's lifetime.\n",
+               "system process and scheduler events. --arm-worker also checks a short worker's lifetime. --arm-series "
+               "runs two sets of ten trials.\n",
                stderr);
     return 2;
 }

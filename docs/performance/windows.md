@@ -80,7 +80,7 @@ Two simultaneous transfer checks used a 64 MiB TCP stream from one loopback sock
 
 ### Optional trace qualification
 
-Build `procglass_windows_trace_probe` with a Windows testing preset. It is separate from the desktop and is never installed. `--self-test` launches one local 40 ms child. It uses a fake controller and synthetic ETW records carrying the child's real process and thread IDs. No arguments or an unknown option prints usage and returns 2 without starting a trace. On 2026-12-15 the no-argument check and synthetic checks ran on Windows 11 x64. No live session ran.
+Build `procglass_windows_trace_probe` with a Windows testing preset. It is separate from the desktop and is never installed. `--self-test` launches one local 40 ms child. It uses a fake controller and synthetic ETW records carrying the child's real process and thread IDs. No arguments or an unknown option prints usage and returns 2 without starting a trace.
 
 Only on a machine authorized for system tracing, run the probe with `--arm` while the parallel build and short-worker workload are running. This requests ten seconds of system-wide process, thread and context switch events. Ctrl+C requests an early stop. The probe prints its unique session name before starting. It does not change privileges or reuse a logger. A failed start leaves other sessions alone. The [system trace provider](https://learn.microsoft.com/en-us/windows/win32/etw/configuring-and-starting-a-systemtraceprovider-session) can require additional permissions even for an account allowed to control ordinary sessions.
 
@@ -88,7 +88,31 @@ With `--arm`, the consumer counts headers and payload lengths without retaining 
 
 The alternative `--arm-worker` starts the same bounded session and one local 40 ms worker. It keeps both handles until the trace drains. The worker check uses only the fixed identity fields of classic [process](https://learn.microsoft.com/en-us/windows/win32/etw/process-typegroup1) and [thread](https://learn.microsoft.com/en-us/windows/win32/etw/thread-typegroup1) start and end records. The event header can name the creator. It holds only the expected IDs and four matched timestamps, discarding other identities immediately. It requires the process start to fall within the QPC bounds of process creation, the matching thread lifetime to fit inside the process lifetime, and the process end to precede the observed exit. Duplicate boundaries, truncated or unsupported lifetime schemas, missing start or stop, an unsuccessful child exit, lost data or an invalid clock all fail the check. No IDs are printed.
 
-On this host the read-only `root/wmi` class definitions showed the same leading fields in versions 2 through 4. In a process record the pointer-sized key precedes the PID. A thread record starts with the PID and TID. The local version 3 disk schemas describe an issuing TID and an IRP in both initialization and completion events. None of the 17 `TcpIp*` or eight `UdpIp*` classes examined supplied an interface index, LUID or GUID. The self-test checks both pointer widths with synthetic payloads and genuine child handles. Live delivery and worker matching still need a permitted trace before qualifying disk events. This diagnostic supplies no process-to-device joins.
+The explicit `--arm-series` mode runs two phases of ten independent ten-second sessions. The first session of each phase counts events only. The other nine also check the controlled worker. Each session must stop and its unique name must disappear before the probe proceeds. A failure or Ctrl+C ends the series. Only the probe requires permission to trace. Launch the comparison workload separately under an ordinary account. Output goes to a new `etw-qualification-<probe PID>.txt` beside the executable and includes session names and aggregate statistics. CPU times are per-trial deltas. Peak working set is the high-water mark for the whole probe process to that point.
+
+On this host the read-only `root/wmi` class definitions showed the same leading fields in versions 2 through 4. In a process record the pointer-sized key precedes the PID. A thread record starts with the PID and TID. The local version 3 disk schemas describe an issuing TID and an IRP in both initialization and completion events. None of the 17 `TcpIp*` or eight `UdpIp*` classes examined supplied an interface index, LUID or GUID. The self-test checks both pointer widths with synthetic payloads and genuine child handles. The live trials below exercise process and thread delivery. This diagnostic supplies no process-to-device joins.
+
+### Live ETW qualification
+
+Windows 11 Pro x64 build 26200, `windows-clang-release` 0.16.15, 2026-12-15. Both `--arm` and `--arm-worker` returned access denied (5) with the ordinary token. No ProcGlass session remained visible. Only the standalone probe and its own short child ran elevated in the subsequent series. The build, samplers and independent worker harness ran at ordinary integrity. The first ten sessions ran without a deliberate workload. The next ten overlapped six successive clean six-way builds and the 20-worker cadence fixture. Use `--arm-series` on a permitted account and begin the [cadence comparison](#windows-process-cadence) in a separate terminal around second 104. Use a fresh build directory per repetition.
+
+| [Per-trial data](windows-etw-0.16.15.csv) | Baseline | Build and workers |
+| --- | ---: | ---: |
+| Completed sessions | 10 / 10 | 10 / 10 |
+| Controlled child and initial thread matched | 9 / 9 | 9 / 9 |
+| Total events | 362,216 | 883,366 |
+| Context switches | 292,377 (80.7%) | 797,941 (90.3%) |
+| Starts / exits, all processes | 89 / 89 | 1,361 / 1,364 |
+| Probe kernel / user CPU ms per requested second | 11.21 / 1.09 | 11.47 / 1.08 |
+| Peak observed kernel pool KiB | 2,176 | 2,112 |
+| Process working set high-water mark KiB | 12,180 | 12,244 |
+| Lost events / real-time buffers | 0 / 0 | 0 / 0 |
+
+All 20 clock checks passed and every stopped session returned `ERROR_WMI_INSTANCE_NOT_FOUND` on a query by its unique name. No lifetime schema was skipped in the 18 worker checks. The worker spends 40 ms asleep, with additional creation and shutdown time. The comparison covers its process and initial thread only. Background processes can start before or exit after the recorded interval, so totals alone cannot prove lifetime completeness.
+
+In every trial the last raw event timestamp fell roughly 100–139 ms beyond the reported elapsed time at the controller's stop request. The table counts all delivered events including session boundaries, and CPU includes startup and teardown divided by observed time to the stop request. These figures include the fixed costs of the ten-second trials. Use event timestamps to exclude the tail when joining to a selected interval. The event mix makes process and thread delivery without context switches the next comparison to run before enabling disk tracing.
+
+The ordinary sampler stayed active. Six more clean builds without tracing followed the six that overlapped the trace. Median end-to-end harness time including configure, build and the 20 short workers was 16.27 s with tracing and 16.99 s without. All traced runs came first, so these numbers cannot isolate tracing cost. The 500 ms process sampler recovered 43.31% of worker CPU with tracing and 42.73% without. At 100 ms it recovered 82.32% and 82.83%. The sampler used no ETW data. Its aggregate CPU history covered 86,150 of 86,162 ms and 84,535 of 84,552 ms respectively during the traced workloads. Those independent workers were load generators, separate from the 18 lifetime matches.
 
 ## WDDM process counters
 
