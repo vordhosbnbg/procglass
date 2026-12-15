@@ -96,7 +96,7 @@ CPU and GPU temperatures follow the hardware interval. Intel CPU uses the `x86_p
 
 **Hardware sampling interval** defaults to 0.1 seconds and applies to the timeline and tray. It steps by tenths through one second and by whole seconds up to ten. On supported Linux NVIDIA devices, per-process GPU utilization updates every second and per-process VRAM snapshots every two seconds. Utilization keeps the driver’s observation times.
 
-Windows samples process CPU and working sets every 500 ms. A protected process may be inaccessible, and a short-lived worker can finish between observations. Use `--no-workloads` for hardware-only recording. Start a new session to change the capture mode.
+Windows samples process CPU and working sets every 500 ms by default. Launch with `--workloads-100ms` to see more short bursts at a higher [CPU and memory cost](performance/windows.md#windows-process-cadence). The hardware sampling slider leaves this interval unchanged. A protected process may be inaccessible, and a short-lived worker can finish between observations. Use `--no-workloads` for hardware-only recording. Start a new session to change the capture mode.
 
 On Linux with the BPF helper available, ProcGlass requests process CPU, cgroup membership, and supported RSS counters every 100 ms. Service counters update every 500 ms. Without the helper, process and service scans run every four seconds. Use `--workloads` to force procfs or `--no-workloads` to record hardware alone. **Settings → Workload capture** shows the active source, process sampling interval, and any collector failure. [Collector setup and fallback](BPF-COLLECTOR.md#systemd-deployment)
 

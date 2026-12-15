@@ -31,14 +31,14 @@ inline bool initializeDesktopEvents() {
 inline DesktopInstance claimDesktopInstance(DesktopTray& tray, bool replay) {
     return tray.claimInstance(replay ? L"org.procglass.ProcGlass.Replay" : L"org.procglass.ProcGlass.Live");
 }
-inline auto startDesktopRecorder(bool workloads, const GraphLayout& graphs, WorkloadOptions, bool) {
-    return DesktopRecorder::start(workloads, graphs);
+inline auto startDesktopRecorder(bool workloads, const GraphLayout& graphs, WorkloadOptions options, bool) {
+    return DesktopRecorder::start(workloads, graphs, {}, options.fast);
 }
 inline auto recorderNotification(const DesktopRecorder& recorder) {
     return reinterpret_cast<std::intptr_t>(recorder.notification());
 }
-inline auto processFrameCapacity(WorkloadOptions) {
-    return DesktopRecorder::processFrames;
+inline auto processFrameCapacity(WorkloadOptions options) {
+    return DesktopRecorder::processFrames(options.fast);
 }
 inline bool handleTrayEvent(DesktopTray& tray, const SDL_Event& event) {
     return tray.handleEvent(event);

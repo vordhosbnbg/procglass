@@ -62,6 +62,7 @@ struct ProcessScan::State {
     struct Entry {
         DWORD pid, parent;
     };
+    std::array<DWORD, 16384> pids;
     std::array<Entry, 16384> entries;
     std::array<wchar_t, 32768> image;
     std::vector<ProcessObservation> current, previous;
@@ -70,6 +71,22 @@ struct ProcessScan::State {
     State() {
         current.reserve(limit);
         previous.reserve(limit);
+    }
+    std::span<const Entry> readParents() {
+        auto snapshot = detail::ownHandle(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
+        PROCESSENTRY32W entry{};
+        entry.dwSize = sizeof(entry);
+        if (!snapshot || !Process32FirstW(snapshot.get(), &entry))
+            return {};
+        std::size_t used{};
+        do {
+            if (used == entries.size())
+                break;
+            entries[used++] = {entry.th32ProcessID, entry.th32ParentProcessID};
+        } while (Process32NextW(snapshot.get(), &entry));
+        auto rows = std::span(entries).first(used);
+        std::ranges::sort(rows, {}, &Entry::pid);
+        return rows;
     }
     void readImage(HANDLE handle, ProcessObservation& out) {
         DWORD units = static_cast<DWORD>(image.size());
@@ -98,30 +115,21 @@ bool ProcessScan::sample() {
     auto& coverage = state.coverage;
     FILETIME before{};
     GetSystemTimePreciseAsFileTime(&before);
-    auto snapshot = detail::ownHandle(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
-    PROCESSENTRY32W entry{};
-    entry.dwSize = sizeof(entry);
-    if (!snapshot || !Process32FirstW(snapshot.get(), &entry))
+    std::optional<std::span<const State::Entry>> parents;
+    DWORD bytes{};
+    if (!K32EnumProcesses(state.pids.data(), sizeof(state.pids), &bytes) || bytes > sizeof(state.pids))
         return false;
-    std::size_t count{};
-    do {
-        if (count == state.entries.size()) {
-            coverage.enumerationTruncated = true;
-            ++coverage.work.omitted;
-            break;
-        }
-        state.entries[count++] = {entry.th32ProcessID, entry.th32ParentProcessID};
-    } while (Process32NextW(snapshot.get(), &entry));
-    if (!coverage.enumerationTruncated && GetLastError() != ERROR_NO_MORE_FILES)
-        return false;
-    snapshot.reset();
     state.current.swap(state.previous);
     const auto previous = std::span(state.previous).first(state.count);
     state.count = 0;
     coverage.work.processScan = true;
-    auto entries = std::span(state.entries).first(count);
-    std::ranges::sort(entries, {}, &State::Entry::pid);
-    for (const auto [pid, parent] : entries) {
+    coverage.enumerationTruncated = bytes == sizeof(state.pids);
+    // A full enumeration buffer gives only a lower bound on omitted processes.
+    coverage.work.omitted = coverage.enumerationTruncated ? 1 : 0;
+    auto pids = std::span(state.pids).first(bytes / sizeof(DWORD));
+    std::ranges::sort(pids);
+    pids = pids.first(static_cast<std::size_t>(std::unique(pids.begin(), pids.end()) - pids.begin()));
+    for (const auto pid : pids) {
         if (!pid)
             continue; // Idle is already represented by machine CPU counters.
         ++coverage.discovered;
@@ -130,6 +138,8 @@ bool ProcessScan::sample() {
             continue;
         }
         const auto handle = detail::ownHandle(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid));
+        if (!handle && GetLastError() == ERROR_ACCESS_DENIED)
+            ++coverage.accessDenied;
         FILETIME created{}, exited{}, kernel{}, user{};
         if (!handle || WaitForSingleObject(handle.get(), 0) != WAIT_TIMEOUT ||
             !GetProcessTimes(handle.get(), &created, &exited, &kernel, &user) ||
@@ -154,7 +164,12 @@ bool ProcessScan::sample() {
             out.executable.swap(old->executable);
             out.executableClipped = old->executableClipped;
         } else {
-            out.parent = parent;
+            // A stable population needs only the numeric PID enumeration. Snapshot the tree
+            // once on discovery, with this handle pinning the first new lifetime.
+            if (!parents)
+                parents = state.readParents();
+            const auto row = std::ranges::lower_bound(*parents, pid, {}, &State::Entry::pid);
+            out.parent = row != parents->end() && row->pid == pid ? row->parent : 0;
             out.laneBoundary.reset();
             out.command.clear();
             out.executable.clear();

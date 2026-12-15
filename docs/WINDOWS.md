@@ -12,7 +12,7 @@ You can also open `procglass.exe` again to bring back the running timeline with 
 
 Use the pencil in the title bar to choose graphs and the pushpin beside each chart to toggle its notification icon. The gear opens Settings for close and startup behavior. Preferences are stored in `%LOCALAPPDATA%\ProcGlass\settings.ini`.
 
-The Windows port records machine CPU, physical RAM, physical disk transfers and network interface traffic. Hardware sampling starts at 100 ms. Process sampling runs every 500 ms. Short-lived processes can finish between samples. Device discovery runs at startup. Restart ProcGlass to discover newly attached devices.
+The Windows port records machine CPU, physical RAM, physical disk transfers and network interface traffic. Hardware sampling starts at 100 ms. Process sampling runs every 500 ms by default, independently of the hardware slider. For a build or another burst of short workers, quit and relaunch with `procglass.exe --workloads-100ms`. This [costs more CPU and memory](performance/windows.md#windows-process-cadence). Even at 100 ms a worker can finish before the two observations needed for CPU attribution. Device discovery runs at startup. Restart ProcGlass to discover newly attached devices.
 
 On the CPU chart, hover to follow a job to its busiest worker. Select an interval and open **Contributors** to inspect individual members. Each job sums observed process CPU and working sets. Shared pages can count in several working sets, so their sum can exceed physical RAM in use. **Observed workloads** reports missed processes and missing readings.
 

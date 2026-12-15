@@ -1,3 +1,4 @@
+#include "collect/CaptureSchedule.hpp"
 #include "collect/windows/NativeHandle.hpp"
 #include "collect/windows/Recorder.hpp"
 
@@ -13,17 +14,51 @@ bool findSelf(const WorkloadHistory& work, const WorkFrame& frame) {
             return std::isfinite(sample.cpuCores) && sample.residentBytes > 0;
     return false;
 }
-} // namespace
-
-int main() {
-    auto starting = windows::Recorder::start(true);
+bool checkScheduling(bool fast) {
+    const auto period = windows::Recorder::processPeriod(fast);
+    CaptureSchedule schedule(true, period, std::nullopt);
+    const auto first = schedule.takeDue(0ms);
+    schedule.setInterval(SamplingInterval{SamplingInterval::lastStep}, 0ms);
+    const auto late = schedule.takeDue(4 * period + 20ms);
+    if (!first.hardware || !first.workloads || late.hardware || late.workloads != 4 * period ||
+        schedule.nextDeadline() != 5 * period || schedule.takeDue(4 * period + 21ms).workloads)
+        return false;
+    const auto capacity = windows::Recorder::processFrames(fast);
+    AttributionCapture capture(10000000, capacity, ProcessGrouping::explicitBoundaries);
+    ProcessObservation task;
+    task.key = {17, 1};
+    task.laneBoundary = LaneBoundary::root;
+    AttributionInput input{std::span(&task, 1), {.processScan = true, .source = WorkloadCounterSource::windows}};
+    input.period = period;
+    const auto& work = capture.history();
+    capture.observe(0ms, 0ms, input);
+    capture.observe(3 * period, 3 * period, input); // missed two deadlines
+    capture.observe(4 * period, 3 * period, input); // suspend
+    input.coverage.source = WorkloadCounterSource::procfs;
+    capture.observe(5 * period, 4 * period, input);
+    input.coverage.source = WorkloadCounterSource::windows;
+    capture.observe(6 * period, 5 * period, input);
+    if (work.at(period) || work.at(3 * period) || work.at(4 * period) || work.at(5 * period))
+        return false;
+    // Churn beyond both the five-minute retention time and the identity catalog size.
+    constexpr unsigned end = WorkloadHistory::catalogLimit + 20;
+    for (unsigned i = 7; i <= end; ++i) {
+        task.key.started = i;
+        capture.observe(i * period, (i - 1) * period, input);
+    }
+    return work.frameCount() == capacity - 1 && work.slots() <= capacity &&
+           work.frame(0).begin == end * period - WorkloadHistory::retention && work.retiredSubjects() > 0 &&
+           !std::isfinite(work.frame(work.frameCount() - 1).samples.front().cpuCores);
+}
+int checkCadence(bool fast) {
+    auto starting = windows::Recorder::start(true, {}, {}, fast);
     if (!starting) {
         std::fputs(starting.error().c_str(), stderr);
         return 1;
     }
     auto& recorder = **starting;
     const auto status = recorder.workloadCaptureStatus();
-    if (status.mode != WorkloadCaptureMode::windows || status.processIntervalMs != 500)
+    if (status.mode != WorkloadCaptureMode::windows || status.processIntervalMs != (fast ? 100 : 500))
         return 1;
 
     CpuSnapshot held;
@@ -43,7 +78,7 @@ int main() {
             }
         }
     }
-    if (!ready || heldWork.frameCapacity(SubjectKind::process) != windows::Recorder::processFrames ||
+    if (!ready || heldWork.frameCapacity(SubjectKind::process) != windows::Recorder::processFrames(fast) ||
         heldWork.frameCount(SubjectKind::cgroup))
         return 1;
 
@@ -60,6 +95,10 @@ int main() {
         !recorder.readLatest(latest, true, &latestWork) || latest.end <= oldEnd + 200ms ||
         latestWork.publicationId() == oldId || held.end != oldEnd || heldWork.publicationId() != oldId)
         return 1;
+    const auto stats = recorder.statistics();
+    if (stats.scans < latestWork.frameCount() || !stats.timerWakes || !stats.discovered ||
+        recorder.workloadCaptureStatus().processIntervalMs != status.processIntervalMs)
+        return 1;
     const auto* oldWork = heldWork.at(captureAt);
     if (!oldWork || !findSelf(heldWork, *oldWork))
         return 1;
@@ -68,6 +107,10 @@ int main() {
     recorder.setSamplingInterval(SamplingInterval{SamplingInterval::lastStep});
     const auto stop = GetTickCount64();
     starting->reset();
-    if (GetTickCount64() - stop >= 5000)
-        return 1;
+    return GetTickCount64() - stop >= 5000;
+}
+} // namespace
+
+int main() {
+    return !checkScheduling(false) || !checkScheduling(true) || checkCadence(false) || checkCadence(true);
 }

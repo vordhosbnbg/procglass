@@ -10,7 +10,7 @@ void assignJobBoundaries(std::span<ProcessObservation> processes);
 
 struct ProcessCoverage {
     WorkCoverage work{.source = WorkloadCounterSource::windows};
-    unsigned discovered{};
+    unsigned discovered{}, accessDenied{};
     bool enumerationTruncated{};
 };
 class ProcessScan {

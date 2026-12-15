@@ -21,8 +21,9 @@ ClockReading midpoint(ClockReading begin, ClockReading end) {
 }
 struct Workloads {
     ProcessScan scan;
-    AttributionCapture capture{CpuSampler::ticksPerSecond, Recorder::processFrames,
-                               ProcessGrouping::explicitBoundaries};
+    AttributionCapture capture;
+    explicit Workloads(bool fast)
+        : capture(CpuSampler::ticksPerSecond, Recorder::processFrames(fast), ProcessGrouping::explicitBoundaries) {}
 };
 } // namespace
 
@@ -40,11 +41,14 @@ struct Recorder::State {
     std::optional<TrackingSources> inFlight;
     unsigned primaryDisk{missingDevice}, primaryInterface{missingDevice};
     std::unique_ptr<Workloads> work;
+    const Milliseconds period;
+    RecorderStatistics stats;
+    std::uint64_t timerWakes{};
     bool failed{};
     std::thread worker;
 
-    State(bool workloads, const GraphLayout& layout, SamplingInterval interval)
-        : step(interval.step()), requested(resolveGraphs(layout, catalog).tracking) {
+    State(bool workloads, const GraphLayout& layout, SamplingInterval interval, bool fast)
+        : step(interval.step()), requested(resolveGraphs(layout, catalog).tracking), period(processPeriod(fast)) {
         const auto defaults = resolveGraphs({}, catalog);
         for (const auto& row : std::span(defaults.rows).first(defaults.count)) {
             if (row.resource == Resource::disk)
@@ -53,7 +57,7 @@ struct Recorder::State {
                 primaryInterface = row.slot;
         }
         if (workloads)
-            work = std::make_unique<Workloads>();
+            work = std::make_unique<Workloads>(fast);
     }
 
     bool waitUntil(Milliseconds deadline) {
@@ -67,6 +71,7 @@ struct Recorder::State {
             return false;
         const HANDLE events[]{control.get(), timer.get()};
         const auto result = WaitForMultipleObjects(static_cast<DWORD>(std::size(events)), events, FALSE, INFINITE);
+        timerWakes += result == WAIT_OBJECT_0 + 1;
         return result == WAIT_OBJECT_0 || result == WAIT_OBJECT_0 + 1;
     }
     void sampleHardware(SamplingInterval interval, LogicalCpuCounters& logical) {
@@ -110,18 +115,25 @@ struct Recorder::State {
         const auto after = clock.now();
         const bool usable = sampled && remainedAwake(before, after);
         const auto at = usable ? midpoint(before, after) : after;
-        AttributionInput input{work->scan.processes(), work->scan.coverage().work};
-        input.period = processPeriod;
+        const auto coverage = work->scan.coverage();
+        AttributionInput input{work->scan.processes(), coverage.work};
+        input.period = period;
         input.coverage.processScan = usable;
         if (!usable)
             input.processes = {};
         std::lock_guard lock(mutex);
+        ++stats.scans;
+        stats.discovered += coverage.discovered;
+        stats.accessDenied += coverage.accessDenied;
+        stats.missed += input.coverage.missedProcesses;
+        const auto elapsed = (after.boot - before.boot).count();
+        ++stats.scanMilliseconds[std::clamp<std::int64_t>(elapsed, 0, stats.scanMilliseconds.size() - 1)];
         if (!input.processes.empty())
             work->capture.reserveProcessSamples(std::bit_ceil(input.processes.size()));
         work->capture.observe(at.boot, at.awake, input);
     }
     void collect() {
-        CaptureSchedule schedule{bool(work), processPeriod, std::nullopt};
+        CaptureSchedule schedule{bool(work), period, std::nullopt};
         LogicalCpuCounters logical;
         for (;;) {
             const auto requestedStep = step.load();
@@ -137,6 +149,7 @@ struct Recorder::State {
                 sampleProcesses();
             if (due.hardware || due.workloads) {
                 std::lock_guard lock(mutex);
+                stats.timerWakes = timerWakes;
                 SetEvent(ready.get());
             }
             if (!waitUntil(schedule.nextDeadline()))
@@ -148,12 +161,12 @@ struct Recorder::State {
     }
 };
 
-Recorder::Recorder(bool workloads, const GraphLayout& layout, SamplingInterval interval)
-    : state_(std::make_unique<State>(workloads, layout, interval)) {}
+Recorder::Recorder(bool workloads, const GraphLayout& layout, SamplingInterval interval, bool fast)
+    : state_(std::make_unique<State>(workloads, layout, interval, fast)) {}
 std::expected<std::unique_ptr<Recorder>, std::string> Recorder::start(bool workloads, const GraphLayout& layout,
-                                                                      SamplingInterval interval) {
+                                                                      SamplingInterval interval, bool fast) {
     try {
-        auto recorder = std::unique_ptr<Recorder>(new Recorder(workloads, layout, interval));
+        auto recorder = std::unique_ptr<Recorder>(new Recorder(workloads, layout, interval, fast));
         auto& state = *recorder->state_;
         state.control = detail::ownHandle(CreateEventW(nullptr, FALSE, FALSE, nullptr));
         state.ready = detail::ownHandle(CreateEventW(nullptr, TRUE, FALSE, nullptr));
@@ -179,9 +192,13 @@ const DeviceNames& Recorder::devices() const {
 void* Recorder::notification() const {
     return state_->ready.get();
 }
+RecorderStatistics Recorder::statistics() const {
+    std::lock_guard lock(state_->mutex);
+    return state_->stats;
+}
 WorkloadCaptureStatus Recorder::workloadCaptureStatus() const {
     return state_->work ? WorkloadCaptureStatus{WorkloadCaptureMode::windows, CollectorIssue::none,
-                                                static_cast<std::uint16_t>(processPeriod.count())}
+                                                static_cast<std::uint16_t>(state_->period.count())}
                         : WorkloadCaptureStatus{};
 }
 void Recorder::setSamplingInterval(SamplingInterval interval) {

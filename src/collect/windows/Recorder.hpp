@@ -6,13 +6,22 @@
 #include <memory>
 
 namespace procglass::windows {
+struct RecorderStatistics {
+    std::uint64_t timerWakes{}, scans{}, missed{}, accessDenied{}, discovered{};
+    std::array<unsigned, 64> scanMilliseconds{}; // Last bin includes longer scans.
+};
 class Recorder {
   public:
-    static constexpr Milliseconds processPeriod{500};
-    static constexpr unsigned processFrames = 1 + WorkloadHistory::retention / processPeriod;
+    static constexpr Milliseconds processPeriod(bool fast) {
+        return Milliseconds{fast ? 100 : 500};
+    }
+    static constexpr unsigned processFrames(bool fast) {
+        return static_cast<unsigned>(1 + WorkloadHistory::retention / processPeriod(fast));
+    }
+    [[nodiscard]] RecorderStatistics statistics() const;
 
     [[nodiscard]] static std::expected<std::unique_ptr<Recorder>, std::string>
-    start(bool workloads, const GraphLayout& layout = {}, SamplingInterval interval = {});
+    start(bool workloads, const GraphLayout& layout = {}, SamplingInterval interval = {}, bool fast = false);
     ~Recorder();
     Recorder(const Recorder&) = delete;
     Recorder& operator=(const Recorder&) = delete;
@@ -29,7 +38,7 @@ class Recorder {
 
   private:
     struct State;
-    Recorder(bool workloads, const GraphLayout& layout, SamplingInterval interval);
+    Recorder(bool workloads, const GraphLayout& layout, SamplingInterval interval, bool fast);
     std::unique_ptr<State> state_;
 };
 } // namespace procglass::windows

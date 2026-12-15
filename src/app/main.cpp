@@ -29,6 +29,7 @@ void printUsage(std::ostream& out) {
            "  By default, record system hardware and sample process CPU and RAM every 500 ms.\n"
            "  --no-workloads   Record hardware history only\n"
            "  --workloads   Record hardware and process history\n"
+           "  --workloads-100ms   Sample Windows processes every 100 ms at higher CPU and memory cost\n"
 #else
            "  By default, use 100 ms BPF workload capture or four-second procfs sampling.\n"
            "  --no-workloads   Record hardware history only\n"
@@ -151,7 +152,10 @@ int main(int argc, char** argv) {
             return desktop(procglass::DesktopSource::live);
         if (command == "--workloads")
             return desktop(procglass::DesktopSource::workloads);
-#ifndef _WIN32
+#ifdef _WIN32
+        if (command == "--workloads-100ms")
+            return desktop(procglass::DesktopSource::workloads, {.fast = true, .collectorSocket = {}});
+#else
         if (command == "--workloads-procfs-100ms")
             return desktop(procglass::DesktopSource::workloads, {.fast = true, .collectorSocket = {}});
         if (command == "--workloads-procfs-cpu-100ms")

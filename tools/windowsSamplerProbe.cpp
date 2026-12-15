@@ -1,39 +1,108 @@
+#include "collect/windows/NativeHandle.hpp"
 #include "collect/windows/Recorder.hpp"
+#include <psapi.h>
 
 #include <algorithm>
 #include <bitset>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
+#include <map>
 #include <string_view>
+
+namespace {
+double cpuMilliseconds() {
+    FILETIME creation{}, exit{}, kernel{}, user{};
+    const auto ticks = [](FILETIME t) { return (std::uint64_t{t.dwHighDateTime} << 32) + t.dwLowDateTime; };
+    if (!GetProcessTimes(GetCurrentProcess(), &creation, &exit, &kernel, &user))
+        return -1;
+    return (ticks(kernel) + ticks(user)) / 10000.;
+}
+double privateMiB() {
+    PROCESS_MEMORY_COUNTERS_EX memory{};
+    if (!K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory),
+                                 sizeof(memory)))
+        return -1;
+    return memory.PrivateUsage / 1048576.;
+}
+struct Observed {
+    double cpu{};
+    unsigned scans{}, deltas{};
+    procglass::Milliseconds first{}, last{};
+};
+} // namespace
 
 // Keep the main thread asleep during timing. Publish the entire archive once, after stdin closes.
 int main(int argc, char** argv) {
     using namespace procglass;
     using namespace std::chrono_literals;
-    const std::string_view prefix = argc == 2 ? argv[1] : "";
-    auto recorder = windows::Recorder::start(true);
+    const std::string_view prefix = argc >= 2 ? argv[1] : "";
+    const std::string_view mode = argc == 3 ? argv[2] : "500";
+    if (prefix == "--worker") {
+        unsigned duration{};
+        const auto end = mode.data() + mode.size();
+        const auto result = std::from_chars(mode.data(), end, duration);
+        if (result.ec != std::errc{} || result.ptr != end || !duration || duration > 5000)
+            return 2;
+        const auto start = std::chrono::steady_clock::now();
+        while (std::chrono::steady_clock::now() - start < Milliseconds{duration}) {
+        }
+        return 0;
+    }
+    if (argc > 3 || (mode != "100" && mode != "500"))
+        return 2;
+    const bool fast = mode == "100";
+    auto recorder = windows::Recorder::start(true, {}, {}, fast);
     if (!recorder) {
         std::fprintf(stderr, "%s\n", recorder.error().c_str());
         return 1;
     }
+    const double cpuStart = cpuMilliseconds();
     std::puts("Ready");
     std::fflush(stdout);
     std::getchar();
+    const double cpu = cpuMilliseconds() - cpuStart, memory = privateMiB();
+    const auto stats = (*recorder)->statistics();
+    const auto percentile = [&](unsigned pct) {
+        std::uint64_t cumulative{};
+        for (unsigned i = 0; i < stats.scanMilliseconds.size(); ++i) {
+            cumulative += stats.scanMilliseconds[i];
+            if (cumulative * 100 >= stats.scans * pct)
+                return i;
+        }
+        return 0u;
+    };
     CpuSnapshot snapshot;
-    WorkloadHistory work(windows::Recorder::processFrames);
+    WorkloadHistory work(windows::Recorder::processFrames(fast));
     if (!(*recorder)->readLatest(snapshot, true, &work))
         return 1;
+    std::printf("period_ms=%s cpu_ms=%.2f private_MiB=%.2f published_MiB=%.2f timer_wakes=%llu scans=%llu "
+                "missed=%llu denied=%llu discovered=%llu median_ms=%u p95_ms=%u\n",
+                mode.data(), cpu, memory, privateMiB(), stats.timerWakes, stats.scans, stats.missed, stats.accessDenied,
+                stats.discovered, percentile(50), percentile(95));
     recorder->reset();
 
     const auto summary = snapshot.history.summarize(0ms, snapshot.end);
     double peakCores{};
     std::size_t matchedFrames{}, peakProcesses{}, peakBuilds{};
+    std::map<ProcessKey, Observed> workers;
     for (std::size_t i = 0; i < work.frameCount(); ++i) {
         const auto& frame = work.frame(i);
         std::size_t processes{};
         std::bitset<WorkloadHistory::catalogLimit> builds;
         double cores{};
         for (const auto& sample : frame.samples) {
+            const auto& meta = work.metadata(sample.subject);
+            if (meta.name() == "procglass_sampler_probe.exe" && meta.process.pid != GetCurrentProcessId()) {
+                auto& w = workers[meta.process];
+                if (!w.scans++)
+                    w.first = frame.end;
+                w.last = frame.end;
+                if (std::isfinite(sample.cpuCores)) {
+                    ++w.deltas;
+                    w.cpu += sample.cpuCores * (frame.end - frame.begin).count();
+                }
+            }
             if (!work.metadata(sample.subject).name().starts_with(prefix) || !std::isfinite(sample.cpuCores))
                 continue;
             ++processes;
@@ -47,6 +116,10 @@ int main(int argc, char** argv) {
         peakCores = std::max(peakCores, cores);
         peakProcesses = std::max(peakProcesses, processes);
     }
+    for (const auto& [key, w] : workers)
+        std::printf("worker=%u start=%llu scans=%u deltas=%u first_ms=%lld last_ms=%lld cpu_ms=%.2f\n", key.pid,
+                    static_cast<unsigned long long>(key.started), w.scans, w.deltas, w.first.count(), w.last.count(),
+                    w.cpu);
     std::printf("end_ms=%lld covered_ms=%lld frames=%zu matching_frames=%zu peak_processes=%zu peak_cores=%.2f "
                 "concurrent_cmake_jobs=%zu\n",
                 static_cast<long long>(snapshot.end.count()), static_cast<long long>(summary.covered.count()),

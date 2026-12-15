@@ -2,6 +2,40 @@
 
 Measured on Windows 11 x64 build 26200 with an Intel Core i7-5820K (12 logical processors), GeForce RTX 3080 Ti, NVIDIA 616.64, a 3840 × 2160 display at 120 Hz and 200% Windows scaling. LLVM-MinGW Clang 23.1.4 and Ninja built Release binaries. The collector at `149cec4` uses 100 ms hardware and 500 ms process intervals with five-minute retention. The default layout tracks CPU, RAM, GPU, VRAM, disk and network.
 
+## Windows process cadence
+
+On 2026-12-15, paired Windows Clang Release 0.16.3 recorders sampled the same Windows 11 x64 desktop without elevation. Hardware stayed at 100 ms. The recorders ran without a tray or renderer. A separate pair was collecting the five-minute memory sample in the background. Each row gives two runs in order.
+
+Each worker trial launched 20 single-threaded workers, four each targeting 50, 150, 300, 650 and 1,100 ms. The harness read final kernel plus user time and lifetimes from the original process handles. Each probe matched both PID and creation time, counted discoveries and usable two-scan deltas, and integrated the observed CPU over actual scan intervals. Uncovered time is the median lifetime outside the first and last observed timestamps among workers with a delta. The build used six parallel slots in a fresh headless build tree.
+
+| Workload | Period | Found / 20 | Usable / 20 | CPU recovered | Uncovered ms | Recorder CPU ms/s | Timer wakes/s | Scan p50 / p95 ms |
+| --- | ---: | --- | --- | --- | --- | --- | --- | --- |
+| Idle | 500 ms | — | — | — | — | 30.8, 1.0 | 10.3, 10.0 | 2 / 6, 2 / 6 |
+| Idle | 100 ms | — | — | — | — | 28.1, 6.2 | 10.2, 10.1 | 2 / 2, 1 / 2 |
+| Workers | 500 ms | 10, 12 | 8, 8 | 43.5%, 43.7% | 384, 385 | 1.3, 28.2 | 11.1, 10.7 | 5 / 6, 5 / 6 |
+| Workers | 100 ms | 20, 20 | 16, 16 | 79.3%, 80.2% | 109, 110 | 31.5, 38.1 | 11.8, 11.2 | 1 / 6, 2 / 6 |
+| Workers and build | 500 ms | 12, 12 | 8, 8 | 43.5%, 42.9% | 387, 384 | 5.1, 17.2 | 10.1, 10.0 | 7 / 11, 7 / 13 |
+| Workers and build | 100 ms | 17, 17 | 13, 13 | 78.4%, 78.2% | 109, 111 | 38.5, 55.9 | 11.0, 10.3 | 2 / 10, 2 / 10 |
+
+The builds accounted for 3,969 and 3,984 ms at 500 ms versus 7,156 and 7,266 ms at 100 ms, against 9,125 and 9,297 ms of worker CPU. All paired trials covered the full aggregate CPU span. The process reader missed about 93 of 212–229 enumerated rows per scan across the desktop. Short-lived workers entirely between scans are absent from this denominator. Timer wakes count successful returns from the recorder's waitable timer, including early wakes. CPU uses GetProcessTimes with coarse accounting on short runs, so individual idle measurements vary widely.
+
+Reading the entire parent tree on every scan initially took 6 ms at the median at idle for both periods. Reading it once on discovery reduced the median to 1–2 ms. During builds the 100 ms median fell from 7 to 2 ms and CPU cost from 84.4 and 78.1 to 38.5 and 55.9 ms/s. A new process still pays for a full tree snapshot. The PID buffer costs an additional 64 KiB.
+
+A separate eight-second check counted access-denied errors from OpenProcess. They explained 1,598 of 1,600 missed rows at 500 ms and all 7,614 at 100 ms. These are repeated observations, not unique lifetimes. No permission prompts or retries with stronger rights were used.
+
+In the 302-second paired run including build churn before the discovery optimization, each recorder retained all 300,000 ms of CPU coverage. At 500 ms, 600 process intervals took 34.17 MiB of private commit for the probe, rising to 41.25 MiB with an owned publication. At 100 ms, 3,000 intervals took 59.90 and 92.52 MiB respectively. The measurement includes the hardware recorder and excludes desktop rendering.
+
+Use `--workloads-100ms` when locating bursts matters. Keep 500 ms for routine monitoring. The ring holds 601 or 3,001 frames, including a boundary slot. Both modes retain five minutes and cap process observations at 2,048 per scan. Earlier timing results for the standalone reader are [here](attribution.md#windows-process-source).
+
+Build `procglass_sampler_probe` with `windows-clang-headless-release`. Run the following in a Windows CPython environment. Repeat with a fresh build directory. For idle and five-minute retention, run the probe directly with `procglass 500` or `procglass 100` and press Enter after 15 or 302 seconds.
+
+```powershell
+$probe = "build/windows-clang-headless-release/procglass_sampler_probe.exe"
+python tools/windowsCadence.py $probe
+cmake --preset windows-clang-headless-release -B build/cadence-work -DBUILD_TESTING=OFF
+python tools/windowsCadence.py $probe build/cadence-work
+```
+
 ## Collection
 
 The 0.13.28 sampler probe starts the production recorder with process capture enabled. Its main thread sleeps on standard input until after the build completes. It then requests one owned publication, destroys the recorder, and counts historical process names beginning with the given prefix. This measures a delayed reader without a running tray or renderer.

@@ -1,6 +1,6 @@
 # ProcGlass roadmap
 
-Updated 2026-12-15. The Linux and Windows desktops record synchronized CPU, RAM, disk, network and supported GPU and VRAM history for the tray and Vulkan timeline. Linux uses the 100 ms BPF iterator when available and four-second procfs otherwise. Windows samples process CPU and working sets every 500 ms. Both support deterministic replay. [Build and run](../README.md) · [Ownership decision](architecture/0001-history-and-presentation.md)
+Updated 2026-12-15. The Linux and Windows desktops record synchronized CPU, RAM, disk, network and supported GPU and VRAM history for the tray and Vulkan timeline. Linux uses the 100 ms BPF iterator when available and four-second procfs otherwise. Windows samples process CPU and working sets every 500 ms by default or every 100 ms on request. Both support deterministic replay. [Build and run](../README.md) · [Ownership decision](architecture/0001-history-and-presentation.md)
 
 Stable IDs survive reordering. **Pending** items describe the implementation path. **Exploration** items preserve a question, its prerequisites, and the evidence needed to adopt a solution. Move an item to **In progress** when work begins and to **Done** after its acceptance checks pass. Record the date, preset, checks run, and outstanding platform limits. Keep long results in a linked report when needed. Run `python3 tools/checkRoadmap.py` after moving or adding items.
 
@@ -11,14 +11,6 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 After a spike on Windows 11 x64, a user can select the recorded interval, identify the responsible jobs and workers where the evidence allows, and see which activity the recorder could not attribute. Implement R-080 through R-084 in priority order. Keep ordinary monitoring usable without elevation, tracing or a background service. Follow the [platform capture decision](architecture/0004-platform-capture.md) and keep [Event Tracing for Windows (ETW) optional](architecture/0005-windows-optional-tracing.md).
 
 **Group verification** Exercise a parallel build, short-lived workers, simultaneous disk and network transfers, and a GPU workload. Reopen from the tray and inspect the same five-minute history, including gaps and partial coverage. Verify that missing optional sources leave the existing charts usable. Run Windows Clang Debug and Release CTest, the affected MSVC checks and Linux Clang Debug and Release for shared changes. Compare affected R-005 modes with the [Windows baseline](performance/windows.md). Close the group when all five items pass their acceptance checks, the [Windows guide](WINDOWS.md) describes the shipped capabilities and limits, and the roadmap records the completing minor release.
-
-### R-081 · Measure and improve Windows process sampling resolution
-
-**Depends on** R-005, R-071, R-080. **Area** Windows recorder and performance.
-
-Implement a 100 ms process sampling path and compare it with the [500 ms baseline](performance/attribution.md#windows-process-source) at the same hardware cadence. Measure how often workers are discovered, how many yield two usable readings, how much CPU time is attributed and how precisely bursts can be located. Keep process sampling independent of the hardware slider.
-
-**Accept when** repeated Release runs at idle and under a parallel build compare both cadences against known worker lifetimes and CPU work. Report missed and inaccessible processes, scan latency, hardware gaps, CPU cost, wakeups and five-minute memory use. Test late scans, suspend, source changes and bounded storage after churn. Record the evidence for the chosen default and when to retain the lower-cost mode.
 
 ### R-082 · Attribute Windows disk and network traffic to jobs by device
 
@@ -109,6 +101,16 @@ R-064 covers the native Arch package. R-065 establishes the hosted Release build
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-081 · Measure and improve Windows process sampling resolution
+
+**Depends on** R-005, R-071, R-080. **Area** Windows recorder and performance.
+
+Implement a 100 ms process sampling path and compare it with the [500 ms baseline](performance/attribution.md#windows-process-source) at the same hardware cadence. Measure how often workers are discovered, how many yield two usable readings, how much CPU time is attributed and how precisely bursts can be located. Keep process sampling independent of the hardware slider.
+
+**Accept when** repeated Release runs at idle and under a parallel build compare both cadences against known worker lifetimes and CPU work. Report missed and inaccessible processes, scan latency, hardware gaps, CPU cost, wakeups and five-minute memory use. Test late scans, suspend, source changes and bounded storage after churn. Record the evidence for the chosen default and when to retain the lower-cost mode.
+
+**Verified 2026-12-15 · 0.16.3** [Paired Windows Clang Release trials](performance/windows.md#windows-process-cadence) recovered 78% of controlled worker CPU during parallel builds at 100 ms and 43% at 500 ms. Keep 500 ms by default for the lower CPU and memory cost. Added `--workloads-100ms`, discovery-only parent scans, a reproducible worker probe and checks for independent hardware settings, lateness, simulated suspend, source changes and churn. Windows Clang Debug 28/28, Release 29/29 and MSVC headless Release 18/18 passed. Physical sleep and Linux native runs remain untested here.
 
 ### R-080 · Group Windows processes into jobs and inspect individual workers
 
