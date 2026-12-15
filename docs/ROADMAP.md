@@ -12,6 +12,8 @@ After a spike on Windows 11 x64, a user can select the recorded interval, identi
 
 **Group verification** Exercise a parallel build, short-lived workers, simultaneous disk and network transfers, and a GPU workload. Reopen from the tray and inspect the same five-minute history, including gaps and partial coverage. Verify that missing optional sources leave the existing charts usable. Run Windows Clang Debug and Release CTest, the affected MSVC checks and Linux Clang Debug and Release for shared changes. Compare affected R-005 modes with the [Windows baseline](performance/windows.md). Close the group when all five items pass their acceptance checks, the [Windows guide](WINDOWS.md) describes the shipped capabilities and limits, and the roadmap records the completing minor release.
 
+**Group verification 2026-12-15 · 0.16.8** The Windows MSVC package build exposed a chart header instantiating `std::span` with an incomplete workload record. Including the record definition fixed the desktop build. `windows-msvc-package` passed 29/29 CTests, including timeline interaction, tray session and replay. No installer was built or installed.
+
 ## In progress
 
 ### R-084 · Qualify Windows resource pressure and temperature diagnostics

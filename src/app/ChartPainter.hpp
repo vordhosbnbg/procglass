@@ -3,6 +3,7 @@
 #include "app/ChartOverlay.hpp"
 #include "app/ChartSpans.hpp"
 #include "app/TimelineView.hpp"
+#include "core/WorkloadTracks.hpp"
 #include <imgui.h>
 
 namespace procglass {
@@ -12,8 +13,6 @@ struct ChartStyle {
     ImU32 stroke, fill;
     bool thin{};
 };
-struct WorkSpan;
-enum class WorkMetric : unsigned;
 struct WorkloadStyle {
     ImVec2 origin;
     float width, bottom;
