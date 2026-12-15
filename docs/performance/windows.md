@@ -183,6 +183,23 @@ The short tray observations recorded no processor time increment, despite contin
 
 In separate diagnostics the cold tray and the hidden renderer submitted zero frames. From seconds 32 through 40 of the scrub trace, the app submitted 960 frames including 239 paint attempts with pointer input and recorded zero ImGui allocations. Live and replay from the MSVC 0.13.26 ZIP each submitted 960 frames from seconds 4 through 12 at the earlier 900 × 600 physical size. Submission counts do not measure compositor presentation. Six one-second WDDM samples during warm-up gave median busiest process engine usage of 2.38% visible and 6.72% scrubbing. The first visible reading included startup work.
 
+### Isolated desktop repeat
+
+Windows Clang Release 0.16.12 on 2026-12-15. Build `procglass_windows_scrub_probe` with the command above. Run `isolated-visible` and `isolated-scrub` separately. Each starts a private Windows desktop without switching the input desktop, uses default settings, and renders to a real 1,800 × 1,200 Vulkan window. A test callback replaces Explorer icon registration. The code still rasterizes icons and assembles tooltips. It reads and writes no user preferences. The regular `visible` and `scrub` modes retain the ordinary desktop behavior.
+
+Each run lasted 90 seconds with frame tracing off. After 32 seconds of warm-up, each of two eight-second idle observations was followed by the same eight-job build in a fresh headless build tree. The five-minute reopen trial described below was recording in the tray in another process. Its CPU and memory are excluded from the measured process totals. It can still affect scheduling.
+
+| Mode | Idle CPU ms/s | Idle working set MiB | Build CPU ms/s | Build working set MiB | Build seconds |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Visible | 15.61, 68.23 | 168.27, 171.98 | 100.50, 140.26 | 171.86, 172.21 | 12.44, 11.59 |
+| Scrubbing | 44.84, 83.88 | 169.48, 173.20 | 120.13, 128.38 | 173.15, 173.32 | 12.10, 11.81 |
+
+The visible and scrub runs submitted 10,676 and 10,688 frames, with 2,687 pointer events queued in the latter. The older interactive measurements above had a smaller visible working set and a larger scrub working set. CPU accounting varies considerably across runs. Different shell and compositor conditions prevent drawing a speedup conclusion. Submissions do not establish presentation to a physical monitor.
+
+The `smoke` mode selects, hides and reopens the timeline in 11 seconds. The `reopen` mode runs for 310 seconds. It pins a sample around second 24, sends the first test tray click at second 27 and the second at 302. Both modes require actual frame submissions on each side of renderer teardown and a retained hardware reading and process frame at the pinned time. They fail on a desktop where the input misses the plot.
+
+In the longer run the renderer released after 107 frames. The pin remained at 22,255 ms through both clicks. At 310,301 ms the new renderer had submitted 31 frames. The CPU history covered 296,396 ms of the retained 300,000 ms. This was a diagnostic run with `PROCGLASS_TRACE_FRAMES=1` and redirected stderr. The substantial trace overhead makes it unsuitable for timing comparisons. The short check passed on Clang and MSVC. Explorer registration is tested separately by `procglass_windows_tray_test --shell`. The two parts have not been tested together on the input desktop in this repeat.
+
 ### Longer tray observations
 
 To resolve the short idle samples, a second live process at `c100bbf` stayed in the tray through a clean package build. During a 30-second segment of the eight-job build the app used 30.18 CPU ms/s. After the build it ran for 40 seconds without a window, opened and closed to the tray, then ran for another 40 seconds. These are single observations with tracing disabled. The [process cycle counter](https://learn.microsoft.com/en-us/windows/win32/api/realtimeapiset/nf-realtimeapiset-queryprocesscycletime) provides a second measure of work independent of the processor-time increments.

@@ -16,6 +16,8 @@ After a spike on Windows 11 x64, a user can select the recorded interval, identi
 
 **Group verification 2026-12-15 · 0.16.10** Added an opt-in [five-minute live tray and retention check](performance/windows.md#five-minute-recording-and-tray-activation) with a disabled RAM interval. Both cadences preserved the selected process frame and CPU mean across activation, showed partial coverage and evicted the old selection after wrap. A parallel build and short workers, uncached disk reads, local TCP traffic and separate GPU activity and allocation workloads exercised the recorder. Windows Clang Release 31/31, Debug 30/30, MSVC package 30/30 and MSVC headless Release 20/20 passed. Physical multi-interface transfers, a visible Vulkan reopen, current visible and scrub costs, and native Linux Clang runs remain open.
 
+**Group verification 2026-12-15 · 0.16.12** [Vulkan reopen and desktop measurements](performance/windows.md#isolated-desktop-repeat) passed on an isolated Win32 desktop. The 310-second trial preserved the same pin and both hardware and workload records through renderer teardown and reactivation. Two idle and build observations each covered visible and scrub modes. A test callback stood in for Explorer. Windows Clang Release 31/31, Debug 30/30, MSVC package 30/30 and MSVC headless Release 20/20 passed. Both desktop compilers passed the short reopen check. Physical presentation and Linux were not tested.
+
 ### R-084 · Qualify Windows resource pressure and temperature diagnostics
 
 **Depends on** R-005, R-058, R-071, R-073. **Area** Windows hardware diagnostics.

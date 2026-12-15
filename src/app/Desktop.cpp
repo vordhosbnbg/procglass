@@ -17,6 +17,10 @@
 
 #include <SDL3/SDL.h>
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 #include <array>
 #include <chrono>
 #include <cinttypes>
@@ -64,7 +68,8 @@ bool keysRequireLayout(const ImGuiIO& io, bool panning, bool zooming) {
 }
 class Desktop {
   public:
-    explicit Desktop(DesktopSource source, WorkloadOptions options)
+    template <class... TrayOptions>
+    explicit Desktop(DesktopSource source, WorkloadOptions options, TrayOptions... trayOptions)
         : source_(source), workloadOptions_(options),
           loop_({
               this,
@@ -84,7 +89,7 @@ class Desktop {
               },
               [](void* data, bool light) { static_cast<Desktop*>(data)->applyDesktopTheme(light); },
           }),
-          tray_(onTrayAction, this) {}
+          tray_(onTrayAction, this, trayOptions...) {}
     ~Desktop() {
         loop_.disconnect();
         frameClock_.cancel();
@@ -96,7 +101,32 @@ class Desktop {
         SDL_Quit();
     }
     int run(bool showWindow) {
-        switch (claimDesktopInstance(tray_, source_ == DesktopSource::replay)) {
+        settingsPath_ = preferencesPath();
+        return runSession(showWindow, claimDesktopInstance(tray_, source_ == DesktopSource::replay));
+    }
+#ifdef _WIN32
+    int runProbe(bool expectReopen) {
+        const auto result =
+            runSession(true, tray_.claimInstance(L"ProcGlass.Probe." + std::to_wstring(GetCurrentProcessId())));
+        const auto selected = timeline_.view().selection();
+        const auto at = selected ? selected->begin : Milliseconds{-1};
+        const auto covered = snapshot_.history.summarize(snapshot_.end - CpuSnapshot::retention, snapshot_.end).covered;
+        std::printf("before_hide=%" PRIu64 " final_frames=%" PRIu64 " capture_ms=%" PRId64 " cpu_ms=%" PRId64
+                    " pinned_ms=%" PRId64 " hardware=%d processes=%d\n",
+                    submittedBeforeClose_, renderer_ ? renderer_->submittedFrames() : std::uint64_t{},
+                    snapshot_.end.count(), covered.count(), at.count(), snapshot_.hardware.at(at) != nullptr,
+                    workloads_ && workloads_->at(at) != nullptr);
+        if (!result && (!renderer_ || !renderer_->submittedFrames() ||
+                        (expectReopen && (!submittedBeforeClose_ || !selected || !snapshot_.hardware.at(at) ||
+                                          !workloads_ || !workloads_->at(at)))))
+            return 1;
+        return result;
+    }
+#endif
+
+  private:
+    int runSession(bool showWindow, DesktopInstance instance) {
+        switch (instance) {
         case DesktopInstance::activated:
             return 0;
         case DesktopInstance::unavailable:
@@ -105,7 +135,8 @@ class Desktop {
         case DesktopInstance::primary:
             break;
         }
-        savedPreferences_ = loadPreferences(settingsPath_);
+        if (!settingsPath_.empty())
+            savedPreferences_ = loadPreferences(settingsPath_);
         timeline_.setPreferences(savedPreferences_);
         const char* traceSetting = std::getenv("PROCGLASS_TRACE_FRAMES");
         traceFrames_ = traceSetting && std::string_view(traceSetting) == "1";
@@ -152,7 +183,6 @@ class Desktop {
         return loop_.run() && !failed_ ? 0 : 1;
     }
 
-  private:
     void collectorReady() {
         const auto previousEnd = snapshot_.end;
         const auto previousCounterSlot = snapshot_.hardware.activeCounterSlot();
@@ -624,7 +654,7 @@ class Desktop {
                 recorder_->setNvidiaCounters(preferences.nvidiaCounters);
 #endif
             savedPreferences_ = preferences;
-            if (!savePreferences(settingsPath_, savedPreferences_)) {
+            if (!settingsPath_.empty() && !savePreferences(settingsPath_, savedPreferences_)) {
                 const auto utf8Path = settingsPath_.u8string();
                 std::fprintf(stderr, "ProcGlass could not save %s\n", reinterpret_cast<const char*>(utf8Path.c_str()));
             }
@@ -687,7 +717,7 @@ class Desktop {
             work ? work->samples.size() : 0);
     }
 
-    const std::filesystem::path settingsPath_{preferencesPath()};
+    std::filesystem::path settingsPath_;
     DesktopPreferences savedPreferences_;
     DesktopSource source_;
     WorkloadOptions workloadOptions_;
@@ -722,6 +752,12 @@ class Desktop {
     std::uint64_t submittedBeforeClose_{};
 };
 } // namespace
+
+#ifdef _WIN32
+int runWindowsDesktopProbe(WindowsTray::NotifyIcon notify, bool expectReopen) {
+    return std::make_unique<Desktop>(DesktopSource::workloads, WorkloadOptions{}, notify)->runProbe(expectReopen);
+}
+#endif
 
 int runDesktop(DesktopSource source, WorkloadOptions options, bool showWindow) {
     return std::make_unique<Desktop>(source, options)->run(showWindow);
