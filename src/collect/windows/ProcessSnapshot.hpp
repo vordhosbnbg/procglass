@@ -1,0 +1,28 @@
+#pragma once
+#include "core/ProcessKey.hpp"
+#include <cstddef>
+#include <optional>
+#include <span>
+#include <vector>
+
+namespace procglass::windows::detail {
+// Views into one system query. Consume before the buffer is reused.
+struct SnapshotProcess {
+    ProcessKey key;
+    std::uint32_t parent{};
+    std::uint64_t cpuTicks{}, workingSet{};
+    std::span<const std::byte> image;
+};
+
+// Returns the total non-idle population, validating even records beyond the output limit.
+[[nodiscard]] std::optional<unsigned> decodeProcessSnapshot(std::span<const std::byte> bytes,
+                                                            std::span<SnapshotProcess> output);
+
+class ProcessSnapshot {
+  public:
+    [[nodiscard]] std::optional<unsigned> read(std::span<SnapshotProcess> output);
+
+  private:
+    std::vector<std::byte> buffer_;
+};
+} // namespace procglass::windows::detail

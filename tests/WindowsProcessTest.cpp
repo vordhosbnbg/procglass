@@ -4,6 +4,7 @@
 #include "collect/windows/NativeHandle.hpp"
 #include "collect/windows/NativeText.hpp"
 #include "collect/windows/ProcessScan.hpp"
+#include "collect/windows/ProcessSnapshot.hpp"
 #include "core/WorkloadTracks.hpp"
 
 #include <algorithm>
@@ -12,6 +13,7 @@
 #include <charconv>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <new>
 #include <string_view>
 
@@ -186,7 +188,54 @@ bool checkJobs() {
            work.metadata(work.metadata(worker.slot).parent).process.started == 30 && !work.at(250ms) &&
            saved.at(250ms) && saved.contains(worker) && saved.metadata(worker.slot).lane == job.slot;
 }
-bool checkProcesses() {
+bool checkSnapshot() {
+    using windows::detail::decodeProcessSnapshot;
+    using windows::detail::SnapshotProcess;
+    // Two x64 records, deliberately out of PID order. One thread, no extension,
+    // and a counted, non-null-terminated UTF-16 name on the first process.
+    constexpr unsigned size = 256 + 80 + 8;
+    std::array<std::byte, size + 256> bytes{};
+    const auto put = [&](unsigned offset, auto value) { std::memcpy(bytes.data() + offset, &value, sizeof(value)); };
+    put(0, size);
+    put(4, 1u);
+    put(8, std::uint64_t{100}); // private working set
+    put(32, std::uint64_t{50});
+    put(40, std::uint64_t{5000000010});
+    put(48, std::uint64_t{3000});
+    put(56, std::uint16_t{8});
+    put(58, std::uint16_t{8});
+    put(64, reinterpret_cast<std::uintptr_t>(bytes.data() + 336));
+    put(80, std::uint64_t{81});
+    put(88, std::uint64_t{42});
+    put(144, std::uint64_t{9000000000}); // total working set
+    std::memcpy(bytes.data() + 336, L"test", 8);
+    put(size + 32, std::uint64_t{21});
+    put(size + 80, std::uint64_t{42});
+    std::array<SnapshotProcess, 2> rows;
+    if (decodeProcessSnapshot(bytes, rows) != 2u || rows[0].key != ProcessKey{42, 21} ||
+        rows[1].key != ProcessKey{81, 50} || rows[1].parent != 42 || rows[1].cpuTicks != 5000003010 ||
+        rows[1].workingSet != 9000000000 || rows[1].image.size() != 8 ||
+        std::memcmp(rows[1].image.data(), L"test", 8) || decodeProcessSnapshot(bytes, std::span(rows).first(1)) != 2u)
+        return false;
+    const auto valid = bytes;
+    const auto rejects = [&](unsigned offset, auto value) {
+        bytes = valid;
+        put(offset, value);
+        return !decodeProcessSnapshot(bytes, rows);
+    };
+    const auto base = reinterpret_cast<std::uintptr_t>(bytes.data());
+    if (decodeProcessSnapshot({}, rows) || decodeProcessSnapshot(std::span(bytes).first(size), rows) ||
+        decodeProcessSnapshot(std::span(bytes).first(size + 255), rows) || !rejects(0, 248u) || !rejects(0, 345u) ||
+        !rejects(0, 1024u) || !rejects(4, 0xffffffffu) || !rejects(32, 0ull) || !rejects(40, -1ll) ||
+        !rejects(48, -1ll) || !rejects(56, std::uint16_t{7}) || !rejects(58, std::uint16_t{6}) ||
+        !rejects(58, std::uint16_t{16}) || !rejects(64, base - 8) || !rejects(64, base + 256) ||
+        !rejects(64, base + size) || !rejects(80, 1ull << 32) || !rejects(88, 1ull << 32) || !rejects(size + 80, 81ull))
+        return false;
+    bytes = valid;
+    put(size + 4, 1u);
+    return !decodeProcessSnapshot(bytes, std::span(rows).first(1));
+}
+bool checkProcesses(windows::ProcessReader reader) {
     Fixture fixture;
     SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
     auto ready = ownHandle(CreateEventW(&security, TRUE, FALSE, nullptr));
@@ -208,8 +257,9 @@ bool checkProcesses() {
     const auto thread = ownHandle(process.hThread);
     if (WaitForSingleObject(ready.get(), 5000) != WAIT_OBJECT_0)
         return false;
-    windows::ProcessScan scan;
-    if (!scan.sample())
+    windows::ProcessScan scan(reader);
+    const bool snapshot = reader == windows::ProcessReader::snapshot;
+    if (!scan.sample() || scan.coverage().snapshot != snapshot)
         return false;
     const auto* child = find(scan, process.dwProcessId);
     FILETIME created{}, exited{}, kernel{}, user{};
@@ -255,7 +305,7 @@ bool checkProcesses() {
         countAllocations = true;
         const auto success = scan.sample();
         countAllocations = false;
-        if (!success)
+        if (!success || scan.coverage().snapshot != snapshot)
             return false;
         const auto current = scan.processes();
         if (current.size() == oldSize && std::ranges::equal(std::span(previousKeys).first(oldSize), current, {},
@@ -289,5 +339,12 @@ int main(int argc, char** argv) {
         std::fputs("Windows job grouping or retained ancestry failed\n", stderr);
         return 1;
     }
-    return textBoundaries() && checkProcesses() ? 0 : 1;
+    if (!checkSnapshot()) {
+        std::fputs("Windows process snapshot validation failed\n", stderr);
+        return 1;
+    }
+    return textBoundaries() && checkProcesses(windows::ProcessReader::handles) &&
+                   checkProcesses(windows::ProcessReader::snapshot)
+               ? 0
+               : 1;
 }

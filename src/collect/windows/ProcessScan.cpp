@@ -1,6 +1,7 @@
 #include "collect/windows/ProcessScan.hpp"
 #include "collect/windows/NativeHandle.hpp"
 #include "collect/windows/NativeText.hpp"
+#include "collect/windows/ProcessSnapshot.hpp"
 
 #include <psapi.h>
 #include <tlhelp32.h>
@@ -66,11 +67,76 @@ struct ProcessScan::State {
     std::array<Entry, 16384> entries;
     std::array<wchar_t, 32768> image;
     std::vector<ProcessObservation> current, previous;
+    ProcessReader reader;
+    detail::ProcessSnapshot systemSnapshot;
+    std::array<detail::SnapshotProcess, limit> records;
     std::size_t count{};
     ProcessCoverage coverage;
-    State() {
+    explicit State(ProcessReader reader) : reader(reader) {
         current.reserve(limit);
         previous.reserve(limit);
+    }
+    std::span<ProcessObservation> beginScan() {
+        current.swap(previous);
+        const auto old = std::span(previous).first(count);
+        count = 0;
+        coverage.work.processScan = true;
+        return old;
+    }
+    ProcessObservation& append(ProcessKey key, std::span<ProcessObservation> old) {
+        // Keep constructed slots through subsequent scans, including debug iterator bookkeeping.
+        if (count == current.size())
+            current.emplace_back();
+        auto& out = current[count++];
+        out.key = key;
+        const auto it = std::ranges::lower_bound(old, key, {}, &ProcessObservation::key);
+        if (it != old.end() && it->key == key) {
+            out.parent = it->parent;
+            out.laneBoundary = it->laneBoundary;
+            out.command.swap(it->command);
+            out.executable.swap(it->executable);
+            out.executableClipped = it->executableClipped;
+        } else {
+            out.laneBoundary.reset();
+            out.command.clear();
+            out.executable.clear();
+            out.executableClipped = false;
+        }
+        return out;
+    }
+    void finishScan() {
+        detail::assignJobBoundaries(std::span(current).first(count));
+        if (previous.size() < count)
+            previous.resize(count);
+    }
+    bool sampleSnapshot() {
+        const auto total = systemSnapshot.read(records);
+        if (!total)
+            return false;
+        const auto old = beginScan();
+        coverage.snapshot = true;
+        coverage.discovered = *total;
+        const auto kept = std::min(*total, limit);
+        coverage.work.omitted = *total - kept;
+        coverage.enumerationTruncated = *total > kept;
+        for (const auto& record : std::span(records).first(kept)) {
+            auto& out = append(record.key, old);
+            out.cpuTicks = record.cpuTicks;
+            out.residentBytes = record.workingSet;
+            if (!out.laneBoundary) {
+                out.parent = record.parent;
+                if (!record.image.empty()) {
+                    // The basename is already part of this snapshot. No per-PID name queries.
+                    const auto units = std::min<std::size_t>(64, record.image.size() / sizeof(wchar_t));
+                    std::memcpy(image.data(), record.image.data(), units * sizeof(wchar_t));
+                    detail::assignUtf8<63>(out.command, {image.data(), units});
+                }
+            }
+            if (out.command.empty())
+                ++coverage.work.unlabeledTasks;
+        }
+        finishScan();
+        return true;
     }
     std::span<const Entry> readParents() {
         auto snapshot = detail::ownHandle(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
@@ -100,7 +166,7 @@ struct ProcessScan::State {
     }
 };
 
-ProcessScan::ProcessScan() : state_(std::make_unique<State>()) {}
+ProcessScan::ProcessScan(ProcessReader reader) : state_(std::make_unique<State>(reader)) {}
 ProcessScan::~ProcessScan() = default;
 std::span<const ProcessObservation> ProcessScan::processes() const {
     return state_->coverage.work.processScan ? std::span(state_->current).first(state_->count)
@@ -112,6 +178,8 @@ ProcessCoverage ProcessScan::coverage() const {
 bool ProcessScan::sample() {
     auto& state = *state_;
     state.coverage = {};
+    if (state.reader == ProcessReader::snapshot && state.sampleSnapshot())
+        return true;
     auto& coverage = state.coverage;
     FILETIME before{};
     GetSystemTimePreciseAsFileTime(&before);
@@ -119,10 +187,7 @@ bool ProcessScan::sample() {
     DWORD bytes{};
     if (!K32EnumProcesses(state.pids.data(), sizeof(state.pids), &bytes) || bytes > sizeof(state.pids))
         return false;
-    state.current.swap(state.previous);
-    const auto previous = std::span(state.previous).first(state.count);
-    state.count = 0;
-    coverage.work.processScan = true;
+    const auto previous = state.beginScan();
     coverage.enumerationTruncated = bytes == sizeof(state.pids);
     // A full enumeration buffer gives only a lower bound on omitted processes.
     coverage.work.omitted = coverage.enumerationTruncated ? 1 : 0;
@@ -149,34 +214,16 @@ bool ProcessScan::sample() {
             continue;
         }
         const ProcessKey key{pid, ticks(created)};
-        const auto old = std::ranges::lower_bound(previous, pid, {},
-                                                  [](const ProcessObservation& process) { return process.key.pid; });
-        // Keep constructed slots through subsequent scans. Even empty standard-library strings can hold
-        // iterator bookkeeping in a debug build.
-        if (state.count == state.current.size())
-            state.current.emplace_back();
-        auto& out = state.current[state.count++];
-        const bool known = old != previous.end() && old->key == key;
-        if (known) {
-            out.parent = old->parent;
-            out.laneBoundary = old->laneBoundary;
-            out.command.swap(old->command);
-            out.executable.swap(old->executable);
-            out.executableClipped = old->executableClipped;
-        } else {
+        auto& out = state.append(key, previous);
+        if (!out.laneBoundary) {
             // A stable population needs only the numeric PID enumeration. Snapshot the tree
             // once on discovery, with this handle pinning the first new lifetime.
             if (!parents)
                 parents = state.readParents();
             const auto row = std::ranges::lower_bound(*parents, pid, {}, &State::Entry::pid);
             out.parent = row != parents->end() && row->pid == pid ? row->parent : 0;
-            out.laneBoundary.reset();
-            out.command.clear();
-            out.executable.clear();
-            out.executableClipped = false;
             state.readImage(handle.get(), out);
         }
-        out.key = key;
         out.cpuTicks = ticks(kernel) + ticks(user);
         if (out.command.empty())
             ++coverage.work.unlabeledTasks;
@@ -188,9 +235,7 @@ bool ProcessScan::sample() {
         else
             ++coverage.work.missingTaskMemory;
     }
-    detail::assignJobBoundaries(std::span(state.current).first(state.count));
-    if (state.previous.size() < state.count)
-        state.previous.resize(state.count);
+    state.finishScan();
     return true;
 }
 } // namespace procglass::windows

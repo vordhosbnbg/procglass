@@ -11,12 +11,13 @@ void assignJobBoundaries(std::span<ProcessObservation> processes);
 struct ProcessCoverage {
     WorkCoverage work{.source = WorkloadCounterSource::windows};
     unsigned discovered{}, accessDenied{};
-    bool enumerationTruncated{};
+    bool enumerationTruncated{}, snapshot{};
 };
+enum class ProcessReader { handles, snapshot };
 class ProcessScan {
   public:
     static constexpr unsigned limit = ProcessObservation::limit;
-    ProcessScan();
+    explicit ProcessScan(ProcessReader reader = ProcessReader::handles);
     ~ProcessScan();
     ProcessScan(const ProcessScan&) = delete;
     ProcessScan& operator=(const ProcessScan&) = delete;

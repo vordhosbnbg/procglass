@@ -146,6 +146,8 @@ Compare the current per-PID handle loop with one reusable [system process snapsh
 
 **Accept when** the 100 ms reader identifies alternating CPU workers and resident-memory bursts in the correct job. Repeat the [50–1,100 ms worker trials](performance/windows.md#windows-process-cadence) against the current 100 and 500 ms readers. Compare discovery, usable deltas, CPU recovered and access failures against original worker handles. Count workers entirely between scans. Verify startup baselines, PID reuse, malformed snapshots and parent exit. Report scan latency, CPU, allocations and peak handles during build churn.
 
+**Snapshot 2026-12-16 · 0.16.24** The opt-in `procglass_windows_process_probe 100 --snapshot` reads one validated x64 buffer (512 KiB to 8 MiB, 2,048 retained processes) with a per-PID fallback. Two paired 12-second `windows-clang-headless-release` runs on Windows 11 build 26200 measured 246/246 rows versus 148/246 at the last scan. Snapshot p50/p95 took 2.54/3.21 and 2.78/3.17 ms versus 2.01/7.14 and 2.03/2.32 ms. CPU varied from 22.13 to 31.23 versus 19.53 to 32.55 ms/s. Both readers allocated zero C++ buffers on three stable scans. Windows Clang headless Debug, Release and MSVC headless Release passed 23/23 each, including malformed records and a live child. A Debug resident test failed during concurrent builds and passed in isolation and on the full serial rerun. Recorder integration, exit and churn trials remain open.
+
 ### R-086 · Attribute Windows disk activity by process every 100 ms
 
 **Depends on** R-085. **Area** Windows disk counters.
