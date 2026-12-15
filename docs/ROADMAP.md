@@ -114,6 +114,8 @@ Evaluate Windows Display Driver Model (WDDM) process engine counters and dedicat
 
 **Verified 2026-12-15 · 0.16.5** [GPU and allocation fixtures](performance/windows.md#wddm-process-counters) on RTX 3080 Ti / 616.64 identified the expected PIDs and adapter. Independent Get-Counter reported identical dedicated bytes. Windows Clang Debug 29/29 and Release 30/30 passed, including WDDM counter parsing, simultaneous engines, PID reuse, adapter changes, independent lists, gaps and expiry. MSVC headless Release passed 19/19 on rerun after one native hardware-counter failure that did not recur in five focused runs. Both compilers built the probe. Additional drivers, physical adapter changes and Linux native checks remain untested here.
 
+**Verified 2026-12-15 · 0.16.11** Windows pinned points, hover and the tray now agree on the latest GPU and dedicated-memory readings. Tests cover a point before a reading, another hardware interval, two- and four-second expiry boundaries, hardware gaps and selected ranges. Windows Clang Release 31/31, Debug 30/30, MSVC package 30/30 and MSVC headless Release 20/20 passed. Five repetitions of the Release static runtime, hardware, process, trace fixture and timeline tests also passed, as did a separate Explorer shell check. Linux was unavailable.
+
 ### R-081 · Measure and improve Windows process sampling resolution
 
 **Depends on** R-005, R-071, R-080. **Area** Windows recorder and performance.

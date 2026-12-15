@@ -1,9 +1,9 @@
 #pragma once
+#include "app/ClientObservation.hpp"
 #include "app/ContributorName.hpp"
 #include "app/MetricFormat.hpp"
 #include "app/TimelineView.hpp"
 #include "app/TooltipText.hpp"
-#include "core/WorkloadRanking.hpp"
 
 namespace procglass {
 struct ContributorObservation {
@@ -31,19 +31,12 @@ inline ContributorObservation hoveredContributors(const WorkloadHistory* work, C
         }
     }
     if (work->hasClientObservations(scope.resource, scope.device)) {
-        const auto [reading, next] = work->deviceObservation(scope.resource, scope.device, time);
+        const auto [reading, next] = clientObservation(*work, scope, time);
         result.device = reading;
         if (reading && reading->available) {
             auto end = next ? std::chrono::ceil<Milliseconds>(next->begin) : viewport.end;
-            if (work->hasWindowsProcesses()) {
-                const Milliseconds age{scope.resource == Resource::gpu ? 2000 : 4000};
-                const auto stale = std::chrono::ceil<Milliseconds>(reading->begin) + age;
-                end = std::min(end, stale);
-                if (time >= stale) {
-                    result.device = nullptr;
-                    return result;
-                }
-            }
+            if (work->hasWindowsProcesses())
+                end = std::min(end, std::chrono::ceil<Milliseconds>(reading->begin) + clientAgeLimit(scope.resource));
             result.highlight = highlight(std::chrono::ceil<Milliseconds>(reading->begin), end);
         }
     } else {
@@ -74,6 +67,17 @@ inline ContributorObservation hoveredContributors(const WorkloadHistory* work, C
         }
     }
     return result;
+}
+inline const DeviceWorkFrame* selectedClients(const WorkloadHistory& work, ContributorScope scope,
+                                              const HardwareHistory& history, TimeRange selected) {
+    if (selected.begin != selected.end)
+        return work.deviceAt(scope.resource, scope.device, selected.begin, selected.end);
+    const auto* interval = history.at(selected.begin);
+    if (work.hasWindowsProcesses())
+        return interval ? clientObservation(work, scope, selected.begin).reading : nullptr;
+    const auto begin = interval ? interval->begin : selected.begin;
+    const auto end = interval ? interval->end : selected.begin + Milliseconds{1};
+    return work.deviceAt(scope.resource, scope.device, begin, end);
 }
 inline void writeContributors(TooltipText& out, const WorkloadHistory* work, ContributorScope scope,
                               HoverContributors& ranking, unsigned count, bool hasReading, const char* unavailable,

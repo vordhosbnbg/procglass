@@ -1063,6 +1063,20 @@ bool windowsGpuLabels() {
         return false;
     HoverContributors ranking;
     const ContributorScope gpu{.resource = Resource::gpu, .device = 0}, vram{.resource = Resource::vram, .device = 0};
+    HardwareHistory hardware(8);
+    if (!hardware.append({400ms, 500ms, {}}) || !hardware.append({500ms, 600ms, {}}) || !hardware.append({2s, 5s, {}}))
+        return false;
+    const auto agrees = [&](ContributorScope scope, Milliseconds at, bool expected) {
+        const auto* pinned = selectedClients(work, scope, hardware, {at, at});
+        const auto hover = hoveredContributors(&work, scope, at, {0ms, 5s}, true, ranking);
+        const auto* tray = trayContributors(ranking, work, scope, at);
+        return pinned == hover.device && bool(pinned) == expected && bool(tray) == expected;
+    };
+    if (!agrees(gpu, 405ms, false) || !agrees(gpu, 550ms, true) || !agrees(gpu, 2409ms, true) ||
+        !agrees(gpu, 2410ms, false) || !agrees(vram, 4419ms, true) || !agrees(vram, 4420ms, false) ||
+        selectedClients(work, gpu, hardware, {700ms, 700ms}) || selectedClients(work, gpu, hardware, {500ms, 600ms}) ||
+        !selectedClients(work, gpu, hardware, {400ms, 500ms}))
+        return false;
     const auto busy = contributorTooltip(work, ranking, gpu, 550ms);
     const auto bytes = contributorTooltip(work, ranking, vram, 550ms);
     return busy.contains("busiest engine") && busy.contains("0.410 s") && !busy.contains("SM activity") &&

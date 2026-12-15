@@ -1196,10 +1196,7 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
             inspector_.draw(history, *selected, captured, focus_, visible[focusIndex_].slot, ioSlotAt(focusIndex_));
             const auto scope = contributorScope(visible[focusIndex_], devices, counterSlot_);
             if (workloads && workloads->hasClientObservations(scope.resource, scope.device)) {
-                const auto* interval = point ? history.at(selected->begin) : nullptr;
-                const auto begin = interval ? interval->begin : selected->begin;
-                const auto end = interval ? interval->end : std::max(selected->begin + 1ms, selected->end);
-                const auto* clients = workloads->deviceAt(scope.resource, scope.device, begin, end);
+                const auto* clients = selectedClients(*workloads, scope, history, *selected);
                 TooltipText text;
                 writeContributors(text, workloads, scope, hoverRanking_, 3, true, nullptr, {.device = clients});
             }

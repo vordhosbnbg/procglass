@@ -1,8 +1,8 @@
 #pragma once
+#include "app/ClientObservation.hpp"
 #include "app/MetricFormat.hpp"
 #include "core/CpuHistory.hpp"
 #include "core/GraphLayout.hpp"
-#include "core/WorkloadRanking.hpp"
 
 namespace procglass {
 using namespace std::chrono_literals;
@@ -54,10 +54,10 @@ inline const ContributorList* trayContributors(HoverContributors& ranking, const
                                                ContributorScope scope, Milliseconds end,
                                                ClientMetric metric = ClientMetric::primary) {
     if (usesGpuAdapter(scope.resource) && history.hasClientObservations(scope.resource, scope.device)) {
-        const auto* reading = history.deviceObservation(scope.resource, scope.device, end).reading;
+        const auto* reading = clientObservation(history, scope, end).reading;
         const auto frames = history.frameCount();
         const auto scan = frames ? history.frame(frames - 1).end - history.frame(frames - 1).begin : 0ms;
-        const auto window = std::max(scope.resource == Resource::gpu ? 2000ms : 4000ms, 2 * scan);
+        const auto window = std::max(clientAgeLimit(scope.resource), 2 * scan);
         if (reading && reading->available && end - reading->begin <= window)
             return &ranking.prepareDevice(history, *reading, scope, metric);
         return nullptr;
