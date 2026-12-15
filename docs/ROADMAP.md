@@ -38,6 +38,8 @@ Evaluate disk and network sources independently. Identify the process lifetime, 
 
 **Progress 2026-12-15 · 0.16.4** [Source assessment](performance/windows.md#device-attribution) and explicit unavailable states for Windows disk and interface contributors. Windows Clang Debug 28/28, Release 29/29 and MSVC headless Release 18/18 passed. Synthetic Windows frames cover job rankings, missing spans, device changes, losses and PID reuse. Native attribution remains open. The current token lacks tracing rights and the network schemas examined do not identify the interface. No trace was armed.
 
+**Progress 2026-12-15 · 0.16.9** Added a [standalone ETW qualification probe](performance/windows.md#optional-trace-qualification) with a ten-second limit. Synthetic checks cover denied startup, automatic and explicit stop, event and buffer loss, the 4 MiB budget, suspend and QPC alignment. Windows Clang Debug 30/30, Release 31/31, MSVC headless Release 20/20 and MSVC package 30/30 passed. An invocation without arguments refused to start a session. No live trace, disk events or network events were collected. Real event volume, lifetime joins and resource identity are still unverified.
+
 ### R-011 · Arm a bounded high-resolution Linux capture
 
 **Depends on** R-005, R-008. **Area** Tracing. Decide which additional detail is affordable during a bounded recording.
