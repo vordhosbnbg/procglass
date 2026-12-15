@@ -1,0 +1,83 @@
+#include "app/TrayReadings.hpp"
+#include "collect/AttributionCapture.hpp"
+#include "collect/windows/WddmClients.hpp"
+#include <cstdio>
+
+namespace {
+using namespace procglass;
+using namespace procglass::windows;
+using namespace std::chrono_literals;
+bool names() {
+    const auto engine =
+        windows::detail::parseInstance(L"pid_37_luid_0x00000001_0xABcd_phys_0_eng_11_engtype_Copy", true);
+    const auto memory = windows::detail::parseInstance(L"pid_37_luid_0x00000001_0x0000abcd_phys_0", false);
+    return engine && memory && engine->pid == 37 && engine->engine == 11 && engine->luid == 0x10000abcdULL &&
+           memory->luid == engine->luid && !windows::detail::parseInstance(L"pid_37_luid_0x0_0x2_phys_1", false) &&
+           !windows::detail::parseInstance(L"pid_37_luid_0x0_0x2_phys_0", true) &&
+           !windows::detail::parseInstance(L"pid_4294967296_luid_0x0_0x2_phys_0", false) &&
+           !windows::detail::parseInstance(L"_Total", false);
+}
+bool rates() {
+    windows::detail::Engines counters;
+    AdapterLuids adapters{4, 5};
+    std::array<windows::detail::ClientList, GpuPercentages::capacity> out;
+    const auto scan = [&](bool continuous, unsigned start, std::int64_t tick) {
+        for (auto& row : out)
+            row.reset();
+        counters.begin(continuous);
+        for (unsigned i = 0; i < 3; ++i) {
+            const auto time = tick * 10000000;
+            const auto amount = tick * (i == 0 ? 2500000 : i == 1 ? 8000000 : 5000000);
+            if (!counters.append({{i == 2 ? 5ULL : 4ULL, {8, start}, i}, amount, time}))
+                return false;
+        }
+        counters.finish(adapters, out);
+        return true;
+    };
+    if (!scan(false, 2, 1) || out[0].available || !scan(true, 2, 2) || out[0].values.size() != 1 ||
+        out[0].values.front().amount != .8 || out[1].values.size() != 1 || out[1].values.front().amount != .5 ||
+        out[2].available)
+        return false;
+    if (!scan(true, 3, 3) || out[0].available || !scan(true, 3, 9) || out[0].available || !scan(false, 3, 10) ||
+        out[1].available)
+        return false;
+    adapters[0] = 7;
+    return scan(true, 3, 11) && !out[0].available && out[1].available;
+}
+bool independent() {
+    AttributionCapture capture(10000000, 8, ProcessGrouping::explicitBoundaries);
+    ProcessObservation task;
+    task.key = {17, 2};
+    task.command = "test.exe";
+    task.laneBoundary = LaneBoundary::root;
+    AttributionInput input{std::span(&task, 1), {.processScan = true, .source = WorkloadCounterSource::windows}};
+    input.period = 500ms;
+    for (auto time : {0ms, 500ms, 1000ms})
+        capture.observe(time, time, input);
+    const auto& work = capture.history();
+    HoverContributors hover;
+    const ContributorScope gpu{.resource = Resource::gpu, .device = 1}, vram{.resource = Resource::vram, .device = 1};
+    const std::array usage{GpuClientAmount{17, .7}}, memory{GpuClientAmount{17, 8192}};
+    capture.observeClients(Resource::gpu, 1, 750ms, {}, false, false, 0);
+    capture.observeClients(Resource::vram, 1, 750ms, memory, true, true, 0);
+    const auto* list = trayContributors(hover, work, vram, 1s);
+    if (!list || list->count != 1 || list->ranked[0].amount != 8192 || trayContributors(hover, work, gpu, 1s))
+        return false;
+    capture.observeClients(Resource::gpu, 1, 800ms, usage, true, true, 0);
+    capture.observeClients(Resource::vram, 1, 800ms, {}, false, false, 0);
+    list = trayContributors(hover, work, gpu, 1s);
+    if (!list || list->count != 1 || list->ranked[0].amount != .7 || trayContributors(hover, work, vram, 1s))
+        return false;
+    ++task.key.started;
+    capture.observe(1500ms, 1500ms, input);
+    capture.observeClients(Resource::gpu, 1, 1200ms, usage, true, true, 0);
+    list = trayContributors(hover, work, gpu, 1500ms);
+    return list && list->unresolved == 1 && !list->count && !trayContributors(hover, work, gpu, 5s);
+}
+} // namespace
+int main() {
+    if (!names() || !rates() || !independent()) {
+        std::fputs("WDDM identity, engine rates or independent GPU lists failed\n", stderr);
+        return 1;
+    }
+}

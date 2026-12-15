@@ -9,6 +9,7 @@ class GpuSampler {
     ~GpuSampler();
     GpuSampler(const GpuSampler&) = delete;
     GpuSampler& operator=(const GpuSampler&) = delete;
+    [[nodiscard]] std::optional<std::size_t> pciAdapter(unsigned bus, unsigned device, unsigned function) const;
     void read(const TrackingSources& sources, GpuPercentages& utilization, VramReadings& memory) const;
 
   private:

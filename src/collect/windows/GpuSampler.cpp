@@ -3,6 +3,7 @@
 #include "collect/windows/NativeHandle.hpp"
 
 #include <array>
+#include <cstdio>
 
 namespace procglass::windows {
 namespace {
@@ -38,6 +39,8 @@ struct GpuSampler::State {
     int (*shutdown)() = module.symbol<decltype(shutdown)>("nvmlShutdown");
     int (*count)(unsigned*) = module.symbol<decltype(count)>("nvmlDeviceGetCount_v2");
     int (*byIndex)(unsigned, nvml::DeviceHandle**) = module.symbol<decltype(byIndex)>("nvmlDeviceGetHandleByIndex_v2");
+    int (*byBus)(const char*,
+                 nvml::DeviceHandle**) = module.symbol<decltype(byBus)>("nvmlDeviceGetHandleByPciBusId_v2");
     int (*name)(nvml::DeviceHandle*, char*, unsigned) = module.symbol<decltype(name)>("nvmlDeviceGetName");
     int (*uuid)(nvml::DeviceHandle*, char*, unsigned) = module.symbol<decltype(uuid)>("nvmlDeviceGetUUID");
     int (*usage)(nvml::DeviceHandle*,
@@ -92,6 +95,20 @@ GpuSampler::GpuSampler(std::vector<GpuAdapter>& adapters) : state_(std::make_uni
     state_->discover(adapters);
 }
 GpuSampler::~GpuSampler() = default;
+std::optional<std::size_t> GpuSampler::pciAdapter(unsigned bus, unsigned device, unsigned function) const {
+    if (!state_->ready || !state_->byBus || bus > 255 || device > 31 || function > 7)
+        return {};
+    std::array<char, 32> address{};
+    std::snprintf(address.data(), address.size(), "0000:%02x:%02x.%x", bus, device, function);
+    nvml::DeviceHandle* handle{};
+    if (state_->byBus(address.data(), &handle) != nvmlSuccess || !handle)
+        return {};
+    const auto& adapters = state_->adapters;
+    for (std::size_t i = 0; i < adapters.size(); ++i)
+        if (handle == adapters[i].handle)
+            return i;
+    return {};
+}
 void GpuSampler::read(const TrackingSources& sources, GpuPercentages& utilization, VramReadings& memory) const {
     utilization = {};
     memory.fill({});

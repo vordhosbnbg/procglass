@@ -1048,6 +1048,28 @@ bool transferContributors() {
     return !trayContributors(ranking, work, network, 300ms) && !trayContributors(ranking, work, block, 300ms);
 }
 
+bool windowsGpuLabels() {
+    using namespace procglass;
+    using namespace std::chrono_literals;
+    WorkloadHistory work;
+    work.beginFrame(0ms, 1s);
+    work.coverage().source = WorkloadCounterSource::windows;
+    const auto pid = work.create(SubjectKind::process, noSubject, LaneBoundary::root);
+    work.metadata(pid).command = "render.exe";
+    work.record({pid});
+    const std::array activity{DeviceClientValue{10, pid, .8}}, memory{DeviceClientValue{10, pid, 4096}};
+    if (!work.recordClients(Resource::gpu, 0, 410ms, activity, true, true) ||
+        !work.recordClients(Resource::vram, 0, 420ms, memory, true, true))
+        return false;
+    HoverContributors ranking;
+    const ContributorScope gpu{.resource = Resource::gpu, .device = 0}, vram{.resource = Resource::vram, .device = 0};
+    const auto busy = contributorTooltip(work, ranking, gpu, 550ms);
+    const auto bytes = contributorTooltip(work, ranking, vram, 550ms);
+    return busy.contains("busiest engine") && busy.contains("0.410 s") && !busy.contains("SM activity") &&
+           bytes.contains("dedicated bytes") && bytes.contains("render.exe") &&
+           contributorTooltip(work, ranking, gpu, 2500ms).contains("No client observation");
+}
+
 bool gpuContributorLists() {
     using namespace procglass;
     using namespace std::chrono_literals;
@@ -2266,8 +2288,9 @@ int main() {
     const bool retained = retainedOverview(history) && liveObservationCrossing();
     const bool hoverMatches = retainedHover();
     const bool cpuJobs = cpuJobContributors();
-    const bool hoverBands = transferContributors() && gpuContributorLists() && timedContributorHover() &&
-                            ramAndDiskHoverIntervals() && cpuHoverBand(procglass::WorkloadCounterSource::bpf) &&
+    const bool hoverBands = transferContributors() && windowsGpuLabels() && gpuContributorLists() &&
+                            timedContributorHover() && ramAndDiskHoverIntervals() &&
+                            cpuHoverBand(procglass::WorkloadCounterSource::bpf) &&
                             cpuHoverBand(procglass::WorkloadCounterSource::procfs);
     const bool pointerMatches = retainedPointer();
     const bool detailMatches = retainedDetail();

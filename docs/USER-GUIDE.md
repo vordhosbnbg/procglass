@@ -41,7 +41,7 @@ With the Linux [BPF helper](BPF-COLLECTOR.md#device-io-counters), **Disk** and *
 
 If these counters are unavailable, Disk can still show services and scopes where Linux provides per-device cgroup accounting. Network then shows interface totals alone. **Partial process coverage** means some activity could not be assigned or retained.
 
-Windows ranks RAM by the sum of observed working sets per job. Linux uses observed RSS. Both can count shared pages more than once. On supported Linux NVIDIA drivers, GPU uses timestamped per-process utilization and VRAM uses a separate client memory snapshot.
+Windows ranks RAM by the sum of observed working sets per job. Linux uses observed RSS. Both can count shared pages more than once. On Windows, the [GPU and VRAM tooltips](WINDOWS.md) rank each process's busiest engine and dedicated video memory separately. On supported Linux NVIDIA drivers, GPU uses timestamped per-process utilization and VRAM uses a separate client memory snapshot.
 
 The hover overlay marks the observed contributor interval. The latest BPF CPU, GPU, and VRAM contributor readings can extend to the visible edge until another observation or a recorded gap arrives. Missing contributor data leaves gaps unshaded.
 

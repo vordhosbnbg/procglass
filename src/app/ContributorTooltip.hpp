@@ -33,9 +33,19 @@ inline ContributorObservation hoveredContributors(const WorkloadHistory* work, C
     if (work->hasClientObservations(scope.resource, scope.device)) {
         const auto [reading, next] = work->deviceObservation(scope.resource, scope.device, time);
         result.device = reading;
-        if (reading && reading->available)
-            result.highlight = highlight(std::chrono::ceil<Milliseconds>(reading->begin),
-                                         next ? std::chrono::ceil<Milliseconds>(next->begin) : viewport.end);
+        if (reading && reading->available) {
+            auto end = next ? std::chrono::ceil<Milliseconds>(next->begin) : viewport.end;
+            if (work->hasWindowsProcesses()) {
+                const Milliseconds age{scope.resource == Resource::gpu ? 2000 : 4000};
+                const auto stale = std::chrono::ceil<Milliseconds>(reading->begin) + age;
+                end = std::min(end, stale);
+                if (time >= stale) {
+                    result.device = nullptr;
+                    return result;
+                }
+            }
+            result.highlight = highlight(std::chrono::ceil<Milliseconds>(reading->begin), end);
+        }
     } else {
         const auto kind = contributorKind(*work, scope);
         result.scan = work->at(time, kind);
@@ -81,7 +91,9 @@ inline void writeContributors(TooltipText& out, const WorkloadHistory* work, Con
         out.line(out.muted, "%s",
                  scope.resource == Resource::disk ? "No process attribution for this physical disk"
                                                   : "No process attribution for this interface");
-    else if ((device && !device->available) || (!device && work->hasClientObservations(scope.resource, scope.device)))
+    else if ((device && !device->available) ||
+             (!device && (work->hasClientObservations(scope.resource, scope.device) ||
+                          (usesGpuAdapter(scope.resource) && work->hasWindowsProcesses()))))
         out.line(out.muted, "No client observation in this interval");
     else if (!frame && !device)
         out.line(out.muted, "No workload scan covers this time");
@@ -137,9 +149,13 @@ inline void writeContributors(TooltipText& out, const WorkloadHistory* work, Con
                 writeRows(ranking.prepareDevice(*work, *device, scope, ClientMetric::memoryActivity));
             } else {
                 if (scope.resource == Resource::gpu)
-                    out.line(out.muted, "Sampled SM activity per process");
+                    out.line(out.muted, "%s",
+                             work->hasWindowsProcesses() ? "WDDM · busiest engine per process"
+                                                         : "Sampled SM activity per process");
                 else if (scope.resource == Resource::vram)
-                    out.line(out.muted, "Per-process VRAM snapshot");
+                    out.line(out.muted, "%s",
+                             work->hasWindowsProcesses() ? "WDDM · dedicated bytes per process"
+                                                         : "Per-process VRAM snapshot");
                 else if (scope.resource == Resource::memory && work->hasWindowsProcesses())
                     out.line(out.muted, "Job working sets · shared pages may repeat");
                 writeRows(primary);

@@ -12,14 +12,6 @@ After a spike on Windows 11 x64, a user can select the recorded interval, identi
 
 **Group verification** Exercise a parallel build, short-lived workers, simultaneous disk and network transfers, and a GPU workload. Reopen from the tray and inspect the same five-minute history, including gaps and partial coverage. Verify that missing optional sources leave the existing charts usable. Run Windows Clang Debug and Release CTest, the affected MSVC checks and Linux Clang Debug and Release for shared changes. Compare affected R-005 modes with the [Windows baseline](performance/windows.md). Close the group when all five items pass their acceptance checks, the [Windows guide](WINDOWS.md) describes the shipped capabilities and limits, and the roadmap records the completing minor release.
 
-### R-083 · Show Windows GPU activity and dedicated memory by process
-
-**Depends on** R-053, R-073, R-080. **Area** Windows GPU capture and contributors.
-
-Evaluate Windows Display Driver Model (WDDM) process engine counters and dedicated GPU memory independently. Match each observation to a stable adapter and process lifetime. Define how concurrent engines are represented without double counting. Keep engine activity, dedicated bytes, shared memory and NVML device totals distinct. Show the observation time and rank activity and memory independently in the timeline and tray.
-
-**Accept when** a controlled GPU workload and a separate allocation workload identify the expected processes on the correct adapter. Verify concurrent engines, PID reuse, adapter changes, unsupported drivers, missing counters and independent availability of both lists. Compare with an independent trace or counter reading. Record driver coverage, polling cost and limits on comparisons with device-wide utilization.
-
 ### R-084 · Qualify Windows resource pressure and temperature diagnostics
 
 **Depends on** R-005, R-058, R-071, R-073. **Area** Windows hardware diagnostics.
@@ -102,6 +94,15 @@ R-064 covers the native Arch package. R-065 establishes the hosted Release build
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Done
+
+### R-083 · Show Windows GPU activity and dedicated memory by process
+
+**Depends on** R-053, R-073, R-080. **Area** Windows GPU capture and contributors.
+
+Evaluate Windows Display Driver Model (WDDM) process engine counters and dedicated GPU memory independently. Match each observation to a stable adapter and process lifetime. Define how concurrent engines are represented without double counting. Keep engine activity, dedicated bytes, shared memory and NVML device totals distinct. Show the observation time and rank activity and memory independently in the timeline and tray.
+
+**Accept when** a controlled GPU workload and a separate allocation workload identify the expected processes on the correct adapter. Verify concurrent engines, PID reuse, adapter changes, unsupported drivers, missing counters and independent availability of both lists. Compare with an independent trace or counter reading. Record driver coverage, polling cost and limits on comparisons with device-wide utilization.
+**Verified 2026-12-15 · 0.16.5** [GPU and allocation fixtures](performance/windows.md#wddm-process-counters) on RTX 3080 Ti / 616.64 identified the expected PIDs and adapter. Independent Get-Counter reported identical dedicated bytes. Windows Clang Debug 29/29 and Release 30/30 passed, including WDDM counter parsing, simultaneous engines, PID reuse, adapter changes, independent lists, gaps and expiry. MSVC headless Release passed 19/19 on rerun after one native hardware-counter failure that did not recur in five focused runs. Both compilers built the probe. Additional drivers, physical adapter changes and Linux native checks remain untested here.
 
 ### R-081 · Measure and improve Windows process sampling resolution
 

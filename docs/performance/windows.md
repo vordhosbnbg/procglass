@@ -52,6 +52,23 @@ R-082 source check on Windows 11 x64, 2026-12-15. The local `typeperf -q` invent
 
 Before enabling a live source, qualify the [optional trace](../architecture/0005-windows-optional-tracing.md) with a permitted account. A loss, a clock discontinuity or a changed device binding must interrupt attribution. The [session controller requirements](https://learn.microsoft.com/en-us/windows/win32/api/evntrace/nf-evntrace-starttracew) prevent treating tracing as an ordinary desktop dependency. The test account had a medium-integrity token, a deny-only Administrators SID and no enabled Performance Log Users membership. No trace was armed. Synthetic Windows observations exercise jobs, directions, selection overlap, lost coverage, PID reuse and device changes. Native joins and the two-device comparison remain open.
 
+## WDDM process counters
+
+Windows Clang Release 0.16.5, 2026-12-15. An RTX 3080 Ti with NVIDIA 616.64 exposed both Windows counter sets. At discovery, [GDI adapter enumeration](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dkmthk/nf-d3dkmthk-d3dkmtenumadapters2) matched the adapter LUID to its NVML catalog slot by PCI bus, device and function. This implementation supports unambiguous single-node adapters on PCI domain zero. It rejects physical indices other than zero and does not infer a match from adapter order. Multiple boards, linked adapters and driver replacement were not tested natively.
+
+For GPU Engine Utilization Percentage, the observed Timer100Ns counter gives running time and elapsed time in matching units. Divide the change in running time by the change in elapsed time for one engine on one adapter and process lifetime. Use the [busiest engine](https://devblogs.microsoft.com/directx/gpus-in-the-task-manager/) per process to avoid adding overlapping activity. Reject reset, invalid, over-100% and late deltas. Dedicated Usage is a separate instantaneous byte count. Shared Usage, process commit and NVML device totals are excluded. Both rankings require a matching process lifetime bracketing the observation. Activity and dedicated-memory tooltips expire after two and four seconds respectively. Missing counters and failed joins never become measured zero.
+
+The recorder polls at process deadlines without adding timer wakes. Each counter array is bounded at 1 MiB. Keep two sets of up to 8,192 engine readings and up to 2,048 positive clients per adapter and metric, flagging omissions. The existing per-adapter archive evicts whole observations at five minutes or 16,384 activity and 8,192 memory records. A warmed Release probe measured 0.386–0.452 ms wall time per combined poll over 12 calls after a 0.729 ms first call. It observed 280 engine rows and 19 positive memory records. 42 engine rows could not be matched to sampled processes.
+
+Build `procglass_windows_gpu_probe` with `windows-clang-release`. Start the probe, then immediately run two copies with `--exercise` and `--allocate`. The first performs Direct3D 11 render-target clears and copies. The second clears one 256 MiB texture and holds it for nine seconds. Compare the two worker PIDs with `Get-Counter` for the two counter sets. The probe prints only its matching worker samples.
+
+| Process on slot 0 | ProcGlass | Separate PowerShell Get-Counter run during the same workload |
+| --- | --- | --- |
+| Render and copy | 13.51–13.79% in seconds 4–8, 44,883,968 dedicated bytes | 12.63–13.81%, 44,883,968 bytes |
+| Allocation | No positive activity in the ranked samples, 279,769,088 dedicated bytes | 0% over four intervals, 279,769,088 bytes |
+
+The two polls had independent timestamps. Earlier startup samples for the active worker were 8.77% and 9.92%. A process can use multiple engines and share allocations with other clients. NVML busy time and memory include different scopes, so differences against their sums do not quantify unattributed work.
+
 ## Collection
 
 The 0.13.28 sampler probe starts the production recorder with process capture enabled. Its main thread sleeps on standard input until after the build completes. It then requests one owned publication, destroys the recorder, and counts historical process names beginning with the given prefix. This measures a delayed reader without a running tray or renderer.

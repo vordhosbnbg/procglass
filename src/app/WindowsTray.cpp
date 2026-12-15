@@ -360,15 +360,31 @@ void WindowsTray::refreshTooltips(const CpuHistory& cpu, const HardwareHistory& 
         appendTooltip(text, formatValue(reading.value, reading.unit).data());
         if (workloads && count && std::isfinite(reading.value))
             if (const auto* ranked = trayContributors(item.ranking, *workloads,
-                                                      {.resource = item.row.resource, .device = item.row.slot}, end))
+                                                      {.resource = item.row.resource, .device = item.row.slot}, end)) {
+                if (usesGpuAdapter(item.row.resource) && workloads->hasWindowsProcesses()) {
+                    const auto* client = workloads->deviceObservation(item.row.resource, item.row.slot, end).reading;
+                    if (client) {
+                        std::array<char, 64> stamp{};
+                        std::snprintf(stamp.data(), stamp.size(), "\n%s @ %.1fs%s",
+                                      item.row.resource == Resource::gpu ? "Busiest engine" : "Dedicated memory",
+                                      client->begin.count() / 1000000.,
+                                      ranked->partial || ranked->unresolved ? " (partial)" : "");
+                        appendTooltip(text, stamp.data());
+                    }
+                }
                 for (const auto& contributor : ranked->rows(count)) {
                     ContributorName label;
                     const auto name = label.format(*workloads, item.ranking, contributor.subject.slot);
                     if (name.size() <= 60) {
                         appendTooltip(text, "\n");
                         appendTooltip(text, name);
+                        if (usesGpuAdapter(item.row.resource) && workloads->hasWindowsProcesses()) {
+                            appendTooltip(text, " ");
+                            appendTooltip(text, formatValue(contributor.amount, reading.unit).data());
+                        }
                     }
                 }
+            }
         if (text != item.tooltip) {
             item.tooltip = text;
             item.tooltipDirty = true;

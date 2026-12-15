@@ -20,7 +20,9 @@ Jobs are inferred from the process tree. Programs started by common shells, desk
 
 **Disk and network attribution** · Disk and interface graphs show hardware totals. Windows process I/O counters combine several kinds of activity and lack the device identity required to rank jobs. A missing attribution list means the recorder could not connect transfers to processes. It says nothing about whether the device was idle. [Source assessment](performance/windows.md#device-attribution)
 
-GPU busy and dedicated VRAM are available on supported NVIDIA drivers with NVML. Windows GPU process attribution, shared GPU memory, other GPU vendors and temperatures are unavailable in this version. [Driver metrics](https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html)
+**GPU and VRAM** · On supported NVIDIA adapters, the charts use [NVML device totals](https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html). Hover the chart or tray icon to see separate Windows rankings with their observation times. GPU ranks each process by its busiest engine on that adapter over about one second. VRAM ranks dedicated usage sampled every two seconds. Neither list includes shared system memory. Different engines can run simultaneously and allocations can be shared, so the entries do not add up to the device total.
+
+Attribution requires Windows Display Driver Model (WDDM) counters and a unique match to a single physical adapter. Missing counters, protected processes and ambiguous lifetimes can leave one or both lists incomplete. Restart after a driver or device change. [Tested hardware and limitations](performance/windows.md#wddm-process-counters)
 
 Use `--no-workloads` to capture hardware alone. Quit the current live session before changing capture mode. Launch with `--show-window` to open the timeline immediately. Use `--tray-replay` for deterministic hardware and process activity.
 
