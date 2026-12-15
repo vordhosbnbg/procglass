@@ -51,6 +51,12 @@ int sample() {
     WorkloadHistory history;
     if (!(*recorder)->readLatest(snapshot, true, &history))
         return 1;
+    for (std::size_t i = 0; i < snapshot.devices.gpus.size(); ++i) {
+        const auto reading = snapshot.hardware.latestTemperatureReading(Metric::gpuTemperature, i);
+        if (std::isfinite(reading.value))
+            std::printf("slot=%zu time_ms=%lld temperature_C=%.1f\n", i, static_cast<long long>(reading.time.count()),
+                        reading.value);
+    }
     bool foundActivity = false, foundMemory = false;
     for (std::size_t i = 0; i < (*recorder)->devices().gpus.size(); ++i)
         for (const auto resource : {Resource::gpu, Resource::vram}) {

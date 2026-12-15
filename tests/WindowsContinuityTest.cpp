@@ -40,6 +40,30 @@ bool checkCounters() {
     return !continuity.accept(CpuSource::unavailable, 2, {}) && sample();
 }
 
+bool checkTemperatures() {
+    CpuCapture capture;
+    TrackingSources tracked;
+    tracked.gpuBusy.set(1);
+    Temperatures readings;
+    readings.gpus[1] = 62;
+    capture.observeTemperatures(0ms, 0ms, readings, tracked, 1s, false);
+    readings.gpus[1] = 67;
+    capture.observeTemperatures(1s, 1s, readings, tracked, 1s, false);
+    constexpr auto metric = Metric::gpuTemperature;
+    const auto& history = capture.snapshot().hardware;
+    if (history.valueAt(metric, 500ms, 1) != 62 || std::isfinite(history.valueAt(metric, 500ms, 0)) ||
+        history.latestTemperatureReading(metric, 1).until != 3s)
+        return false;
+    capture.observeTemperatures(2s, 2s, {}, tracked, 1s, false);
+    if (std::isfinite(history.latestTemperature(metric, 1)) || std::isfinite(history.valueAt(metric, 1500ms, 1)))
+        return false;
+    capture.observeTemperatures(3s, 3s, readings, tracked, 1s, false);
+    capture.observeTemperatures(4s, 3s, readings, tracked, 1s, false);
+    capture.observeTemperatures(8s, 7s, readings, tracked, 1s, false);
+    capture.retainSources({});
+    return !std::isfinite(history.valueAt(metric, 3500ms, 1)) && !std::isfinite(history.valueAt(metric, 6s, 1)) &&
+           !std::isfinite(history.latestTemperature(metric, 1));
+}
 bool checkSleep() {
     const ClockReading start{100ms, 100ms}, resumed{260ms, 110ms};
     if (remainedAwake(start, resumed) || remainedAwake(resumed, start) || !remainedAwake(start, {110ms, 108ms}) ||
@@ -60,5 +84,5 @@ bool checkSleep() {
 } // namespace
 
 int main() {
-    return checkCounters() && checkSleep() ? 0 : 1;
+    return checkCounters() && checkSleep() && checkTemperatures() ? 0 : 1;
 }

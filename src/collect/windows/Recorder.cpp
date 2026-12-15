@@ -86,6 +86,7 @@ struct Recorder::State {
     CpuSampler cpu;
     CpuCapture capture{catalog, CpuSampler::ticksPerSecond};
     CaptureClock clock;
+    Milliseconds nextTemperature{};
     TrackingSources requested;
     std::optional<TrackingSources> inFlight;
     unsigned primaryDisk{missingDevice}, primaryInterface{missingDevice};
@@ -123,7 +124,7 @@ struct Recorder::State {
         timerWakes += result == WAIT_OBJECT_0 + 1;
         return result == WAIT_OBJECT_0 || result == WAIT_OBJECT_0 + 1;
     }
-    void sampleHardware(SamplingInterval interval, LogicalCpuCounters& logical) {
+    void sampleHardware(SamplingInterval interval, LogicalCpuCounters& logical, Milliseconds due) {
         TrackingSources sources;
         {
             std::lock_guard lock(mutex);
@@ -139,6 +140,12 @@ struct Recorder::State {
             hardware.memory = readMemory();
         io.read(sources, hardware.disks, hardware.interfaces);
         gpu.read(sources, hardware.gpu, hardware.vram);
+        const bool thermalsDue = sources.gpuBusy.any() && due >= nextTemperature;
+        Temperatures readings;
+        if (thermalsDue) {
+            readings = gpu.temperatures(sources);
+            nextTemperature = due + 1s;
+        }
         if (primaryDisk < hardware.disks.size())
             hardware.disk = hardware.disks[primaryDisk];
         if (primaryInterface < hardware.interfaces.size())
@@ -154,6 +161,9 @@ struct Recorder::State {
             logical.clear();
         capture.observe(at.boot, at.awake, observedCpu && valid ? std::optional{aggregate} : std::nullopt, hardware,
                         interval, logical);
+        if (thermalsDue)
+            capture.observeTemperatures(at.boot, at.awake, valid ? readings : Temperatures{}, *inFlight,
+                                        std::max(interval.duration(), 1000ms), false);
         inFlight.reset();
         if (work)
             work->capture.advance(at.boot);
@@ -200,7 +210,7 @@ struct Recorder::State {
             schedule.setInterval(interval, now.boot);
             const auto due = schedule.takeDue(now.boot);
             if (due.hardware)
-                sampleHardware(interval, logical);
+                sampleHardware(interval, logical, *due.hardware);
             if (due.workloads)
                 sampleProcesses(*due.workloads);
             if (due.hardware || due.workloads) {

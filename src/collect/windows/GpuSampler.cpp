@@ -46,6 +46,8 @@ struct GpuSampler::State {
     int (*usage)(nvml::DeviceHandle*,
                  nvml::Utilization*) = module.symbol<decltype(usage)>("nvmlDeviceGetUtilizationRates");
     int (*memory)(nvml::DeviceHandle*, nvml::Memory*) = module.symbol<decltype(memory)>("nvmlDeviceGetMemoryInfo_v2");
+    int (*temperature)(nvml::DeviceHandle*, unsigned,
+                       unsigned*) = module.symbol<decltype(temperature)>("nvmlDeviceGetTemperature");
     bool ready = init && shutdown && count && byIndex && uuid && (usage || memory) && init() == nvmlSuccess;
     std::vector<Adapter> adapters;
     ~State() {
@@ -108,6 +110,19 @@ std::optional<std::size_t> GpuSampler::pciAdapter(unsigned bus, unsigned device,
         if (handle == adapters[i].handle)
             return i;
     return {};
+}
+Temperatures GpuSampler::temperatures(const TrackingSources& sources) const {
+    Temperatures readings;
+    if (!state_->temperature)
+        return readings;
+    constexpr unsigned gpuSensor = 0;
+    for (std::size_t i = 0; i < state_->adapters.size(); ++i) {
+        unsigned celsius{};
+        if (sources.gpuBusy[i] && state_->temperature(state_->adapters[i].handle, gpuSensor, &celsius) == nvmlSuccess &&
+            celsius <= 120)
+            readings.gpus[i] = static_cast<float>(celsius);
+    }
+    return readings;
 }
 void GpuSampler::read(const TrackingSources& sources, GpuPercentages& utilization, VramReadings& memory) const {
     utilization = {};

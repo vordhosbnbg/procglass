@@ -69,6 +69,16 @@ Build `procglass_windows_gpu_probe` with `windows-clang-release`. Start the prob
 
 The two polls had independent timestamps. Earlier startup samples for the active worker were 8.77% and 9.92%. A process can use multiple engines and share allocations with other clients. NVML busy time and memory include different scopes, so differences against their sums do not quantify unattributed work.
 
+## Windows diagnostics
+
+**Temperature · 2026-12-15** The Windows Clang Release 0.16.6 recorder reads the NVML GPU sensor on the same handle as the selected adapter's busy counter. No new timer is armed. The measured timestamp, source selection and awake-clock checks use the hardware sample. Poll at the first hardware deadline at least one second after the last scheduled poll. Only successful readings on the display's 0–120 °C scale are used.
+
+On RTX 3080 Ti / 616.64, the Direct3D probe captured 61 °C at 10.006 s. The separate `nvidia-smi --query-gpu=temperature.gpu --format=csv` command showed 62 °C during the workload and 61 °C at the end. A second check bracketed a direct read with two 61 °C results. Both clients use the same physical sensor. The warmed median and p95 of 100 back-to-back calls were 0.1 and 0.2 microseconds, measuring the cached driver query. The native counter fixture reported zero first-party allocations after warm-up.
+
+- CPU temperature remains unavailable. This host returned no Win32_TemperatureProbe rows. [Microsoft documents the missing live reading](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-temperatureprobe). An ACPI thermal zone alone cannot establish the CPU package identity.
+- Disk temperature remains unavailable. The [storage temperature descriptor](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ns-winioctl-storage_temperature_data_descriptor) can describe several sensors. No standby-safe, per-disk mapping was verified. The temperature path made zero storage queries. Physical spin-ups were not instrumented.
+- Synthetic checks cover selection, disabled sensors, failed reads, suspend, late polls and invalidation. Physical suspend, removal and a second GPU remain untested.
+
 ## Collection
 
 The 0.13.28 sampler probe starts the production recorder with process capture enabled. Its main thread sleeps on standard input until after the build completes. It then requests one owned publication, destroys the recorder, and counts historical process names beginning with the given prefix. This measures a delayed reader without a running tray or renderer.

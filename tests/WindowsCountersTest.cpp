@@ -131,16 +131,28 @@ bool checkGpu() {
         if (std::isfinite(gpu.fraction(i)) || memory[i].total != VramReading::missing ||
             memory[i].used != VramReading::missing)
             return false;
+    const auto disabled = sampler.temperatures(source);
+    for (auto value : disabled.gpus)
+        if (std::isfinite(value))
+            return false;
     source.gpuBusy.set();
     source.vram.set();
     sampler.read(source, gpu, memory);
     allocations = 0;
     countAllocations = true;
-    for (unsigned i = 0; i < 16; ++i)
+    Temperatures temperatures;
+    for (unsigned i = 0; i < 16; ++i) {
         sampler.read(source, gpu, memory);
+        temperatures = sampler.temperatures(source);
+    }
     countAllocations = false;
-    if (allocations != 0)
+    if (allocations != 0 || std::isfinite(temperatures.cpu))
         return false;
+    for (std::size_t i = 0; i < temperatures.gpus.size(); ++i) {
+        const auto value = temperatures.gpus[i];
+        if (std::isfinite(value) && (i >= adapters.size() || value < 0 || value > 120))
+            return false;
+    }
     for (unsigned i = 0; i < GpuPercentages::capacity; ++i) {
         if (i >= adapters.size() && (std::isfinite(gpu.fraction(i)) || memory[i].total != VramReading::missing))
             return false;

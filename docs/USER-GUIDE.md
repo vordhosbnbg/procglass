@@ -88,9 +88,11 @@ On Windows, startup discovery prefers the system disk and an active hardware int
 
 ### Temperature on Linux
 
-CPU, GPU, and Disk show temperature as a thin translucent line on a fixed 0–120 °C scale. The live plot extends the latest valid reading to the visible edge. The interval inspector reports the highest recorded temperature in the selected range.
+Supported temperature sensors appear as a thin translucent line on a fixed 0–120 °C scale. The live plot extends the latest valid reading to the visible edge. The interval inspector reports the highest recorded temperature in the selected range.
 
-CPU and GPU temperatures follow the hardware interval. Intel CPU uses the `x86_pkg_temp` thermal zones with a `coretemp` fallback. AMD CPU uses `k10temp`. NVIDIA prefers NVML's fractional-degree field and can fall back to its whole-degree API. AMD GPU uses hwmon. Disk temperature uses the selected drive's NVMe composite or ATA `drivetemp` sensor at most once a second. ProcGlass queries ATA after observed I/O to limit interference with standby. [Linux hwmon](https://docs.kernel.org/hwmon/sysfs-interface.html) · [ATA drive temperature](https://docs.kernel.org/hwmon/drivetemp.html)
+On Windows, the GPU chart samples the NVML sensor on the selected NVIDIA adapter at most once per second. CPU and disk temperatures are unavailable. [Windows sensor qualification](performance/windows.md#windows-diagnostics)
+
+On Linux, CPU and GPU temperatures follow the hardware interval. Intel CPU uses the `x86_pkg_temp` thermal zones with a `coretemp` fallback. AMD CPU uses `k10temp`. NVIDIA prefers NVML's fractional-degree field and can fall back to its whole-degree API. AMD GPU uses hwmon. Disk temperature uses the selected drive's NVMe composite or ATA `drivetemp` sensor at most once a second. ProcGlass queries ATA after observed I/O to limit interference with standby. [Linux hwmon](https://docs.kernel.org/hwmon/sysfs-interface.html) · [ATA drive temperature](https://docs.kernel.org/hwmon/drivetemp.html)
 
 ## Sampling and workload capture
 

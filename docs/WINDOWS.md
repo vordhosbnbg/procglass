@@ -24,6 +24,8 @@ Jobs are inferred from the process tree. Programs started by common shells, desk
 
 Attribution requires Windows Display Driver Model (WDDM) counters and a unique match to a single physical adapter. Missing counters, protected processes and ambiguous lifetimes can leave one or both lists incomplete. Restart after a driver or device change. [Tested hardware and limitations](performance/windows.md#wddm-process-counters)
 
+**Temperature** · The GPU chart shows the selected NVIDIA adapter's NVML temperature and the peak over a selected range. Readings are whole degrees Celsius, at most once per second and slower when hardware sampling is slower. Missing sensors and failed reads leave gaps. CPU and disk temperatures are unavailable. [Sensor and polling checks](performance/windows.md#windows-diagnostics)
+
 Use `--no-workloads` to capture hardware alone. Quit the current live session before changing capture mode. Launch with `--show-window` to open the timeline immediately. Use `--tray-replay` for deterministic hardware and process activity.
 
 License notices are in the `licenses` directory.

@@ -12,6 +12,8 @@ After a spike on Windows 11 x64, a user can select the recorded interval, identi
 
 **Group verification** Exercise a parallel build, short-lived workers, simultaneous disk and network transfers, and a GPU workload. Reopen from the tray and inspect the same five-minute history, including gaps and partial coverage. Verify that missing optional sources leave the existing charts usable. Run Windows Clang Debug and Release CTest, the affected MSVC checks and Linux Clang Debug and Release for shared changes. Compare affected R-005 modes with the [Windows baseline](performance/windows.md). Close the group when all five items pass their acceptance checks, the [Windows guide](WINDOWS.md) describes the shipped capabilities and limits, and the roadmap records the completing minor release.
 
+## In progress
+
 ### R-084 · Qualify Windows resource pressure and temperature diagnostics
 
 **Depends on** R-005, R-058, R-071, R-073. **Area** Windows hardware diagnostics.
@@ -19,8 +21,7 @@ After a spike on Windows 11 x64, a user can select the recorded interval, identi
 Evaluate CPU scheduling delay, memory pressure and I/O contention independently. For each usable signal, document its units, scope, observation window and relationship to waiting work. Reserve a stall percentage for a source that measures stalled duration. Evaluate CPU, GPU and disk sensors separately and associate each temperature with the correct component. Display validated readings, peaks and gaps with Windows-specific labels where the meaning differs from Linux.
 
 **Accept when** controlled CPU, memory and disk contention can be distinguished from idle and busy workloads without contention. Check temperatures against an independent reading on supported hardware. Exercise missing sensors, stale readings, suspend and device loss. Measure polling cost and disk wakeups. Record supported sources and the evidence for each excluded signal. Keep unavailable metrics distinct from measured zero.
-
-## In progress
+**Progress 2026-12-15 · 0.16.6** [NVML temperature check](performance/windows.md#windows-diagnostics) matched nvidia-smi at 61 °C. Windows Clang Debug 29/29, Release 30/30 and MSVC headless Release 19/19 passed. Tests cover unavailable, stale, suspended and disabled readings. CPU and disk sensor identity and disk standby behavior remain unverified. Pressure qualification continues.
 
 ### R-082 · Attribute Windows disk and network traffic to jobs by device
 
