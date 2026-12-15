@@ -19,47 +19,51 @@ struct Lifetime {
 
 // Classic process and thread events can be emitted in the creator's context.
 // Read just the fixed identity prefix of the versioned payload, never the header IDs.
+inline Identity decodeLifetime(const EVENT_RECORD& record, bool processEvent, unsigned& skipped) {
+    const auto& header = record.EventHeader;
+    const auto version = header.EventDescriptor.Version;
+    const auto width = header.Flags & (EVENT_HEADER_FLAG_32_BIT_HEADER | EVENT_HEADER_FLAG_64_BIT_HEADER);
+    if (version < 2 || version > 4 || !(header.Flags & EVENT_HEADER_FLAG_CLASSIC_HEADER) ||
+        (width != EVENT_HEADER_FLAG_32_BIT_HEADER && width != EVENT_HEADER_FLAG_64_BIT_HEADER)) {
+        ++skipped;
+        return {};
+    }
+    const unsigned keyBytes = width == EVENT_HEADER_FLAG_32_BIT_HEADER ? 4 : 8;
+    if (!record.UserData || record.UserDataLength < (processEvent ? keyBytes + 4 : 8)) {
+        ++skipped;
+        return {};
+    }
+    const auto* bytes = static_cast<const unsigned char*>(record.UserData);
+    DWORD pid{}, tid{};
+    std::memcpy(&pid, bytes + (processEvent ? keyBytes : 0), sizeof(pid));
+    if (!processEvent)
+        std::memcpy(&tid, bytes + 4, sizeof(tid));
+    return {pid, tid};
+}
+
 struct WorkerEvents {
     Identity expected;
     Lifetime process, thread;
     unsigned skipped{};
     bool ambiguous{};
 
-    void observe(const EVENT_RECORD& record, bool processEvent) {
-        const auto& header = record.EventHeader;
-        const auto version = header.EventDescriptor.Version;
-        const auto opcode = header.EventDescriptor.Opcode;
-        if (!expected.pid || (opcode != EVENT_TRACE_TYPE_START && opcode != EVENT_TRACE_TYPE_END))
-            return;
-        const auto width = header.Flags & (EVENT_HEADER_FLAG_32_BIT_HEADER | EVENT_HEADER_FLAG_64_BIT_HEADER);
-        if (version < 2 || version > 4 || !(header.Flags & EVENT_HEADER_FLAG_CLASSIC_HEADER) ||
-            (width != EVENT_HEADER_FLAG_32_BIT_HEADER && width != EVENT_HEADER_FLAG_64_BIT_HEADER)) {
-            ++skipped;
-            return;
-        }
-        const unsigned keyBytes = width == EVENT_HEADER_FLAG_32_BIT_HEADER ? 4 : 8;
-        if (!record.UserData || record.UserDataLength < (processEvent ? keyBytes + 4 : 8)) {
-            ++skipped;
-            return;
-        }
-        const auto* bytes = static_cast<const unsigned char*>(record.UserData);
-        DWORD pid{}, tid{};
-        std::memcpy(&pid, bytes + (processEvent ? keyBytes : 0), sizeof(pid));
-        if (!processEvent)
-            std::memcpy(&tid, bytes + 4, sizeof(tid));
-        if (pid != expected.pid || (!processEvent && tid != expected.tid))
+    void observe(Identity owner, bool processEvent, UCHAR opcode, LONGLONG qpc) {
+        if (owner.pid != expected.pid || (!processEvent && owner.tid != expected.tid))
             return;
         auto& span = processEvent ? process : thread;
         auto& stamp = opcode == EVENT_TRACE_TYPE_START ? span.start : span.end;
-        if (stamp || header.TimeStamp.QuadPart <= 0) {
+        if (stamp || qpc <= 0) {
             ambiguous = true;
             return;
         }
-        stamp = header.TimeStamp.QuadPart;
+        stamp = qpc;
     }
     [[nodiscard]] bool matches(LONGLONG before, LONGLONG created, LONGLONG after) const {
-        return !skipped && !ambiguous && process.ordered() && thread.ordered() && before <= process.start &&
-               process.start <= created && process.start <= thread.start && thread.end <= process.end &&
+        return matchesProcess(before, created, after) && thread.ordered() && process.start <= thread.start &&
+               thread.end <= process.end;
+    }
+    [[nodiscard]] bool matchesProcess(LONGLONG before, LONGLONG created, LONGLONG after) const {
+        return !skipped && !ambiguous && process.ordered() && before <= process.start && process.start <= created &&
                process.end <= after;
     }
 };

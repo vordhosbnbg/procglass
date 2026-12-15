@@ -48,6 +48,8 @@ Evaluate disk and network sources independently. Identify the process lifetime, 
 
 **Progress 2026-12-15 · 0.16.15** [Live ETW qualification](performance/windows.md#live-etw-qualification) on Windows 11 Pro x64 build 26200 with Clang Release passed 20/20 sessions and matched 18/18 controlled process and initial thread lifetimes. Ordinary startup returned access denied. With permission, all sessions closed, no lost events or real-time buffers were reported and the largest observed kernel pool was 2,176 KiB of 4,096 KiB. Windows Clang headless Debug, Release and MSVC headless Release each passed 21/21 tests. General lifetime joins, PID and TID reuse under churn, and live device attribution remain open.
 
+**Progress 2026-12-16 · 0.16.16** The [ETW provider comparison](performance/windows.md#etw-provider-comparison) on Windows 11 Pro x64 build 26200 used four untraced controls and twelve Clang Release traces. All twelve controlled processes, eight initial threads and 10,000 short threads matched where enabled, including 1,113 repeated TIDs within a process. Time filtering excluded 41,128 records. No losses, overflows or leftover sessions were observed. Disabling context switches reduced in-window event volume by 94.7% without a demonstrated CPU saving. Windows Clang Debug 31/31, Clang Release 32/32 in a fresh build directory, Clang headless Debug and Release 21/21 each and MSVC headless Release 21/21 passed. Reconstructing arbitrary lifetimes without reference handles, PID reuse, TID reuse across processes, live loss recovery and device joins remain open.
+
 ### R-011 · Arm a bounded high-resolution Linux capture
 
 **Depends on** R-005, R-008. **Area** Tracing. Decide which additional detail is affordable during a bounded recording.

@@ -2,13 +2,14 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include "collect/windows/CaptureClock.hpp"
-#include "windowsTraceWorker.hpp"
+#include "windowsTraceChurn.hpp"
 #include <windows.h>
 
 #include <evntrace.h>
 
 #include <algorithm>
 #include <atomic>
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <evntcons.h>
@@ -47,7 +48,17 @@ Anchor calibrate(const CaptureClock& clock) {
     const auto width = after.QuadPart - before.QuadPart;
     return {reading, before.QuadPart + width / 2, width};
 }
+enum class Profile : ULONG {
+    control = 0,
+    process = EVENT_TRACE_FLAG_PROCESS,
+    lifetimes = EVENT_TRACE_FLAG_PROCESS | EVENT_TRACE_FLAG_THREAD,
+    scheduler = EVENT_TRACE_FLAG_PROCESS | EVENT_TRACE_FLAG_THREAD | EVENT_TRACE_FLAG_CSWITCH
+};
+
 struct Volume {
+    probe::ThreadTrial* churn{};
+    LONGLONG from{}, until{LLONG_MAX};
+    unsigned long long outside{}, outsideSwitches{};
     probe::WorkerEvents worker;
     unsigned long long events{}, bytes{}, starts{}, ends{}, switches{}, threads{};
     LONGLONG first{}, last{};
@@ -62,12 +73,24 @@ void WINAPI countEvent(EVENT_RECORD* record) {
     ++volume.events;
     volume.bytes += record->UserDataLength;
     const auto opcode = header.EventDescriptor.Opcode;
-    if (header.ProviderId == processId) {
-        volume.worker.observe(*record, true);
+    const bool process = header.ProviderId == processId;
+    const bool thread = header.ProviderId == threadId;
+    if (qpc < volume.from || qpc >= volume.until) {
+        ++volume.outside;
+        volume.outsideSwitches += thread && opcode == contextSwitch;
+        return;
+    }
+    if (volume.worker.expected.pid && (process || thread) &&
+        (opcode == EVENT_TRACE_TYPE_START || opcode == EVENT_TRACE_TYPE_END)) {
+        const auto owner = probe::decodeLifetime(*record, process, volume.worker.skipped);
+        volume.worker.observe(owner, process, opcode, qpc);
+        if (thread && volume.churn)
+            volume.churn->observe(owner, qpc, opcode == EVENT_TRACE_TYPE_START);
+    }
+    if (process) {
         volume.starts += opcode == EVENT_TRACE_TYPE_START;
         volume.ends += opcode == EVENT_TRACE_TYPE_END;
-    } else if (header.ProviderId == threadId) {
-        volume.worker.observe(*record, false);
+    } else if (thread) {
         volume.switches += opcode == contextSwitch;
         volume.threads += opcode == EVENT_TRACE_TYPE_START || opcode == EVENT_TRACE_TYPE_END;
     }
@@ -113,7 +136,9 @@ class Session {
                 std::fprintf(stderr, "ETW cleanup failed (%lu)\n", code);
         }
     }
-    ULONG start(const wchar_t* name, decltype(&StartTraceW) begin = StartTraceW) {
+    ULONG start(const wchar_t* name, Profile profile, decltype(&StartTraceW) begin = StartTraceW) {
+        if (profile == Profile::control)
+            return ERROR_INVALID_PARAMETER;
         Properties config(guid_);
         auto& p = config.data;
         p.LogFileNameOffset = 0;
@@ -123,7 +148,7 @@ class Session {
         p.MaximumBuffers = budgetKiB / p.BufferSize;
         p.FlushTimer = 1;
         p.LogFileMode = EVENT_TRACE_REAL_TIME_MODE | EVENT_TRACE_SYSTEM_LOGGER_MODE;
-        p.EnableFlags = EVENT_TRACE_FLAG_PROCESS | EVENT_TRACE_FLAG_THREAD | EVENT_TRACE_FLAG_CSWITCH;
+        p.EnableFlags = static_cast<ULONG>(profile);
         auto code = begin(&handle_, name, &p);
         active_ = code == ERROR_SUCCESS;
         return code;
@@ -150,7 +175,10 @@ int failure(const char* operation, ULONG code, std::FILE* out = stderr) {
     std::fprintf(out, "%s failed (%lu)%s\n", operation, code, code == ERROR_ACCESS_DENIED ? " access denied" : "");
     return 1;
 }
-int measure(bool verifyWorker, std::FILE* output = stdout) {
+int measure(bool verifyWorker, std::FILE* output = stdout, Profile profile = Profile::scheduler,
+            probe::ThreadTrial* churn = nullptr) {
+    const bool tracing = profile != Profile::control;
+    const bool threads = profile == Profile::lifetimes || profile == Profile::scheduler;
     const auto errorResult = [&](const char* what, ULONG code) {
         return failure(what, code, output == stdout ? stderr : output);
     };
@@ -163,50 +191,61 @@ int measure(bool verifyWorker, std::FILE* output = stdout) {
     if (FAILED(CoCreateGuid(&guid)) || !StringFromGUID2(guid, name + 10, 54) || !QueryPerformanceFrequency(&hz))
         return 1;
     CaptureClock clock;
-    const auto origin = calibrate(clock);
-    std::fprintf(output, "session=%ls duration_ms=10000 stop=Ctrl+C\n", name);
-    std::fflush(output);
     Session session(guid);
-    if (auto code = session.start(name))
-        return errorResult("StartTrace", code);
     Budget budget;
-    if (auto code = session.inspect(budget)) {
-        std::fprintf(output, "initial kernel_KiB=%llu lost_events=%lu lost_buffers=%lu\n", budget.peakKiB, budget.lost,
-                     budget.buffers);
-        return errorResult("ETW initial budget", code);
-    }
     Volume volume;
+    volume.churn = churn;
     EVENT_TRACE_LOGFILEW log{};
     log.LoggerName = name;
     log.ProcessTraceMode =
         PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD | PROCESS_TRACE_MODE_RAW_TIMESTAMP;
     log.Context = &volume;
     log.EventRecordCallback = countEvent;
-    auto stream = OpenTraceW(&log);
-    if (stream == INVALID_PROCESSTRACE_HANDLE)
-        return errorResult("OpenTrace", GetLastError());
+    TRACEHANDLE stream = INVALID_PROCESSTRACE_HANDLE;
+    if (tracing)
+        std::fprintf(output, "session=%ls duration_ms=10000 stop=Ctrl+C\n", name);
+    std::fflush(output);
+    const auto origin = calibrate(clock);
+    volume.from = origin.qpc;
+    volume.until = origin.qpc + 10 * hz.QuadPart;
+    if (tracing) {
+        if (auto code = session.start(name, profile))
+            return errorResult("StartTrace", code);
+        if (auto code = session.inspect(budget)) {
+            std::fprintf(output, "initial kernel_KiB=%llu lost_events=%lu lost_buffers=%lu\n", budget.peakKiB,
+                         budget.lost, budget.buffers);
+            return errorResult("ETW initial budget", code);
+        }
+        stream = OpenTraceW(&log);
+        if (stream == INVALID_PROCESSTRACE_HANDLE)
+            return errorResult("OpenTrace", GetLastError());
+    }
     // Subscribe before creating the child. Queue its start in ETW while obtaining the
     // original handles, then give the consumer an immutable pair of expected IDs.
     probe::Worker worker;
     if (verifyWorker) {
         if (const auto error = worker.start()) {
-            CloseTrace(stream);
+            if (tracing)
+                CloseTrace(stream);
             return errorResult("CreateProcess", error);
         }
         volume.worker.expected = worker.identity;
     }
     std::atomic<ULONG> readerStatus{ERROR_IO_PENDING};
     std::thread consumer;
-    try {
-        consumer = std::thread([&] {
-            auto input = stream;
-            readerStatus = ProcessTrace(&input, 1, nullptr, nullptr);
-        });
-    } catch (const std::system_error&) {
-        CloseTrace(stream);
-        return errorResult("ETW consumer", ERROR_NOT_ENOUGH_MEMORY);
+    if (tracing) {
+        try {
+            consumer = std::thread([&] {
+                auto input = stream;
+                readerStatus = ProcessTrace(&input, 1, nullptr, nullptr);
+            });
+        } catch (const std::system_error&) {
+            CloseTrace(stream);
+            return errorResult("ETW consumer", ERROR_NOT_ENOUGH_MEMORY);
+        }
     }
     ULONG poll{};
+    bool workOk = true;
     bool aligned = true;
     while (!interrupted && readerStatus == ERROR_IO_PENDING) {
         Sleep(100);
@@ -214,19 +253,31 @@ int measure(bool verifyWorker, std::FILE* output = stdout) {
             worker.poll();
         const auto now = calibrate(clock);
         aligned = origin.aligned(now, hz.QuadPart);
-        if (!aligned || now.reading.boot - origin.reading.boot >= 10s)
+        if (!aligned || (now.reading.boot - origin.reading.boot >= 10s && now.qpc >= volume.until))
             break;
-        poll = session.inspect(budget);
+        if (churn) {
+            for (unsigned i = 0; i < 16 && churn->launched < probe::ThreadTrial::target && !interrupted; ++i) {
+                if (!churn->launch()) {
+                    workOk = false;
+                    break;
+                }
+            }
+            if (!workOk)
+                break;
+        }
+        if (tracing)
+            poll = session.inspect(budget);
         if (poll)
             break;
     }
     const auto end = calibrate(clock);
-    const auto stop = session.inspect(budget, true);
+    const auto stop = tracing ? session.inspect(budget, true) : ERROR_SUCCESS;
     // A successful stop flushes the session. On a controller error, unblock ProcessTrace before joining.
     if (stop)
         CloseTrace(stream);
-    consumer.join();
-    if (!stop)
+    if (consumer.joinable())
+        consumer.join();
+    if (tracing && !stop)
         CloseTrace(stream);
     aligned = aligned && origin.aligned(end, hz.QuadPart);
     FILETIME kernel{}, user{};
@@ -239,7 +290,9 @@ int measure(bool verifyWorker, std::FILE* output = stdout) {
         std::fprintf(output, "probe_kernel_ms=%.2f probe_user_ms=%.2f peak_working_KiB=%zu\n",
                      cpuMs(kernel) - cpuMs(kernelBefore), cpuMs(user) - cpuMs(userBefore),
                      memory.PeakWorkingSetSize / 1024);
-    }
+    } else
+        return errorResult("Probe resource counters", GetLastError());
+    std::fprintf(output, "outside_window=%llu outside_switches=%llu\n", volume.outside, volume.outsideSwitches);
     std::fprintf(
         output,
         "elapsed_ms=%lld interrupted=%d aligned=%d kernel_peak_KiB=%llu lost_events=%lu lost_buffers=%lu "
@@ -254,19 +307,35 @@ int measure(bool verifyWorker, std::FILE* output = stdout) {
         return errorResult("ETW stop or budget", stop);
     if (poll)
         return errorResult("ETW query or budget", poll);
-    if (readerStatus)
-        return errorResult("ProcessTrace", readerStatus);
-    Properties check(guid);
-    const auto status = ControlTraceW(0, name, &check.data, EVENT_TRACE_CONTROL_QUERY);
-    if (status != ERROR_WMI_INSTANCE_NOT_FOUND)
-        return errorResult("Session still present or query failed", status);
-    std::fprintf(output, "session_gone=1\n");
-    const bool complete = aligned && volume.switches && !interrupted && end.reading.boot - origin.reading.boot >= 10s;
+    if (tracing) {
+        if (readerStatus)
+            return errorResult("ProcessTrace", readerStatus);
+        Properties check(guid);
+        const auto status = ControlTraceW(0, name, &check.data, EVENT_TRACE_CONTROL_QUERY);
+        if (status != ERROR_WMI_INSTANCE_NOT_FOUND)
+            return errorResult("Session still present or query failed", status);
+        std::fprintf(output, "session_gone=1\n");
+    }
+    const bool complete = aligned && !interrupted && end.reading.boot - origin.reading.boot >= 10s &&
+                          end.qpc >= volume.until && (profile == Profile::scheduler) == (volume.switches > 0) &&
+                          (threads || !volume.threads);
+    if (churn) {
+        const auto result = churn->check();
+        std::fprintf(output, "launched=%u matched_threads=%u repeated_tids=%u local_overflow=%d\n", churn->launched,
+                     result.matched, result.reused, int(churn->overflow));
+        if (!workOk || churn->overflow || churn->launched != probe::ThreadTrial::target ||
+            (threads && result.matched != churn->launched))
+            return 1;
+    }
     if (verifyWorker) {
         const auto& events = volume.worker;
-        const bool matched = complete && worker.valid() && events.matches(worker.before, worker.created, worker.after);
-        std::fprintf(output, "worker_match=%d skipped_lifetime_events=%u ambiguous=%d\n", int(matched), events.skipped,
-                     int(events.ambiguous));
+        const bool matched =
+            complete && worker.valid() &&
+            (!tracing || (threads ? events.matches(worker.before, worker.created, worker.after)
+                                  : events.matchesProcess(worker.before, worker.created, worker.after)));
+        if (tracing)
+            std::fprintf(output, "worker_match=%d skipped_lifetime_events=%u ambiguous=%d\n", int(matched),
+                         events.skipped, int(events.ambiguous));
         if (!matched)
             return 1;
     }
@@ -284,7 +353,19 @@ template <class Trial> bool runSeries(Trial trial) {
     }
     return true;
 }
-int series() {
+// Rotate each profile through each position to avoid always running the control first.
+constexpr std::array profiles{Profile::control, Profile::process, Profile::lifetimes, Profile::scheduler};
+template <class Trial> bool compareProfiles(Trial trial) {
+    for (unsigned phase = 0; phase < profiles.size(); ++phase) {
+        for (unsigned iteration = 0; iteration < profiles.size(); ++iteration) {
+            const unsigned index = (phase + iteration) % static_cast<unsigned>(profiles.size());
+            if (interrupted || !trial(phase, iteration, index))
+                return false;
+        }
+    }
+    return true;
+}
+int series(bool compare) {
     std::array<wchar_t, 32768> module{};
     const auto length = GetModuleFileNameW(nullptr, module.data(), static_cast<DWORD>(module.size()));
     if (!length || length >= module.size())
@@ -297,15 +378,19 @@ int series() {
         return failure("Create qualification report", ERROR_OPEN_FAILED);
     const std::unique_ptr<std::FILE, decltype(&std::fclose)> owner(output, &std::fclose);
     std::printf("Aggregate report: %ls\n", file.c_str());
-    const bool success = runSeries([&](unsigned phase, unsigned iteration) {
-        const bool worker = iteration != 0;
-        std::fprintf(output, "phase=%u trial=%u worker=%d\n", phase + 1, iteration + 1, int(worker));
+    const auto trial = [&](unsigned phase, unsigned iteration, unsigned index) {
+        const bool worker = compare || iteration != 0;
+        std::fprintf(output, "phase=%u trial=%u worker=%d profile=%u\n", phase + 1, iteration + 1, int(worker), index);
         if (std::fflush(output) || std::ferror(output))
             return false;
-        const int result = measure(worker, output);
+        auto churn = compare ? std::make_unique<probe::ThreadTrial>() : nullptr;
+        const int result = measure(worker, output, profiles[index], churn.get());
         std::fprintf(output, "trial_exit=%d\n", result);
         return !std::fflush(output) && !std::ferror(output) && !result;
-    });
+    };
+    const bool success =
+        compare ? compareProfiles(trial)
+                : runSeries([&](unsigned phase, unsigned iteration) { return trial(phase, iteration, 3); });
     return success ? 0 : 1;
 }
 
@@ -321,8 +406,12 @@ ULONG WINAPI fakeControl(TRACEHANDLE handle, LPCWSTR name, EVENT_TRACE_PROPERTIE
 ULONG WINAPI fakeStart(TRACEHANDLE* handle, LPCWSTR name, EVENT_TRACE_PROPERTIES* p) {
     if (std::wstring_view(name) == L"denied")
         return ERROR_ACCESS_DENIED;
+    const auto flags = std::wstring_view(name) == L"process" ? EVENT_TRACE_FLAG_PROCESS
+                       : std::wstring_view(name) == L"lifetimes"
+                           ? (EVENT_TRACE_FLAG_PROCESS | EVENT_TRACE_FLAG_THREAD)
+                           : (EVENT_TRACE_FLAG_PROCESS | EVENT_TRACE_FLAG_THREAD | EVENT_TRACE_FLAG_CSWITCH);
     if (p->Wnode.ClientContext != 1 || p->LogFileNameOffset || p->MaximumBuffers * p->BufferSize > budgetKiB ||
-        p->EnableFlags != (EVENT_TRACE_FLAG_PROCESS | EVENT_TRACE_FLAG_THREAD | EVENT_TRACE_FLAG_CSWITCH))
+        p->EnableFlags != static_cast<ULONG>(flags))
         return ERROR_INVALID_PARAMETER;
     *handle = 7;
     return ERROR_SUCCESS;
@@ -370,7 +459,7 @@ bool workerTest() {
         h.EventDescriptor.Version = 4;
         send(true, EVENT_TRACE_TYPE_START, 100);
         send(true, EVENT_TRACE_TYPE_END, 200);
-        if (events.matches(90, 110, 210))
+        if (events.matches(90, 110, 210) || !events.matchesProcess(90, 110, 210))
             return false;
         payload = {worker.identity.pid + 1, worker.identity.tid, 0};
         send(false, EVENT_TRACE_TYPE_START, 115); // same TID in a different process
@@ -396,6 +485,47 @@ bool workerTest() {
     return true;
 }
 
+bool churnTest() {
+    probe::ThreadTrial trial;
+    if (!trial.launch() || trial.launched != 1)
+        return false;
+    trial.references[0] = {35, 100, 150};
+    trial.references[1] = {35, 201, 300};
+    trial.launched = 2;
+    trial.observe({trial.pid + 1, 35}, 105, true);
+    trial.observe({trial.pid, 35}, 130, false);
+    trial.observe({trial.pid, 35}, 110, true);
+    trial.observe({trial.pid, 35}, 170, false);
+    trial.observe({trial.pid, 35}, 220, true);
+    if (trial.check().matched != 1)
+        return false;
+    trial.observe({trial.pid, 35}, 230, false);
+    const auto result = trial.check();
+    if (result.matched != 2 || result.reused != 1)
+        return false;
+    trial.references[1].before = 140;
+    if (trial.check().matched)
+        return false;
+    trial.references[1].before = 201;
+    trial.observe({trial.pid, 35}, 222, true);
+    if (trial.check().matched != 1)
+        return false;
+    trial.recorded = static_cast<unsigned>(trial.boundaries.size());
+    trial.observe({trial.pid, 35}, 300, false);
+    if (!trial.overflow || trial.check().matched)
+        return false;
+    unsigned order[4][4]{};
+    if (!compareProfiles(
+            [&](unsigned, unsigned position, unsigned profile) { return ++order[position][profile] == 1; }))
+        return false;
+    for (const auto& position : order)
+        for (auto count : position)
+            if (count != 1)
+                return false;
+    unsigned count{};
+    return !compareProfiles([&](unsigned, unsigned, unsigned) { return ++count != 7; }) && count == 7;
+}
+
 bool selfTest() {
     unsigned called{};
     if (!runSeries([&](unsigned phase, unsigned index) { return called++ == phase * 10 + index; }) || called != 20)
@@ -406,24 +536,34 @@ bool selfTest() {
     Budget budget;
     {
         Session denied({}, fakeControl);
-        if (denied.start(L"denied", fakeStart) != ERROR_ACCESS_DENIED)
+        if (denied.start(L"denied", Profile::scheduler, fakeStart) != ERROR_ACCESS_DENIED)
             return false;
     }
     if (stops)
         return false;
     {
         Session early({}, fakeControl);
-        if (early.start(L"trial", fakeStart))
+        if (early.start(L"trial", Profile::scheduler, fakeStart))
             return false;
     }
     if (stops != 1)
         return false;
     {
         Session normal({}, fakeControl);
-        if (normal.start(L"trial", fakeStart) || normal.inspect(budget) || normal.inspect(budget, true))
+        if (normal.start(L"trial", Profile::scheduler, fakeStart) || normal.inspect(budget) ||
+            normal.inspect(budget, true))
             return false;
     }
     if (stops != 2 || budget.peakKiB != 4096)
+        return false;
+    {
+        Session processes({}, fakeControl), lifetimes({}, fakeControl);
+        if (processes.start(L"control", Profile::control, fakeStart) != ERROR_INVALID_PARAMETER ||
+            processes.start(L"process", Profile::process, fakeStart) ||
+            lifetimes.start(L"lifetimes", Profile::lifetimes, fakeStart))
+            return false;
+    }
+    if (stops != 4)
         return false;
     EVENT_TRACE_PROPERTIES p{};
     p.BufferSize = 64;
@@ -446,6 +586,8 @@ bool selfTest() {
     Volume volume;
     EVENT_RECORD record{};
     record.UserContext = &volume;
+    volume.from = 200;
+    volume.until = 500;
     record.EventHeader.ProviderId = processId;
     record.EventHeader.TimeStamp.QuadPart = 400;
     record.EventHeader.EventDescriptor.Opcode = EVENT_TRACE_TYPE_START;
@@ -456,8 +598,12 @@ bool selfTest() {
     record.EventHeader.TimeStamp.QuadPart = 200;
     record.EventHeader.EventDescriptor.Opcode = contextSwitch;
     countEvent(&record);
-    return volume.starts == 1 && !volume.ends && volume.switches == 1 && volume.events == 3 && volume.first == 200 &&
-           volume.last == 400;
+    record.EventHeader.TimeStamp.QuadPart = 500;
+    countEvent(&record);
+    record.EventHeader.TimeStamp.QuadPart = 199;
+    countEvent(&record);
+    return volume.starts == 1 && !volume.ends && volume.switches == 1 && volume.events == 5 && volume.first == 199 &&
+           volume.last == 500 && volume.outside == 2 && volume.outsideSwitches == 2;
 }
 } // namespace
 int main(int argc, char** argv) {
@@ -467,15 +613,17 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (mode == "--self-test")
-        return selfTest() && workerTest() ? 0 : 1;
-    if (mode == "--arm" || mode == "--arm-worker" || mode == "--arm-series") {
+        return selfTest() && workerTest() && churnTest() ? 0 : 1;
+    if (mode == "--arm" || mode == "--arm-worker" || mode == "--arm-series" || mode == "--arm-compare") {
         if (!SetConsoleCtrlHandler(onInterrupt, TRUE))
             return failure("SetConsoleCtrlHandler", GetLastError());
-        return mode == "--arm-series" ? series() : measure(mode == "--arm-worker");
+        if (mode == "--arm-series" || mode == "--arm-compare")
+            return series(mode == "--arm-compare");
+        return measure(mode == "--arm-worker");
     }
     std::fputs("Use --self-test for a local worker and synthetic events. --arm and --arm-worker collect 10 seconds of "
                "system process and scheduler events. --arm-worker also checks a short worker's lifetime. --arm-series "
-               "runs two sets of ten trials.\n",
+               "runs two sets of ten trials. --arm-compare runs four rotations of four thread workloads.\n",
                stderr);
     return 2;
 }

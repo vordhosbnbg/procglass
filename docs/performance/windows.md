@@ -80,7 +80,7 @@ Two simultaneous transfer checks used a 64 MiB TCP stream from one loopback sock
 
 ### Optional trace qualification
 
-Build `procglass_windows_trace_probe` with a Windows testing preset. It is separate from the desktop and is never installed. `--self-test` launches one local 40 ms child. It uses a fake controller and synthetic ETW records carrying the child's real process and thread IDs. No arguments or an unknown option prints usage and returns 2 without starting a trace.
+Build `procglass_windows_trace_probe` with a Windows testing preset. It is separate from the desktop and is never installed. `--self-test` launches one local 40 ms child and one short thread. It uses a fake controller and synthetic ETW records carrying the child's real process and thread IDs. Synthetic thread trials exercise reordered events, missing and duplicate boundaries, overlapping lifetimes, TID reuse, interval cutoffs and local overflow. No arguments or an unknown option prints usage and returns 2 without starting a trace.
 
 Only on a machine authorized for system tracing, run the probe with `--arm` while the parallel build and short-worker workload are running. This requests ten seconds of system-wide process, thread and context switch events. Ctrl+C requests an early stop. The probe prints its unique session name before starting. It does not change privileges or reuse a logger. A failed start leaves other sessions alone. The [system trace provider](https://learn.microsoft.com/en-us/windows/win32/etw/configuring-and-starting-a-systemtraceprovider-session) can require additional permissions even for an account allowed to control ordinary sessions.
 
@@ -89,6 +89,10 @@ With `--arm`, the consumer counts headers and payload lengths without retaining 
 The alternative `--arm-worker` starts the same bounded session and one local 40 ms worker. It keeps both handles until the trace drains. The worker check uses only the fixed identity fields of classic [process](https://learn.microsoft.com/en-us/windows/win32/etw/process-typegroup1) and [thread](https://learn.microsoft.com/en-us/windows/win32/etw/thread-typegroup1) start and end records. The event header can name the creator. It holds only the expected IDs and four matched timestamps, discarding other identities immediately. It requires the process start to fall within the QPC bounds of process creation, the matching thread lifetime to fit inside the process lifetime, and the process end to precede the observed exit. Duplicate boundaries, truncated or unsupported lifetime schemas, missing start or stop, an unsuccessful child exit, lost data or an invalid clock all fail the check. No IDs are printed.
 
 The explicit `--arm-series` mode runs two phases of ten independent ten-second sessions. The first session of each phase counts events only. The other nine also check the controlled worker. Each session must stop and its unique name must disappear before the probe proceeds. A failure or Ctrl+C ends the series. Only the probe requires permission to trace. Launch the comparison workload separately under an ordinary account. Output goes to a new `etw-qualification-<probe PID>.txt` beside the executable and includes session names and aggregate statistics. CPU times are per-trial deltas. Peak working set is the high-water mark for the whole probe process to that point.
+
+Use `--arm-compare` for the [thread workload and provider comparison](#etw-provider-comparison). The same report and failure rules apply. There are four rotations of four ten-second trials. Profile 0 runs the workload without opening a trace. Profile 1 requests process lifetimes, profile 2 adds threads, and profile 3 adds context switches. The controller checks the child's process lifetime for each live profile and the initial thread for profiles 2 and 3. It also checks for unexpected thread and scheduler events when those flags are disabled.
+
+Beginning with 0.16.16, the controller fixes a ten-second QPC window immediately before requesting the session. `events`, `payload_bytes`, `first_ms` and `last_ms` cover all delivered records. The lifetime and switch counters and identity checks use event timestamps in the half-open window. `outside_window` and `outside_switches` count records and switches excluded by time. The window includes session startup, so a successful check establishes coverage for the controlled workers launched after subscription. It cannot establish complete coverage of all ten seconds.
 
 On this host the read-only `root/wmi` class definitions showed the same leading fields in versions 2 through 4. In a process record the pointer-sized key precedes the PID. A thread record starts with the PID and TID. The local version 3 disk schemas describe an issuing TID and an IRP in both initialization and completion events. None of the 17 `TcpIp*` or eight `UdpIp*` classes examined supplied an interface index, LUID or GUID. The self-test checks both pointer widths with synthetic payloads and genuine child handles. The live trials below exercise process and thread delivery. This diagnostic supplies no process-to-device joins.
 
@@ -110,9 +114,32 @@ Windows 11 Pro x64 build 26200, `windows-clang-release` 0.16.15, 2026-12-15. Bot
 
 All 20 clock checks passed and every stopped session returned `ERROR_WMI_INSTANCE_NOT_FOUND` on a query by its unique name. No lifetime schema was skipped in the 18 worker checks. The worker spends 40 ms asleep, with additional creation and shutdown time. The comparison covers its process and initial thread only. Background processes can start before or exit after the recorded interval, so totals alone cannot prove lifetime completeness.
 
-In every trial the last raw event timestamp fell roughly 100–139 ms beyond the reported elapsed time at the controller's stop request. The table counts all delivered events including session boundaries, and CPU includes startup and teardown divided by observed time to the stop request. These figures include the fixed costs of the ten-second trials. Use event timestamps to exclude the tail when joining to a selected interval. The event mix makes process and thread delivery without context switches the next comparison to run before enabling disk tracing.
+In every trial the last raw event timestamp fell roughly 100–139 ms beyond the reported elapsed time at the controller's stop request. The table counts all delivered events including session boundaries, and CPU includes startup and teardown divided by observed time to the stop request. These figures include the fixed costs of the ten-second trials. Use event timestamps to exclude the tail when joining to a selected interval. The high fraction of context switches prompted the comparison below.
 
 The ordinary sampler stayed active. Six more clean builds without tracing followed the six that overlapped the trace. Median end-to-end harness time including configure, build and the 20 short workers was 16.27 s with tracing and 16.99 s without. All traced runs came first, so these numbers cannot isolate tracing cost. The 500 ms process sampler recovered 43.31% of worker CPU with tracing and 42.73% without. At 100 ms it recovered 82.32% and 82.83%. The sampler used no ETW data. Its aggregate CPU history covered 86,150 of 86,162 ms and 84,535 of 84,552 ms respectively during the traced workloads. Those independent workers were load generators, separate from the 18 lifetime matches.
+
+### ETW provider comparison
+
+Windows 11 Pro x64 build 26200, `windows-clang-release` 0.16.16, 2026-12-15. Each profile ran once in each position. Every trial launched the same 40 ms child and created 1,250 short threads inside the probe, one at a time in groups of up to 16 per 100 ms poll. Each thread returned immediately. The controller bracketed creation and observed termination with QPC, validated the original handle and exit code, then released the handle to allow ID reuse. The consumer retained only start and end timestamps and TIDs for threads in the probe, with space for 2,564 boundaries. The test rejected overflow. No thread IDs were written to the report.
+
+After the consumer drained, the probe sorted observations by thread ID and timestamp. Each independent creation-to-exit interval had to contain exactly one ordered start and end for its TID in the probe process. Two intervals for the same TID had to be disjoint. The handle intervals supply ground truth for this check. A recorder for arbitrary applications would have to reconstruct lifetimes from the event stream alone.
+
+| [Four trials per profile](windows-etw-0.16.16.csv) | 0 · Untraced | 1 · Processes | 2 · Processes and threads | 3 · Including switches |
+| --- | ---: | ---: | ---: | ---: |
+| All delivered events | 0 | 3,954 | 39,712 | 482,940 |
+| Inside the ten-second windows | 0 | 892 | 24,393 | 460,193 |
+| Excluded by event timestamp | 0 | 3,062 | 15,319 | 22,747 |
+| Context switches inside the windows | 0 | 0 | 0 | 436,070 |
+| Controlled child process matches | — | 4 / 4 | 4 / 4 | 4 / 4 |
+| Controlled initial thread matches | — | — | 4 / 4 | 4 / 4 |
+| Short threads matched | — | — | 5,000 / 5,000 | 5,000 / 5,000 |
+| Short threads reusing a TID in the same trial | 464 | 393 | 629 | 484 |
+| Probe kernel / user CPU ms per second | 13.21 / 6.22 | 20.22 / 6.22 | 23.74 / 6.61 | 20.21 / 8.94 |
+| Peak observed kernel pool KiB | 0 | 2,048 | 2,048 | 2,048 |
+
+All 12 traces stopped cleanly. The clocks stayed aligned with no reported ETW event loss, real-time buffer loss, local overflow or skipped lifetime schemas. Across the two thread-enabled profiles, 1,113 of 10,000 short threads reused a TID within a trial. All matched. This tests repeated TIDs within one process. It leaves concurrent process families, PID reuse and TID reuse across different processes untested.
+
+**Use process and thread events for lifetime recording.** Omitting switches reduced the in-window event count by 94.7% in this workload and preserved all controlled matches. Reserve switches for execution timelines. A CPU saving was not established. The probe averaged 30.35 CPU ms/s with process and thread tracing and 29.14 ms/s with switches. These totals include the thread workload, polling, session startup and drain through the CPU reading. They exclude the final sort and comparison, child CPU and costs charged elsewhere. Four short trials with coarse CPU accounting and different background activity cannot resolve a small difference. The whole probe reached a peak working set of 12,340 KiB.
 
 ## WDDM process counters
 
