@@ -108,6 +108,51 @@ bool uncertainty(TraceDiskIo& trace) {
             return false;
     return true;
 }
+bool rundown(TraceDiskIo& trace) {
+    for (bool existing : {false, true}) {
+        for (bool surviving : {false, true}) {
+            trace.reset(100, 200, 220);
+            // The thread enumeration precedes its process at startup and
+            // follows it at shutdown. Real edges must still nest.
+            trace.record({existing ? 110 : 105, 5, 0, true, existing});
+            trace.record({existing ? 105 : 110, 5, 7, true, existing});
+            trace.record({surviving ? 210 : 190, 5, 0, false, surviving});
+            trace.record({surviving ? 215 : 185, 5, 7, false, surviving});
+            trace.disk({107, 1, 0, 7, 0, 0, false, true});
+            trace.disk({112, 1, 0, 7, 1, 512, false, false});
+            trace.disk({115, 2, 0, 7, 0, 0, true, true});
+            trace.disk({120, 2, 0, 7, 1, 512, true, false});
+            trace.disk({190, 3, 0, 7, 0, 0, true, true});
+            trace.disk({200, 3, 0, 7, 1, 512, true, false});
+            if (trace.finish() != TraceFailure::none || trace.transfers().size() != 2 ||
+                trace.transfers()[0].join != DiskJoin::unknownOwner || trace.lifetimes().ownerAt(7, 211))
+                return false;
+            const auto& transfer = trace.transfers()[1];
+            if (transfer.pid != 5 || transfer.join != DiskJoin::attributed ||
+                transfer.processStartRundown != existing || transfer.usedRundown != (existing || surviving))
+                return false;
+        }
+    }
+    // A real process exit and reuse must never be bridged by thread rundown.
+    trace.reset(100, 200, 220);
+    trace.record({104, 5, 7, true, true});
+    trace.record({105, 5, 0, true, true});
+    trace.record({140, 5, 0, false});
+    trace.record({142, 5, 0, true});
+    trace.record({203, 5, 0, false, true});
+    trace.record({206, 5, 7, false, true});
+    if (trace.finish() != TraceFailure::none || trace.lifetimes().ownerAt(7, 120) || trace.lifetimes().ownerAt(7, 180))
+        return false;
+    trace.reset(100, 200, 210);
+    trace.record({103, 5, 0, true, true});
+    trace.record({104, 5, 7, true, true});
+    trace.record({210, 5, 0, false, true});
+    trace.record({207, 5, 7, false, true});
+    if (trace.finish() != TraceFailure::none || trace.lifetimes().ownerAt(7, 124))
+        return false;
+    trace.reset(100, 200, 190);
+    return trace.finish() == TraceFailure::invalidWindow;
+}
 bool bounds(TraceDiskIo& trace) {
     trace.reset(0, 10);
     trace.disk({1, 2, UINT64_MAX, 1, 0, 1, true, false});
@@ -124,7 +169,7 @@ bool bounds(TraceDiskIo& trace) {
 } // namespace
 int main() {
     TraceDiskIo trace;
-    if (!decoding() || !generations(trace) || !uncertainty(trace) || !bounds(trace)) {
+    if (!decoding() || !generations(trace) || !uncertainty(trace) || !rundown(trace) || !bounds(trace)) {
         std::fputs("Disk ETW decoding or correlation failed\n", stderr);
         return 1;
     }

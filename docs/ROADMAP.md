@@ -58,6 +58,8 @@ Evaluate disk and network sources independently. Identify the process lifetime, 
 
 **Progress 2026-12-16 · 0.16.20** [Live physical disk qualification](performance/windows.md#live-physical-disk-qualification) passed six Clang Release sessions on Windows 11 Pro x64 build 26200. Physical ETW and PDH bytes agreed in all 24 disk and direction comparisons. Two NTFS disks yielded exact issuer, generation and sector coverage for 48 MiB of direct reads, 48 MiB of direct writes and 24 MiB of explicitly flushed buffered writes. Buffered rereads returned 24 MiB with no test-file physical reads. All 3,281 completions paired, but 710 lacked complete lifetime evidence. Ordinary access was denied. No losses, leaked sessions or leftover files were observed. Windows Clang Debug 33/33, Clang Release 34/34 in a separate build directory, Clang headless Debug and Release 23/23 each and MSVC headless Release 23/23 passed. Long-lived issuers, asynchronous writeback, native loss and rebind tests, desktop recording and network attribution remain open.
 
+**Progress 2026-12-16 · 0.16.21** Added [rundown evidence at recording boundaries](performance/windows.md#disk-attribution-at-recording-boundaries) to the lifetime and disk models. Synthetic checks cover both edges independently and together, differing enumeration times, PID reuse, missing observations and exclusion of post-window I/O. Windows Clang headless Debug, Release and MSVC headless Release each passed 23/23. Live boundary cases and deferred writeback attribution remain unverified.
+
 ### R-011 · Arm a bounded high-resolution Linux capture
 
 **Depends on** R-005, R-008. **Area** Tracing. Decide which additional detail is affordable during a bounded recording.

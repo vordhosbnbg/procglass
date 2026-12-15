@@ -34,6 +34,9 @@ void attribute(DiskTransfer& transfer, const DiskEvent& start, const TraceLifeti
     }
     transfer.pid = owner->pid;
     transfer.processStart = owner->begin;
+    transfer.processStartRundown = owner->startRundown;
+    const auto thread = lifetimes.threadAt(start.tid, start.stamp);
+    transfer.usedRundown = owner->startRundown || owner->endRundown || thread->startRundown || thread->endRundown;
     transfer.join = DiskJoin::attributed;
 }
 } // namespace
@@ -42,10 +45,12 @@ TraceDiskIo::TraceDiskIo() {
     events_.reserve(maxEvents);
     transfers_.reserve(maxEvents);
 }
-void TraceDiskIo::reset(std::int64_t from, std::int64_t until) {
+void TraceDiskIo::reset(std::int64_t from, std::int64_t until, std::optional<std::int64_t> lifetimeUntil) {
     from_ = from;
     until_ = until;
-    lifetimes_.reset(from, until);
+    lifetimes_.reset(from, lifetimeUntil.value_or(until));
+    if (from >= until || lifetimeUntil.value_or(until) < until)
+        lifetimes_.invalidate(TraceFailure::invalidWindow);
     events_.clear();
     transfers_.clear();
     finished_ = false;

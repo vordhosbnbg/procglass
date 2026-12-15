@@ -120,7 +120,7 @@ TraceFailure TraceLifetimes::finish() {
             open = &event;
         } else {
             if (open && !ambiguous && open->pid == event.pid)
-                lifetimes_.push_back({open->stamp, event.stamp, event.pid, event.tid});
+                lifetimes_.push_back({open->stamp, event.stamp, event.pid, event.tid, open->rundown, event.rundown});
             open = nullptr;
             ambiguous = false;
         }
@@ -152,8 +152,12 @@ std::optional<TraceLifetime> TraceLifetimes::ownerAt(std::uint32_t tid, std::int
     const auto thread = threadAt(tid, stamp);
     if (!thread)
         return {};
-    const auto process = processAt(thread->pid, thread->begin);
-    if (!process || thread->end > process->end)
+    // Rundown enumerates processes and threads separately. Only their observed
+    // intersection is evidence. A real birth or exit still constrains the
+    // entire matching edge of the thread, even across a reused PID.
+    const auto process = processAt(thread->pid, stamp);
+    if (!process || (thread->begin < process->begin && !(thread->startRundown && process->startRundown)) ||
+        (thread->end > process->end && !(thread->endRundown && process->endRundown)))
         return {};
     return process;
 }

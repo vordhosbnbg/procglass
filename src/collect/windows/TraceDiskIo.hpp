@@ -17,6 +17,8 @@ struct DiskTransfer {
     std::uint32_t disk{}, bytes{}, tid{}, pid{};
     bool write{};
     DiskJoin join{};
+    // With DCStart, processStart is a session-local observation, never a creation time.
+    bool processStartRundown{}, usedRundown{};
 };
 
 // One bounded capture including its lifetime evidence. A failed capture
@@ -25,7 +27,8 @@ class TraceDiskIo {
   public:
     static constexpr std::size_t maxEvents = 65536;
     TraceDiskIo();
-    void reset(std::int64_t from, std::int64_t until);
+    // Optional stop-time enumeration can arrive after the disk window.
+    void reset(std::int64_t from, std::int64_t until, std::optional<std::int64_t> lifetimeUntil = {});
     void record(TraceBoundary boundary) {
         lifetimes_.record(boundary);
     }

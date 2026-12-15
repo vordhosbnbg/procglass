@@ -12,10 +12,12 @@ struct TraceBoundary {
     std::int64_t stamp;
     std::uint32_t pid, tid;
     bool start;
+    bool rundown{}; // DCStart/DCEnd observe a live ID, not its birth or death.
 };
 struct TraceLifetime {
     std::int64_t begin, end;
     std::uint32_t pid, tid;
+    bool startRundown{}, endRundown{};
     bool operator==(const TraceLifetime&) const = default;
 };
 struct TraceGap {
