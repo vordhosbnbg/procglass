@@ -149,6 +149,32 @@ Boundaries with tied timestamps for one ID, conflicting starts, mismatched owner
 
 The recorder preallocates space for 131,072 fixed-size boundaries, 65,536 resulting intervals and 256 reported gaps, about 4.5 MiB on Windows x64. Exceeding either input limit invalidates the recording. Storage is reused on reset. Results are borrowed only during synchronous queries after finalization. Run `ctest --preset windows-clang-headless-release -R windows.trace-lifetimes` for deterministic checks including capacity, PID and TID reuse, event ordering, gaps and recovery.
 
+### Live lifetime reconstruction
+
+On a machine authorized for tracing, run the standalone Clang Release probe with `--arm-reconstruct`. It requests only process and thread events. The command runs up to eight ten-second sessions and stops on a failure or Ctrl+C. Each session launches 100 short copies of the probe in pairs, plus 1,250 short threads in the controller. The children inherit the probe's permission level. Use the same aggregate report location as `--arm-series`. No event payload, PID, TID, process name or command line is written to the report.
+
+The consumer records system-wide start and end boundaries in two bounded instances of `TraceLifetimes`. Neither instance sees the reference IDs or handle timings. After the stream drains, the second copy receives a deliberate gap from second two up to second three. Both copies are then finalized. The controller checks each observed child and initial thread against the original handles and QPC brackets. The handles were checked and closed during the workload so IDs could be reused. Each child must resolve to its own process generation. For the controller threads, the test requires a correct thread lifetime with unresolved process ownership because the controller predates the session.
+
+The comparison requires the second copy to preserve all controlled child joins before the gap, reject every affected generation and recover all complete child generations after the gap. A final untimed loss report must clear every result in that copy. The deliberate gap tests reconstruction using real records. It does not create kernel buffer pressure or establish when a genuine lost event occurred. A native ETW loss stops the trial before any joins are accepted.
+
+Windows 11 Pro x64 build 26200, `windows-clang-release` 0.16.18, 2026-12-16. The ordinary token returned access denied (5) before launching any workers. The elevated diagnostic completed [eight live trials](windows-etw-0.16.18.csv) with 98,572 events delivered, 30,073 outside the requested windows and 19,512 complete process or thread intervals reconstructed across the system. The checks below apply only to the independently observed workloads.
+
+| Check | Result |
+| --- | ---: |
+| Controlled child and initial thread mapped to the right process generation | 800 / 800 |
+| Reused child PIDs within one session | 1 |
+| Initial TIDs reused across different child PIDs | 6 |
+| Short controller threads matched with unresolved process generation | 10,000 / 10,000 |
+| Controller threads reusing a TID in the same session | 2,618 |
+| Earlier child joins preserved in the gap replay | 256 / 256 |
+| Affected child joins rejected | 144 / 144 |
+| Later child joins recovered | 400 / 400 |
+| Copies cleared after an untimed loss report | 8 / 8 |
+
+The reused PID occurred in trial six. One observation gives limited evidence about real PID reuse. Deterministic tests exercise multiple orderings and conflicts independently. The trials had no skipped lifetime schemas, overflows, observed clock failures or reported ETW event or buffer losses. Every session was queried after stopping and was gone.
+
+Peak observed kernel pool was 2,048 KiB and peak probe working set was 12,848 KiB. Median time to finalize both copies together was 0.548 ms across eight sessions (0.537–0.622 ms). The probe averaged 55.40 kernel and 13.41 user CPU ms/s over 80.387 seconds to the stop requests. This includes launching the workers and running the controller threads, plus trace teardown. It excludes child CPU, finalization and reference verification. The figures measure this diagnostic workload only.
+
 ## WDDM process counters
 
 Windows Clang Release 0.16.5, 2026-12-15. An RTX 3080 Ti with NVIDIA 616.64 exposed both Windows counter sets. At discovery, [GDI adapter enumeration](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dkmthk/nf-d3dkmthk-d3dkmtenumadapters2) matched the adapter LUID to its NVML catalog slot by PCI bus, device and function. This implementation supports unambiguous single-node adapters on PCI domain zero. It rejects physical indices other than zero and does not infer a match from adapter order. Multiple boards, linked adapters and driver replacement were not tested natively.

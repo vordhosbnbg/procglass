@@ -52,6 +52,8 @@ Evaluate disk and network sources independently. Identify the process lifetime, 
 
 **Progress 2026-12-16 · 0.16.17** Added [event-only lifetime reconstruction](performance/windows.md#event-only-lifetime-reconstruction) with bounded storage and timestamped process, thread and owner queries. Synthetic cases cover reordered boundaries, PID and TID reuse, ambiguous ownership, missing endpoints, delayed loss reports, overflow and fresh generations after gaps. Windows Clang headless Debug, Release and MSVC headless Release each passed 22/22. Live comparison against independent handles, loss recovery on real records and device attribution remain open.
 
+**Progress 2026-12-16 · 0.16.18** [Live lifetime reconstruction](performance/windows.md#live-lifetime-reconstruction) passed eight Clang Release trials on Windows 11 Pro x64 build 26200. Event-only reconstruction matched 800/800 child processes and initial threads, including one reused PID and six TIDs reused across child PIDs. All 10,000 short controller threads matched without claiming the unobserved controller generation. Injecting a gap into a second copy preserved 256 earlier joins, rejected 144 affected joins and recovered 400 later ones. All sessions closed without reported native loss. Windows Clang Debug 32/32, Clang Release 33/33 in a separate build directory, Clang headless Debug and Release 22/22 each and MSVC headless Release 22/22 passed. Native loss under pressure, resource joins and controlled multi-device tests remain open. The desktop does not arm a trace.
+
 ### R-011 · Arm a bounded high-resolution Linux capture
 
 **Depends on** R-005, R-008. **Area** Tracing. Decide which additional detail is affordable during a bounded recording.

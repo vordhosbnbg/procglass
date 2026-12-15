@@ -2,7 +2,7 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include "collect/windows/CaptureClock.hpp"
-#include "windowsTraceChurn.hpp"
+#include "windowsTraceReconstruction.hpp"
 #include <windows.h>
 
 #include <evntrace.h>
@@ -57,6 +57,7 @@ enum class Profile : ULONG {
 
 struct Volume {
     probe::ThreadTrial* churn{};
+    probe::Reconstruction* reconstruction{};
     LONGLONG from{}, until{LLONG_MAX};
     unsigned long long outside{}, outsideSwitches{};
     probe::WorkerEvents worker;
@@ -80,12 +81,19 @@ void WINAPI countEvent(EVENT_RECORD* record) {
         volume.outsideSwitches += thread && opcode == contextSwitch;
         return;
     }
-    if (volume.worker.expected.pid && (process || thread) &&
-        (opcode == EVENT_TRACE_TYPE_START || opcode == EVENT_TRACE_TYPE_END)) {
-        const auto owner = probe::decodeLifetime(*record, process, volume.worker.skipped);
-        volume.worker.observe(owner, process, opcode, qpc);
-        if (thread && volume.churn)
-            volume.churn->observe(owner, qpc, opcode == EVENT_TRACE_TYPE_START);
+    if ((process || thread) && (opcode == EVENT_TRACE_TYPE_START || opcode == EVENT_TRACE_TYPE_END)) {
+        if (auto* reconstruction = volume.reconstruction) {
+            const auto owner = probe::decodeLifetime(*record, process, reconstruction->skipped);
+            if (owner.pid && (process || owner.tid))
+                reconstruction->record({qpc, owner.pid, owner.tid, opcode == EVENT_TRACE_TYPE_START});
+            else if (owner.pid)
+                ++reconstruction->skipped;
+        } else if (volume.worker.expected.pid) {
+            const auto owner = probe::decodeLifetime(*record, process, volume.worker.skipped);
+            volume.worker.observe(owner, process, opcode, qpc);
+            if (thread && volume.churn)
+                volume.churn->observe(owner, qpc, opcode == EVENT_TRACE_TYPE_START);
+        }
     }
     if (process) {
         volume.starts += opcode == EVENT_TRACE_TYPE_START;
@@ -176,7 +184,7 @@ int failure(const char* operation, ULONG code, std::FILE* out = stderr) {
     return 1;
 }
 int measure(bool verifyWorker, std::FILE* output = stdout, Profile profile = Profile::scheduler,
-            probe::ThreadTrial* churn = nullptr) {
+            probe::ThreadTrial* churn = nullptr, probe::Reconstruction* reconstruction = nullptr) {
     const bool tracing = profile != Profile::control;
     const bool threads = profile == Profile::lifetimes || profile == Profile::scheduler;
     const auto errorResult = [&](const char* what, ULONG code) {
@@ -195,6 +203,8 @@ int measure(bool verifyWorker, std::FILE* output = stdout, Profile profile = Pro
     Budget budget;
     Volume volume;
     volume.churn = churn;
+    volume.reconstruction = reconstruction;
+    auto workload = reconstruction ? std::make_unique<probe::ReferenceWorkload>() : nullptr;
     EVENT_TRACE_LOGFILEW log{};
     log.LoggerName = name;
     log.ProcessTraceMode =
@@ -208,6 +218,8 @@ int measure(bool verifyWorker, std::FILE* output = stdout, Profile profile = Pro
     const auto origin = calibrate(clock);
     volume.from = origin.qpc;
     volume.until = origin.qpc + 10 * hz.QuadPart;
+    if (reconstruction)
+        reconstruction->begin(volume.from, volume.until, hz.QuadPart);
     if (tracing) {
         if (auto code = session.start(name, profile))
             return errorResult("StartTrace", code);
@@ -255,6 +267,10 @@ int measure(bool verifyWorker, std::FILE* output = stdout, Profile profile = Pro
         aligned = origin.aligned(now, hz.QuadPart);
         if (!aligned || (now.reading.boot - origin.reading.boot >= 10s && now.qpc >= volume.until))
             break;
+        if (workload && !workload->tick()) {
+            workOk = false;
+            break;
+        }
         if (churn) {
             for (unsigned i = 0; i < 16 && churn->launched < probe::ThreadTrial::target && !interrupted; ++i) {
                 if (!churn->launch()) {
@@ -319,6 +335,10 @@ int measure(bool verifyWorker, std::FILE* output = stdout, Profile profile = Pro
     const bool complete = aligned && !interrupted && end.reading.boot - origin.reading.boot >= 10s &&
                           end.qpc >= volume.until && (profile == Profile::scheduler) == (volume.switches > 0) &&
                           (threads || !volume.threads);
+    if (reconstruction) {
+        std::fprintf(output, "qpc_hz=%lld workload_ok=%d\n", hz.QuadPart, int(workOk));
+        return complete && workOk && reconstruction->verify(*workload, output) ? 0 : 1;
+    }
     if (churn) {
         const auto result = churn->check();
         std::fprintf(output, "launched=%u matched_threads=%u repeated_tids=%u local_overflow=%d\n", churn->launched,
@@ -365,7 +385,9 @@ template <class Trial> bool compareProfiles(Trial trial) {
     }
     return true;
 }
-int series(bool compare) {
+enum class Series { baseline, comparison, reconstruction };
+int series(Series mode) {
+    const bool compare = mode == Series::comparison;
     std::array<wchar_t, 32768> module{};
     const auto length = GetModuleFileNameW(nullptr, module.data(), static_cast<DWORD>(module.size()));
     if (!length || length >= module.size())
@@ -378,6 +400,19 @@ int series(bool compare) {
         return failure("Create qualification report", ERROR_OPEN_FAILED);
     const std::unique_ptr<std::FILE, decltype(&std::fclose)> owner(output, &std::fclose);
     std::printf("Aggregate report: %ls\n", file.c_str());
+    if (mode == Series::reconstruction) {
+        probe::Reconstruction recording;
+        for (unsigned trial = 1; trial <= 8 && !interrupted; ++trial) {
+            std::fprintf(output, "trial=%u profile=2\n", trial);
+            if (std::fflush(output) || std::ferror(output))
+                return 1;
+            const auto result = measure(false, output, Profile::lifetimes, nullptr, &recording);
+            std::fprintf(output, "trial_exit=%d\n", result);
+            if (std::fflush(output) || std::ferror(output) || result)
+                return 1;
+        }
+        return interrupted ? 1 : 0;
+    }
     const auto trial = [&](unsigned phase, unsigned iteration, unsigned index) {
         const bool worker = compare || iteration != 0;
         std::fprintf(output, "phase=%u trial=%u worker=%d profile=%u\n", phase + 1, iteration + 1, int(worker), index);
@@ -526,6 +561,57 @@ bool churnTest() {
     return !compareProfiles([&](unsigned, unsigned, unsigned) { return ++count != 7; }) && count == 7;
 }
 
+bool reconstructionTest() {
+    probe::Reconstruction replay;
+    Volume volume;
+    volume.reconstruction = &replay;
+    volume.from = 100;
+    volume.until = 1100;
+    replay.begin(volume.from, volume.until, 100);
+    EVENT_RECORD record{};
+    record.UserContext = &volume;
+    auto& header = record.EventHeader;
+    header.Flags = EVENT_HEADER_FLAG_CLASSIC_HEADER | EVENT_HEADER_FLAG_64_BIT_HEADER;
+    header.EventDescriptor.Version = 3;
+    header.ProcessId = 99;
+    header.ThreadId = 100;
+    std::array<DWORD, 3> payload{};
+    record.UserData = payload.data();
+    record.UserDataLength = sizeof(payload);
+    const auto send = [&](bool process, UCHAR opcode, LONGLONG qpc) {
+        header.ProviderId = process ? processId : threadId;
+        header.EventDescriptor.Opcode = opcode;
+        header.TimeStamp.QuadPart = qpc;
+        countEvent(&record);
+    };
+    const std::array<probe::ProcessReference, 3> refs{
+        {{{5, 6}, 110, 125, 150}, {{7, 6}, 280, 295, 320}, {{5, 8}, 420, 435, 460}}};
+    for (const auto& ref : refs) {
+        payload = {ref.identity.pid, ref.identity.tid, ref.identity.pid};
+        send(true, EVENT_TRACE_TYPE_DC_START, ref.before);
+        send(true, EVENT_TRACE_TYPE_END, ref.after - 2);
+        send(false, EVENT_TRACE_TYPE_START, ref.created - 1);
+        send(true, EVENT_TRACE_TYPE_START, ref.created - 2);
+        send(false, EVENT_TRACE_TYPE_END, ref.after - 3);
+    }
+    if (!replay.finish() || replay.clean.lifetimes().size() != 6)
+        return false;
+    const auto result = replay.checkProcesses(refs);
+    if (result.matched != 3 || result.beforeLoss != 1 || result.rejected != 1 || result.recovered != 1 ||
+        result.reusedPids != 1 || result.reusedTids != 1)
+        return false;
+    auto wrong = refs;
+    wrong[0].identity.tid = 8;
+    wrong[1].created = wrong[1].before;
+    wrong[2].after = wrong[2].created;
+    if (replay.checkProcesses(wrong).matched)
+        return false;
+    replay.begin(volume.from, volume.until, 100);
+    record.UserDataLength = 1;
+    send(false, EVENT_TRACE_TYPE_START, 130);
+    return !replay.finish() && replay.clean.failure() == TraceFailure::schema;
+}
+
 bool selfTest() {
     unsigned called{};
     if (!runSeries([&](unsigned phase, unsigned index) { return called++ == phase * 10 + index; }) || called != 20)
@@ -613,17 +699,21 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (mode == "--self-test")
-        return selfTest() && workerTest() && churnTest() ? 0 : 1;
-    if (mode == "--arm" || mode == "--arm-worker" || mode == "--arm-series" || mode == "--arm-compare") {
+        return selfTest() && workerTest() && churnTest() && reconstructionTest() ? 0 : 1;
+    if (mode == "--arm" || mode == "--arm-worker" || mode == "--arm-series" || mode == "--arm-compare" ||
+        mode == "--arm-reconstruct") {
         if (!SetConsoleCtrlHandler(onInterrupt, TRUE))
             return failure("SetConsoleCtrlHandler", GetLastError());
         if (mode == "--arm-series" || mode == "--arm-compare")
-            return series(mode == "--arm-compare");
+            return series(mode == "--arm-compare" ? Series::comparison : Series::baseline);
+        if (mode == "--arm-reconstruct")
+            return series(Series::reconstruction);
         return measure(mode == "--arm-worker");
     }
     std::fputs("Use --self-test for a local worker and synthetic events. --arm and --arm-worker collect 10 seconds of "
                "system process and scheduler events. --arm-worker also checks a short worker's lifetime. --arm-series "
-               "runs two sets of ten trials. --arm-compare runs four rotations of four thread workloads.\n",
+               "runs two sets of ten trials. --arm-compare runs four rotations of four thread workloads. "
+               "--arm-reconstruct checks eight ten-second process and thread recordings with 100 workers each.\n",
                stderr);
     return 2;
 }
