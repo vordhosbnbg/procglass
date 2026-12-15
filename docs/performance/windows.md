@@ -131,6 +131,14 @@ On RTX 3080 Ti / 616.64, the Direct3D probe captured 61 °C at 10.006 s. The sep
 - Disk temperature remains unavailable. The [storage temperature descriptor](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ns-winioctl-storage_temperature_data_descriptor) can describe several sensors. No standby-safe, per-disk mapping was verified. The temperature path made zero storage queries. Physical spin-ups were not instrumented.
 - Synthetic checks cover selection, disabled sensors, failed reads, suspend, late polls and invalidation. Physical suspend, removal and a second GPU remain untested.
 
+### Disk power observations
+
+The standalone `procglass_windows_power_probe --measure` records 30 seconds without ProcGlass and 30 seconds with the default Windows recorder. The observer reads [DEVPKEY_Device_PowerData](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/devpkey-device-powerdata) from the Plug and Play device tree. It never requests a device power change. It checks the device instance ID before accepting a reading. The program labels disks by enumeration order for this run only. Ordinals are unrelated to physical disk numbers.
+
+Each phase takes one initial reading and 120 more at 250 ms intervals. It counts observed transitions from D1, D2 or D3 to D0 on consecutive valid readings. An unknown power state, missed polling period or changed device interrupts the sequence and makes the trial incomplete. The [most recent Windows power state](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/ns-wdm-cm_power_data_s) can miss brief transitions and does not directly measure spindle rotation or internal controller power saving. No standby policy was changed.
+
+Windows 11 x64, 2026-12-15. An initial PowerShell survey using the PnP cmdlets missed 19 of 93 baseline readings and two of 93 with the recorder. The native Windows Clang Release trial used `CM_Get_DevNode_PropertyW` with the instance ID check. All three disks reported D0 on every poll, 121 readings per disk in each phase. The default recorder captured 29,905 ms. Separate physical disk counters advanced by 566 transfers on disk 1 and zero on disks 0 and 2 across both phases. A repeat under MSVC headless Release during other builds also recorded 726 valid D0 readings, no transitions and 29,900 ms of recorder history. Disk 1 advanced by 2,122 transfers, disks 0 and 2 by zero. Zero transfers on a disk does not show that it was in standby. The host supplied no low-power interval from which to test wakeup.
+
 ## Collection
 
 The 0.13.28 sampler probe starts the production recorder with process capture enabled. Its main thread sleeps on standard input until after the build completes. It then requests one owned publication, destroys the recorder, and counts historical process names beginning with the given prefix. This measures a delayed reader without a running tray or renderer.

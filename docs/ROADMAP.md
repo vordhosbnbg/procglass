@@ -30,6 +30,8 @@ Evaluate CPU scheduling delay, memory pressure and I/O contention independently.
 
 **Progress 2026-12-15 · 0.16.7** Added sampled ready threads, low physical memory notification and per-disk outstanding requests to the interval inspector. [Controlled contention and cost results](performance/windows.md#windows-diagnostics) distinguish busy and queued CPU and disk work. The low-memory path passed synthetic on, off and missing cases. A native 64 MiB page-touch trial left it clear. A real low-memory trial remains open on an isolated host. Windows Clang Debug 29/29, Release 30/30, Explorer shell registration and MSVC headless Release 19/19 passed. This host has no Linux runtime.
 
+**Progress 2026-12-15 · 0.16.14** The [disk power probe](performance/windows.md#disk-power-observations) measured three devices without changing standby policy. All 1,452 native readings across the Clang and MSVC trials were D0. No transition was observed. This leaves the physical standby and spin-up check open, along with a positive low-memory test on an isolated host. Windows Clang Release 32/32, Debug 31/31, MSVC package 31/31 and MSVC headless Release 21/21 passed, including synthetic power transitions and a missing sample. Linux was unavailable.
+
 ### R-082 · Attribute Windows disk and network traffic to jobs by device
 
 **Depends on** R-034, R-071, R-080. **Area** Windows I/O capture and contributors.
