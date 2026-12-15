@@ -84,7 +84,7 @@ class Worker {
   public:
     Identity identity;
     LONGLONG before{}, created{}, after{};
-    DWORD start(wchar_t* arguments = nullptr, HANDLE inherited = nullptr) {
+    DWORD start(wchar_t* arguments = nullptr, HANDLE inherited = nullptr, HANDLE file = nullptr) {
         std::array<wchar_t, 32768> path{};
         const auto length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
         if (!length || length >= path.size())
@@ -101,8 +101,10 @@ class Worker {
         const std::unique_ptr<std::remove_pointer_t<LPPROC_THREAD_ATTRIBUTE_LIST>,
                               decltype(&DeleteProcThreadAttributeList)>
             attributes(startup.lpAttributeList, &DeleteProcThreadAttributeList);
-        if (inherited && !UpdateProcThreadAttribute(attributes.get(), 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &inherited,
-                                                    sizeof(inherited), nullptr, nullptr))
+        std::array<HANDLE, 2> handles{inherited, file};
+        if (inherited &&
+            !UpdateProcThreadAttribute(attributes.get(), 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles.data(),
+                                       file ? sizeof(handles) : sizeof(HANDLE), nullptr, nullptr))
             return GetLastError();
         PROCESS_INFORMATION info{};
         wchar_t command[] = L"procglass_windows_trace_probe.exe --worker";

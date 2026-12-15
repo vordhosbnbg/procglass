@@ -21,12 +21,49 @@ inline bool stableCounters(const DeviceCounters& first, const DeviceCounters& la
            last.written >= first.written;
 }
 
+// The writer is known from the controlled workload. Physical issuer identity
+// is obtained independently from the transfer and its lifetime evidence.
+struct WritebackCheck {
+    TraceLifetime writer{};
+    DWORD writerTid{};
+    std::uint64_t byWriter{}, byHolder{}, byOther{}, otherRundown{}, unknown{};
+    std::uint64_t duringWrite{}, deferred{}, duringFlush{}, afterExit{};
+    LONGLONG earliest{};
+    void add(const DiskTransfer& io, const DiskReference& ref, const TraceLifetime& holder, DWORD holderTid,
+             std::uint64_t bytes) {
+        if (io.join != DiskJoin::attributed || io.issued < ref.writeBegin) {
+            unknown += bytes;
+            return;
+        }
+        if (io.pid == writer.pid && io.processStart == writer.begin && io.tid == writerTid)
+            byWriter += bytes;
+        else if (io.pid == holder.pid && io.processStart == holder.begin && io.tid == holderTid)
+            byHolder += bytes;
+        else {
+            byOther += bytes;
+            if (io.usedRundown)
+                otherRundown += bytes;
+        }
+        if (io.issued < ref.writeEnd)
+            duringWrite += bytes;
+        else if (io.issued < ref.flushBegin)
+            deferred += bytes;
+        else
+            duringFlush += bytes;
+        if (io.issued >= writer.end)
+            afterExit += bytes;
+        if (!earliest || io.issued < earliest)
+            earliest = io.issued;
+    }
+};
+
 // Compare the physical address range to the independently measured file
 // extents. Count each 512-byte sector only once to expose holes and repeats.
 struct DirectionCheck {
     std::uint64_t total{}, file{}, issuer{}, wrongOwner{}, unresolved{};
     std::bitset<largeBytes / 512> covered;
-    bool add(const DiskTransfer& io, const DiskReference& ref, const TraceLifetime& process, DWORD tid) {
+    bool add(const DiskTransfer& io, const DiskReference& ref, const TraceLifetime& process, DWORD tid,
+             WritebackCheck* writeback = nullptr) {
         if (io.completed < ref.writeBegin || io.completed > ref.flushEnd)
             return true;
         std::uint64_t logical{};
@@ -36,16 +73,21 @@ struct DirectionCheck {
             if (last > first) {
                 const auto length = last - first;
                 file += length;
-                if (io.join != DiskJoin::attributed)
+                if (writeback)
+                    writeback->add(io, ref, process, tid, length);
+                else if (io.join != DiskJoin::attributed)
                     unresolved += length;
                 else if (io.pid != process.pid || io.processStart != process.begin || io.tid != tid)
                     wrongOwner += length;
-                else if (io.issued >= (io.write ? ref.writeBegin : ref.readBegin) &&
-                         io.completed <= (io.write ? ref.flushEnd : ref.readEnd)) {
+                if (writeback ||
+                    (io.join == DiskJoin::attributed && io.pid == process.pid && io.processStart == process.begin &&
+                     io.tid == tid && io.issued >= (io.write ? ref.writeBegin : ref.readBegin) &&
+                     io.completed <= (io.write ? ref.flushEnd : ref.readEnd))) {
                     const auto offset = logical + (first - range.begin);
                     if (offset % 512 || length % 512 || offset + length > largeBytes)
                         return false;
-                    issuer += length;
+                    if (!writeback)
+                        issuer += length;
                     for (auto sector = offset / 512; sector < (offset + length) / 512; ++sector)
                         covered.set(static_cast<std::size_t>(sector));
                 }
@@ -59,7 +101,7 @@ struct DirectionCheck {
     }
 };
 
-enum class DiskScenario { standard, boundaries };
+enum class DiskScenario { standard, boundaries, writeback };
 
 struct DiskTrial {
     DeviceNames names;
@@ -73,19 +115,25 @@ struct DiskTrial {
     std::FILE* output{};
 
     DiskScenario scenario{};
+    Writeback writeback{};
     unsigned processSnapshots[2]{}, threadSnapshots[2]{};
     bool rundown() const {
         return scenario != DiskScenario::standard;
     }
     bool startWorker(unsigned i) {
         auto& t = targets[i];
-        return t.worker.start(t.drive, t.device, (trial + i) % 2 ? smallBytes : largeBytes, cached, t.before, t.after);
+        return t.worker.start(t.drive, t.device, (trial + i) % 2 ? smallBytes : largeBytes, cached, t.before, t.after,
+                              writeback);
     }
     bool prepare(char a, char b, unsigned index, std::FILE* report, DiskScenario mode = DiskScenario::standard) {
         scenario = mode;
         output = report;
         trial = index;
-        cached = !rundown() && trial % 3 == 0;
+        cached = (!rundown() && trial % 3 == 0) || scenario == DiskScenario::writeback;
+        if (scenario == DiskScenario::writeback) {
+            constexpr std::array phases{Writeback::waitWithWriter, Writeback::flushAfterExit, Writeback::waitAfterExit};
+            writeback = phases[(trial - 1) % phases.size()];
+        }
         targets[0].drive = a;
         targets[1].drive = b;
         for (auto& target : targets) {
@@ -231,14 +279,47 @@ struct DiskTrial {
             ref.writeBegin < counterBegin || ref.flushEnd >= counterEnd || ref.writeBegin >= ref.writeEnd ||
             ref.writeEnd > ref.readBegin || ref.readBegin >= ref.readEnd || ref.readEnd > ref.flushEnd)
             return false;
+        WritebackCheck evidence{*process, tid};
+        if (ref.writeback != writeback || ref.flushBegin < ref.readEnd || ref.flushBegin > ref.flushEnd)
+            return false;
+        if (separateWriter(writeback)) {
+            const auto writer = trace.ownerAt(ref.writer.tid, ref.writeBegin);
+            if (!writer || writer->pid != ref.writer.pid || writer->begin < ref.writerBefore ||
+                writer->begin > ref.writerCreated || writer->end > ref.writerExited || writer->startRundown ||
+                writer->endRundown || ref.writerExited > ref.readBegin ||
+                trace.ownerAt(ref.writer.tid, ref.writeEnd) != writer || writer->pid == pid)
+                return false;
+            evidence.writer = *writer;
+            evidence.writerTid = ref.writer.tid;
+        }
         std::array<DirectionCheck, 2> check{};
         for (const auto& io : recording.transfers()) {
             if (io.disk != target.device.disk || io.completed < counterBegin || io.completed >= counterEnd)
                 continue;
             auto& direction = check[io.write];
             direction.total += io.bytes;
-            if (!direction.add(io, ref, *process, tid))
+            if (!direction.add(io, ref, *process, tid, io.write && writeback != Writeback::none ? &evidence : nullptr))
                 return false;
+        }
+        if (writeback != Writeback::none) {
+            const auto& writes = check[1];
+            const bool covered = writes.file == w.expected && writes.covered.count() * 512 == w.expected;
+            exact = exact && covered && !evidence.unknown;
+            const auto millis = [&](LONGLONG tick) { return 1000. * (tick - ref.writeEnd) / frequency; };
+            std::fprintf(output,
+                         "target=%u disk=%lu mode=%u requested=%u extents=%u pdh_read=%llu etw_read=%llu "
+                         "file_read=%llu pdh_write=%llu etw_write=%llu file_write=%llu unique_bytes=%zu "
+                         "writer_bytes=%llu holder_bytes=%llu other_bytes=%llu other_rundown=%llu "
+                         "unknown_bytes=%llu during_write=%llu deferred=%llu during_flush=%llu "
+                         "after_exit=%llu exit_ms=%.3f flush_ms=%.3f first_issue_ms=%.3f covered=%d\n",
+                         index, target.device.disk, unsigned(writeback), w.expected, ref.layout.count,
+                         target.last.read - target.first.read, check[0].total, check[0].file,
+                         target.last.written - target.first.written, writes.total, writes.file,
+                         writes.covered.count() * 512, evidence.byWriter, evidence.byHolder, evidence.byOther,
+                         evidence.otherRundown, evidence.unknown, evidence.duringWrite, evidence.deferred,
+                         evidence.duringFlush, evidence.afterExit, millis(evidence.writer.end), millis(ref.flushBegin),
+                         evidence.earliest ? millis(evidence.earliest) : 0., int(covered));
+            return true;
         }
         for (unsigned i = 0; i < 2; ++i) {
             const auto& c = check[i];

@@ -403,7 +403,7 @@ template <class Trial> bool compareProfiles(Trial trial) {
     }
     return true;
 }
-enum class Series { baseline, comparison, reconstruction, disk, diskEdges };
+enum class Series { baseline, comparison, reconstruction, disk, diskEdges, writeback };
 int series(Series mode, char a = 0, char b = 0) {
     const bool compare = mode == Series::comparison;
     std::array<wchar_t, 32768> module{};
@@ -418,9 +418,11 @@ int series(Series mode, char a = 0, char b = 0) {
         return failure("Create qualification report", ERROR_OPEN_FAILED);
     const std::unique_ptr<std::FILE, decltype(&std::fclose)> owner(output, &std::fclose);
     std::printf("Aggregate report: %ls\n", file.c_str());
-    if (mode == Series::disk || mode == Series::diskEdges) {
-        const auto scenario = mode == Series::disk ? probe::DiskScenario::standard : probe::DiskScenario::boundaries;
-        const unsigned trials = mode == Series::disk ? 6 : 4;
+    if (mode == Series::disk || mode == Series::diskEdges || mode == Series::writeback) {
+        const auto scenario = mode == Series::disk        ? probe::DiskScenario::standard
+                              : mode == Series::diskEdges ? probe::DiskScenario::boundaries
+                                                          : probe::DiskScenario::writeback;
+        const unsigned trials = mode == Series::diskEdges ? 4 : 6;
         bool directExact = true;
         for (unsigned trial = 1; trial <= trials && !interrupted; ++trial) {
             probe::DiskTrial recording;
@@ -433,7 +435,7 @@ int series(Series mode, char a = 0, char b = 0) {
             std::fprintf(output, "trial_exit=%d\n", status);
             if (std::fflush(output) || std::ferror(output) || status)
                 return 1;
-            if (!recording.cached)
+            if (!recording.cached || mode == Series::writeback)
                 directExact = directExact && recording.exact;
         }
         // Preserve negative attribution results even for a complete recording.
@@ -688,6 +690,35 @@ bool boundaryTest() {
     return !lifetimes.ownerAt(5, 103) && lifetimes.ownerAt(5, 600) == TraceLifetime{104, 1110, 3, 0, true, true};
 }
 
+bool writebackTest() {
+    probe::DiskReference ref{};
+    ref.writeBegin = 100;
+    ref.writeEnd = 120;
+    ref.flushBegin = 200;
+    ref.flushEnd = 230;
+    ref.layout.count = 1;
+    ref.layout.ranges[0] = {1024, 3072};
+    const TraceLifetime holder{50, 240, 1, 0};
+    probe::WritebackCheck evidence{{90, 130, 2, 0}, 12};
+    probe::DirectionCheck check;
+    DiskTransfer io{110, 115, 90, 1024, 0, 512, 12, 2, true, DiskJoin::attributed};
+    if (!check.add(io, ref, holder, 8, &evidence))
+        return false;
+    io = {150, 160, 40, 1536, 0, 512, 4, 3, true, DiskJoin::attributed, true, true};
+    if (!check.add(io, ref, holder, 8, &evidence))
+        return false;
+    io = {210, 215, 50, 2048, 0, 512, 8, 1, true, DiskJoin::attributed};
+    if (!check.add(io, ref, holder, 8, &evidence))
+        return false;
+    io = {0, 220, 0, 2560, 0, 512, 10, 0, true, DiskJoin::missingStart};
+    if (!check.add(io, ref, holder, 8, &evidence))
+        return false;
+    return check.file == 2048 && check.covered.count() == 4 && evidence.byWriter == 512 && evidence.byHolder == 512 &&
+           evidence.byOther == 512 && evidence.otherRundown == 512 && evidence.unknown == 512 &&
+           evidence.duringWrite == 512 && evidence.deferred == 512 && evidence.duringFlush == 512 &&
+           evidence.afterExit == 1024 && evidence.earliest == 110;
+}
+
 bool diskTest() {
     Session disk({}, fakeControl);
     if (disk.start(L"disk", Profile::disk, fakeStart))
@@ -813,16 +844,22 @@ bool selfTest() {
 }
 } // namespace
 int main(int argc, char** argv) {
+    if (argc == 4 && std::string_view(argv[1]) == "--disk-fill")
+        return probe::writeChild(argv[2], argv[3]);
     if (argc == 4 && std::string_view(argv[1]) == "--disk-worker")
         return probe::diskChild(argv[2], argv[3]);
-    if (argc == 4 && (std::string_view(argv[1]) == "--arm-disk" || std::string_view(argv[1]) == "--arm-disk-edges")) {
+    if (argc == 4 && (std::string_view(argv[1]) == "--arm-disk" || std::string_view(argv[1]) == "--arm-disk-edges" ||
+                      std::string_view(argv[1]) == "--arm-writeback")) {
         if (std::string_view(argv[2]).size() != 1 || std::string_view(argv[3]).size() != 1 ||
             !probe::validDrive(argv[2][0]) || !probe::validDrive(argv[3][0]) || argv[2][0] == argv[3][0])
             return 2;
         if (!SetConsoleCtrlHandler(onInterrupt, TRUE))
             return failure("SetConsoleCtrlHandler", GetLastError());
-        return series(std::string_view(argv[1]) == "--arm-disk" ? Series::disk : Series::diskEdges, argv[2][0],
-                      argv[3][0]);
+        const auto action = std::string_view(argv[1]);
+        return series(action == "--arm-disk"         ? Series::disk
+                      : action == "--arm-disk-edges" ? Series::diskEdges
+                                                     : Series::writeback,
+                      argv[2][0], argv[3][0]);
     }
     if (argc == 4 && std::string_view(argv[1]) == "--disk-check") {
         for (int i = 2; i < 4; ++i) {
@@ -841,8 +878,10 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (mode == "--self-test")
-        return selfTest() && workerTest() && churnTest() && reconstructionTest() && diskTest() && boundaryTest() ? 0
-                                                                                                                 : 1;
+        return selfTest() && workerTest() && churnTest() && reconstructionTest() && diskTest() && boundaryTest() &&
+                       writebackTest()
+                   ? 0
+                   : 1;
     if (mode == "--arm" || mode == "--arm-worker" || mode == "--arm-series" || mode == "--arm-compare" ||
         mode == "--arm-reconstruct") {
         if (!SetConsoleCtrlHandler(onInterrupt, TRUE))
@@ -858,7 +897,8 @@ int main(int argc, char** argv) {
                "runs two sets of ten trials. --arm-compare runs four rotations of four thread workloads. "
                "--arm-reconstruct checks eight ten-second process and thread recordings with 100 workers each. "
                "--disk-check C E checks two fixed NTFS volumes. --arm-disk C E requests six ten-second recordings "
-               "using two new delete-on-close files per trial. --arm-disk-edges C E tests four boundary trials.\n",
+               "using two new delete-on-close files per trial. --arm-disk-edges C E tests four boundary trials. "
+               "--arm-writeback C E tests six cached writeback trials.\n",
                stderr);
     return 2;
 }

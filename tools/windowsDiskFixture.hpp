@@ -105,7 +105,17 @@ inline bool locate(HANDLE file, const VolumeBinding& device, unsigned length, La
 
 // An unnamed mapping is inherited only by the controlled child. No paths,
 // offsets or IDs are serialized to the aggregate report.
+enum class Writeback { none, waitWithWriter, flushAfterExit, waitAfterExit };
+inline bool separateWriter(Writeback mode) {
+    return mode == Writeback::flushAfterExit || mode == Writeback::waitAfterExit;
+}
 struct DiskReference {
+    Writeback writeback{};
+    GUID fileToken{};
+    char drive{};
+    unsigned length{};
+    Identity writer{};
+    LONGLONG writerBefore{}, writerCreated{}, writerExited{}, flushBegin{};
     VolumeBinding device;
     Layout layout;
     LONGLONG writeBegin{}, writeEnd{}, readBegin{}, readEnd{}, flushEnd{};
@@ -131,19 +141,93 @@ struct FreePages {
     }
 };
 
-inline bool exerciseFile(DiskReference& ref, char letter, unsigned length, bool cached) {
-    ref.stage = 1;
-    const auto target = binding(letter);
-    if (!target || *target != ref.device || (length != smallBytes && length != largeBytes))
-        return false;
-    GUID guid{};
+inline void fillBlock(unsigned char* data) {
+    for (unsigned i = 0; i < blockBytes; ++i)
+        data[i] = static_cast<unsigned char>(i * 31u + i / 53u);
+}
+inline bool writeBlocks(HANDLE file, DiskReference& ref, unsigned char* data) {
+    ref.writeBegin = ticks();
+    for (unsigned offset = 0; offset < ref.length; offset += blockBytes) {
+        DWORD done{};
+        std::memcpy(data, &offset, sizeof(offset));
+        if (!WriteFile(file, data, blockBytes, &done, nullptr) || done != blockBytes)
+            return false;
+    }
+    ref.writeEnd = ticks();
+    return true;
+}
+inline HANDLE parseHandle(std::string_view text) {
+    std::uintptr_t value{};
+    const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || !value)
+        return nullptr;
+    return reinterpret_cast<HANDLE>(value);
+}
+inline std::wstring fixtureName(char letter, const GUID& guid) {
     wchar_t text[40]{};
-    if (FAILED(CoCreateGuid(&guid)) || !StringFromGUID2(guid, text, 40))
-        return false;
+    if (!StringFromGUID2(guid, text, 40))
+        return {};
     std::wstring name = L"A:\\ProcGlass-";
     name[0] = letter;
     name += text;
     name += L".tmp";
+    return name;
+}
+
+// Only the new empty fixture file and its anonymous reference mapping are
+// inherited. The writer never opens a path supplied on the command line.
+inline int writeChild(std::string_view mapping, std::string_view handle) {
+    const auto view = mapReference(parseHandle(mapping));
+    const auto file = parseHandle(handle);
+    if (!view || !separateWriter(view->writeback) || !validDrive(view->drive) || view->stage != 3 ||
+        (view->length != smallBytes && view->length != largeBytes) || !file || GetFileType(file) != FILE_TYPE_DISK)
+        return 2;
+    std::array<wchar_t, 256> path{};
+    LARGE_INTEGER size{};
+    const auto n = GetFinalPathNameByHandleW(file, path.data(), static_cast<DWORD>(path.size()), FILE_NAME_OPENED);
+    if (!n || n >= path.size() ||
+        std::wstring_view(path.data(), n) != L"\\\\?\\" + fixtureName(view->drive, view->fileToken) ||
+        !GetFileSizeEx(file, &size) || size.QuadPart != 0)
+        return 1;
+    std::array<unsigned char, blockBytes> data{};
+    fillBlock(data.data());
+    return writeBlocks(file, *view, data.data()) ? 0 : 1;
+}
+
+inline bool delegateWrite(DiskReference& ref, HANDLE mapping, HANDLE file) {
+    if (!SetHandleInformation(file, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) ||
+        !SetHandleInformation(mapping, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT))
+        return false;
+    wchar_t args[128]{};
+    if (swprintf_s(args, L"procglass_windows_trace_probe.exe --disk-fill %llu %llu",
+                   static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(mapping)),
+                   static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(file))) < 0)
+        return false;
+    Worker writer;
+    if (writer.start(args, mapping, file))
+        return false;
+    writer.poll(3000);
+    if (!writer.valid())
+        return false;
+    ref.writer = writer.identity;
+    ref.writerBefore = writer.before;
+    ref.writerCreated = writer.created;
+    ref.writerExited = writer.after;
+    return true;
+}
+
+inline bool exerciseFile(DiskReference& ref, HANDLE mapping, char letter, unsigned length, bool cached) {
+    ref.stage = 1;
+    const auto target = binding(letter);
+    if (!target || *target != ref.device || (length != smallBytes && length != largeBytes))
+        return false;
+    if (FAILED(CoCreateGuid(&ref.fileToken)))
+        return false;
+    ref.drive = letter;
+    ref.length = length;
+    const auto name = fixtureName(letter, ref.fileToken);
+    if (name.empty() || (ref.writeback != Writeback::none && !cached))
+        return false;
     ref.stage = 2;
     const auto flags = FILE_FLAG_DELETE_ON_CLOSE | (cached ? 0u : (FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH));
     auto file = detail::ownHandle(
@@ -156,17 +240,13 @@ inline bool exerciseFile(DiskReference& ref, char letter, unsigned length, bool 
         return false;
     auto* data = pages.get();
     auto* check = data + blockBytes;
-    for (unsigned i = 0; i < blockBytes; ++i)
-        data[i] = static_cast<unsigned char>(i * 31u + i / 53u);
+    fillBlock(data);
     ref.stage = 3;
-    ref.writeBegin = ticks();
-    for (unsigned offset = 0; offset < length; offset += blockBytes) {
-        DWORD done{};
-        std::memcpy(data, &offset, sizeof(offset));
-        if (!WriteFile(file.get(), data, blockBytes, &done, nullptr) || done != blockBytes)
+    if (separateWriter(ref.writeback)) {
+        if (!delegateWrite(ref, mapping, file.get()))
             return false;
-    }
-    ref.writeEnd = ticks();
+    } else if (!writeBlocks(file.get(), ref, data))
+        return false;
     ref.stage = 4;
     if (!locate(file.get(), *target, length, ref.layout) || !SetFilePointerEx(file.get(), {}, nullptr, FILE_BEGIN))
         return false;
@@ -181,6 +261,14 @@ inline bool exerciseFile(DiskReference& ref, char letter, unsigned length, bool 
     }
     ref.readEnd = ticks();
     ref.stage = 6;
+    if (ref.writeback == Writeback::waitWithWriter || ref.writeback == Writeback::waitAfterExit) {
+        for (unsigned i = 0; i < 55; ++i) {
+            if (InterlockedCompareExchange(&ref.release, 0, 0) < 0)
+                return false;
+            Sleep(100);
+        }
+    }
+    ref.flushBegin = ticks();
     if (!FlushFileBuffers(file.get()))
         return false;
     ref.flushEnd = ticks();
@@ -217,7 +305,8 @@ inline int diskChild(std::string_view options, std::string_view number) {
     InterlockedExchange(&view->ready, 1);
     if (view->waitBefore && !waitSignal(view->run, 15000))
         return 1;
-    if (!exerciseFile(*view, options[0], options[1] == 'S' ? smallBytes : largeBytes, options[2] == 'C'))
+    if (!exerciseFile(*view, reinterpret_cast<HANDLE>(handle), options[0], options[1] == 'S' ? smallBytes : largeBytes,
+                      options[2] == 'C'))
         return 1;
     InterlockedExchange(&view->done, 1);
     return !view->waitAfter || waitSignal(view->release, 15000) ? 0 : 1;
@@ -235,8 +324,8 @@ struct DiskWorker {
             child.poll(2000);
         }
     }
-    bool start(char letter, VolumeBinding target, unsigned length, bool cached, bool before = false,
-               bool after = false) {
+    bool start(char letter, VolumeBinding target, unsigned length, bool cached, bool before = false, bool after = false,
+               Writeback writeback = Writeback::none) {
         SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
         mapping = detail::ownHandle(
             CreateFileMappingW(INVALID_HANDLE_VALUE, &security, PAGE_READWRITE, 0, sizeof(DiskReference), nullptr));
@@ -249,6 +338,7 @@ struct DiskWorker {
         reference->device = target;
         reference->waitBefore = before;
         reference->waitAfter = after;
+        reference->writeback = writeback;
         expected = length;
         drive = letter;
         wchar_t args[128]{};

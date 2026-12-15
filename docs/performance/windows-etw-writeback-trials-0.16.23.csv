@@ -1,0 +1,7 @@
+trial,cached,probe_kernel_ms,probe_user_ms,peak_working_KiB,outside_window,outside_switches,elapsed_ms,interrupted,aligned,kernel_peak_KiB,lost_events,lost_buffers,events,payload_bytes,process_starts,process_exits,thread_events,switches,first_ms,last_ms,session_gone,disk_workload_ok,process_dc_starts,process_dc_ends,thread_dc_starts,thread_dc_ends,snapshot_owners,disk_starts,disk_completions,other_disk,unsupported,bad_version,trace_error,owned,missing_init,conflicts,unknown_tid,unknown_owner,counter_ms,trial_exit
+1,1,125.0,78.12,17360,3996,0,10060,0,1,2048,0,0,8249,998266,24,24,430,0,0.144,10196.944,1,1,212,212,3182,3199,141,143,143,26,0,0,0,143,0,0,0,0,8525.319,0
+2,1,125.0,15.62,17592,3992,0,10005,0,1,2048,0,0,7974,977844,11,10,193,0,0.159,10131.051,1,1,212,213,3198,3197,100,132,132,36,0,0,0,132,0,0,0,0,8494.184,0
+3,1,171.88,0.0,17692,3992,0,10040,0,1,2048,0,0,7808,966398,8,8,125,0,0.165,10165.065,1,1,213,213,3196,3197,103,105,105,24,0,0,0,105,0,0,0,0,8538.493,0
+4,1,93.75,15.62,17692,4043,0,10060,0,1,2048,0,0,8693,1034720,37,36,657,0,0.153,10160.897,1,1,213,214,3196,3215,177,179,179,28,0,0,0,179,0,0,0,0,8481.834,0
+5,1,109.38,15.62,17748,4013,0,10025,0,1,2048,0,0,7788,971996,8,8,109,0,0.147,10150.776,1,1,214,214,3214,3213,52,87,87,16,0,0,0,87,0,0,0,0,8524.111,0
+6,1,140.62,15.62,17748,4043,0,10097,0,1,2048,0,0,8260,996328,12,12,277,0,0.168,10203.926,1,1,214,214,3212,3223,205,207,207,32,0,0,0,207,0,0,0,0,8493.274,0

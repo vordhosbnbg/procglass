@@ -62,6 +62,8 @@ Evaluate disk and network sources independently. Identify the process lifetime, 
 
 **Progress 2026-12-16 · 0.16.22** [Live boundary checks](performance/windows.md#live-boundary-checks) on Windows 11 Pro x64 build 26200 with Clang Release passed all 16 controlled comparisons. Both disks saw workers existing at startup, surviving shutdown, spanning both edges and contained in the recording. Raw physical counters agreed with ETW. Of 3,252 disk completions, 2,419 used rundown evidence. No reported losses or residual test sessions. Windows Clang headless Debug, Release and MSVC headless Release each passed 23/23. Deferred writeback and production contributor integration remain open.
 
+**Progress 2026-12-16 · 0.16.23** [Deferred writeback qualification](performance/windows.md#asynchronous-writeback) passed six Clang Release sessions on Windows 11 Pro x64 build 26200. Physical ETW and PDH bytes agreed in all 24 comparisons. All 72 MiB of test-file writes were accounted for. Other threads issued 48 MiB before the delayed flush. In immediate flush controls the second process issued 24 MiB after the original writer exited. Disk events support physical issuer attribution. The original buffered writer was known only from the workload. Windows Clang Debug 33/33, Release 34/34 in a separate build directory, Clang headless Debug and Release 23/23 each and MSVC headless Release 23/23 passed. No reported losses or residual test files or sessions. Native hot-plug and forced loss, optional desktop recording, job ranking and network attribution remain open.
+
 ### R-011 · Arm a bounded high-resolution Linux capture
 
 **Depends on** R-005, R-008. **Area** Tracing. Decide which additional detail is affordable during a bounded recording.
