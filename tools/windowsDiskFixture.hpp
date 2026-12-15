@@ -110,6 +110,8 @@ struct DiskReference {
     Layout layout;
     LONGLONG writeBegin{}, writeEnd{}, readBegin{}, readEnd{}, flushEnd{};
     unsigned stage{};
+    bool waitBefore{}, waitAfter{};
+    volatile LONG ready{}, run{}, done{}, release{};
 };
 struct Unmap {
     void operator()(DiskReference* p) const {
@@ -190,6 +192,19 @@ inline bool exerciseFile(DiskReference& ref, char letter, unsigned length, bool 
     return GetFileAttributesW(name.c_str()) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND;
 }
 
+// The controller can be interrupted while a child is waiting for either
+// recording edge. Never keep a child waiting indefinitely if the parent exits.
+inline bool waitSignal(volatile LONG& signal, DWORD maxMs) {
+    const auto deadline = GetTickCount64() + maxMs;
+    do {
+        const auto value = InterlockedCompareExchange(&signal, 0, 0);
+        if (value)
+            return value == 1;
+        Sleep(10);
+    } while (GetTickCount64() < deadline);
+    return false;
+}
+
 inline int diskChild(std::string_view options, std::string_view number) {
     std::uintptr_t handle{};
     const auto parsed = std::from_chars(number.data(), number.data() + number.size(), handle);
@@ -197,8 +212,15 @@ inline int diskChild(std::string_view options, std::string_view number) {
         !validDrive(options[0]) || (options[1] != 'S' && options[1] != 'L') || (options[2] != 'C' && options[2] != 'D'))
         return 2;
     const auto view = mapReference(reinterpret_cast<HANDLE>(handle));
-    return view && exerciseFile(*view, options[0], options[1] == 'S' ? smallBytes : largeBytes, options[2] == 'C') ? 0
-                                                                                                                   : 1;
+    if (!view)
+        return 1;
+    InterlockedExchange(&view->ready, 1);
+    if (view->waitBefore && !waitSignal(view->run, 15000))
+        return 1;
+    if (!exerciseFile(*view, options[0], options[1] == 'S' ? smallBytes : largeBytes, options[2] == 'C'))
+        return 1;
+    InterlockedExchange(&view->done, 1);
+    return !view->waitAfter || waitSignal(view->release, 15000) ? 0 : 1;
 }
 struct DiskWorker {
     Worker child;
@@ -206,7 +228,15 @@ struct DiskWorker {
     ReferenceView reference;
     unsigned expected{};
     char drive{};
-    bool start(char letter, VolumeBinding target, unsigned length, bool cached) {
+    ~DiskWorker() {
+        if (reference && child.identity.pid && !child.after) {
+            InterlockedExchange(&reference->run, -1);
+            InterlockedExchange(&reference->release, -1);
+            child.poll(2000);
+        }
+    }
+    bool start(char letter, VolumeBinding target, unsigned length, bool cached, bool before = false,
+               bool after = false) {
         SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
         mapping = detail::ownHandle(
             CreateFileMappingW(INVALID_HANDLE_VALUE, &security, PAGE_READWRITE, 0, sizeof(DiskReference), nullptr));
@@ -217,6 +247,8 @@ struct DiskWorker {
             return false;
         std::construct_at(reference.get());
         reference->device = target;
+        reference->waitBefore = before;
+        reference->waitAfter = after;
         expected = length;
         drive = letter;
         wchar_t args[128]{};
@@ -224,7 +256,19 @@ struct DiskWorker {
                        wint_t(length == smallBytes ? L'S' : L'L'), wint_t(cached ? L'C' : L'D'),
                        static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(mapping.get()))) < 0)
             return false;
-        return child.start(args, mapping.get()) == ERROR_SUCCESS;
+        return child.start(args, mapping.get()) == ERROR_SUCCESS && (!before || waitSignal(reference->ready, 3000));
+    }
+    bool finish() {
+        if (!reference)
+            return false;
+        if (reference->waitAfter) {
+            child.poll();
+            if (child.after || !InterlockedCompareExchange(&reference->done, 0, 0))
+                return false;
+            InterlockedExchange(&reference->release, 1);
+        }
+        child.poll(3000);
+        return child.valid();
     }
 };
 } // namespace procglass::windows::probe

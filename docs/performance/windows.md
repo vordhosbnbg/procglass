@@ -221,6 +221,21 @@ For a process or thread alive at a recording edge, [process rundown](https://lea
 
 Windows enumerates processes and threads separately. An issuing thread can resolve to its process only where the two observed intervals overlap. Differing enumeration times are allowed at an edge only when both records on that edge are rundown. A thread cannot bridge a real PID reuse. Missing observations, conflicts and gaps remain unresolved. The collector can accept lifetime evidence during a bounded drain after the requested disk window. It still excludes physical requests and completions outside that window. The original `--arm-disk` trials used full birth and exit events only.
 
+#### Live boundary checks
+
+Windows 11 Pro x64 build 26200, `windows-clang-release` 0.16.22, 2026-12-16. Run `--arm-disk-edges C E` on the two permitted [test volumes](#live-physical-disk-qualification). Four ten-second recordings use two controlled workers and two fresh delete-on-close files each. Pre-existing workers wait for the first counter sample. Surviving workers stay alive until after the session is stopped and drained. The controller checks both process and initial thread against the original handles. It accepts lifetime evidence for up to one additional second during shutdown, with the original ten-second cutoff for disk events.
+
+| Worker relative to the recording | Workers | Direct reads | Direct writes | Correct disk and issuer |
+| --- | ---: | ---: | ---: | ---: |
+| Started before, exited during | 2 | 8 MiB | 8 MiB | 4 / 4 |
+| Started during, exited after | 2 | 16 MiB | 16 MiB | 4 / 4 |
+| Alive across both edges | 2 | 8 MiB | 8 MiB | 4 / 4 |
+| Started and exited during | 2 | 16 MiB | 16 MiB | 4 / 4 |
+
+[All 16 comparisons](windows-etw-boundary-transfers-0.16.22.csv) matched the test-file sectors, direction, thread and process generation. Physical ETW and PDH totals agreed for each device and direction. The [four sessions](windows-etw-boundary-trials-0.16.22.csv) resolved an issuer for all 3,252 in-window physical completions. Of these, 2,419 relied on rundown evidence. Only the controlled file data had independent ownership checks. This run cannot establish ownership for the unresolved traffic from the earlier sessions.
+
+No ETW loss, clock failures or overflows were reported. The kernel buffer pool peaked at 2,048 KiB and the process working set at 17,888 KiB. No sessions or files remained. Without trace permission the waiting child was released without doing file I/O.
+
 ## WDDM process counters
 
 Windows Clang Release 0.16.5, 2026-12-15. An RTX 3080 Ti with NVIDIA 616.64 exposed both Windows counter sets. At discovery, [GDI adapter enumeration](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dkmthk/nf-d3dkmthk-d3dkmtenumadapters2) matched the adapter LUID to its NVML catalog slot by PCI bus, device and function. This implementation supports unambiguous single-node adapters on PCI domain zero. It rejects physical indices other than zero and does not infer a match from adapter order. Multiple boards, linked adapters and driver replacement were not tested natively.

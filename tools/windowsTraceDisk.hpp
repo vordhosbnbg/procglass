@@ -13,6 +13,7 @@ struct DiskTarget {
     std::size_t slot{};
     DeviceCounters first{}, last{};
     DiskWorker worker;
+    bool before{}, after{};
 };
 
 inline bool stableCounters(const DeviceCounters& first, const DeviceCounters& last) {
@@ -58,6 +59,8 @@ struct DirectionCheck {
     }
 };
 
+enum class DiskScenario { standard, boundaries };
+
 struct DiskTrial {
     DeviceNames names;
     IoSampler sampler{names};
@@ -69,10 +72,20 @@ struct DiskTrial {
     bool cached{}, launched{}, sampled{}, exact{true};
     std::FILE* output{};
 
-    bool prepare(char a, char b, unsigned index, std::FILE* report) {
+    DiskScenario scenario{};
+    unsigned processSnapshots[2]{}, threadSnapshots[2]{};
+    bool rundown() const {
+        return scenario != DiskScenario::standard;
+    }
+    bool startWorker(unsigned i) {
+        auto& t = targets[i];
+        return t.worker.start(t.drive, t.device, (trial + i) % 2 ? smallBytes : largeBytes, cached, t.before, t.after);
+    }
+    bool prepare(char a, char b, unsigned index, std::FILE* report, DiskScenario mode = DiskScenario::standard) {
+        scenario = mode;
         output = report;
         trial = index;
-        cached = trial % 3 == 0;
+        cached = !rundown() && trial % 3 == 0;
         targets[0].drive = a;
         targets[1].drive = b;
         for (auto& target : targets) {
@@ -87,12 +100,44 @@ struct DiskTrial {
                 return false;
             sources.disks.set(target.slot);
         }
-        return targets[0].device.disk != targets[1].device.disk && sampler.coverage().diskCountersAvailable;
+        if (targets[0].device.disk == targets[1].device.disk || !sampler.coverage().diskCountersAvailable)
+            return false;
+        if (scenario == DiskScenario::boundaries) {
+            // Each disk sees all four combinations in four trials.
+            for (unsigned i = 0; i < targets.size(); ++i) {
+                auto& t = targets[i];
+                t.before = (trial + i) % 2 != 0;
+                t.after = trial <= 2 ? !t.before : t.before;
+                if (t.before && !startWorker(i))
+                    return false;
+            }
+        }
+        return true;
     }
     void begin(LONGLONG origin, LONGLONG hz) {
         from = origin;
         frequency = hz;
-        recording.reset(from, from + 10 * frequency);
+        recording.reset(from, from + 10 * frequency, from + (rundown() ? 11 : 10) * frequency);
+    }
+    void lifetime(const EVENT_RECORD& record, bool process) {
+        const auto opcode = record.EventHeader.EventDescriptor.Opcode;
+        const bool snapshot = opcode == EVENT_TRACE_TYPE_DC_START || opcode == EVENT_TRACE_TYPE_DC_END;
+        if (snapshot && !rundown())
+            return;
+        const bool start = opcode == EVENT_TRACE_TYPE_START || opcode == EVENT_TRACE_TYPE_DC_START;
+        if (!snapshot && !start && opcode != EVENT_TRACE_TYPE_END)
+            return;
+        unsigned skipped{};
+        const auto owner = decodeLifetime(record, process, skipped);
+        if (skipped || (owner.pid && !process && !owner.tid)) {
+            recording.invalidate(TraceFailure::schema);
+            return;
+        }
+        if (!owner.pid)
+            return;
+        if (snapshot)
+            ++(process ? processSnapshots : threadSnapshots)[start ? 0 : 1];
+        recording.record({record.EventHeader.TimeStamp.QuadPart, owner.pid, owner.tid, start, snapshot});
     }
     void observe(const EVENT_RECORD& record) {
         DiskEvent event;
@@ -139,8 +184,9 @@ struct DiskTrial {
         if (!launched && elapsed >= frequency) {
             for (unsigned i = 0; i < targets.size(); ++i) {
                 auto& t = targets[i];
-                const auto length = (trial + i) % 2 ? smallBytes : largeBytes;
-                if (!t.worker.start(t.drive, t.device, length, cached))
+                if (t.before)
+                    InterlockedExchange(&t.worker.reference->run, 1);
+                else if (!startWorker(i))
                     return false;
             }
             launched = true;
@@ -161,13 +207,26 @@ struct DiskTrial {
     }
     bool verifyTarget(const DiskTarget& target, unsigned index) {
         const auto& w = target.worker;
-        if (!w.child.valid() || !w.reference || w.reference->stage != 7 || w.reference->device != target.device)
+        if (!w.child.valid() || !w.reference || w.reference->stage != 7 || w.reference->device != target.device ||
+            (target.before && w.child.created >= from))
             return false;
         const auto& ref = *w.reference;
         const auto [pid, tid] = w.child.identity;
         const auto& trace = recording.lifetimes();
-        const auto process = trace.processAt(pid, w.child.created);
-        if (!process || process->begin < w.child.before || process->end > w.child.after ||
+        const auto process = trace.processAt(pid, ref.writeBegin);
+        const auto thread = trace.threadAt(tid, ref.writeBegin);
+        if (rundown())
+            std::fprintf(output,
+                         "binding=%u existing=%d surviving=%d process_seen=%d thread_seen=%d "
+                         "process_dc_start=%d process_dc_end=%d thread_dc_start=%d thread_dc_end=%d\n",
+                         index, int(target.before), int(target.after), int(bool(process)), int(bool(thread)),
+                         int(process && process->startRundown), int(process && process->endRundown),
+                         int(thread && thread->startRundown), int(thread && thread->endRundown));
+        if (!process || !thread || process->startRundown != target.before || process->endRundown != target.after ||
+            thread->startRundown != target.before || thread->endRundown != target.after ||
+            (!target.before && process->begin > w.child.created))
+            return false;
+        if (process->begin < w.child.before || process->end > w.child.after ||
             trace.ownerAt(tid, ref.writeBegin) != process || trace.ownerAt(tid, ref.flushEnd) != process ||
             ref.writeBegin < counterBegin || ref.flushEnd >= counterEnd || ref.writeBegin >= ref.writeEnd ||
             ref.writeEnd > ref.readBegin || ref.readBegin >= ref.readEnd || ref.readEnd > ref.flushEnd)
@@ -196,14 +255,18 @@ struct DiskTrial {
         return true;
     }
     bool verify() {
+        for (auto& t : targets)
+            if (!t.worker.finish())
+                return false;
         if (unsupported)
             recording.invalidate(TraceFailure::schema);
         const auto failure = recording.finish();
-        unsigned attributed{}, missing{}, conflicts{}, unknownThread{}, unknownOwner{};
+        unsigned attributed{}, missing{}, conflicts{}, unknownThread{}, unknownOwner{}, snapshotOwners{};
         for (const auto& io : recording.transfers()) {
             switch (io.join) {
             case DiskJoin::attributed:
                 ++attributed;
+                snapshotOwners += io.usedRundown;
                 break;
             case DiskJoin::missingStart:
                 ++missing;
@@ -219,6 +282,12 @@ struct DiskTrial {
                 break;
             }
         }
+        if (rundown())
+            std::fprintf(output,
+                         "process_dc_starts=%u process_dc_ends=%u thread_dc_starts=%u thread_dc_ends=%u "
+                         "snapshot_owners=%u\n",
+                         processSnapshots[0], processSnapshots[1], threadSnapshots[0], threadSnapshots[1],
+                         snapshotOwners);
         std::fprintf(output,
                      "disk_starts=%u disk_completions=%u other_disk=%u unsupported=%u bad_version=%u "
                      "trace_error=%u owned=%u missing_init=%u conflicts=%u unknown_tid=%u unknown_owner=%u "

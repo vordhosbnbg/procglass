@@ -80,6 +80,10 @@ void WINAPI countEvent(EVENT_RECORD* record) {
     const auto opcode = header.EventDescriptor.Opcode;
     const bool process = header.ProviderId == processId;
     const bool thread = header.ProviderId == threadId;
+    // During shutdown, only lifetime evidence may extend beyond the I/O window.
+    if (volume.disk && (process || thread) && qpc >= volume.from &&
+        (qpc < volume.until || (volume.disk->rundown() && qpc - volume.until < volume.disk->frequency)))
+        volume.disk->lifetime(*record, process);
     if (qpc < volume.from || qpc >= volume.until) {
         ++volume.outside;
         volume.outsideSwitches += thread && opcode == contextSwitch;
@@ -87,15 +91,8 @@ void WINAPI countEvent(EVENT_RECORD* record) {
     }
     if (volume.disk && header.ProviderId == diskProvider)
         volume.disk->observe(*record);
-    if ((process || thread) && (opcode == EVENT_TRACE_TYPE_START || opcode == EVENT_TRACE_TYPE_END)) {
-        if (volume.disk) {
-            unsigned skipped{};
-            const auto owner = probe::decodeLifetime(*record, process, skipped);
-            if (skipped || (owner.pid && thread && !owner.tid))
-                volume.disk->recording.invalidate(TraceFailure::schema);
-            else if (owner.pid)
-                volume.disk->recording.record({qpc, owner.pid, owner.tid, opcode == EVENT_TRACE_TYPE_START});
-        } else if (auto* reconstruction = volume.reconstruction) {
+    if (!volume.disk && (process || thread) && (opcode == EVENT_TRACE_TYPE_START || opcode == EVENT_TRACE_TYPE_END)) {
+        if (auto* reconstruction = volume.reconstruction) {
             const auto owner = probe::decodeLifetime(*record, process, reconstruction->skipped);
             if (owner.pid && (process || owner.tid))
                 reconstruction->record({qpc, owner.pid, owner.tid, opcode == EVENT_TRACE_TYPE_START});
@@ -406,7 +403,7 @@ template <class Trial> bool compareProfiles(Trial trial) {
     }
     return true;
 }
-enum class Series { baseline, comparison, reconstruction, disk };
+enum class Series { baseline, comparison, reconstruction, disk, diskEdges };
 int series(Series mode, char a = 0, char b = 0) {
     const bool compare = mode == Series::comparison;
     std::array<wchar_t, 32768> module{};
@@ -421,11 +418,13 @@ int series(Series mode, char a = 0, char b = 0) {
         return failure("Create qualification report", ERROR_OPEN_FAILED);
     const std::unique_ptr<std::FILE, decltype(&std::fclose)> owner(output, &std::fclose);
     std::printf("Aggregate report: %ls\n", file.c_str());
-    if (mode == Series::disk) {
+    if (mode == Series::disk || mode == Series::diskEdges) {
+        const auto scenario = mode == Series::disk ? probe::DiskScenario::standard : probe::DiskScenario::boundaries;
+        const unsigned trials = mode == Series::disk ? 6 : 4;
         bool directExact = true;
-        for (unsigned trial = 1; trial <= 6 && !interrupted; ++trial) {
+        for (unsigned trial = 1; trial <= trials && !interrupted; ++trial) {
             probe::DiskTrial recording;
-            if (!recording.prepare(a, b, trial, output))
+            if (!recording.prepare(a, b, trial, output, scenario))
                 return failure("Two distinct fixed NTFS disk bindings", GetLastError(), output);
             std::fprintf(output, "trial=%u cached=%d\n", trial, int(recording.cached));
             if (std::fflush(output) || std::ferror(output))
@@ -654,6 +653,41 @@ bool reconstructionTest() {
     return !replay.finish() && replay.clean.failure() == TraceFailure::schema;
 }
 
+bool boundaryTest() {
+    probe::DiskTrial disk;
+    disk.scenario = probe::DiskScenario::boundaries;
+    disk.begin(100, 100);
+    Volume volume;
+    volume.disk = &disk;
+    volume.from = 100;
+    volume.until = 1100;
+    EVENT_RECORD record{};
+    record.UserContext = &volume;
+    auto& header = record.EventHeader;
+    header.Flags = EVENT_HEADER_FLAG_CLASSIC_HEADER | EVENT_HEADER_FLAG_64_BIT_HEADER;
+    header.EventDescriptor.Version = 3;
+    std::array<DWORD, 3> payload{3, 5, 3};
+    record.UserData = payload.data();
+    record.UserDataLength = sizeof(payload);
+    const auto send = [&](GUID provider, UCHAR opcode, LONGLONG stamp) {
+        header.ProviderId = provider;
+        header.EventDescriptor.Opcode = opcode;
+        header.TimeStamp.QuadPart = stamp;
+        countEvent(&record);
+    };
+    send(processId, EVENT_TRACE_TYPE_DC_START, 104);
+    send(threadId, EVENT_TRACE_TYPE_DC_START, 102);
+    send(processId, EVENT_TRACE_TYPE_DC_END, 1110);
+    send(threadId, EVENT_TRACE_TYPE_DC_END, 1112);
+    send(diskProvider, 10, 1101);
+    send(threadId, EVENT_TRACE_TYPE_DC_END, 1200);
+    if (disk.recording.finish() != TraceFailure::none || disk.completions || disk.unsupported ||
+        disk.threadSnapshots[1] != 1 || volume.outside != 4)
+        return false;
+    const auto& lifetimes = disk.recording.lifetimes();
+    return !lifetimes.ownerAt(5, 103) && lifetimes.ownerAt(5, 600) == TraceLifetime{104, 1110, 3, 0, true, true};
+}
+
 bool diskTest() {
     Session disk({}, fakeControl);
     if (disk.start(L"disk", Profile::disk, fakeStart))
@@ -781,13 +815,14 @@ bool selfTest() {
 int main(int argc, char** argv) {
     if (argc == 4 && std::string_view(argv[1]) == "--disk-worker")
         return probe::diskChild(argv[2], argv[3]);
-    if (argc == 4 && std::string_view(argv[1]) == "--arm-disk") {
+    if (argc == 4 && (std::string_view(argv[1]) == "--arm-disk" || std::string_view(argv[1]) == "--arm-disk-edges")) {
         if (std::string_view(argv[2]).size() != 1 || std::string_view(argv[3]).size() != 1 ||
             !probe::validDrive(argv[2][0]) || !probe::validDrive(argv[3][0]) || argv[2][0] == argv[3][0])
             return 2;
         if (!SetConsoleCtrlHandler(onInterrupt, TRUE))
             return failure("SetConsoleCtrlHandler", GetLastError());
-        return series(Series::disk, argv[2][0], argv[3][0]);
+        return series(std::string_view(argv[1]) == "--arm-disk" ? Series::disk : Series::diskEdges, argv[2][0],
+                      argv[3][0]);
     }
     if (argc == 4 && std::string_view(argv[1]) == "--disk-check") {
         for (int i = 2; i < 4; ++i) {
@@ -806,7 +841,8 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (mode == "--self-test")
-        return selfTest() && workerTest() && churnTest() && reconstructionTest() && diskTest() ? 0 : 1;
+        return selfTest() && workerTest() && churnTest() && reconstructionTest() && diskTest() && boundaryTest() ? 0
+                                                                                                                 : 1;
     if (mode == "--arm" || mode == "--arm-worker" || mode == "--arm-series" || mode == "--arm-compare" ||
         mode == "--arm-reconstruct") {
         if (!SetConsoleCtrlHandler(onInterrupt, TRUE))
@@ -822,7 +858,7 @@ int main(int argc, char** argv) {
                "runs two sets of ten trials. --arm-compare runs four rotations of four thread workloads. "
                "--arm-reconstruct checks eight ten-second process and thread recordings with 100 workers each. "
                "--disk-check C E checks two fixed NTFS volumes. --arm-disk C E requests six ten-second recordings "
-               "using two new delete-on-close files per trial.\n",
+               "using two new delete-on-close files per trial. --arm-disk-edges C E tests four boundary trials.\n",
                stderr);
     return 2;
 }

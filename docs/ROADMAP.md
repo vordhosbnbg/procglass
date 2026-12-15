@@ -60,6 +60,8 @@ Evaluate disk and network sources independently. Identify the process lifetime, 
 
 **Progress 2026-12-16 · 0.16.21** Added [rundown evidence at recording boundaries](performance/windows.md#disk-attribution-at-recording-boundaries) to the lifetime and disk models. Synthetic checks cover both edges independently and together, differing enumeration times, PID reuse, missing observations and exclusion of post-window I/O. Windows Clang headless Debug, Release and MSVC headless Release each passed 23/23. Live boundary cases and deferred writeback attribution remain unverified.
 
+**Progress 2026-12-16 · 0.16.22** [Live boundary checks](performance/windows.md#live-boundary-checks) on Windows 11 Pro x64 build 26200 with Clang Release passed all 16 controlled comparisons. Both disks saw workers existing at startup, surviving shutdown, spanning both edges and contained in the recording. Raw physical counters agreed with ETW. Of 3,252 disk completions, 2,419 used rundown evidence. No reported losses or residual test sessions. Windows Clang headless Debug, Release and MSVC headless Release each passed 23/23. Deferred writeback and production contributor integration remain open.
+
 ### R-011 · Arm a bounded high-resolution Linux capture
 
 **Depends on** R-005, R-008. **Area** Tracing. Decide which additional detail is affordable during a bounded recording.
