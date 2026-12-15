@@ -3,8 +3,10 @@
 #include <evntrace.h>
 
 #include <array>
+#include <cstddef>
 #include <cstring>
 #include <evntcons.h>
+#include <type_traits>
 
 namespace procglass::windows::probe {
 struct Identity {
@@ -82,18 +84,32 @@ class Worker {
   public:
     Identity identity;
     LONGLONG before{}, created{}, after{};
-    DWORD start() {
+    DWORD start(wchar_t* arguments = nullptr, HANDLE inherited = nullptr) {
         std::array<wchar_t, 32768> path{};
         const auto length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
         if (!length || length >= path.size())
             return GetLastError();
-        STARTUPINFOW startup{};
-        startup.cb = sizeof(startup);
+        STARTUPINFOEXW startup{};
+        startup.StartupInfo.cb = inherited ? sizeof(startup) : sizeof(STARTUPINFOW);
+        alignas(std::max_align_t) std::array<std::byte, 1024> storage{};
+        SIZE_T size = storage.size();
+        if (inherited) {
+            startup.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
+            if (!InitializeProcThreadAttributeList(startup.lpAttributeList, 1, 0, &size))
+                return GetLastError();
+        }
+        const std::unique_ptr<std::remove_pointer_t<LPPROC_THREAD_ATTRIBUTE_LIST>,
+                              decltype(&DeleteProcThreadAttributeList)>
+            attributes(startup.lpAttributeList, &DeleteProcThreadAttributeList);
+        if (inherited && !UpdateProcThreadAttribute(attributes.get(), 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &inherited,
+                                                    sizeof(inherited), nullptr, nullptr))
+            return GetLastError();
         PROCESS_INFORMATION info{};
         wchar_t command[] = L"procglass_windows_trace_probe.exe --worker";
         before = ticks();
-        if (!CreateProcessW(path.data(), command, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup,
-                            &info))
+        if (!CreateProcessW(path.data(), arguments ? arguments : command, nullptr, nullptr, inherited != nullptr,
+                            CREATE_NO_WINDOW | (inherited ? EXTENDED_STARTUPINFO_PRESENT : 0), nullptr, nullptr,
+                            &startup.StartupInfo, &info))
             return GetLastError();
         created = ticks();
         process_ = detail::ownHandle(info.hProcess);

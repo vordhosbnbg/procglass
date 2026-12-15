@@ -301,6 +301,11 @@ IoSampler::~IoSampler() = default;
 IoDiscoveryCoverage IoSampler::coverage() const {
     return state_->coverage;
 }
+std::optional<unsigned> IoSampler::diskNumberAt(std::size_t slot) const {
+    if (slot >= state_->disks.size())
+        return {};
+    return state_->disks[slot].number;
+}
 void IoSampler::read(const TrackingSources& sources, IoCounters& disks, IoCounters& interfaces) {
     disks.fill({});
     interfaces.fill({});
