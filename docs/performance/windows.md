@@ -38,6 +38,30 @@ cmake --preset windows-clang-headless-release -B build/cadence-work -DBUILD_TEST
 python tools/windowsCadence.py $probe build/cadence-work
 ```
 
+### Five-minute recording and tray activation
+
+Windows Clang Release, 2026-12-15. Both samplers ran simultaneously during desktop builds and tests. The recorder ran for 302 seconds before the first full publication. Both kept 300,000 ms of CPU, low-memory and disk queue coverage. Ready-thread coverage was 299,710 ms at the default cadence and 300,000 ms in fast mode. The last ready-thread measurement can precede the hardware endpoint.
+
+| Process period | Process frames | Private MiB before / after publication | CPU ms/s | Timer wakes/s | Scan p50 / p95 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 500 ms | 600 | 36.79 / 44.08 | 16.9 | 10.6 | 2 / 51 |
+| 100 ms | 3,001 | 62.36 / 95.20 | 38.4 | 11.0 | 2 / 42 |
+
+Use `procglass_windows_tray_test --history` and `--history-100ms` to exercise live recording for 312 seconds. Each instance uses its own hidden Windows message window and single-instance activation, updates the default tray graphs and tooltips, and substitutes a notification callback for Explorer. It opens no Vulkan window and writes no preferences. A second instance requests the first full publication around eight seconds. The check compares a second of CPU history and the process frame at the last timestamp shared by both samplers. It disables RAM capture from seconds 90 to 95, then reopens at 302 seconds. The held frame must survive a producer wrap until the next publication at 312 seconds, when the original interval must have expired.
+
+The first trial compared a CPU window ending at the newest process timestamp. That check failed at 500 ms because the newest CPU interval can still be open. After limiting the comparison to completed data from both samplers, both cadences passed. The same process frame and CPU mean were available at the second open. The deliberate gap had zero RAM coverage from seconds 91 through 94. Unsupported stall fractions and CPU and disk temperatures also had zero coverage. The expired interval was absent at the third open.
+
+| Process period | CPU coverage in 300,000 ms | RAM coverage in 300,000 ms | Frames with missed processes / retained frames |
+| --- | ---: | ---: | ---: |
+| 500 ms | 297,337 ms | 292,238 ms | 600 / 600 |
+| 100 ms | 291,379 ms | 286,280 ms | 2,935 / 2,935 |
+
+The tray runs overlapped builds, other probes and test suites. Both have real gaps beyond the deliberate 5,099 ms difference between RAM and CPU coverage. These gaps were left unfilled. Missed processes include protected processes. The measurements do not isolate the cause of the gaps or establish their expected frequency on an idle desktop.
+
+In a 40-second observation after the first publication the hidden tray test used 11.7 and 29.7 CPU ms/s and 48.20 and 74.23 MiB working set at 500 and 100 ms respectively. The earlier real tray measurements below include different shell and renderer costs. The two tests ran together and these numbers cannot establish a change in real Explorer or Vulkan cost.
+
+A six-way headless build, the 20 short workers, a local disk and TCP workload and the two D3D11 probes ran during the repeat. Using separate worker process handles as ground truth, the cadence harness measured 9,093.8 ms of worker CPU. The default discovered 12 workers and had deltas for eight, accounting for 3,859.4 ms (42.4%). Fast mode found 18 and had deltas for 12, accounting for 7,109.4 ms (78.2%). Both GPU workers had the expected distinct activity and allocation rankings. Dedicated memory again matched the independent Windows counters byte for byte.
+
 ## Device attribution
 
 R-082 source check on Windows 11 x64, 2026-12-15. The local `typeperf -q` inventory included Process V2 I/O byte rates, physical disk rates and network interface counters. None of those counters identifies both a process lifetime and a physical disk or interface. The live monitor leaves the contributor lists unavailable.
@@ -51,6 +75,8 @@ R-082 source check on Windows 11 x64, 2026-12-15. The local `typeperf -q` invent
 | [Interface counters](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/ns-netioapi-mib_if_row2) | The interface identity and octets by direction establish device totals without identifying processes. |
 
 Before enabling a live source, qualify the [optional trace](../architecture/0005-windows-optional-tracing.md) with a permitted account. A loss, a clock discontinuity or a changed device binding must interrupt attribution. The [session controller requirements](https://learn.microsoft.com/en-us/windows/win32/api/evntrace/nf-evntrace-starttracew) prevent treating tracing as an ordinary desktop dependency. The test account had a medium-integrity token, a deny-only Administrators SID and no enabled Performance Log Users membership. No trace was armed. Synthetic Windows observations exercise jobs, directions, selection overlap, lost coverage, PID reuse and device changes. Native joins and the two-device comparison remain open.
+
+Two simultaneous transfer checks used a 64 MiB TCP stream from one loopback socket to another and a single uncached reader of a new 2 MiB file on disk 1. In 3.22 and 3.23 seconds the raw physical disk read counter advanced by 1,052,358,656 and 1,086,381,056 bytes. Both other disks reported zero read bytes. Across the surrounding counter windows the only active physical interface received 459,796 and 5,570 bytes and sent 14,701 and 2,097 bytes, including unrelated traffic. Loopback is deliberately absent from the hardware charts. These runs show why socket bytes cannot be assigned to the active adapter. They do not verify physical network transfers or per-job attribution on separate devices.
 
 ### Optional trace qualification
 

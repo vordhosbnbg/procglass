@@ -4,7 +4,7 @@ Updated 2026-12-15. The Linux and Windows desktops record synchronized CPU, RAM,
 
 Stable IDs survive reordering. **Pending** items describe the implementation path. **Exploration** items preserve a question, its prerequisites, and the evidence needed to adopt a solution. Move an item to **In progress** when work begins and to **Done** after its acceptance checks pass. Record the date, preset, checks run, and outstanding platform limits. Keep long results in a linked report when needed. Run `python3 tools/checkRoadmap.py` after moving or adding items.
 
-## Pending
+## In progress
 
 **Implementation goal · Windows workload attribution and diagnostics (R-080 through R-084)**
 
@@ -14,7 +14,7 @@ After a spike on Windows 11 x64, a user can select the recorded interval, identi
 
 **Group verification 2026-12-15 · 0.16.8** The Windows MSVC package build exposed a chart header instantiating `std::span` with an incomplete workload record. Including the record definition fixed the desktop build. `windows-msvc-package` passed 29/29 CTests, including timeline interaction, tray session and replay. No installer was built or installed.
 
-## In progress
+**Group verification 2026-12-15 · 0.16.10** Added an opt-in [five-minute live tray and retention check](performance/windows.md#five-minute-recording-and-tray-activation) with a disabled RAM interval. Both cadences preserved the selected process frame and CPU mean across activation, showed partial coverage and evicted the old selection after wrap. A parallel build and short workers, uncached disk reads, local TCP traffic and separate GPU activity and allocation workloads exercised the recorder. Windows Clang Release 31/31, Debug 30/30, MSVC package 30/30 and MSVC headless Release 20/20 passed. Physical multi-interface transfers, a visible Vulkan reopen, current visible and scrub costs, and native Linux Clang runs remain open.
 
 ### R-084 · Qualify Windows resource pressure and temperature diagnostics
 

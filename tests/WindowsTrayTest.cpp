@@ -1,9 +1,13 @@
 #include "app/WindowsTray.hpp"
 #include "collect/windows/NativeHandle.hpp"
 
+#include "collect/windows/Recorder.hpp"
+#include "core/HardwareSummary.hpp"
+
 #include <SDL3/SDL.h>
 #include <shellapi.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <string_view>
 
@@ -153,6 +157,106 @@ bool checkRecovery() {
     return !shell.registered;
 }
 
+// Exercise the real activation path, tooltip reads and full publications without opening a
+// renderer, touching preferences or registering icons in the user's shell.
+bool checkHistory(bool fast) {
+    auto started = windows::Recorder::start(true, {}, {}, fast);
+    if (!started)
+        return false;
+    auto& recorder = **started;
+    const auto name = L"ProcGlass.Test.History." + std::to_wstring(GetCurrentProcessId());
+    unsigned opens{};
+    const auto opened = [](void* data, TrayAction action) {
+        if (action == TrayAction::open)
+            ++*static_cast<unsigned*>(data);
+    };
+    WindowsTray tray(opened, &opens, [](DWORD, NOTIFYICONDATAW&) { return true; });
+    if (tray.claimInstance(name) != DesktopInstance::primary)
+        return false;
+    DesktopPreferences preferences;
+    tray.configure(preferences, recorder.devices(), missingDevice);
+    if (!tray.start() || !tray.needsHardware())
+        return false;
+
+    CpuSnapshot hidden, visible;
+    WorkloadHistory work(windows::Recorder::processFrames(fast));
+    const auto until = [&](Milliseconds target) {
+        while (hidden.end < target) {
+            if (WaitForSingleObject(recorder.notification(), 3000) != WAIT_OBJECT_0 ||
+                !recorder.readLatest(hidden, false, nullptr, tray.needsHardware()))
+                return false;
+            if (tray.tooltipsDue(hidden.end, false)) {
+                struct Refresh {
+                    WindowsTray& tray;
+                    const CpuSnapshot& snapshot;
+                } context{tray, hidden};
+                recorder.inspectWorkloads(&context, [](void* data, const WorkloadHistory& history) {
+                    auto& [icons, snapshot] = *static_cast<Refresh*>(data);
+                    icons.refreshTooltips(snapshot.history, snapshot.hardware, snapshot.end, &history, 3);
+                });
+            }
+            tray.update(hidden.history, hidden.hardware, hidden.end);
+            drain(tray);
+        }
+        return true;
+    };
+    const auto reopen = [&] {
+        const auto previous = opens;
+        WindowsTray second(opened, &opens);
+        if (second.claimInstance(name) != DesktopInstance::activated)
+            return false;
+        drain(tray);
+        return opens == previous + 1 && recorder.readLatest(visible, true, &work) && work.hasWindowsProcesses();
+    };
+    if (!until(8s) || !reopen())
+        return false;
+    // A process scan can finish after the last hardware timestamp, even on a shared wake.
+    const auto at = std::min(work.frame(work.frameCount() - 1).end, visible.end) - 1ms;
+    const auto* frame = work.at(at);
+    if (!frame || frame->samples.empty())
+        return false;
+    const auto id = frame->id;
+    const auto cpu = visible.history.summarize(at - 1s, at);
+    if (!cpu.meanBusyFraction || !until(90s))
+        return false;
+    GraphLayout withoutRam;
+    withoutRam.rows.emplace();
+    for (const auto resource : defaultGraphOrder)
+        if (resource != Resource::memory)
+            withoutRam.rows->push_back({resource, {}});
+    recorder.setGraphLayout(withoutRam);
+    if (!until(95s))
+        return false;
+    recorder.setGraphLayout({});
+    if (!until(302s) || !reopen())
+        return false;
+    const auto* original = work.at(at);
+    const auto again = visible.history.summarize(at - 1s, at);
+    if (!original || original->id != id || again.meanBusyFraction != cpu.meanBusyFraction ||
+        again.covered != cpu.covered)
+        return false;
+    const auto begin = visible.end - CpuSnapshot::retention;
+    const auto ram = summarizeHardware(visible.hardware, Metric::usedRam, begin, visible.end);
+    const auto gap = summarizeHardware(visible.hardware, Metric::usedRam, 91s, 94s);
+    const auto coverage = visible.history.summarize(begin, visible.end).covered;
+    for (const auto metric :
+         {Metric::cpuStall, Metric::memoryStall, Metric::ioStall, Metric::cpuTemperature, Metric::diskTemperature})
+        if (summarizeHardware(visible.hardware, metric, begin, visible.end).covered != 0ms)
+            return false;
+    unsigned partial{};
+    for (std::size_t i = 0; i < work.frameCount(); ++i)
+        partial += work.frame(i).coverage.missedProcesses != 0;
+    std::printf("period_ms=%lld cpu_ms=%lld ram_ms=%lld gap_covered_ms=%lld frames=%zu partial=%u\n",
+                static_cast<long long>(windows::Recorder::processPeriod(fast).count()),
+                static_cast<long long>(coverage.count()), static_cast<long long>(ram.covered.count()),
+                static_cast<long long>(gap.covered.count()), work.frameCount(), partial);
+    // Keep an owned publication while the underlying ring evicts the original interval.
+    if (!until(312s) || original->id != id || !reopen())
+        return false;
+    return gap.covered == 0ms && ram.covered > 0ms && ram.covered < CpuSnapshot::retention && coverage > 0ms &&
+           !work.at(at) && !visible.history.summarize(at - 1s, at).covered.count();
+}
+
 bool checkExplorer() {
     // Opt in on an interactive desktop. Remove only this fixture's own icon and
     // deliver the recreation message only to its window, never to other apps.
@@ -187,14 +291,18 @@ bool checkExplorer() {
 } // namespace
 
 int main(int argc, char** argv) {
-    const bool explorer = argc == 2 && std::string_view(argv[1]) == "--shell";
-    if (argc != 1 && !explorer) {
-        std::fputs("Usage: procglass_windows_tray_test [--shell]\n", stderr);
+    const std::string_view mode = argc == 2 ? argv[1] : "";
+    const bool explorer = mode == "--shell";
+    const bool history = mode == "--history" || mode == "--history-100ms";
+    if (argc != 1 && !explorer && !history) {
+        std::fputs("Usage: procglass_windows_tray_test [--shell|--history|--history-100ms]\n", stderr);
         return 2;
     }
     if (!SDL_Init(SDL_INIT_EVENTS))
         return 1;
-    const bool passed = explorer ? checkExplorer() : checkSession() && checkRecovery();
+    const bool passed = history    ? checkHistory(mode == "--history-100ms")
+                        : explorer ? checkExplorer()
+                                   : checkSession() && checkRecovery();
     SDL_Quit();
     return passed ? 0 : 1;
 }
