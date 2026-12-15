@@ -76,6 +76,11 @@ inline void writeContributors(TooltipText& out, const WorkloadHistory* work, Con
         out.line(out.muted, "Workload capture is off");
     else if (!hasReading)
         out.line(out.muted, "No chart measurement at this time");
+    else if (work->hasWindowsProcesses() && (scope.resource == Resource::disk || scope.resource == Resource::network) &&
+             (!frame || !jobTransfers(*frame, scope)))
+        out.line(out.muted, "%s",
+                 scope.resource == Resource::disk ? "No process attribution for this physical disk"
+                                                  : "No process attribution for this interface");
     else if ((device && !device->available) || (!device && work->hasClientObservations(scope.resource, scope.device)))
         out.line(out.muted, "No client observation in this interval");
     else if (!frame && !device)

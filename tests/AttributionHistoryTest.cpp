@@ -103,7 +103,7 @@ bool processJoin() {
     return history.retiredSubjects() == 5 && history.slots() == 5 && history.frame(1).samples.size() == 4;
 }
 
-bool processTransfers() {
+bool processTransfers(WorkloadCounterSource source) {
     AttributionCapture capture(100, 4);
     std::array tasks{proc(20, 0, "job"), proc(21, 20, "reader"), proc(22, 20, "sender")};
     const auto key = [&](unsigned i, unsigned slot, bool network) {
@@ -118,7 +118,7 @@ bool processTransfers() {
     input.processes = tasks;
     input.continuous = &tracked;
     input.period = 100ms;
-    input.coverage = {.processScan = true, .source = WorkloadCounterSource::bpf};
+    input.coverage = {.processScan = true, .source = source};
     input.transfers = {std::span(counters).first(2), tracked.disks, tracked.interfaces, 2};
     const auto& work = capture.history();
     capture.observe(0ms, 0ms, input);
@@ -183,6 +183,14 @@ bool processTransfers() {
     capture.observe(700ms, 700ms, input);
     if (work.frame(3).coverage.transfers.disks.any() || !work.frame(3).transfers.empty())
         return false;
+    if (source == WorkloadCounterSource::windows) {
+        ranking.prepare(work, hardware, 700ms, 100ms, 700ms, Resource::network, 3);
+        if (!ranking.processTransfers() || ranking.observed() != 200ms || !ranking.partialTransfers())
+            return false;
+        ranking.prepare(work, hardware, 700ms, 400ms, 700ms, Resource::disk);
+        if (ranking.processTransfers() || !ranking.rows().empty() || std::isfinite(ranking.machine()))
+            return false;
+    }
     for (int tick = 8; tick < 13; ++tick)
         capture.observe(tick * 100ms, tick * 100ms, input);
     return !work.contains(old) && saved.contains(old) && check({Resource::disk}, reader, 5000);
@@ -510,7 +518,7 @@ bool schedulerContinuity() {
 int main() {
     if (!incrementalFrames() || !processJoin() || !fastSourceTransitions() || !failedProcfsScan())
         return 1;
-    if (!processTransfers()) {
+    if (!processTransfers(WorkloadCounterSource::bpf) || !processTransfers(WorkloadCounterSource::windows)) {
         std::fputs("Process transfer history lost device or lifetime identity\n", stderr);
         return 1;
     }

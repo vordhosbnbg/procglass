@@ -12,14 +12,6 @@ After a spike on Windows 11 x64, a user can select the recorded interval, identi
 
 **Group verification** Exercise a parallel build, short-lived workers, simultaneous disk and network transfers, and a GPU workload. Reopen from the tray and inspect the same five-minute history, including gaps and partial coverage. Verify that missing optional sources leave the existing charts usable. Run Windows Clang Debug and Release CTest, the affected MSVC checks and Linux Clang Debug and Release for shared changes. Compare affected R-005 modes with the [Windows baseline](performance/windows.md). Close the group when all five items pass their acceptance checks, the [Windows guide](WINDOWS.md) describes the shipped capabilities and limits, and the roadmap records the completing minor release.
 
-### R-082 · Attribute Windows disk and network traffic to jobs by device
-
-**Depends on** R-034, R-071, R-080. **Area** Windows I/O capture and contributors.
-
-Evaluate disk and network sources independently. Identify the process lifetime, physical disk or interface, direction, timestamp and byte definition for each supported observation. Keep file operations separate from physical transfers and socket payload separate from interface octets. If a source needs ETW, require an explicitly armed, bounded capture and show the recorded span. Rank jobs by combined rate on hover and by observed bytes over a selection, with a path to the busiest worker.
-
-**Accept when** controlled reads, writes, sends and receives on distinct devices select the correct jobs and directions. Compare with independent device counters and explain mismatches from caching, writeback and protocol overhead. Test device rebinding, PID reuse, lost events, access denial and stopping capture. Mark uncertain joins and incomplete intervals explicitly and preserve hardware totals when attribution is unavailable.
-
 ### R-083 · Show Windows GPU activity and dedicated memory by process
 
 **Depends on** R-053, R-073, R-080. **Area** Windows GPU capture and contributors.
@@ -37,6 +29,15 @@ Evaluate CPU scheduling delay, memory pressure and I/O contention independently.
 **Accept when** controlled CPU, memory and disk contention can be distinguished from idle and busy workloads without contention. Check temperatures against an independent reading on supported hardware. Exercise missing sensors, stale readings, suspend and device loss. Measure polling cost and disk wakeups. Record supported sources and the evidence for each excluded signal. Keep unavailable metrics distinct from measured zero.
 
 ## In progress
+
+### R-082 · Attribute Windows disk and network traffic to jobs by device
+
+**Depends on** R-034, R-071, R-080. **Area** Windows I/O capture and contributors.
+
+Evaluate disk and network sources independently. Identify the process lifetime, physical disk or interface, direction, timestamp and byte definition for each supported observation. Keep file operations separate from physical transfers and socket payload separate from interface octets. If a source needs ETW, require an explicitly armed, bounded capture and show the recorded span. Rank jobs by combined rate on hover and by observed bytes over a selection, with a path to the busiest worker.
+
+**Accept when** controlled reads, writes, sends and receives on distinct devices select the correct jobs and directions. Compare with independent device counters and explain mismatches from caching, writeback and protocol overhead. Test device rebinding, PID reuse, lost events, access denial and stopping capture. Mark uncertain joins and incomplete intervals explicitly and preserve hardware totals when attribution is unavailable.
+**Progress 2026-12-15 · 0.16.4** [Source assessment](performance/windows.md#device-attribution) and explicit unavailable states for Windows disk and interface contributors. Windows Clang Debug 28/28, Release 29/29 and MSVC headless Release 18/18 passed. Synthetic Windows frames cover job rankings, missing spans, device changes, losses and PID reuse. Native attribution remains open. The current token lacks tracing rights and the network schemas examined do not identify the interface. No trace was armed.
 
 ### R-011 · Arm a bounded high-resolution Linux capture
 

@@ -25,6 +25,14 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
     if (!dragging || !rankedRange_)
         rankedRange_ = selection;
     ranking_.prepare(work, hardware, latest, rankedRange_->begin, rankedRange_->end, resource, device);
+    if (work.hasWindowsProcesses() && !ranking_.processTransfers() &&
+        (resource == Resource::network || resource == Resource::disk)) {
+        ImGui::TextWrapped(
+            "%s", resource == Resource::disk
+                      ? "Windows recorded physical disk totals without identifying the issuing processes."
+                      : "Windows recorded interface totals without identifying the sending or receiving processes.");
+        return {};
+    }
     if (!ranking_.processTransfers() &&
         (resource == Resource::network || (resource == Resource::disk && device != primaryIoDevice))) {
         ImGui::TextWrapped("Per-process activity is unavailable for this device and interval.");

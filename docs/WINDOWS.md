@@ -16,7 +16,9 @@ The Windows port records machine CPU, physical RAM, physical disk transfers and 
 
 On the CPU chart, hover to follow a job to its busiest worker. Select an interval and open **Contributors** to inspect individual members. Each job sums observed process CPU and working sets. Shared pages can count in several working sets, so their sum can exceed physical RAM in use. **Observed workloads** reports missed processes and missing readings.
 
-Jobs are inferred from the process tree. Programs started by common shells, desktop launchers and service hosts start separate jobs. Sibling builds stay separate and nested build tools and compiler workers stay together. ProcGlass keeps observed ancestry after a parent exits, including for detached children. A worker first seen without an identifiable, strictly older parent starts its own job. Command lines and per-process disk traffic are unavailable.
+Jobs are inferred from the process tree. Programs started by common shells, desktop launchers and service hosts start separate jobs. Sibling builds stay separate and nested build tools and compiler workers stay together. ProcGlass keeps observed ancestry after a parent exits, including for detached children. A worker first seen without an identifiable, strictly older parent starts its own job. Command lines are unavailable.
+
+**Disk and network attribution** · Disk and interface graphs show hardware totals. Windows process I/O counters combine several kinds of activity and lack the device identity required to rank jobs. A missing attribution list means the recorder could not connect transfers to processes. It says nothing about whether the device was idle. [Source assessment](performance/windows.md#device-attribution)
 
 GPU busy and dedicated VRAM are available on supported NVIDIA drivers with NVML. Windows GPU process attribution, shared GPU memory, other GPU vendors and temperatures are unavailable in this version. [Driver metrics](https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html)
 

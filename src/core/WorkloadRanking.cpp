@@ -212,7 +212,8 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
     }
     totals_.assign(work.slots(), 0);
     if (to <= from || usesGpuAdapter(resource) ||
-        (!transfers && (resource == Resource::network || (resource == Resource::disk && device != primaryIoDevice))))
+        (!transfers && (resource == Resource::network ||
+                        (resource == Resource::disk && (device != primaryIoDevice || work.hasWindowsProcesses())))))
         return;
     for (std::size_t i = 0; i < work.frameCount(kind); ++i) {
         const auto& f = work.frame(i, kind);
@@ -253,8 +254,11 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
         attributed_ += amount;
     }
     std::ranges::sort(ranked_, ranksBefore);
-    if (transfers)
+    if (transfers) {
+        if (work.hasWindowsProcesses() && observed_ < to - from)
+            partial_ = true;
         return; // Socket payload and submitted bytes need not equal hardware totals.
+    }
     if (resource == Resource::cpu || resource == Resource::disk) {
         const auto summary =
             summarizeHardware(hardware, resource == Resource::cpu ? Metric::cores : Metric::diskRead, from, to);

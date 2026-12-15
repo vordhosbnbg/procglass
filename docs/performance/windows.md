@@ -25,6 +25,8 @@ A separate eight-second check counted access-denied errors from OpenProcess. The
 
 In the 302-second paired run including build churn before the discovery optimization, each recorder retained all 300,000 ms of CPU coverage. At 500 ms, 600 process intervals took 34.17 MiB of private commit for the probe, rising to 41.25 MiB with an owned publication. At 100 ms, 3,000 intervals took 59.90 and 92.52 MiB respectively. The measurement includes the hardware recorder and excludes desktop rendering.
 
+Repeating the five-minute run with discovery-only snapshots during native builds and tests retained the full 300,000 ms hardware history at both cadences. At 500 ms, 600 intervals used 34.31 MiB before and 41.48 MiB after publication. At 100 ms, 2,999 intervals used 60.18 and 92.82 MiB. The recorder used 12.7 versus 31.4 CPU ms/s and 10.3 versus 10.9 timer wakes/s. The p95 scan times rose to 42 and 34 ms during this mixed workload. These longer runs had different background activity, so use the paired short trials above for the optimization comparison.
+
 Use `--workloads-100ms` when locating bursts matters. Keep 500 ms for routine monitoring. The ring holds 601 or 3,001 frames, including a boundary slot. Both modes retain five minutes and cap process observations at 2,048 per scan. Earlier timing results for the standalone reader are [here](attribution.md#windows-process-source).
 
 Build `procglass_sampler_probe` with `windows-clang-headless-release`. Run the following in a Windows CPython environment. Repeat with a fresh build directory. For idle and five-minute retention, run the probe directly with `procglass 500` or `procglass 100` and press Enter after 15 or 302 seconds.
@@ -35,6 +37,20 @@ python tools/windowsCadence.py $probe
 cmake --preset windows-clang-headless-release -B build/cadence-work -DBUILD_TESTING=OFF
 python tools/windowsCadence.py $probe build/cadence-work
 ```
+
+## Device attribution
+
+R-082 source check on Windows 11 x64, 2026-12-15. The local `typeperf -q` inventory included Process V2 I/O byte rates, physical disk rates and network interface counters. None of those counters identifies both a process lifetime and a physical disk or interface. The live monitor leaves the contributor lists unavailable.
+
+| Source | Scope and join limits |
+| --- | --- |
+| [Process I/O](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-io_counters) | Read and write totals on a process handle lack a disk number, socket or interface. Cache hits, deferred writes and other device operations break any equality with physical transfers. |
+| [Disk completion events](https://learn.microsoft.com/en-us/windows/win32/etw/diskio-typegroup1) | A timestamped read or write carries transfer bytes, disk number and, on supported schemas, an issuing thread ID. Qualify the thread lifetime at issue, its owning process lifetime and the disk binding. A completion thread or a PID looked up after the fact cannot establish these. Writeback can belong to a system worker. |
+| [TCP](https://learn.microsoft.com/en-us/windows/win32/etw/tcpip-typegroup1) and [UDP](https://learn.microsoft.com/en-us/windows/win32/etw/udpip-typegroup1) events | The examined schemas carry a PID, size and addresses without the interface LUID or GUID. A current route or local address cannot prove which interface handled a past event. Protocol headers, retransmission, tunneling and offload also prevent treating transport bytes as interface octets. |
+| [TCP extended statistics](https://learn.microsoft.com/en-us/windows/win32/api/iphlpapi/nf-iphlpapi-getpertcpconnectionestats) | Connection data counters require prior enablement and miss UDP. They do not prove which interface carried each transfer. |
+| [Interface counters](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/ns-netioapi-mib_if_row2) | The interface identity and octets by direction establish device totals without identifying processes. |
+
+Before enabling a live source, qualify the [optional trace](../architecture/0005-windows-optional-tracing.md) with a permitted account. A loss, a clock discontinuity or a changed device binding must interrupt attribution. The [session controller requirements](https://learn.microsoft.com/en-us/windows/win32/api/evntrace/nf-evntrace-starttracew) prevent treating tracing as an ordinary desktop dependency. The test account had a medium-integrity token, a deny-only Administrators SID and no enabled Performance Log Users membership. No trace was armed. Synthetic Windows observations exercise jobs, directions, selection overlap, lost coverage, PID reuse and device changes. Native joins and the two-device comparison remain open.
 
 ## Collection
 

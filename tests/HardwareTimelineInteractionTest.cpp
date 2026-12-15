@@ -1041,6 +1041,10 @@ bool transferContributors() {
     }
     work.beginFrame(200ms, 300ms);
     work.coverage().processScan = true;
+    work.coverage().source = WorkloadCounterSource::windows;
+    if (!contributorTooltip(work, ranking, block, 250ms).contains("No process attribution for this physical disk") ||
+        !contributorTooltip(work, ranking, network, 250ms).contains("No process attribution for this interface"))
+        return false;
     return !trayContributors(ranking, work, network, 300ms) && !trayContributors(ranking, work, block, 300ms);
 }
 
