@@ -64,6 +64,8 @@ ctest --preset windows-clang-release
 ./build/windows-clang-release/procglass.exe --show-window --tray-replay
 ```
 
+`windows-clang-release` links the LLVM-MinGW C++ runtime and unwinder statically for the app, tests and build tools. You can run `procglass.exe` without `libc++.dll` or `libunwind.dll` on `PATH`. Windows supplies the system DLLs, including the Universal CRT. Opening the timeline still requires a Vulkan driver.
+
 Use `windows-clang-debug` for the equivalent debug build. Launch without arguments to capture CPU, physical RAM, disk, network and Windows process CPU and working sets. ProcGlass saves desktop preferences to `%LOCALAPPDATA%\ProcGlass\settings.ini`. Native qualification is listed in R-071 and R-072 of the [roadmap](ROADMAP.md).
 
 On an interactive Windows desktop, run `./build/windows-clang-release/procglass_windows_tray_test.exe --shell` to check icon restoration. This test registers and removes its own icon, delivers the taskbar recreation message to its own window, then verifies that Explorer accepts updates to the restored icon. The routine CTest fixture simulates notification area responses so it can also run without Explorer.

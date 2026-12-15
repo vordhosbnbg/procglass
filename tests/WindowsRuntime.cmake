@@ -1,0 +1,8 @@
+execute_process(COMMAND "${objdump}" -p "${executable}" OUTPUT_VARIABLE headers COMMAND_ERROR_IS_FATAL ANY)
+string(TOLOWER "${headers}" headers)
+if(NOT headers MATCHES "dll name:")
+    message(FATAL_ERROR "Could not read Windows imports from ${executable}")
+endif()
+if(headers MATCHES "dll name:[ \t]+(lib(c[+][+]|unwind|stdc[+][+]|gcc_s|winpthread)[^ \r\n]*[.]dll)")
+    message(FATAL_ERROR "${executable} imports the compiler runtime ${CMAKE_MATCH_1}")
+endif()
