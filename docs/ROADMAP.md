@@ -4,6 +4,8 @@ Updated 2026-12-16. The Linux and Windows desktops record synchronized CPU, RAM,
 
 Stable IDs survive reordering. **Pending** items describe the implementation path. **Exploration** items preserve a question, its prerequisites, and the evidence needed to adopt a solution. Move an item to **In progress** when work begins and to **Done** after its acceptance checks pass. Record the date, preset, checks run, and outstanding platform limits. Keep long results in a linked report when needed. Run `python3 tools/checkRoadmap.py` after moving or adding items.
 
+**Next on Windows** [100 ms collection and attribution](#pending) (R-085 through R-090) and [precise NVIDIA execution and memory bandwidth](#r-091--qualify-100-ms-nvidia-execution-and-dram-counters-on-windows) (R-091 and R-092).
+
 ## In progress
 
 **Implementation goal · Windows workload attribution and diagnostics (R-080 through R-084)**
@@ -35,6 +37,8 @@ Evaluate CPU scheduling delay, memory pressure and I/O contention independently.
 ### R-082 · Attribute Windows disk and network traffic to jobs by device
 
 **Depends on** R-034, R-071, R-080. **Area** Windows I/O capture and contributors.
+
+R-086 and R-087 cover continuous process totals across devices. R-082 still requires evidence linking each transfer to the selected physical disk or interface. Share the job and interval queries in R-089 where the recorded scope matches.
 
 Evaluate disk and network sources independently. Identify the process lifetime, physical disk or interface, direction, timestamp and byte definition for each supported observation. Keep file operations separate from physical transfers and socket payload separate from interface octets. If a source needs ETW, require an explicitly armed, bounded capture and show the recorded span. Rank jobs by combined rate on hover and by observed bytes over a selection, with a path to the busiest worker.
 
@@ -125,6 +129,82 @@ Test a clean Linux build, the headless configuration, and the packaged executabl
 R-064 covers the native Arch package. R-065 establishes the hosted Release build and test job.
 
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
+
+## Pending
+
+**Implementation goal · Five minutes of Windows attribution at 100 ms (R-085 through R-090)**
+
+Record a burst in the tray, open the timeline minutes later and identify which job and worker were active in that tenth of a second. Target 10 Hz for hardware and contributors across CPU, RAM, disk, network, GPU and VRAM on Windows 11 x64. Keep ordinary collection usable without elevation, a service or [an armed trace](architecture/0005-windows-optional-tracing.md). R-082 adds device-specific I/O evidence. The optional NVIDIA work can proceed alongside this group.
+
+**What counts as 100 ms** Measure the source's observation window, deadline error and delay until the reading is queryable. Use actual elapsed time for rates. A buffered batch can qualify if it preserves distinct timestamped intervals. Repeated polls of a one-second average cannot. Keep slower sources at their measured resolution, show missing coverage and leave the corresponding 100 ms target open.
+
+### R-085 · Collect Windows process CPU and memory in one 100 ms scan
+
+**Depends on** R-080, R-081. **Area** Windows process collection.
+
+Compare the current per-PID handle loop with one reusable [system process snapshot](https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntquerysysteminformation) per deadline. Extract PID, creation time, parent, kernel and user time and working set together. Validate record lengths, thread counts and optional extensions before reading them. Reuse lifetime metadata, resolve names off the sampling path and keep the existing reader as a fallback. Evaluate bounded handle retention for final CPU readings on exit. Preserve CPU time units and distinguish private from total working set.
+
+**Accept when** the 100 ms reader identifies alternating CPU workers and resident-memory bursts in the correct job. Repeat the [50–1,100 ms worker trials](performance/windows.md#windows-process-cadence) against the current 100 and 500 ms readers. Compare discovery, usable deltas, CPU recovered and access failures against original worker handles. Count workers entirely between scans. Verify startup baselines, PID reuse, malformed snapshots and parent exit. Report scan latency, CPU, allocations and peak handles during build churn.
+
+### R-086 · Attribute Windows disk activity by process every 100 ms
+
+**Depends on** R-085. **Area** Windows disk counters.
+
+Probe `SYSTEM_PROCESS_INFORMATION_EXTENSION.DiskCounters` after each process's thread array. Qualify cumulative read and write bytes, operation counts and flushes by OS build. Establish what Windows charges to the writer, the flusher and other workers before naming the metric. Record separate per-lifetime deltas across all disks. Keep generic process I/O, these counters and physical ETW transfers independent.
+
+**Accept when** alternating 100 ms bursts from workers on two disks produce the expected direction, time and ranking. Repeat [direct and cached I/O](performance/windows.md#live-physical-disk-qualification) and [delayed writeback](performance/windows.md#asynchronous-writeback) with a second process flushing after writer exit. Compare with workload logs and physical completions, explain differences and test missing extensions, resets and unsupported counters. Leave unexplained bytes unattributed.
+
+### R-087 · Attribute Windows network traffic by process every 100 ms
+
+**Depends on** R-085. **Area** Windows network counters.
+
+Probe `ProcessNetworkIoCounters` through [per-process queries](https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntqueryinformationprocess) on Windows 11 24H2 and later. Detect support at runtime. Measure the cost of querying live processes and reusing a bounded set of lifetime-checked handles. Track received and sent bytes across interfaces. Keep access denial, missing data and measured inactivity distinct.
+
+**Accept when** independent senders and receivers alternate 100 ms bursts over TCP and UDP, IPv4 and IPv6, loopback and remote links. Verify job, direction and timing against application logs. Compare payload, process bytes and interface octets under retransmission and simultaneous traffic on two adapters. Test process exit, PID reuse, denied queries and older builds. Preserve interface totals throughout.
+
+### R-088 · Measure GPU engine activity and dedicated memory at 100 ms
+
+**Depends on** R-083. **Area** Windows GPU collection.
+
+Replace the [one-second activity and two-second memory schedule](performance/windows.md#wddm-process-counters) where fresh observations are available. Compare the current PDH queries with batched [PerfLib reads](https://learn.microsoft.com/en-us/windows/win32/api/perflib/nf-perflib-perfquerycounterdata) and direct WDDM node running times. Match the full adapter LUID, physical node, engine and process lifetime. Divide each running-time delta by its own elapsed counter time. Keep the busiest engine per process, device busy time and dedicated bytes independently timed.
+
+**Accept when** alternating render, compute, copy and allocation workers are distinguishable in adjacent intervals on the selected adapter. Check overlap, idle, saturation, repeated timestamps, engine disappearance, driver reset and adapter replacement against an independent timed workload. Report effective update periods, query cost and unresolved clients. Reject stale deltas and preserve valid zero and 100% readings.
+
+### R-089 · Retain and query five minutes of 100 ms contributors
+
+**Depends on** R-050, R-080. **Area** Portable history, replay and inspection.
+
+Retain source, scope, lifetime, time bounds and coverage for each stream. Store process-wide disk and network activity under explicit all-device labels. Require a matching device and generation for a device ranking. Keep [ETW issuer evidence](performance/windows.md#disk-attribution-at-recording-boundaries) separate from sampled charges, even when both cover the same bytes. Preserve exited workers and late observations without advancing the live cursor.
+
+**Accept when** replay identifies different winners in adjacent intervals and over a selection. Rank I/O by combined rate at a point and observed bytes over a range. Integrate CPU time over covered intervals. Keep memory snapshots in bytes and avoid double counting concurrent GPU engines. Show observation time and partial coverage. Verify wrap and delayed readers under explicit record and byte limits. At the [observed 19 clients](performance/windows.md#wddm-process-counters), five minutes of 10 Hz VRAM snapshots require 57,000 client readings per adapter before compression, beyond the current 8,192. Exercise that load and forced overflow.
+
+### R-090 · Deliver and benchmark continuous 100 ms Windows monitoring
+
+**Depends on** R-005, R-085 through R-089. **Area** Recorder, Settings, tray and timeline.
+
+Expose 100 ms attribution in Settings and retain the economical 500 ms option. Keep the hardware interval independently adjustable. Share coincident deadlines, isolate slow queries and skip missed deadlines without inventing samples. Show each source's effective resolution. Let users follow a tray or timeline spike from job to busiest worker, including after the worker exits.
+
+**Accept when** a five-minute recording at 100 ms accounts for all 3,000 scheduled intervals per stream after warm-up. On each supported source, alternate two known jobs in adjacent 100 ms windows. Require the correct worker and direction where applicable in each controlled burst, including after tray reopen, hover, pin and range selection. Check against timestamped workload logs. Report fresh, late, partial and missed intervals, p50/p95/p99 latency, attribution error and retained duration. Test suspend, source changes and a stalled reader. Deterministic replay must recover every expected winner and gap.
+
+**Group verification** Repeat the [Windows baseline](performance/windows.md) at both cadences across R-005 modes with idle, parallel builds and mixed I/O and GPU work. Measure CPU, wakeups, private memory including publication, GPU cost and build duration. Require zero warmed first-party work-buffer allocations at stable load. Use results to choose the default. Run Windows Clang Debug and Release, affected MSVC and shared Linux Clang tests. Document supported builds, source limits and measured costs in the [Windows guide](WINDOWS.md) before closing R-085 through R-090.
+
+**Optional goal · Precise NVIDIA utilization on Windows (R-091 and R-092)**
+
+### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
+
+**Depends on** R-073. **Area** Windows GPU counter qualification.
+
+Use the [Linux NVIDIA metrics](USER-GUIDE.md#nvidia-performance-counters) in R-012 as the reference. Evaluate the [NVIDIA GPU Periodic Sampler](https://developer.nvidia.com/nsight-perf-sdk) for device-wide collection across independent applications without modifying them. Start with the RTX 3080 Ti. Require simultaneous thread-instruction and DRAM byte counts with GPU timestamps. Map consecutive complete intervals to capture time and leave gaps across missing records. Divide each measured rate by its validated per-adapter peak. Record the raw counts, elapsed time and reference rates for reproducibility.
+
+**Accept when** arithmetic, streaming, idle and overlapping workloads distinguish Execution from DRAM bandwidth and ordinary busy time. Compare known instruction counts and transferred bytes over repeated 100 ms bursts, account for cache effects and background work, and report timing and magnitude errors against an independent reference. Verify wrap, missing triggers, clock changes, profiler contention and permission denial. Record supported hardware, drivers, distribution constraints, CPU cost and idle board power. If the required scope or precision is unavailable, document the blocker and keep precise capture open.
+
+### R-092 · Show precise Windows NVIDIA history with independent contributors
+
+**Depends on** R-083, R-091. **Area** GPU recorder and presentation.
+
+Reuse the portable execution and bandwidth history, peaks, tray and inspector. Bind the optional session to the selected adapter. Preserve busy time as an independent fallback. Qualify timestamped per-process SM and memory activity separately. Where only WDDM engine activity is available, label it accordingly. Never apportion device instructions or DRAM bytes using engine percentages or VRAM holdings.
+
+**Accept when** live and replayed bursts agree with the qualified counter intervals in the tray, timeline and inspector. Check distinct activity rankings where supported, missing clients, adapter changes, suspend, toggle, restart and release of a contended session. Verify five-minute retention and ordinary monitoring with profiling disabled, denied or absent from an offline build. Compare R-005 costs and board power with profiling on and off.
 
 ## Done
 
