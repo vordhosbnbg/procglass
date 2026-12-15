@@ -175,6 +175,14 @@ The reused PID occurred in trial six. One observation gives limited evidence abo
 
 Peak observed kernel pool was 2,048 KiB and peak probe working set was 12,848 KiB. Median time to finalize both copies together was 0.548 ms across eight sessions (0.537–0.622 ms). The probe averaged 55.40 kernel and 13.41 user CPU ms/s over 80.387 seconds to the stop requests. This includes launching the workers and running the controller threads, plus trace teardown. It excludes child CPU, finalization and reference verification. The figures measure this diagnostic workload only.
 
+### Physical disk event correlation
+
+`TraceDiskIo` pairs classic version 3 [read and write starts](https://learn.microsoft.com/en-us/windows/win32/etw/diskio-typegroup2) with [completions](https://learn.microsoft.com/en-us/windows/win32/etw/diskio-typegroup1). The reference Windows 11 build's `root/wmi` schema specifies pointer-sized IRP fields in both payloads. The decoder uses the recorded pointer width and payload issuing TID. It ignores flushes, file objects, file names and other opcodes. Physical bytes, disk number, disk-relative offset and completion time come from the completion record.
+
+A join requires one unambiguous preceding start for the same nonzero IRP, matching direction, agreement between both issuing TIDs and a complete thread and process generation at issue time. Sorting by IRP and QPC before pairing handles reordered deliveries and sequential IRP reuse. A completion after the thread exits can still belong to that thread. An unresolved completion contributes to physical totals without acquiring a process owner. A disk number is meaningful only while its independently checked device binding remains stable.
+
+Storage is capped at 65,536 disk records including starts, in addition to the lifetime limits. The normalized input and output buffers together fit within 16 MiB. A failed clock, unsupported schema, lost records, overflow or invalid binding invalidates the trial. The regular physical disk counters remain independent. Run `ctest --preset windows-clang-headless-release -R windows.trace-disk` for synthetic decoding, correlation and loss tests.
+
 ## WDDM process counters
 
 Windows Clang Release 0.16.5, 2026-12-15. An RTX 3080 Ti with NVIDIA 616.64 exposed both Windows counter sets. At discovery, [GDI adapter enumeration](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dkmthk/nf-d3dkmthk-d3dkmtenumadapters2) matched the adapter LUID to its NVML catalog slot by PCI bus, device and function. This implementation supports unambiguous single-node adapters on PCI domain zero. It rejects physical indices other than zero and does not infer a match from adapter order. Multiple boards, linked adapters and driver replacement were not tested natively.
