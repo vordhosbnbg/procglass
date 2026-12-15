@@ -6,6 +6,52 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## Pending
 
+**Implementation goal · Windows workload attribution and diagnostics (R-080 through R-084)**
+
+After a spike on Windows 11 x64, a user can select the recorded interval, identify the responsible jobs and workers where the evidence allows, and see which activity the recorder could not attribute. Implement the five items below in priority order. Keep ordinary monitoring usable without elevation, tracing or a background service. Follow the [platform capture decision](architecture/0004-platform-capture.md) and keep [Event Tracing for Windows (ETW) optional](architecture/0005-windows-optional-tracing.md).
+
+**Group verification** Exercise a parallel build, short-lived workers, simultaneous disk and network transfers, and a GPU workload. Reopen from the tray and inspect the same five-minute history, including gaps and partial coverage. Verify that missing optional sources leave the existing charts usable. Run Windows Clang Debug and Release CTest, the affected MSVC checks and Linux Clang Debug and Release for shared changes. Compare affected R-005 modes with the [Windows baseline](performance/windows.md). Close the group when all five items pass their acceptance checks, the [Windows guide](WINDOWS.md) describes the shipped capabilities and limits, and the roadmap records the completing minor release.
+
+### R-080 · Group Windows processes into jobs and inspect individual workers
+
+**Depends on** R-070, R-071, R-072. **Area** Windows process capture and contributors.
+
+Capture parent identity alongside PID and creation time. Validate that the observed parent lifetime could have created the child. Define job boundaries for launchers, sibling builds and detached workers. Preserve observed ancestry after a parent exits and keep a process independent when the relationship is uncertain. Retain the individual CPU and working-set readings behind each job total.
+
+**Accept when** two simultaneous builds with identically named workers remain separate. Verify job totals, the busiest CPU worker, member drill-down and consistent tray and timeline rankings. Test PID reuse, missing or protected parents, parent exit, ring wrap and delayed readers. Label Windows working sets and explain shared-page counting. Preserve Linux grouping and replay.
+
+### R-081 · Measure and improve Windows process sampling resolution
+
+**Depends on** R-005, R-071, R-080. **Area** Windows recorder and performance.
+
+Implement a 100 ms process sampling path and compare it with the [500 ms baseline](performance/attribution.md#windows-process-source) at the same hardware cadence. Measure how often workers are discovered, how many yield two usable readings, how much CPU time is attributed and how precisely bursts can be located. Keep process sampling independent of the hardware slider.
+
+**Accept when** repeated Release runs at idle and under a parallel build compare both cadences against known worker lifetimes and CPU work. Report missed and inaccessible processes, scan latency, hardware gaps, CPU cost, wakeups and five-minute memory use. Test late scans, suspend, source changes and bounded storage after churn. Record the evidence for the chosen default and when to retain the lower-cost mode.
+
+### R-082 · Attribute Windows disk and network traffic to jobs by device
+
+**Depends on** R-034, R-071, R-080. **Area** Windows I/O capture and contributors.
+
+Evaluate disk and network sources independently. Identify the process lifetime, physical disk or interface, direction, timestamp and byte definition for each supported observation. Keep file operations separate from physical transfers and socket payload separate from interface octets. If a source needs ETW, require an explicitly armed, bounded capture and show the recorded span. Rank jobs by combined rate on hover and by observed bytes over a selection, with a path to the busiest worker.
+
+**Accept when** controlled reads, writes, sends and receives on distinct devices select the correct jobs and directions. Compare with independent device counters and explain mismatches from caching, writeback and protocol overhead. Test device rebinding, PID reuse, lost events, access denial and stopping capture. Mark uncertain joins and incomplete intervals explicitly and preserve hardware totals when attribution is unavailable.
+
+### R-083 · Show Windows GPU activity and dedicated memory by process
+
+**Depends on** R-053, R-073, R-080. **Area** Windows GPU capture and contributors.
+
+Evaluate Windows Display Driver Model (WDDM) process engine counters and dedicated GPU memory independently. Match each observation to a stable adapter and process lifetime. Define how concurrent engines are represented without double counting. Keep engine activity, dedicated bytes, shared memory and NVML device totals distinct. Show the observation time and rank activity and memory independently in the timeline and tray.
+
+**Accept when** a controlled GPU workload and a separate allocation workload identify the expected processes on the correct adapter. Verify concurrent engines, PID reuse, adapter changes, unsupported drivers, missing counters and independent availability of both lists. Compare with an independent trace or counter reading. Record driver coverage, polling cost and limits on comparisons with device-wide utilization.
+
+### R-084 · Qualify Windows resource pressure and temperature diagnostics
+
+**Depends on** R-005, R-058, R-071, R-073. **Area** Windows hardware diagnostics.
+
+Evaluate CPU scheduling delay, memory pressure and I/O contention independently. For each usable signal, document its units, scope, observation window and relationship to waiting work. Reserve a stall percentage for a source that measures stalled duration. Evaluate CPU, GPU and disk sensors separately and associate each temperature with the correct component. Display validated readings, peaks and gaps with Windows-specific labels where the meaning differs from Linux.
+
+**Accept when** controlled CPU, memory and disk contention can be distinguished from idle and busy workloads without contention. Check temperatures against an independent reading on supported hardware. Exercise missing sensors, stale readings, suspend and device loss. Measure polling cost and disk wakeups. Record supported sources and the evidence for each excluded signal. Keep unavailable metrics distinct from measured zero.
+
 ## In progress
 
 ### R-011 · Arm a bounded high-resolution Linux capture
