@@ -84,9 +84,10 @@ struct Recorder::State {
     IoSampler io{catalog};
     GpuSampler gpu{catalog.gpus};
     CpuSampler cpu;
+    detail::NativeHandle lowMemory{detail::ownHandle(CreateMemoryResourceNotification(LowMemoryResourceNotification))};
     CpuCapture capture{catalog, CpuSampler::ticksPerSecond};
     CaptureClock clock;
-    Milliseconds nextTemperature{};
+    Milliseconds nextTemperature{}, nextReady{};
     TrackingSources requested;
     std::optional<TrackingSources> inFlight;
     unsigned primaryDisk{missingDevice}, primaryInterface{missingDevice};
@@ -136,8 +137,18 @@ struct Recorder::State {
         logical.clear();
         const bool observedCpu = cpu.read(aggregate, sources.cpuDetails ? &logical : nullptr);
         HardwareReading hardware;
-        if (sources.ram)
+        const bool readyDue = sources.cpuDetails && due >= nextReady;
+        std::optional<unsigned> readyThreads;
+        if (readyDue) {
+            readyThreads = cpu.readyThreads();
+            nextReady = due + 500ms;
+        }
+        if (sources.ram) {
             hardware.memory = readMemory();
+            BOOL low{};
+            if (lowMemory && QueryMemoryResourceNotification(lowMemory.get(), &low))
+                hardware.lowMemory = low != FALSE;
+        }
         io.read(sources, hardware.disks, hardware.interfaces);
         gpu.read(sources, hardware.gpu, hardware.vram);
         const bool thermalsDue = sources.gpuBusy.any() && due >= nextTemperature;
@@ -161,6 +172,9 @@ struct Recorder::State {
             logical.clear();
         capture.observe(at.boot, at.awake, observedCpu && valid ? std::optional{aggregate} : std::nullopt, hardware,
                         interval, logical);
+        if (readyDue)
+            capture.observeReadyThreads(at.boot, at.awake, valid && inFlight->cpuDetails ? readyThreads : std::nullopt,
+                                        std::max(interval.duration(), 500ms));
         if (thermalsDue)
             capture.observeTemperatures(at.boot, at.awake, valid ? readings : Temperatures{}, *inFlight,
                                         std::max(interval.duration(), 1000ms), false);

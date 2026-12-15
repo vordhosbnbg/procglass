@@ -85,7 +85,7 @@ std::optional<DWORD> instanceDisk(std::wstring_view name) {
     }
     return digits ? std::optional{number} : std::nullopt;
 }
-std::optional<std::uint64_t> diskBytes(std::span<const PDH_RAW_COUNTER_ITEM_W> rows, DWORD number) {
+std::optional<std::uint64_t> diskCounter(std::span<const PDH_RAW_COUNTER_ITEM_W> rows, DWORD number) {
     for (const auto& row : rows)
         if (instanceDisk(row.szName) == number && detail::validCounter(row.RawValue.CStatus))
             return static_cast<std::uint64_t>(row.RawValue.FirstValue);
@@ -167,6 +167,7 @@ struct IoSampler::State {
     std::vector<Network> networks;
     detail::PerformanceQuery diskQuery;
     std::array<detail::CounterArray, 2> diskCounters;
+    detail::CounterArray diskQueue;
 
     void discoverDisks(DeviceNames& devices) {
         const auto primary = systemDisk();
@@ -245,6 +246,7 @@ struct IoSampler::State {
             !diskQuery.add(L"\\PhysicalDisk(*)\\Disk Write Bytes/sec", diskCounters[1].counter))
             diskQuery.close();
         coverage.diskCountersAvailable = static_cast<bool>(diskQuery);
+        diskQuery.add(L"\\PhysicalDisk(*)\\Current Disk Queue Length", diskQueue.counter);
     }
     void discoverNetwork(DeviceNames& devices) {
         MIB_IF_TABLE2* raw{};
@@ -304,15 +306,21 @@ void IoSampler::read(const TrackingSources& sources, IoCounters& disks, IoCounte
     interfaces.fill({});
     if (sources.disks.any() && state_->diskQuery.collect()) {
         const auto input = state_->diskCounters[0].read(), output = state_->diskCounters[1].read();
+        std::span<const PDH_RAW_COUNTER_ITEM_W> queues;
+        if (state_->diskQueue.counter)
+            queues = state_->diskQueue.read().value_or(std::span<const PDH_RAW_COUNTER_ITEM_W>{});
         if (input && output)
             for (std::size_t slot = 0; slot < state_->disks.size(); ++slot) {
                 auto& disk = state_->disks[slot];
                 if (!sources.disks[slot] || !disk.validate())
                     continue;
                 const auto before = disk.number;
-                const auto read = diskBytes(*input, before), written = diskBytes(*output, before);
-                if (read && written && disk.validate() && disk.number == before)
+                const auto read = diskCounter(*input, before), written = diskCounter(*output, before);
+                if (read && written && disk.validate() && disk.number == before) {
                     disks[slot] = DeviceCounters{slot + 1, *read, *written, disk.generation};
+                    if (const auto depth = diskCounter(queues, before); depth && *depth <= UINT_MAX)
+                        disks[slot]->outstanding = static_cast<unsigned>(*depth);
+                }
             }
     }
     for (std::size_t slot = 0; slot < state_->networks.size(); ++slot) {

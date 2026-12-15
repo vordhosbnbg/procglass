@@ -70,12 +70,14 @@ void CpuCapture::retainSources(const TrackingSources& sources, HardwareReading* 
     for (std::size_t slot = 0; slot < sources.disks.size(); ++slot)
         if (!sources.disks[slot])
             snapshot_.hardware.invalidateTemperature(Metric::diskTemperature, slot);
-    if (!sources.cpuDetails)
+    if (!sources.cpuDetails) {
         previousLogical_.clear();
+        lastReady_.reset();
+    }
     if (inFlight)
         inFlight->retainSources(sources, defaultDisk_, defaultInterface_);
 }
-TemperatureTiming CpuCapture::TemperatureClock::advance(Milliseconds boot, Milliseconds awake, Milliseconds period) {
+TemperatureTiming CpuCapture::GaugeClock::advance(Milliseconds boot, Milliseconds awake, Milliseconds period) {
     const auto elapsed = boot - lastBoot;
     const bool continuous = lastBoot >= 0ms && elapsed > 0ms && elapsed <= 2 * std::max(period, lastPeriod) &&
                             std::abs((elapsed - (awake - lastAwake)).count()) <= 2;
@@ -83,6 +85,15 @@ TemperatureTiming CpuCapture::TemperatureClock::advance(Milliseconds boot, Milli
     lastAwake = awake;
     lastPeriod = period;
     return {boot, boot + 2 * period, continuous};
+}
+void CpuCapture::observeReadyThreads(Milliseconds boot, Milliseconds awake, std::optional<unsigned> ready,
+                                     Milliseconds period) {
+    const auto prior = readyClock_.lastBoot;
+    const auto timing = readyClock_.advance(boot, awake, period);
+    if (timing.continuous && lastReady_ && ready)
+        snapshot_.hardware.appendReadyThreads(
+            {prior, boot, static_cast<float>(*lastReady_), static_cast<float>(*ready)});
+    lastReady_ = ready;
 }
 void CpuCapture::observeTemperatures(Milliseconds boot, Milliseconds awake, Temperatures readings,
                                      const TrackingSources& sources, Milliseconds period, bool disksDue) {
@@ -135,8 +146,10 @@ void CpuCapture::observe(Milliseconds bootTime, Milliseconds awakeTime, std::opt
                 if (i == primary || !before[i] || !after[i])
                     continue;
                 if (const auto rate = transferRates(*before[i], *after[i], elapsed))
-                    snapshot_.hardware.appendIo(
-                        resource, i, {snapshot_.end, bootTime, rate->readBytesPerSecond, rate->writtenBytesPerSecond});
+                    snapshot_.hardware.appendIo(resource, i,
+                                                {snapshot_.end, bootTime, rate->readBytesPerSecond,
+                                                 rate->writtenBytesPerSecond, rate->outstanding,
+                                                 rate->outstandingAtEnd});
             }
         };
         appendRates(Resource::disk, previousHardware_.disks, hardware.disks, defaultDisk_,

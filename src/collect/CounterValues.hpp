@@ -24,11 +24,13 @@ struct DeviceCounters {
     std::uint64_t read;
     std::uint64_t written;
     std::uint64_t generation{};
+    std::optional<unsigned> outstanding{};
 };
 
 struct TransferRates {
     double readBytesPerSecond;
     double writtenBytesPerSecond;
+    float outstanding{static_cast<float>(noReading)}, outstandingAtEnd{static_cast<float>(noReading)};
 };
 
 using IoCounters = std::array<std::optional<DeviceCounters>, DeviceNames::maxIoDevices>;
@@ -40,6 +42,7 @@ struct HardwareReading {
     std::optional<MemoryReading> memory;
     std::optional<DeviceCounters> disk, network;
     std::optional<std::uint64_t> cpuStall, memoryStall, ioStall;
+    std::optional<bool> lowMemory{};
 };
 
 [[nodiscard]] std::optional<double> cpuBusyFraction(CpuCounters before, CpuCounters after);

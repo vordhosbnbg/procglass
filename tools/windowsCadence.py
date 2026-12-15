@@ -33,6 +33,8 @@ def report(output, truth):
     edges = []
     for line in lines[1:-1]:
         row = fields(line)
+        if "worker" not in row:
+            continue
         key = int(row["worker"]), int(row["start"])
         if key not in truth:
             continue

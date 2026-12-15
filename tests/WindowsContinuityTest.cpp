@@ -1,6 +1,7 @@
 #include "collect/CpuCapture.hpp"
 #include "collect/windows/CaptureClock.hpp"
 #include "collect/windows/CpuContinuity.hpp"
+#include "core/HardwareSummary.hpp"
 
 #include <cmath>
 
@@ -40,6 +41,46 @@ bool checkCounters() {
     return !continuity.accept(CpuSource::unavailable, 2, {}) && sample();
 }
 
+bool checkDiagnostics() {
+    DeviceNames names;
+    names.disk = "A";
+    names.disks = {{"A", "A", DeviceKind::disk}, {"B", "B", DeviceKind::disk}};
+    CpuCapture capture(names);
+    HardwareReading h;
+    capture.observeReadyThreads(0ms, 0ms, 0, 500ms);
+    h.lowMemory = false;
+    h.disk = h.disks[0] = DeviceCounters{1, 0, 0, 0, 5};
+    h.disks[1] = DeviceCounters{2, 0, 0, 0, 1};
+    capture.observe(0ms, 0ms, {}, h);
+    capture.observeReadyThreads(500ms, 500ms, 8, 500ms);
+    h.lowMemory = true;
+    h.disk->outstanding = 6;
+    h.disks[1]->outstanding = 3;
+    capture.observe(100ms, 100ms, {}, h);
+    const auto& history = capture.snapshot().hardware;
+    if (history.valueAt(Metric::readyThreads, 50ms, 0) != 0 || history.valueAt(Metric::lowMemory, 50ms, 0) != 0 ||
+        summarizeHardware(history, Metric::readyThreads, 0ms, 500ms).peak != 8 ||
+        summarizeHardware(history, Metric::lowMemory, 0ms, 100ms).peak != 1 ||
+        summarizeHardware(history, Metric::outstandingIo, 0ms, 100ms, 0, 0).peak != 6 ||
+        summarizeHardware(history, Metric::outstandingIo, 0ms, 100ms, 0, 1).peak != 3 ||
+        std::isfinite(history.valueAt(Metric::cpuStall, 50ms, 0)) ||
+        std::isfinite(history.valueAt(Metric::ioStall, 50ms, 0)))
+        return false;
+    capture.observeReadyThreads(1s, 1s, {}, 500ms);
+    capture.observeReadyThreads(1500ms, 1500ms, 1, 500ms);
+    capture.observeReadyThreads(2s, 1500ms, 4, 500ms);
+    if (std::isfinite(history.valueAt(Metric::readyThreads, 750ms, 0)) ||
+        std::isfinite(history.valueAt(Metric::readyThreads, 1750ms, 0)))
+        return false;
+    h.lowMemory.reset();
+    ++h.disks[1]->generation;
+    h.disk->outstanding.reset();
+    capture.observe(200ms, 200ms, {}, h);
+    for (auto metric : {Metric::lowMemory, Metric::outstandingIo})
+        if (std::isfinite(history.valueAt(metric, 150ms, 0)) || std::isfinite(history.valueAt(metric, 150ms, 0, 1)))
+            return false;
+    return true;
+}
 bool checkTemperatures() {
     CpuCapture capture;
     TrackingSources tracked;
@@ -84,5 +125,5 @@ bool checkSleep() {
 } // namespace
 
 int main() {
-    return checkCounters() && checkSleep() && checkTemperatures() ? 0 : 1;
+    return checkCounters() && checkSleep() && checkTemperatures() && checkDiagnostics() ? 0 : 1;
 }

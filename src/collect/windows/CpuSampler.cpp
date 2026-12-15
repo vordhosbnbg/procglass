@@ -75,6 +75,8 @@ std::uint64_t ticks(FILETIME value) {
 
 struct CpuSampler::State {
     detail::PerformanceQuery query;
+    PDH_HCOUNTER queue{};
+    detail::PerformanceQuery queueQuery;
     std::array<detail::CounterArray, 3> raw;
     LogicalCpuCounters logical;
     std::vector<unsigned char> seen;
@@ -92,6 +94,7 @@ struct CpuSampler::State {
                 query.close();
                 break;
             }
+        queueQuery.add(L"\\System\\Processor Queue Length", queue);
     }
     bool readPerformance(CpuCounters& aggregate, unsigned expected) {
         if (!query.collect())
@@ -149,6 +152,14 @@ struct CpuSampler::State {
 
 CpuSampler::CpuSampler() : state_(std::make_unique<State>()) {}
 CpuSampler::~CpuSampler() = default;
+std::optional<unsigned> CpuSampler::readyThreads() const {
+    PDH_RAW_COUNTER reading{};
+    if (state_->queue && state_->queueQuery.collect() &&
+        PdhGetRawCounterValue(state_->queue, nullptr, &reading) == ERROR_SUCCESS &&
+        detail::validCounter(reading.CStatus) && reading.FirstValue >= 0 && reading.FirstValue <= UINT_MAX)
+        return static_cast<unsigned>(reading.FirstValue);
+    return {};
+}
 CpuSource CpuSampler::source() const {
     return state_->continuity.source();
 }

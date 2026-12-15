@@ -23,6 +23,7 @@ class CpuCapture {
     void observe(Milliseconds bootTime, Milliseconds awakeTime, std::optional<CpuCounters> counters,
                  const HardwareReading& hardware = {}, SamplingInterval interval = {},
                  std::span<const std::optional<CpuCounters>> logical = {});
+    void observeReadyThreads(Milliseconds boot, Milliseconds awake, std::optional<unsigned> ready, Milliseconds period);
     void observeTemperatures(Milliseconds boot, Milliseconds awake, Temperatures readings,
                              const TrackingSources& sources, Milliseconds period, bool disksDue = true);
     void observeGpuCounters(std::size_t slot, std::span<const GpuCounterInterval> intervals) {
@@ -40,10 +41,11 @@ class CpuCapture {
     unsigned defaultDisk_{missingDevice}, defaultInterface_{missingDevice};
     long ticksPerSecond_;
     HardwareReading previousHardware_;
-    struct TemperatureClock {
+    struct GaugeClock {
         Milliseconds lastBoot{-1}, lastAwake{}, lastPeriod{};
         TemperatureTiming advance(Milliseconds boot, Milliseconds awake, Milliseconds period);
-    } fastThermals_, diskThermals_;
+    } fastThermals_, diskThermals_, readyClock_;
+    std::optional<unsigned> lastReady_;
     SamplingInterval previousInterval_;
     Milliseconds lastAwake_{};
     std::optional<CpuCounters> previous_;

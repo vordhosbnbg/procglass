@@ -21,7 +21,10 @@ After a spike on Windows 11 x64, a user can select the recorded interval, identi
 Evaluate CPU scheduling delay, memory pressure and I/O contention independently. For each usable signal, document its units, scope, observation window and relationship to waiting work. Reserve a stall percentage for a source that measures stalled duration. Evaluate CPU, GPU and disk sensors separately and associate each temperature with the correct component. Display validated readings, peaks and gaps with Windows-specific labels where the meaning differs from Linux.
 
 **Accept when** controlled CPU, memory and disk contention can be distinguished from idle and busy workloads without contention. Check temperatures against an independent reading on supported hardware. Exercise missing sensors, stale readings, suspend and device loss. Measure polling cost and disk wakeups. Record supported sources and the evidence for each excluded signal. Keep unavailable metrics distinct from measured zero.
+
 **Progress 2026-12-15 · 0.16.6** [NVML temperature check](performance/windows.md#windows-diagnostics) matched nvidia-smi at 61 °C. Windows Clang Debug 29/29, Release 30/30 and MSVC headless Release 19/19 passed. Tests cover unavailable, stale, suspended and disabled readings. CPU and disk sensor identity and disk standby behavior remain unverified. Pressure qualification continues.
+
+**Progress 2026-12-15 · 0.16.7** Added sampled ready threads, low physical memory notification and per-disk outstanding requests to the interval inspector. [Controlled contention and cost results](performance/windows.md#windows-diagnostics) distinguish busy and queued CPU and disk work. The low-memory path passed synthetic on, off and missing cases. A native 64 MiB page-touch trial left it clear. A real low-memory trial remains open on an isolated host. Windows Clang Debug 29/29, Release 30/30, Explorer shell registration and MSVC headless Release 19/19 passed. This host has no Linux runtime.
 
 ### R-082 · Attribute Windows disk and network traffic to jobs by device
 
@@ -30,6 +33,7 @@ Evaluate CPU scheduling delay, memory pressure and I/O contention independently.
 Evaluate disk and network sources independently. Identify the process lifetime, physical disk or interface, direction, timestamp and byte definition for each supported observation. Keep file operations separate from physical transfers and socket payload separate from interface octets. If a source needs ETW, require an explicitly armed, bounded capture and show the recorded span. Rank jobs by combined rate on hover and by observed bytes over a selection, with a path to the busiest worker.
 
 **Accept when** controlled reads, writes, sends and receives on distinct devices select the correct jobs and directions. Compare with independent device counters and explain mismatches from caching, writeback and protocol overhead. Test device rebinding, PID reuse, lost events, access denial and stopping capture. Mark uncertain joins and incomplete intervals explicitly and preserve hardware totals when attribution is unavailable.
+
 **Progress 2026-12-15 · 0.16.4** [Source assessment](performance/windows.md#device-attribution) and explicit unavailable states for Windows disk and interface contributors. Windows Clang Debug 28/28, Release 29/29 and MSVC headless Release 18/18 passed. Synthetic Windows frames cover job rankings, missing spans, device changes, losses and PID reuse. Native attribution remains open. The current token lacks tracing rights and the network schemas examined do not identify the interface. No trace was armed.
 
 ### R-011 · Arm a bounded high-resolution Linux capture
@@ -103,6 +107,7 @@ R-064 covers the native Arch package. R-065 establishes the hosted Release build
 Evaluate Windows Display Driver Model (WDDM) process engine counters and dedicated GPU memory independently. Match each observation to a stable adapter and process lifetime. Define how concurrent engines are represented without double counting. Keep engine activity, dedicated bytes, shared memory and NVML device totals distinct. Show the observation time and rank activity and memory independently in the timeline and tray.
 
 **Accept when** a controlled GPU workload and a separate allocation workload identify the expected processes on the correct adapter. Verify concurrent engines, PID reuse, adapter changes, unsupported drivers, missing counters and independent availability of both lists. Compare with an independent trace or counter reading. Record driver coverage, polling cost and limits on comparisons with device-wide utilization.
+
 **Verified 2026-12-15 · 0.16.5** [GPU and allocation fixtures](performance/windows.md#wddm-process-counters) on RTX 3080 Ti / 616.64 identified the expected PIDs and adapter. Independent Get-Counter reported identical dedicated bytes. Windows Clang Debug 29/29 and Release 30/30 passed, including WDDM counter parsing, simultaneous engines, PID reuse, adapter changes, independent lists, gaps and expiry. MSVC headless Release passed 19/19 on rerun after one native hardware-counter failure that did not recur in five focused runs. Both compilers built the probe. Additional drivers, physical adapter changes and Linux native checks remain untested here.
 
 ### R-081 · Measure and improve Windows process sampling resolution

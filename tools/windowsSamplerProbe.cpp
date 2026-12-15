@@ -1,5 +1,6 @@
 #include "collect/windows/NativeHandle.hpp"
 #include "collect/windows/Recorder.hpp"
+#include "core/HardwareSummary.hpp"
 #include <psapi.h>
 
 #include <algorithm>
@@ -120,6 +121,17 @@ int main(int argc, char** argv) {
         std::printf("worker=%u start=%llu scans=%u deltas=%u first_ms=%lld last_ms=%lld cpu_ms=%.2f\n", key.pid,
                     static_cast<unsigned long long>(key.started), w.scans, w.deltas, w.first.count(), w.last.count(),
                     w.cpu);
+    const auto diagnostic = [&](Metric metric) {
+        return summarizeHardware(snapshot.hardware, metric, std::max(0ms, snapshot.end - CpuSnapshot::retention),
+                                 snapshot.end);
+    };
+    const auto ready = diagnostic(Metric::readyThreads), outstanding = diagnostic(Metric::outstandingIo);
+    const auto low = diagnostic(Metric::lowMemory);
+    std::printf("ready_mean=%.2f ready_peak=%.0f outstanding_mean=%.2f outstanding_peak=%.0f low_memory=%.0f "
+                "ready_ms=%lld disk_ms=%lld memory_ms=%lld\n",
+                ready.mean, ready.peak, outstanding.mean, outstanding.peak, low.peak,
+                static_cast<long long>(ready.covered.count()), static_cast<long long>(outstanding.covered.count()),
+                static_cast<long long>(low.covered.count()));
     std::printf("end_ms=%lld covered_ms=%lld frames=%zu matching_frames=%zu peak_processes=%zu peak_cores=%.2f "
                 "concurrent_cmake_jobs=%zu\n",
                 static_cast<long long>(snapshot.end.count()), static_cast<long long>(summary.covered.count()),

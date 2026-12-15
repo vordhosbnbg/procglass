@@ -28,6 +28,8 @@ enum class Metric : unsigned {
     ioStall,
     receive,
     transmit,
+    lowMemory,
+    outstandingIo,
     gpuBusy,
     gpuExecution,
     gpuBandwidth,
@@ -36,6 +38,7 @@ enum class Metric : unsigned {
     cpuTemperature,
     gpuTemperature,
     diskTemperature,
+    readyThreads,
     count
 };
 constexpr bool isTemperature(Metric metric) {
@@ -75,11 +78,16 @@ struct HardwareInterval {
     double availableAtEnd{noReading};
     double residentAtEnd{noReading};
     GpuPercentages gpu{};
+    float lowMemoryAtEnd{static_cast<float>(noReading)}, outstandingAtEnd{static_cast<float>(noReading)};
     [[nodiscard]] double value(Metric metric, std::size_t gpuSlot = 0) const {
         return metric == Metric::gpuBusy ? gpu.fraction(gpuSlot) : measured[metric];
     }
     [[nodiscard]] double endValue(Metric metric, std::size_t gpuSlot) const {
         switch (metric) {
+        case Metric::lowMemory:
+            return lowMemoryAtEnd;
+        case Metric::outstandingIo:
+            return outstandingAtEnd;
         case Metric::usedRam:
             return usedRamAtEnd;
         case Metric::available:
@@ -143,7 +151,7 @@ struct Temperatures {
         disks.fill(noReading);
     }
 };
-struct TemperatureInterval {
+struct GaugeInterval {
     Milliseconds begin, end;
     float first, last;
     double value(Metric, std::size_t) const {
@@ -177,11 +185,14 @@ struct GpuCounterInterval {
 struct IoInterval {
     Milliseconds begin, end;
     double input, output;
+    float outstanding{static_cast<float>(noReading)}, outstandingAtEnd{static_cast<float>(noReading)};
     [[nodiscard]] double value(Metric metric, std::size_t) const {
+        if (metric == Metric::outstandingIo)
+            return outstanding;
         return metric == Metric::diskRead || metric == Metric::receive ? input : output;
     }
     [[nodiscard]] double endValue(Metric metric, std::size_t slot) const {
-        return value(metric, slot);
+        return metric == Metric::outstandingIo ? outstandingAtEnd : value(metric, slot);
     }
 };
 class HardwareHistory : public IntervalRing<HardwareInterval> {
@@ -283,6 +294,11 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
                                            std::size_t ioSlot = primaryIoDevice) const {
         return latestTemperatureReading(metric, slot, ioSlot).value;
     }
+    void appendReadyThreads(const GaugeInterval& interval) {
+        if (!ready_)
+            ready_.emplace(601); // Five minutes at the fastest supported 500 ms period, plus a boundary.
+        (void)ready_->append(interval);
+    }
     void appendIo(Resource resource, std::size_t slot, const IoInterval& interval) {
         const bool disk = resource == Resource::disk;
         if (slot >= DeviceNames::maxIoDevices || slot == (disk ? diskSlot_ : networkSlot_))
@@ -300,6 +316,8 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
     void discardBefore(Milliseconds cutoff) {
         IntervalRing::discardBefore(cutoff);
         visitDeviceRings([&](auto& ring) { ring.discardBefore(cutoff); });
+        if (ready_)
+            ready_->discardBefore(cutoff);
         for (auto& track : temperatures_)
             if (track.history)
                 track.history->discardBefore(cutoff);
@@ -307,6 +325,11 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
     // Query only the selected source. An adapter with no observations owns no ring storage.
     template <class Visit>
     void forMetric(Metric metric, std::size_t slot, Visit visit, std::size_t ioSlot = primaryIoDevice) const {
+        if (metric == Metric::readyThreads) {
+            if (ready_)
+                visit(*ready_);
+            return;
+        }
         if (isTemperature(metric)) {
             if (const auto index = temperatureSlot(metric, slot, ioSlot))
                 if (const auto& ring = temperatures_[*index].history)
@@ -323,7 +346,7 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
                 visit(*vram_[slot]);
             return;
         }
-        const bool disk = metric == Metric::diskRead || metric == Metric::diskWrite;
+        const bool disk = metric == Metric::diskRead || metric == Metric::diskWrite || metric == Metric::outstandingIo;
         const bool network = metric == Metric::receive || metric == Metric::transmit;
         if ((disk || network) && ioSlot != primaryIoDevice) {
             if (ioSlot >= DeviceNames::maxIoDevices)
@@ -363,7 +386,7 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
         return std::nullopt;
     }
     struct TemperatureTrack {
-        std::optional<IntervalRing<TemperatureInterval>> history;
+        std::optional<IntervalRing<GaugeInterval>> history;
         TemperatureReading latest;
     };
     template <class Visit> void visitDeviceRings(Visit visit) {
@@ -382,6 +405,7 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
     std::optional<IntervalRing<GpuCounterInterval>> counters_;
     std::size_t capacity_;
     std::array<std::optional<IntervalRing<VramInterval>>, GpuPercentages::capacity> vram_;
+    std::optional<IntervalRing<GaugeInterval>> ready_;
     std::array<TemperatureTrack, 1 + GpuPercentages::capacity + DeviceNames::maxIoDevices> temperatures_;
 };
 

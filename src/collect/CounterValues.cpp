@@ -19,7 +19,12 @@ std::optional<TransferRates> transferRates(DeviceCounters before, DeviceCounters
         after.read < before.read || after.written < before.written)
         return {};
     const double scale = 1000.0 / elapsed.count();
-    return TransferRates{(after.read - before.read) * scale, (after.written - before.written) * scale};
+    TransferRates rates{(after.read - before.read) * scale, (after.written - before.written) * scale};
+    if (before.outstanding && after.outstanding) {
+        rates.outstanding = static_cast<float>(*before.outstanding);
+        rates.outstandingAtEnd = static_cast<float>(*after.outstanding);
+    }
+    return rates;
 }
 
 std::optional<double> stallFraction(std::uint64_t before, std::uint64_t after, std::chrono::milliseconds elapsed) {
@@ -53,6 +58,7 @@ void HardwareReading::retainSources(const TrackingSources& sources, unsigned pri
     if (!sources.ram) {
         memory.reset();
         memoryStall.reset();
+        lowMemory.reset();
     }
     if (!sources.cpuDetails)
         cpuStall.reset();
@@ -68,6 +74,10 @@ HardwareInterval hardwareInterval(Milliseconds begin, Milliseconds end, const Ha
         if (after.gpu.percent[i] <= 100)
             interval.gpu.percent[i] = before.gpu.percent[i];
     auto& values = interval.measured;
+    if (before.lowMemory && after.lowMemory) {
+        values[Metric::lowMemory] = *before.lowMemory ? 1 : 0;
+        interval.lowMemoryAtEnd = *after.lowMemory ? 1.f : 0.f;
+    }
     if (before.memory && after.memory) {
         const auto& start = *before.memory;
         const auto& finish = *after.memory;
@@ -89,6 +99,10 @@ HardwareInterval hardwareInterval(Milliseconds begin, Milliseconds end, const Ha
             if (auto rate = transferRates(*a, *b, elapsed)) {
                 values[input] = rate->readBytesPerSecond;
                 values[output] = rate->writtenBytesPerSecond;
+                if (input == Metric::diskRead) {
+                    values[Metric::outstandingIo] = rate->outstanding;
+                    interval.outstandingAtEnd = rate->outstandingAtEnd;
+                }
             }
     };
     rates(before.disk, after.disk, Metric::diskRead, Metric::diskWrite);

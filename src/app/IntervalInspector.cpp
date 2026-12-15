@@ -13,6 +13,7 @@ struct Measure {
 };
 constexpr Measure cpu[]{{"Machine CPU mean", Metric::cpu, Unit::percent, Measure::mean},
                         {"CPU work", Metric::cores, Unit::coreSeconds, Measure::integral},
+                        {"Peak ready threads", Metric::readyThreads, Unit::count, Measure::peak},
                         {"System CPU stall", Metric::cpuStall, Unit::seconds, Measure::integral},
                         {"Peak temperature", Metric::cpuTemperature, Unit::celsius, Measure::peak}};
 constexpr Measure memory[]{{"Used RAM at start", Metric::usedRam, Unit::bytes, Measure::start},
@@ -27,11 +28,13 @@ constexpr Measure memory[]{{"Used RAM at start", Metric::usedRam, Unit::bytes, M
                            {"Available peak", Metric::available, Unit::bytes, Measure::peak},
                            {"Available at end", Metric::available, Unit::bytes, Measure::end},
                            {"Available change", Metric::available, Unit::bytes, Measure::change},
+                           {"Low memory signaled", Metric::lowMemory, Unit::yesNo, Measure::peak},
                            {"System memory stall", Metric::memoryStall, Unit::seconds, Measure::integral}};
 constexpr Measure disk[]{{"Bytes read", Metric::diskRead, Unit::bytes, Measure::integral},
                          {"Bytes written", Metric::diskWrite, Unit::bytes, Measure::integral},
                          {"Peak read rate", Metric::diskRead, Unit::bytesPerSecond, Measure::peak},
                          {"Peak write rate", Metric::diskWrite, Unit::bytesPerSecond, Measure::peak},
+                         {"Peak outstanding requests", Metric::outstandingIo, Unit::count, Measure::peak},
                          {"System I/O stall", Metric::ioStall, Unit::seconds, Measure::integral},
                          {"Peak temperature", Metric::diskTemperature, Unit::celsius, Measure::peak}};
 constexpr Measure network[]{{"Bytes received", Metric::receive, Unit::bytes, Measure::integral},
@@ -65,6 +68,9 @@ std::span<const Measure> measures(Resource resource) {
         return vram;
     }
     return {};
+}
+bool sampledDiagnostic(Metric metric) {
+    return metric == Metric::readyThreads || metric == Metric::lowMemory || metric == Metric::outstandingIo;
 }
 double result(const MetricSummary& s, Measure::Statistic statistic) {
     if (s.covered == Milliseconds::zero())
@@ -124,6 +130,17 @@ void IntervalInspector::draw(const HardwareHistory& history, TimeRange selection
                                    observed->begin.count() / 1000., observed->end.count() / 1000.);
             else
                 ImGui::Text("No observation at %.3f s", selection.begin.count() / 1000.);
+            for (const auto& measure : measures(resource)) {
+                if (!sampledDiagnostic(measure.metric))
+                    continue;
+                const auto value = history.valueAt(measure.metric, selection.begin, gpuSlot, ioSlot);
+                if (std::isfinite(value)) {
+                    const char* label = resource == Resource::cpu    ? "Ready threads"
+                                        : resource == Resource::disk ? "Outstanding requests"
+                                                                     : "Low memory signaled";
+                    ImGui::Text("%s  %s", label, formatValue(value, measure.unit).data());
+                }
+            }
             if (resource == Resource::gpu) {
                 const auto execution = history.valueAt(Metric::gpuExecution, selection.begin, gpuSlot);
                 if (std::isfinite(execution))
@@ -165,8 +182,8 @@ void IntervalInspector::draw(const HardwareHistory& history, TimeRange selection
     ImGui::PushTextWrapPos(0);
     for (const auto& measure : measures(resource)) {
         const auto index = static_cast<unsigned>(measure.metric);
-        if (isGpuCounter(measure.metric) && selected_[index].covered.count() == 0 &&
-            (!comparing_ || previous_[index].covered.count() == 0))
+        if ((isGpuCounter(measure.metric) || sampledDiagnostic(measure.metric)) &&
+            selected_[index].covered.count() == 0 && (!comparing_ || previous_[index].covered.count() == 0))
             continue;
         ImGui::TableNextRow();
         ImGui::TableNextColumn();

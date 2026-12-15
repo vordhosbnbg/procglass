@@ -6,6 +6,10 @@ Label formatValue(double value, Unit unit) {
     Label label{};
     if (!std::isfinite(value))
         std::snprintf(label.data(), label.size(), "n/a");
+    else if (unit == Unit::count)
+        std::snprintf(label.data(), label.size(), "%.0f", value);
+    else if (unit == Unit::yesNo)
+        std::snprintf(label.data(), label.size(), "%s", value == 0 ? "No" : "Yes");
     else if (unit == Unit::percent)
         std::snprintf(label.data(), label.size(), "%.1f%%", value * 100);
     else if (unit == Unit::celsius)

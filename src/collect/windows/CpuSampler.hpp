@@ -15,6 +15,7 @@ class CpuSampler {
     CpuSampler& operator=(const CpuSampler&) = delete;
     bool read(CpuCounters& aggregate, LogicalCpuCounters* logical = nullptr);
     [[nodiscard]] CpuSource source() const;
+    [[nodiscard]] std::optional<unsigned> readyThreads() const;
 
   private:
     struct State;
