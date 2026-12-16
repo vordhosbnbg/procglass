@@ -332,6 +332,32 @@ Windows 11 x64 build 26200, MSVC Release. The [desktop replay test](../../tests/
 
 On Windows 11 x64 build 26200 the MSVC Release layout, profile and Ada CTests passed. The [layout probe](../../tools/windowsPmLayout.cpp) exercised a dense permutation, holes, malformed replies, invalid logical indices and failure without publishing a partial layout. An ordinary-token `--read` on the local RTX 3080 Ti preserved all 80 routes and every field of the [reference layout](windows-nvidia-layout-0.18.10.json). No Windows Ada device was available. A driver that rejects the new map query cannot use generated counters.
 
+### Recorded Ada graphics layouts
+
+0.18.30 · Two independent Linux recordings exercise the [graphics discovery code](../../src/collect/windows/NvidiaDirectLayout.hpp). The [test data](../../tests/WindowsPmAdaTraces.py) contains only masks, ordered SM pairs and the one measured group map. The tests need no downloads. No board identifiers, binary traces or generated profiles are installed.
+
+* **RTX 4070, AD104, driver 580.159.04.** The [read-only control log](https://github.com/reindertpelsma/kayfabe/blob/921c39444faede8c36e69eef50f8aa5103328378/traces/real_ad104/grfs_probe_real_ad104_4070.txt) supplies physical mask `0x1d`, the TPC masks and all 46 SMs. Its chiplet map sends logical groups 0–3 to physical groups 0, 2, 3 and 4. The first pair moves from logical group 1 to physical group 2. Group 1 has no physical TPCs. The driver reports 23 active TPCs across the other four groups.
+* **RTX 4090, AD102, driver 575.51.03.** The [boot trace](https://github.com/reindertpelsma/kayfabe/blob/921c39444faede8c36e69eef50f8aa5103328378/traces/ad102_boot1.bin) supplies physical mask `0xffe`, 64 TPCs and 128 SMs. Its static mask and SM order replies leave the exact chiplet assignment ambiguous within each equal-population group. The test tries ascending physical IDs 1–11 and a second map that swaps the two five-TPC groups and reverses the nine six-TPC groups. The normalized routes differ and the physical program stays identical. Both maps are test inputs. Live discovery always requires the driver's answer.
+
+The [native replay](../../tests/WindowsPmAdaTest.cpp) projects each recorded global SM entry onto the GPC ID and local TPC ordinal that the driver returns for the shorter mapping request. It exercises Windows discovery using a simulated transport. It checks every translated pair, cache validation, program assembly and synthetic packet membership. The [Python test](../../tests/WindowsPmAdaTest.py) checks the exported route convention, ordered settings and request digest, phase boundaries and per-group credits. Direct use of the logical IDs failed the physical slot check on both layouts. The native reader also rejected a fused target, a duplicate, a truncated map and an otherwise complete map with incompatible TPC counts.
+
+| Recorded graphics | Synthetic memory inputs | Settings | Requests with credit markers | Program SHA-256 |
+| --- | --- | ---: | ---: | --- |
+| RTX 4070 | Three groups with both partitions enabled | 2,352 | 45 | `6b06401c90ee14f03bdbd29b9d9498682d8da420537f58ac43feda3ecd354437` |
+| RTX 4090 | Six groups with both partitions enabled | 5,978 | 75 | `8adddde870c5792ee9da1ea4c44ae50aa0a46b2d39c639deae9766997ae6c424` |
+
+The digests identify ProcGlass outputs. Neither recording includes the required memory-partition controls or a periodic profiling session. The comparison establishes agreement between generators using measured graphics inputs. Actual Ada register requests, credits, raw packets, rates and timing still need independent evidence. The [desktop simulation](#simulated-ada-desktop) retains its synthetic full layout. Live Ada counters remain disabled.
+
+The original files matched their pinned SHA-256 digests and every extracted field. To repeat the optional source check, use local copies of the two linked files with their original bytes. For the offline regression use the [private MSVC configuration](#building-ga102-counters-without-the-nvidia-sdk).
+
+```powershell
+python -I -B tests/WindowsPmAdaTraces.py ad102_boot1.bin grfs_probe_real_ad104_4070.txt
+cmake --build build/windows-msvc-ga102 --config Release --target procglass_windows_pm_ada_test
+ctest --test-dir build/windows-msvc-ga102 -C Release -R '^windows\.pm-ada$' --output-on-failure --no-tests=error
+```
+
+Windows 11 x64 build 26200, MSVC Release with the optional replay build enabled. The desktop built and all five focused CTests passed for layout, profile, Ada, desktop replay and GA102. No live profiling, CI or sleep runs.
+
 ## What the Windows program contains
 
 0.18.8 · [Offline analysis](../../tools/windowsPmTopology.py) of the digest-pinned program. The UUID appears as a separate declaration. The PCI location and video BIOS are checked in [driver code](../../src/collect/windows/NvidiaDirectDriver.hpp). These checks describe what was qualified. Removing them would provide no evidence that the program fits another card.

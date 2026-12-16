@@ -13,20 +13,95 @@ bool readMask(const char* arg, Word limit, Word& mask) {
     return result.ec == std::errc{} && result.ptr == end && mask < (1u << limit);
 }
 
-bool readLayout(char** args, Layout& layout) {
-    for (Word g = 0; g < maxGroups; ++g) {
-        if (!readMask(*args++, topology::maxTpcs, layout.tpcs[g]))
+// The Linux traces supply graphics facts, not WDDM request envelopes.
+// Project the global SM order onto the two fields returned by 0x2080120f.
+// Leave ordinal order and physical mask indexing to production discovery.
+struct Trace {
+    Word gpcs{}, smCount{};
+    std::array<Word, maxGroups> tpcs{};
+    std::array<Word, maxGroups> physical{};
+    std::array<std::array<Word, 2>, maxGroups * topology::maxTpcs> pairs{};
+
+    bool submit(topology::Query& request) const {
+        auto& p = request.payload;
+        request.received = request.status = 1;
+        switch (request.fields[2]) {
+        case topology::grInfo:
+            p[2] = maxGroups;
+            p[4] = topology::maxTpcs;
+            p[6] = 2;
+            return true;
+        case topology::gpcMask:
+            p[4] = gpcs;
+            return true;
+        case topology::tpcMask:
+            if (p[4] >= tpcs.size())
+                return false;
+            p[5] = tpcs[p[4]];
+            return true;
+        case 0x20803801:
+            if (request.fields[3] != 1928 || p[0] != static_cast<Word>(std::popcount(gpcs)) || p[1])
+                return false;
+            for (Word i = 0; i < p[0]; ++i) {
+                auto* row = &p[2 + 5 * i];
+                if (row[0] != 2 || row[1] || row[2] != i || row[3] || row[4])
+                    return false;
+                row[3] = physical[i];
+            }
+            return true;
+        case topology::smMap:
+            p[1024] = smCount;
+            for (Word i = 0; i < smCount; ++i) {
+                p[2 * i] = pairs[i / 2][0];
+                p[2 * i + 1] = pairs[i / 2][1];
+            }
+            return true;
+        default:
             return false;
-        if (!layout.tpcs[g])
-            continue;
-        layout.gpcs |= 1u << g;
-        const auto count = static_cast<Word>(std::popcount(layout.tpcs[g]));
-        for (Word t = 0; t < count; ++t)
-            for (Word i = 0; i < topology::smsPerTpc; ++i)
-                layout.mapping[layout.smCount++] = {g, t};
+        }
     }
+};
+
+// Without --trace, synthesize logical pairs for the mask boundary tests.
+// When replaying, require every mapping entry to be supplied by the caller.
+bool readLayout(std::span<char*> args, Layout& layout, bool replay) {
+    constexpr Word masks = maxGroups + topology::maxFbps;
+    if (args.size() < masks || (!replay && args.size() != masks))
+        return false;
+    Trace trace;
+    Word logical{};
+    for (Word g = 0; g < maxGroups; ++g) {
+        if (!readMask(args[g], topology::maxTpcs, trace.tpcs[g]))
+            return false;
+        if (!trace.tpcs[g])
+            continue;
+        trace.gpcs |= 1u << g;
+        const auto count = static_cast<Word>(std::popcount(trace.tpcs[g]));
+        if (!replay) {
+            trace.physical[logical] = g;
+            for (Word t = 0; t < count; ++t)
+                trace.pairs[trace.smCount / 2 + t] = {logical, t};
+        }
+        trace.smCount += 2 * count;
+        ++logical;
+    }
+    if (replay) {
+        const auto routes = args.subspan(masks);
+        if (routes.size() != logical + trace.smCount)
+            return false;
+        for (Word i = 0; i < logical; ++i)
+            if (!readMask(routes[i], 4, trace.physical[i]))
+                return false;
+        for (Word i = 0; i < trace.smCount; ++i)
+            if (!readMask(routes[logical + i], 4, trace.pairs[i / 2][i % 2]))
+                return false;
+    }
+    if (!topology::graphics(trace, layout) || layout.gpcs != trace.gpcs || layout.tpcs != trace.tpcs ||
+        layout.smCount != trace.smCount)
+        return false;
+    // No memory queries in either trace. Use separate synthetic masks.
     for (Word g = 0; g < layout.subpartitions.size(); ++g) {
-        if (!readMask(*args++, 2, layout.subpartitions[g]))
+        if (!readMask(args[maxGroups + g], 2, layout.subpartitions[g]))
             return false;
         if (layout.subpartitions[g]) {
             layout.fbps |= 1u << g;
@@ -278,11 +353,17 @@ bool report(const Output& output) {
 
 int main(int argc, char** argv) {
     Layout layout{};
-    if (argc != static_cast<int>(1 + maxGroups + topology::maxFbps) || !readLayout(argv + 1, layout))
+    auto args = std::span(argv + 1, static_cast<size_t>(argc - 1));
+    const bool replay = !args.empty() && std::string_view(args.front()) == "--trace";
+    if (!readLayout(args.subspan(replay ? 1 : 0), layout, replay))
         return 2;
     Output output;
-    return check(layout, output) && checkCache(layout) && checkPackets(layout, output) && checkStream(layout, output) &&
-                   report(output)
-               ? 0
-               : 1;
+    if (!check(layout, output) || !checkCache(layout) || !checkPackets(layout, output) ||
+        !checkStream(layout, output) || !report(output))
+        return 1;
+    if (replay) {
+        for (Word i = 0; i < layout.smCount; ++i)
+            std::printf("%u %u\n", layout.mapping[i][0], layout.mapping[i][1]);
+    }
+    return 0;
 }

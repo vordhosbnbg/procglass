@@ -218,6 +218,8 @@ Establish whether the installed Windows driver can maintain two 100 ms device co
 
 **2026-12-17 · 0.18.29 · [Logical and physical graphics groups](performance/nvidia-profile-portability.md#logical-and-physical-graphics-groups).** Discovery now translates logical SM groups through the driver’s chiplet map and rejects missing or inconsistent maps. Windows 11 x64 build 26200 passed three focused MSVC Release CTests. The read-only GA102 result matched the original 80-SM layout exactly. Windows Ada driver responses remain untested.
 
+**2026-12-17 · 0.18.30 · [Recorded Ada graphics layouts](performance/nvidia-profile-portability.md#recorded-ada-graphics-layouts).** The RTX 4070 and RTX 4090 recordings verified 46 and 128 SM routes respectively in logical order. The 4070 includes the physical group map. Two plausible 4090 assignments gave the same program. The native and Python assemblers agreed with synthetic memory inputs. Windows 11 x64 build 26200, MSVC Release built the desktop and passed five focused CTests. The traces contain no Ada profiling session, so live counter qualification stays open.
+
 **Completed group · Windows NVIDIA history (R-091 and R-092) · 2026-12-16 · 0.18.0**
 
 ### R-092 · Show precise Windows NVIDIA history with independent contributors
