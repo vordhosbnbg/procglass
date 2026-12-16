@@ -13,6 +13,7 @@ using NetworkResult = std::expected<NetworkCounters, NetworkError>;
 
 struct NetworkCoverage {
     unsigned denied{}, missing{}, opened{}, retained{}, reused{}, cachedDenials{};
+    unsigned exitedDuringScan{}; // Present in the snapshot, signaled by the network read.
     bool supported{};
 };
 enum class NetworkHandles { reuse, reopen };
@@ -26,6 +27,9 @@ class NetworkScan {
     // Both input and output are ordered by lifetime. Only measured counters
     // appear in the borrowed output. Call with an empty scan to release handles.
     [[nodiscard]] std::span<const NetworkTotal> read(std::span<const ProcessObservation> processes, Milliseconds now);
+    // Separately ordered post-exit observations from previously retained
+    // handles. Borrowed until the next read. Never use as a live baseline.
+    [[nodiscard]] std::span<const NetworkTotal> exits() const;
     [[nodiscard]] NetworkCoverage coverage() const;
 
   private:

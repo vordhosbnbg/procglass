@@ -30,6 +30,8 @@ Probe `ProcessNetworkIoCounters` through [per-process queries](https://learn.mic
 
 **Presentation 2026-12-16 · 0.16.33** [Windows tray and timeline](WINDOWS.md) now label all-disk and all-interface charges with independent time windows. Hover shows network direction and measured, denied and missing counts. Job details show the busiest worker over the point or selected range. Windows Clang Debug 35/35, Release 36/36 and Clang headless Debug, Release and MSVC headless Release 25/25 each passed, including display-free interaction, tray freshness and device isolation. WSL is not installed. Native remote, retransmission, second-adapter and older-build qualification remain open.
 
+**Exit readings 2026-12-16 · 0.16.66** The Windows network scan separates [post-exit observations](performance/windows.md#windows-network-counters-after-exit) from live baselines. On build 26200 the original handle remained readable after TCP and UDP workers exited. The live test checked a signaled worker present and absent in the process snapshot, one-time delivery, handle release and zero scan allocations. Windows Clang headless Debug, Release and MSVC headless Release each passed 26/26. History integration and controlled publication checks follow. Remote, retransmission, multiple interfaces and older builds remain open.
+
 ### R-088 · Measure GPU engine activity and dedicated memory at 100 ms
 
 **Depends on** R-083. **Area** Windows GPU collection.

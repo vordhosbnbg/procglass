@@ -484,7 +484,9 @@ bool checkProcesses(windows::ProcessReader reader) {
         const auto current = scan.processes();
         const auto stats = network.coverage();
         if (stats.retained > windows::NetworkScan::handleLimit ||
-            readings.size() + stats.denied + stats.missing != current.size())
+            readings.size() + stats.denied + stats.missing + stats.exitedDuringScan != current.size() ||
+            network.exits().size() > windows::NetworkScan::handleLimit ||
+            !std::ranges::is_sorted(network.exits(), {}, &NetworkTotal::key))
             return false;
         if (current.size() == oldSize && std::ranges::equal(std::span(previousKeys).first(oldSize), current, {},
                                                             std::identity{}, &ProcessObservation::key)) {
@@ -504,11 +506,37 @@ bool checkProcesses(windows::ProcessReader reader) {
         "Native processes: %zu/%u, missed=%u, omitted=%u, missing working sets=%u, stable allocation checks=%u\n",
         scan.processes().size(), coverage.discovered, coverage.work.missedProcesses, coverage.work.omitted,
         coverage.work.missingTaskMemory, stableChecks);
+    windows::NetworkScan held, racing;
+    ProcessObservation target;
+    target.key = key;
+    const auto single = std::span(&target, 1);
+    const auto readable = held.read(single, 3s).size() == 1;
+    if ((racing.read(single, 3s).size() == 1) != readable || !held.exits().empty())
+        return false;
     Sleep(30);
     SetEvent(fixture.stop.get());
     if (WaitForSingleObject(fixture.process.get(), 5000) != WAIT_OBJECT_0 ||
         std::ranges::contains(network.read(scan.processes(), 4s), key, &NetworkTotal::key) || !scan.sample() ||
         find(scan, key.pid) || !GetProcessTimes(fixture.process.get(), &created, &exited, &kernel, &user))
+        return false;
+    // One scan sees the disappearance. The other still has a process
+    // snapshot from before the same exit. No second handle is opened.
+    allocations = 0;
+    countAllocations = true;
+    const bool empty = held.read({}, 4s).empty() && racing.read(single, 4s).empty();
+    countAllocations = false;
+    if (!empty || allocations || held.coverage().retained || racing.coverage().retained || held.coverage().opened ||
+        racing.coverage().opened)
+        return false;
+    if (readable) {
+        const auto reference = windows::detail::readNetworkCounters(fixture.process.get());
+        if (!reference || racing.coverage().exitedDuringScan != 1 || held.coverage().exitedDuringScan)
+            return false;
+        for (const auto& source : {held.exits(), racing.exits()})
+            if (source.size() != 1 || source[0].key != key || source[0].bytes != *reference)
+                return false;
+    }
+    if (!held.read({}, 5s).empty() || !held.exits().empty() || !racing.read({}, 5s).empty() || !racing.exits().empty())
         return false;
     const auto exits = scan.exits();
     const auto last = std::ranges::find(exits, key, &ProcessExit::key);

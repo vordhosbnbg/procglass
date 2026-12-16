@@ -558,6 +558,12 @@ Every burst began after the previous publication and finished before the next pr
 
 Each 128 KiB loopback payload was charged to both endpoints, giving 256 KiB combined. Sockets stayed open throughout the measured intervals. The single physical interface recorded independent background traffic. None of its octets are assigned to a loopback worker. Each interval measured 152–156 process lifetimes with 98 denied and 0–6 other missing readings, so all 80 intervals are partial. Remote payload accounting, retransmissions and simultaneous traffic over two physical interfaces remain unverified. Only one physical adapter was available.
 
+### Windows network counters after exit
+
+On Windows 11 Pro x64 build 26200 the [loopback workers](../../tools/windowsNetwork.py) sent a 128 KiB burst over each of TCP and UDP, IPv4 and IPv6. An initial check of handles opened while the workers were alive returned 16-byte process network totals after exit in all four cases. Dedicated UDP peers retained the same totals. On TCP, each endpoint also had a small send charge after closing its socket. In one IPv6 trial another byte appeared between the 100 and 500 ms reads after exit. A process observation cannot be interpreted as exact application payload or a guarantee against later charges.
+
+Version 0.16.66 keeps at most 256 post-exit readings in 8 KiB on x64, one for each already retained handle. No new handle is opened for an absent worker. Only a signaled handle that was previously measured can supply an exit observation. The [native fixture](../../tests/WindowsProcessTest.cpp) validates both a missing process and a still-present snapshot row against an independently held handle. The next read releases these observations. A still-running process omitted from a scan supplies no exit reading.
+
 ### Optional trace qualification
 
 Build `procglass_windows_trace_probe` with a Windows testing preset. It is separate from the desktop and is never installed. `--self-test` launches one local 40 ms child and one short thread. It uses a fake controller and synthetic ETW records carrying the child's real process and thread IDs. Synthetic thread trials exercise reordered events, missing and duplicate boundaries, overlapping lifetimes, TID reuse, interval cutoffs and local overflow. No arguments or an unknown option prints usage and returns 2 without starting a trace.

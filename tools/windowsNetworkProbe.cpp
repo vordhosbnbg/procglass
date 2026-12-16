@@ -49,7 +49,8 @@ bool selfTest() {
         return false;
     // The old handle cannot follow the PID to a different creation time.
     ++task.key.started;
-    if (!scan.read(tasks, 200ms).empty() || scan.coverage().missing != 1 || scan.coverage().retained)
+    if (!scan.read(tasks, 200ms).empty() || scan.coverage().missing != 1 || scan.coverage().retained ||
+        !scan.exits().empty())
         return false;
     --task.key.started;
     if (scan.read(tasks, 300ms).size() != 1 || !scan.read({}, 400ms).empty() || scan.coverage().retained)

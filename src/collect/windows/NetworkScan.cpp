@@ -39,6 +39,7 @@ struct NetworkScan::State {
     };
     std::vector<Entry> previous, current;
     std::vector<NetworkTotal> values;
+    std::vector<NetworkTotal> exited;
     NetworkHandles policy;
     NetworkCoverage coverage;
     const bool supported = detail::readNetworkCounters(GetCurrentProcess()).has_value();
@@ -48,6 +49,8 @@ struct NetworkScan::State {
             previous.reserve(ProcessObservation::limit);
             current.reserve(ProcessObservation::limit);
             values.reserve(ProcessObservation::limit);
+            if (policy == NetworkHandles::reuse)
+                exited.reserve(handleLimit);
         }
     }
 
@@ -65,20 +68,39 @@ struct NetworkScan::State {
                 return std::unexpected(GetLastError() == ERROR_ACCESS_DENIED ? detail::NetworkError::denied
                                                                              : detail::NetworkError::failed);
             ++coverage.opened;
-            FILETIME created{}, exited{}, kernel{}, user{};
-            if (!GetProcessTimes(entry.handle.get(), &created, &exited, &kernel, &user) ||
+            FILETIME created{}, exitTime{}, kernel{}, user{};
+            if (!GetProcessTimes(entry.handle.get(), &created, &exitTime, &kernel, &user) ||
                 ((std::uint64_t{created.dwHighDateTime} << 32) | created.dwLowDateTime) != entry.key.started)
                 return std::unexpected(detail::NetworkError::failed);
         }
+        return detail::readNetworkCounters(entry.handle.get());
+    }
+
+    // Only the original handle proves the exit belongs to a measured
+    // lifetime. A disappearance alone could also be a truncated snapshot.
+    bool observeExit(const Entry& entry) {
         const auto result = detail::readNetworkCounters(entry.handle.get());
-        if (WaitForSingleObject(entry.handle.get(), 0) != WAIT_TIMEOUT)
-            return std::unexpected(detail::NetworkError::failed);
-        return result;
+        if (!result)
+            return false;
+        exited.push_back({entry.key, *result});
+        return true;
+    }
+
+    void retire(Entry& entry) {
+        if (!entry.handle)
+            return;
+        if (WaitForSingleObject(entry.handle.get(), 0) == WAIT_OBJECT_0)
+            observeExit(entry);
+        entry.handle.reset();
+        --coverage.retained;
     }
 };
 
 NetworkScan::NetworkScan(NetworkHandles handles) : state_(std::make_unique<State>(handles)) {}
 NetworkScan::~NetworkScan() = default;
+std::span<const NetworkTotal> NetworkScan::exits() const {
+    return state_->exited;
+}
 NetworkCoverage NetworkScan::coverage() const {
     return state_->coverage;
 }
@@ -87,6 +109,7 @@ std::span<const NetworkTotal> NetworkScan::read(std::span<const ProcessObservati
     auto& coverage = s.coverage;
     coverage = {.supported = s.supported};
     s.values.clear();
+    s.exited.clear();
     if (!s.supported || processes.size() > ProcessObservation::limit) {
         coverage.missing = static_cast<unsigned>(processes.size());
         s.current.clear();
@@ -99,19 +122,25 @@ std::span<const NetworkTotal> NetworkScan::read(std::span<const ProcessObservati
     for (const auto& entry : s.previous)
         coverage.retained += bool(entry.handle);
     for (const auto& p : processes) {
-        while (prior != s.previous.end() && prior->key < p.key) {
-            if (prior->handle) {
-                prior->handle.reset();
-                --coverage.retained;
-            }
-            ++prior;
-        }
+        while (prior != s.previous.end() && prior->key < p.key)
+            s.retire(*prior++);
         State::Entry entry{p.key, {}};
         if (prior != s.previous.end() && prior->key == p.key)
             entry = std::move(*prior++);
         const bool pinned = bool(entry.handle);
         const auto result = s.measure(entry, now);
         if (result) {
+            const auto state = WaitForSingleObject(entry.handle.get(), 0);
+            if (state != WAIT_TIMEOUT) {
+                coverage.retained -= pinned;
+                // The worker may have exited after the snapshot or even
+                // during the query. Only accept a read made after signaling.
+                if (pinned && state == WAIT_OBJECT_0 && s.observeExit(entry))
+                    ++coverage.exitedDuringScan;
+                else
+                    ++coverage.missing;
+                continue;
+            }
             s.values.push_back({entry.key, *result});
             if (s.policy == NetworkHandles::reuse && (pinned || coverage.retained < handleLimit)) {
                 coverage.retained += !pinned;
@@ -131,7 +160,7 @@ std::span<const NetworkTotal> NetworkScan::read(std::span<const ProcessObservati
         }
     }
     for (; prior != s.previous.end(); ++prior)
-        coverage.retained -= bool(prior->handle);
+        s.retire(*prior);
     s.previous.clear();
     return s.values;
 }
