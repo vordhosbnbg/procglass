@@ -28,7 +28,9 @@ struct ClientList {
     unsigned omitted{};
     bool available{};
     void reset();
-    void add(unsigned pid, double amount);
+    void addEngine(unsigned pid, double fraction);
+    void appendMemory(unsigned pid, double bytes);
+    void finishMemory();
 };
 struct SnapshotClock {
     std::uint64_t last{};

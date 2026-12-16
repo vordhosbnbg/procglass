@@ -126,8 +126,9 @@ bool idleToActive() {
             const auto running = pid == 1 ? tick : loaded ? 1u : 0u;
             if (!engines.append({{2, {pid, 1}, 0}, running, tick * 100}))
                 return false;
-            memory.add(pid, running);
+            memory.appendMemory(pid, running);
         }
+        memory.finishMemory();
         engines.finish(adapters, readings.activity);
         capture.observeClients(Resource::gpu, 0, tick * 100ms, activity.values, activity.available, !activity.omitted,
                                activity.omitted);
@@ -172,7 +173,8 @@ struct DelayedCounters {
         read(Stall::memory);
         auto& list = output.memory[0];
         list.reset();
-        list.add(32, ++memories);
+        list.appendMemory(32, ++memories);
+        list.finishMemory();
     }
     void readActivity(std::span<const ProcessKey> keys, const TrackingSources&, bool continuous) {
         read(Stall::activity);
@@ -181,7 +183,7 @@ struct DelayedCounters {
         continued = continuous;
         auto& list = output.activity[0];
         list.reset();
-        list.add(last.pid, .75);
+        list.addEngine(last.pid, .75);
     }
     const ClientReadings& readings() const {
         return output;
@@ -270,13 +272,40 @@ bool delayed(Milliseconds period) {
            polls.requests() == counters.memories && polls.overruns() == 2;
 }
 
+bool memoryLimits() {
+    ClientReadings readings{AdapterLuids{2, 3}};
+    auto& first = readings.memory[0];
+    auto& second = readings.memory[1];
+    // An ambiguous client is absent, even when the other row failed validation.
+    first.appendMemory(42, noReading);
+    first.appendMemory(42, 4096);
+    first.finishMemory();
+    if (first.available || first.omitted != 2 || !first.values.empty())
+        return false;
+    first.reset();
+    allocations = 0;
+    counting = true;
+    for (unsigned pid = AdapterClients::limit; pid; --pid)
+        first.appendMemory(pid, 4096);
+    first.appendMemory(AdapterClients::limit + 1, 16384);
+    first.appendMemory(1, 0);
+    first.finishMemory();
+    second.appendMemory(1, 8192);
+    second.finishMemory();
+    counting = false;
+    return !allocations && first.available && first.omitted == 3 && first.values.size() == AdapterClients::limit - 1 &&
+           first.values.front().pid == 2 && second.available && !second.omitted && second.values.size() == 1 &&
+           second.values[0].pid == 1 && second.values[0].amount == 8192;
+}
+
 bool snapshots() {
     windows::detail::SnapshotClock stamp;
     if (stamp.accept(0) || !stamp.accept(9) || stamp.accept(9) || stamp.accept(0) || stamp.accept(9) ||
         stamp.accept(3) || stamp.accept(4) || stamp.accept(9) || !stamp.accept(10))
         return false;
     windows::detail::ClientList list;
-    list.add(32, 0);
+    list.appendMemory(32, 0);
+    list.finishMemory();
     if (!list.available || !list.values.empty())
         return false;
     for (const auto period : {100ms, 500ms}) {
@@ -309,6 +338,30 @@ bool snapshots() {
         if (!trayContributors(hover, reader, scope, 4 * period + 2ms) ||
             trayContributors(hover, reader, scope, 4 * period + 3ms))
             return false;
+        // Two readings for the same PID and adapter cannot establish its dedicated bytes.
+        // Keep an unrelated worker and mark the observation partial even when one duplicate is zero.
+        for (const bool adjacent : {false, true}) {
+            list.reset();
+            list.appendMemory(32, 8192);
+            if (!adjacent)
+                list.appendMemory(33, 4096);
+            list.appendMemory(32, adjacent ? 0 : 16384);
+            if (adjacent)
+                list.appendMemory(33, 4096);
+            list.finishMemory();
+            const auto time = 3 * period + (adjacent ? 4ms : 3ms);
+            capture.observeClients(Resource::vram, 0, time, list.values, list.available, !list.omitted, list.omitted,
+                                   period);
+            capture.history().publishTo(reader);
+            const auto* ranking = trayContributors(hover, reader, scope, time);
+            if (!ranking || !ranking->partial || ranking->omitted != 2 || ranking->count != 1 ||
+                ranking->ranked[0].amount != 4096 ||
+                reader.metadata(ranking->ranked[0].subject.slot).process.pid != 33) {
+                std::fprintf(stderr, "Duplicate VRAM rows, adjacent=%d, ranked=%u, omitted=%u\n", adjacent,
+                             ranking ? ranking->count : 0u, ranking ? ranking->omitted : 0u);
+                return false;
+            }
+        }
     }
     return true;
 }
@@ -358,8 +411,8 @@ bool independent() {
 }
 } // namespace
 int main() {
-    if (!names() || !rates() || !engineDiscontinuities() || !staleSeries() || !idleToActive() || !snapshots() ||
-        !independent() || !delayed(100ms) || !delayed(500ms)) {
+    if (!names() || !rates() || !engineDiscontinuities() || !staleSeries() || !idleToActive() || !memoryLimits() ||
+        !snapshots() || !independent() || !delayed(100ms) || !delayed(500ms)) {
         std::fputs("WDDM identity, engine rates or independent GPU lists failed\n", stderr);
         return 1;
     }

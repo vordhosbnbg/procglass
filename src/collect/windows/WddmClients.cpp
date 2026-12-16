@@ -3,6 +3,7 @@
 #include "collect/windows/PerformanceQuery.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 
 namespace procglass::windows {
@@ -117,7 +118,7 @@ void detail::ClientList::reset() {
     omitted = 0;
     available = false;
 }
-void detail::ClientList::add(unsigned pid, double amount) {
+void detail::ClientList::addEngine(unsigned pid, double amount) {
     available = true;
     if (amount <= 0)
         return;
@@ -128,6 +129,41 @@ void detail::ClientList::add(unsigned pid, double amount) {
     else
         ++omitted;
 }
+void detail::ClientList::appendMemory(unsigned pid, double bytes) {
+    // Keep zero and invalid rows until the entire adapter batch is known.
+    // Once full, a later duplicate must still invalidate its retained peer.
+    if (values.size() < AdapterClients::limit) {
+        values.emplace_back(pid, bytes);
+        if (values.size() == AdapterClients::limit)
+            std::ranges::sort(values, {}, &GpuClientAmount::pid);
+        return;
+    }
+    ++omitted;
+    auto match = std::ranges::lower_bound(values, pid, {}, &GpuClientAmount::pid);
+    if (match != values.end() && match->pid == pid)
+        match->amount = noReading;
+}
+
+void detail::ClientList::finishMemory() {
+    if (values.size() < AdapterClients::limit)
+        std::ranges::sort(values, {}, &GpuClientAmount::pid);
+    auto output = values.begin();
+    for (auto first = values.begin(); first != values.end();) {
+        auto end = first + 1;
+        while (end != values.end() && end->pid == first->pid)
+            ++end;
+        if (end != first + 1 || !std::isfinite(first->amount))
+            omitted += static_cast<unsigned>(end - first);
+        else {
+            available = true;
+            if (first->amount > 0)
+                *output++ = *first;
+        }
+        first = end;
+    }
+    values.erase(output, values.end());
+}
+
 void detail::Engines::begin(bool continuous) {
     current_.clear();
     if (!continuous)
@@ -184,7 +220,8 @@ void detail::Engines::finish(const AdapterLuids& adapters, std::span<ClientList>
             ++list->omitted;
             continue;
         }
-        list->add(key.process.pid, static_cast<double>(sample.running - prior.running) / (sample.time - prior.time));
+        list->addEngine(key.process.pid,
+                        static_cast<double>(sample.running - prior.running) / (sample.time - prior.time));
     }
     while (old != previous_.end())
         disappeared();
@@ -242,13 +279,15 @@ struct WddmClients::State {
                 continue;
             auto& out = lists[slot];
             const auto& raw = row.RawValue;
-            if (!detail::validCounter(raw.CStatus) || raw.FirstValue < 0 ||
-                (busy ? raw.SecondValue <= 0 : timestamp(raw.TimeStamp) != stamp)) {
-                ++out.omitted;
+            const bool valid = detail::validCounter(raw.CStatus) && raw.FirstValue >= 0;
+            if (!busy) {
+                out.appendMemory(instance->pid, valid && timestamp(raw.TimeStamp) == stamp
+                                                    ? static_cast<double>(raw.FirstValue)
+                                                    : noReading);
                 continue;
             }
-            if (!busy) {
-                out.add(instance->pid, static_cast<double>(raw.FirstValue));
+            if (!valid || raw.SecondValue <= 0) {
+                ++out.omitted;
                 continue;
             }
             const auto process = std::ranges::lower_bound(processes, instance->pid, {}, &ProcessKey::pid);
@@ -282,5 +321,8 @@ void WddmClients::readMemory(const TrackingSources& sources) {
         list.reset();
     if (state.memory.counter && state.memoryQuery.collect())
         state.readRows({}, sources, false);
+    for (auto& list : state.readings.memory)
+        if (!list.values.empty())
+            list.finishMemory();
 }
 } // namespace procglass::windows

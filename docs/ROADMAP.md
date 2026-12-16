@@ -62,6 +62,8 @@ Replace the [one-second activity and two-second memory schedule](performance/win
 
 **Publication time 2026-12-16 · 0.16.69** A [clock replay](performance/windows.md#gpu-busy-publication-time) reproduces the 1 ms lead from R-090. The recorder now defers one busy interval until its end has passed. Clang headless Release on build 26200 matched all 99 percentages at 100 and 500 ms polling, without early publication. The median source interval remained 200 ms. Windows Clang Debug 36/36, Release 37/37, MSVC package 36/36 and the three headless presets 26/26 each passed. The two short Vulkan reopen controls passed 36/36. The earlier NVML clock differences, 100 ms engine resolution, native reset and replacement and Linux checks remain open.
 
+**Dedicated memory identity 2026-12-16 · 0.16.74** A [replay and native controls](performance/windows.md#duplicate-dedicated-memory-readings) on build 26200 checked duplicate memory rows, overflow and adapter isolation. Clang headless Release passed 20 focused repeats, 50/50 allocation changes and 54/54 snapshots after exit. All 270 stable intervals had zero ordinary C++ allocations. Both short desktop controls passed 36/36 comparisons together. Windows Clang Debug 36/36, Release 37/37, MSVC package 36/36 and the three headless presets 26/26 each passed. Shared code is unchanged since the Linux checks in R-090. Native reset and replacement and 100 ms engine resolution remain open.
+
 ### R-090 · Deliver and benchmark continuous 100 ms Windows monitoring
 
 **Depends on** R-005, R-085 through R-089. **Area** Recorder, Settings, tray and timeline.
