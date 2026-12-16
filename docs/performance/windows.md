@@ -110,6 +110,24 @@ Before enabling a live source, qualify the [optional trace](../architecture/0005
 
 Two simultaneous transfer checks used a 64 MiB TCP stream from one loopback socket to another and a single uncached reader of a new 2 MiB file on disk 1. In 3.22 and 3.23 seconds the raw physical disk read counter advanced by 1,052,358,656 and 1,086,381,056 bytes. Both other disks reported zero read bytes. Across the surrounding counter windows the only active physical interface received 459,796 and 5,570 bytes and sent 14,701 and 2,097 bytes, including unrelated traffic. Loopback is deliberately absent from the hardware charts. These runs show why socket bytes cannot be assigned to the active adapter. They do not verify physical network transfers or per-job attribution on separate devices.
 
+### Windows process disk charges
+
+**Windows charged the original writer before it exited.** On Windows 11 Pro x64 build 26200, the process snapshot contained a 368-byte region between the thread array and the image name. The first 40 bytes matched the five cumulative counters in the [System Informer native header](https://github.com/winsiderss/systeminformer/blob/master/phnt/include/ntexapi.h). The probe accepts only that build and layout. Unknown layouts leave CPU and working sets usable. A process lifetime change or any decrease in the five counters invalidates the delta.
+
+On 2026-12-16, `windows-clang-headless-release` 0.16.27 ran `procglass_windows_disk_charges.exe --compare C E` and repeated with the drives reversed. Each volume was a different fixed, single-extent NTFS disk with at least 1 GiB free. Each test created a unique directory, wrote 64 blocks of 64 KiB to a new delete-on-close file, read and verified every block, flushed, verified the extents and removed the directory. All 20 trials completed without elevation or tracing. [Per-trial counters](windows-disk-charges-0.16.27.csv) include process charges across disks and separately sampled physical PDH deltas on the target disk. A blank writer field means that the holder did the writing itself.
+
+| Mode, four trials each | Read charged to holder | Write charged to holder | Write charged to separate writer | Physical disk writes |
+| --- | ---: | ---: | ---: | ---: |
+| Direct | 4,096–4,100 KiB | 4,100–4,148 KiB | — | 4,408–4,544 KiB |
+| Cached, immediate flush | 0 | 4,100–4,128 KiB | — | 4,108–4,168 KiB |
+| Cached, wait before flush | 0 | 4,100–4,172 KiB | — | 4,116–39,957 KiB |
+| Writer exited, immediate flush | 0 | 0–4 KiB | 4,096–4,128 KiB | 4,104–4,168 KiB |
+| Writer exited, wait before flush | 0 | 0–48 KiB | 4,096–4,128 KiB | 4,120–10,408.5 KiB |
+
+Direct reads charged 64–65 operations. Cached readback charged zero in all 16 cases. In all eight separate-writer trials the worker measured 64–72 writes before exit and zero flushes. The holder waited for exit before readback and recorded one flush. The earlier [physical issue measurements](#asynchronous-writeback) put the controlled transfers after exit in those modes. These are separate runs. Windows can charge a process for a cached write well before a different thread issues the physical request. Neither the file layout nor the charge identifies the cause of extra operations. Leave the difference unassigned. PDH includes concurrent traffic, and a process can also incur charges outside the fixture file or disk.
+
+The self-read before exit measures counter semantics. A recorder polling every 100 ms can miss that entire lifetime. Sustained alternating-worker checks and live retention are separate requirements.
+
 ### Optional trace qualification
 
 Build `procglass_windows_trace_probe` with a Windows testing preset. It is separate from the desktop and is never installed. `--self-test` launches one local 40 ms child and one short thread. It uses a fake controller and synthetic ETW records carrying the child's real process and thread IDs. Synthetic thread trials exercise reordered events, missing and duplicate boundaries, overlapping lifetimes, TID reuse, interval cutoffs and local overflow. No arguments or an unknown option prints usage and returns 2 without starting a trace.

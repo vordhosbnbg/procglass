@@ -31,6 +31,35 @@ static_assert(offsetof(ProcessHeader, pid) == offsetof(SYSTEM_PROCESS_INFORMATIO
 static_assert(offsetof(ProcessHeader, workingSet) == 144);
 } // namespace
 
+unsigned systemBuild() {
+    using Version = LONG(WINAPI*)(OSVERSIONINFOW*);
+    const auto version = reinterpret_cast<Version>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion"));
+    OSVERSIONINFOW info{};
+    info.dwOSVersionInfoSize = sizeof(info);
+    return version && version(&info) == 0 ? info.dwBuildNumber : 0;
+}
+
+std::optional<ProcessCharges> SnapshotProcess::charges(unsigned build) const {
+    // Private layout, explicitly qualified by OS build and distance to the image name.
+    // The five counters precede the rest of SYSTEM_PROCESS_INFORMATION_EXTENSION.
+    static_assert(sizeof(DiskCharges) == 40);
+    if (build != 26200 || extension.size() != 368)
+        return {};
+    ProcessCharges result{key, {}};
+    std::memcpy(&result.total, extension.data(), sizeof(result.total));
+    return result;
+}
+
+std::optional<DiskCharges> chargeDelta(const ProcessCharges& before, const ProcessCharges& after) {
+    const auto& a = before.total;
+    const auto& b = after.total;
+    if (before.key != after.key || !before.key.pid || !before.key.started || b.read < a.read || b.written < a.written ||
+        b.reads < a.reads || b.writes < a.writes || b.flushes < a.flushes)
+        return {};
+    return DiskCharges{b.read - a.read, b.written - a.written, b.reads - a.reads, b.writes - a.writes,
+                       b.flushes - a.flushes};
+}
+
 std::optional<unsigned> decodeProcessSnapshot(std::span<const std::byte> bytes, std::span<SnapshotProcess> output) {
     constexpr auto headerBytes = sizeof(SYSTEM_PROCESS_INFORMATION), threadBytes = sizeof(SYSTEM_THREAD_INFORMATION);
     constexpr auto maxPid = std::numeric_limits<std::uint32_t>::max();
@@ -45,13 +74,15 @@ std::optional<unsigned> decodeProcessSnapshot(std::span<const std::byte> bytes, 
             h.pid > maxPid || h.parent > maxPid || (h.pid && h.created <= 0) || h.user < 0 || h.kernel < 0)
             return {};
         const auto tail = headerBytes + threadBytes * h.threads;
-        std::span<const std::byte> image;
+        std::span<const std::byte> image, extension;
         if (h.length || h.maximum) {
             const auto offset = h.name - reinterpret_cast<std::uintptr_t>(bytes.data());
             if (h.length % 2 || h.maximum % 2 || h.length > h.maximum || offset % 2 || offset < tail || offset > size ||
                 h.maximum > size - offset)
                 return {};
             image = bytes.subspan(offset, h.length);
+            if (h.length)
+                extension = bytes.subspan(tail, offset - tail);
         }
         if (h.pid) {
             if (count < output.size())
@@ -59,7 +90,8 @@ std::optional<unsigned> decodeProcessSnapshot(std::span<const std::byte> bytes, 
                                  static_cast<unsigned>(h.parent),
                                  static_cast<std::uint64_t>(h.user) + static_cast<std::uint64_t>(h.kernel),
                                  h.workingSet,
-                                 image};
+                                 image,
+                                 extension};
             ++count;
         }
         if (!h.next)

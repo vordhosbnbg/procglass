@@ -120,7 +120,7 @@ struct DiskReference {
     Layout layout;
     LONGLONG writeBegin{}, writeEnd{}, readBegin{}, readEnd{}, flushEnd{};
     unsigned stage{};
-    bool waitBefore{}, waitAfter{};
+    bool waitBefore{}, waitAfter{}, privateDirectory{};
     volatile LONG ready{}, run{}, done{}, release{};
 };
 struct Unmap {
@@ -163,14 +163,14 @@ inline HANDLE parseHandle(std::string_view text) {
         return nullptr;
     return reinterpret_cast<HANDLE>(value);
 }
-inline std::wstring fixtureName(char letter, const GUID& guid) {
+inline std::wstring fixtureName(char letter, const GUID& guid, bool privateDirectory) {
     wchar_t text[40]{};
     if (!StringFromGUID2(guid, text, 40))
         return {};
     std::wstring name = L"A:\\ProcGlass-";
     name[0] = letter;
     name += text;
-    name += L".tmp";
+    name += privateDirectory ? L"\\trial.tmp" : L".tmp";
     return name;
 }
 
@@ -186,7 +186,8 @@ inline int writeChild(std::string_view mapping, std::string_view handle) {
     LARGE_INTEGER size{};
     const auto n = GetFinalPathNameByHandleW(file, path.data(), static_cast<DWORD>(path.size()), FILE_NAME_OPENED);
     if (!n || n >= path.size() ||
-        std::wstring_view(path.data(), n) != L"\\\\?\\" + fixtureName(view->drive, view->fileToken) ||
+        std::wstring_view(path.data(), n) !=
+            L"\\\\?\\" + fixtureName(view->drive, view->fileToken, view->privateDirectory) ||
         !GetFileSizeEx(file, &size) || size.QuadPart != 0)
         return 1;
     std::array<unsigned char, blockBytes> data{};
@@ -225,10 +226,29 @@ inline bool exerciseFile(DiskReference& ref, HANDLE mapping, char letter, unsign
         return false;
     ref.drive = letter;
     ref.length = length;
-    const auto name = fixtureName(letter, ref.fileToken);
+    const auto name = fixtureName(letter, ref.fileToken, ref.privateDirectory);
     if (name.empty() || (ref.writeback != Writeback::none && !cached))
         return false;
     ref.stage = 2;
+    // An ordinary account may be allowed to create directories but not files at a volume root.
+    struct Directory {
+        std::wstring created;
+        bool remove() {
+            if (!created.empty() && !RemoveDirectoryW(created.c_str()))
+                return false;
+            created.clear();
+            return true;
+        }
+        ~Directory() {
+            remove();
+        }
+    } directory;
+    if (ref.privateDirectory) {
+        auto parent = name.substr(0, name.rfind(L'\\'));
+        if (!CreateDirectoryW(parent.c_str(), nullptr))
+            return false;
+        directory.created.swap(parent);
+    }
     const auto flags = FILE_FLAG_DELETE_ON_CLOSE | (cached ? 0u : (FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH));
     auto file = detail::ownHandle(
         CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW, flags, nullptr));
@@ -277,7 +297,8 @@ inline bool exerciseFile(DiskReference& ref, HANDLE mapping, char letter, unsign
         return false;
     file.reset();
     ref.stage = 7;
-    return GetFileAttributesW(name.c_str()) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND;
+    return GetFileAttributesW(name.c_str()) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND &&
+           directory.remove();
 }
 
 // The controller can be interrupted while a child is waiting for either

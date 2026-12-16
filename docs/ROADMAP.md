@@ -4,9 +4,19 @@ Updated 2026-12-16. The Linux and Windows desktops record synchronized CPU, RAM,
 
 Stable IDs survive reordering. **Pending** items describe the implementation path. **Exploration** items preserve a question, its prerequisites, and the evidence needed to adopt a solution. Move an item to **In progress** when work begins and to **Done** after its acceptance checks pass. Record the date, preset, checks run, and outstanding platform limits. Keep long results in a linked report when needed. Run `python3 tools/checkRoadmap.py` after moving or adding items.
 
-**Next on Windows** [100 ms collection and attribution](#pending) (R-086 through R-090) and [precise NVIDIA execution and memory bandwidth](#r-091--qualify-100-ms-nvidia-execution-and-dram-counters-on-windows) (R-091 and R-092).
+**Next on Windows** [100 ms disk attribution](#r-086--attribute-windows-disk-activity-by-process-every-100-ms), [the remaining monitoring work](#pending) and [precise NVIDIA execution and memory bandwidth](#r-091--qualify-100-ms-nvidia-execution-and-dram-counters-on-windows) (R-091 and R-092).
 
 ## In progress
+
+### R-086 · Attribute Windows disk activity by process every 100 ms
+
+**Depends on** R-085. **Area** Windows disk counters.
+
+Probe `SYSTEM_PROCESS_INFORMATION_EXTENSION.DiskCounters` after each process's thread array. Qualify cumulative read and write bytes, operation counts and flushes by OS build. Establish what Windows charges to the writer, the flusher and other workers before naming the metric. Record separate per-lifetime deltas across all disks. Keep generic process I/O, these counters and physical ETW transfers independent.
+
+**Accept when** alternating 100 ms bursts from workers on two disks produce the expected direction, time and ranking. Repeat [direct and cached I/O](performance/windows.md#live-physical-disk-qualification) and [delayed writeback](performance/windows.md#asynchronous-writeback) with a second process flushing after writer exit. Compare with workload logs and physical completions, explain differences and test missing extensions, resets and unsupported counters. Leave unexplained bytes unattributed.
+
+**Progress 2026-12-16 · 0.16.27** In [20 disk charge trials](performance/windows.md#windows-process-disk-charges) on Windows 11 Pro x64 build 26200, all eight separate writers recorded the 4 MiB charge before exit. The holder recorded the flush. Cached readback charged zero in all 16 cached cases. The new probe ran as an ordinary user on two NTFS disks with independent physical counters. Clang headless Debug, Release and MSVC headless Release each passed 24/24 including missing extensions, unsupported builds, PID reuse and resets. No new trace was armed. Other builds, alternating 100 ms workers and live all-disk rankings remain unverified.
 
 **Implementation goal · Windows workload attribution and diagnostics (R-080 through R-084)**
 
@@ -137,14 +147,6 @@ R-064 covers the native Arch package. R-065 establishes the hosted Release build
 Record a burst in the tray, open the timeline minutes later and identify which job and worker were active in that tenth of a second. Target 10 Hz for hardware and contributors across CPU, RAM, disk, network, GPU and VRAM on Windows 11 x64. Keep ordinary collection usable without elevation, a service or [an armed trace](architecture/0005-windows-optional-tracing.md). R-082 adds device-specific I/O evidence. The optional NVIDIA work can proceed alongside this group.
 
 **What counts as 100 ms** Measure the source's observation window, deadline error and delay until the reading is queryable. Use actual elapsed time for rates. A buffered batch can qualify if it preserves distinct timestamped intervals. Repeated polls of a one-second average cannot. Keep slower sources at their measured resolution, show missing coverage and leave the corresponding 100 ms target open.
-
-### R-086 · Attribute Windows disk activity by process every 100 ms
-
-**Depends on** R-085. **Area** Windows disk counters.
-
-Probe `SYSTEM_PROCESS_INFORMATION_EXTENSION.DiskCounters` after each process's thread array. Qualify cumulative read and write bytes, operation counts and flushes by OS build. Establish what Windows charges to the writer, the flusher and other workers before naming the metric. Record separate per-lifetime deltas across all disks. Keep generic process I/O, these counters and physical ETW transfers independent.
-
-**Accept when** alternating 100 ms bursts from workers on two disks produce the expected direction, time and ranking. Repeat [direct and cached I/O](performance/windows.md#live-physical-disk-qualification) and [delayed writeback](performance/windows.md#asynchronous-writeback) with a second process flushing after writer exit. Compare with workload logs and physical completions, explain differences and test missing extensions, resets and unsupported counters. Leave unexplained bytes unattributed.
 
 ### R-087 · Attribute Windows network traffic by process every 100 ms
 
