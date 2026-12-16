@@ -152,21 +152,34 @@ void detail::Engines::finish(const AdapterLuids& adapters, std::span<ClientList>
             ++list->omitted;
         ++old;
     };
-    for (auto& sample : current_) {
+    bool duplicates{};
+    for (auto it = current_.begin(); it != current_.end(); ++it) {
+        auto& sample = *it;
         const auto& key = sample.key;
         while (old != previous_.end() && old->key < key)
             disappeared();
         auto* list = listFor(key.luid);
         if (!list)
             continue;
+        // No instance ordering can disambiguate duplicate rows for the
+        // same engine. Keep one invalid baseline at their latest timestamp.
+        while (it + 1 != current_.end() && (it + 1)->key == key) {
+            ++it;
+            sample.time = std::max(sample.time, it->time);
+            sample.running = EngineCounter::invalid;
+            ++list->omitted;
+            duplicates = true;
+        }
         if (old == previous_.end() || old->key != key) {
             ++list->omitted;
             continue;
         }
         const auto& prior = *old++;
-        if (sample.time <= prior.time)
-            sample.time = 0; // A stale row cannot anchor the next poll's interval.
-        if (prior.time <= 0 || sample.time <= 0 || sample.running < prior.running ||
+        if (sample.time <= prior.time) {
+            sample.time = prior.time;
+            sample.running = EngineCounter::invalid;
+        }
+        if (prior.time <= 0 || prior.running == EngineCounter::invalid || sample.running < prior.running ||
             sample.time - prior.time > 20000000 || sample.running - prior.running > sample.time - prior.time) {
             ++list->omitted;
             continue;
@@ -175,6 +188,8 @@ void detail::Engines::finish(const AdapterLuids& adapters, std::span<ClientList>
     }
     while (old != previous_.end())
         disappeared();
+    if (duplicates)
+        current_.erase(std::ranges::unique(current_, {}, &EngineCounter::key).begin(), current_.end());
     current_.swap(previous_);
 }
 

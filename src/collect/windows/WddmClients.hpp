@@ -18,6 +18,8 @@ struct EngineKey {
     auto operator<=>(const EngineKey&) const = default;
 };
 struct EngineCounter {
+    // A rejected row keeps its timestamp but cannot supply a running-time baseline.
+    static constexpr std::int64_t invalid = -1;
     EngineKey key;
     std::int64_t running{}, time{};
 };
@@ -31,11 +33,10 @@ struct ClientList {
 struct SnapshotClock {
     std::uint64_t last{};
     bool accept(std::uint64_t stamp) {
-        if (!stamp)
+        if (stamp <= last)
             return false;
-        const bool fresh = stamp > last;
         last = stamp;
-        return fresh;
+        return true;
     }
 };
 class Engines {

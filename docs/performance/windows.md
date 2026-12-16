@@ -756,6 +756,14 @@ Build `procglass_windows_gpu_probe` with `windows-clang-release`. Start the prob
 
 The two polls had independent timestamps. Earlier startup samples for the active worker were 8.77% and 9.92%. A process can use multiple engines and share allocations with other clients. NVML busy time and memory include different scopes, so differences against their sums do not quantify unattributed work.
 
+### WDDM timestamp recovery
+
+On 0.16.63 a [controlled replay](../../tests/WindowsGpuClientsTest.cpp) measured engine activity through tick 200, repeated that timestamp three times and replayed ticks 125 and 150. The old code accepted tick 150 as a measured idle interval. It had cleared the timestamp on the first regression and used the next old reading as a baseline. A dedicated-memory sequence of 9, 3, 4 could likewise publish 4 as new.
+
+Version 0.16.64 preserves the largest engine timestamp for a continuous sequence and rejects two rows claiming the same engine, adapter and process lifetime. It takes two fresh unique readings to recover an engine rate. The replay verifies both 100% and measured idle after recovery. Dedicated memory needs one newer timestamp. A backward clock adjustment can leave a gap until timestamps catch up. No new history or scratch storage is required.
+
+Windows Clang headless Release on build 26200 passed the focused test 20 consecutive times. The live Direct3D probe recorded seven positive engine windows of 992–1,009 ms for the copy worker and 17 memory readings per worker. The [resident allocation trial](#resident-dedicated-memory-snapshots) matched 40/40 changes at 100 ms and 10/10 at 500 ms. A second reader verified 42 and 12 snapshots after exit. These trials did not force a native clock rollback, reset the driver or replace an adapter. The five-minute and R-005 results above used 0.16.63.
+
 ### GPU counter timing trials
 
 Windows 11 Pro x64 build 26200, RTX 3080 Ti, NVIDIA 616.64, MSVC headless Release 0.16.35, 2026-12-16. Build the opt-in `procglass_windows_gpu_probe` and `procglass_windows_gpu_counters` targets. Run `python tools/windowsGpu.py output.csv --period 100 --pairs 10` twice, then use `--period 500 --pairs 5` with a new output path each time. The SDK target uses `d3dkmthk.h` and the installed GPU Engine counter 2 and GPU Process Memory counter 4 registrations. No trace, elevation or background service is required.

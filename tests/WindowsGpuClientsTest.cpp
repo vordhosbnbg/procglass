@@ -77,6 +77,36 @@ bool engineDiscontinuities() {
     return sample(1300, 160, false) && !client.available;
 }
 
+bool staleSeries() {
+    // A replayed sequence can increase locally while still preceding the
+    // last measured timestamp. Never charge the same interval twice.
+    windows::detail::Engines engines;
+    std::array<windows::detail::ClientList, 1> out;
+    auto& client = out.front();
+    const auto sample = [&](std::int64_t time, std::int64_t running, bool duplicate = false) {
+        client.reset();
+        engines.begin(true);
+        const windows::detail::EngineKey key{4, {7, 9}, 1};
+        if (!engines.append({key, running, time}) || (duplicate && !engines.append({key, running + 1, time})))
+            return false;
+        engines.finish(AdapterLuids{4}, out);
+        return true;
+    };
+    if (!sample(100, 20) || client.available || !sample(200, 30) || !client.available)
+        return false;
+    for (auto tick : {200, 200, 200, 125, 150, 200, 300})
+        if (!sample(tick, 30) || client.available || !client.omitted) {
+            std::fprintf(stderr, "Stale engine counter at %d was allowed to contribute\n", tick);
+            return false;
+        }
+    if (!sample(400, 130) || !client.available || client.values.size() != 1 || client.values[0].amount != 1)
+        return false;
+    // Two rows with the same adapter, lifetime and engine are ambiguous,
+    // including as the baseline for the next (unique) row.
+    return sample(500, 140, true) && !client.available && client.omitted && sample(600, 150) && !client.available &&
+           sample(700, 150) && client.available && client.values.empty();
+}
+
 bool idleToActive() {
     // All process and engine identities are known while most clients are idle.
     // Publishing more positive deltas must not grow the two lists or the join buffer.
@@ -243,7 +273,7 @@ bool delayed(Milliseconds period) {
 bool snapshots() {
     windows::detail::SnapshotClock stamp;
     if (stamp.accept(0) || !stamp.accept(9) || stamp.accept(9) || stamp.accept(0) || stamp.accept(9) ||
-        stamp.accept(3) || !stamp.accept(4))
+        stamp.accept(3) || stamp.accept(4) || stamp.accept(9) || !stamp.accept(10))
         return false;
     windows::detail::ClientList list;
     list.add(32, 0);
@@ -328,8 +358,8 @@ bool independent() {
 }
 } // namespace
 int main() {
-    if (!names() || !rates() || !engineDiscontinuities() || !idleToActive() || !snapshots() || !independent() ||
-        !delayed(100ms) || !delayed(500ms)) {
+    if (!names() || !rates() || !engineDiscontinuities() || !staleSeries() || !idleToActive() || !snapshots() ||
+        !independent() || !delayed(100ms) || !delayed(500ms)) {
         std::fputs("WDDM identity, engine rates or independent GPU lists failed\n", stderr);
         return 1;
     }

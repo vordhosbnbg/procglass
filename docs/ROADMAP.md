@@ -48,6 +48,8 @@ Replace the [one-second activity and two-second memory schedule](performance/win
 
 **Engine windows 2026-12-16 · 0.16.40** [Hover and pin](WINDOWS.md) now use the interval between consecutive WDDM query midpoints. A Clang Debug run with two D3D11 workers on build 26200 returned seven active windows of 990–1,010 ms and 34 dedicated memory rows. Windows Clang Debug 35/35, Release 36/36 and Clang headless Debug, Release and MSVC headless Release 25/25 each passed, including adjacent windows, stale timestamps, engine disappearance, selection and tray expiry. Linux was unavailable. This preserves one-second evidence. The delayed 100 ms engine charges and native reset and replacement checks remain open.
 
+**Stale counters 2026-12-16 · 0.16.64** [A replay](performance/windows.md#wddm-timestamp-recovery) reproduced an engine reading at tick 150 after tick 200 had already been measured. Repeated, backward and duplicate engine rows now require a fresh baseline. Dedicated memory rejects earlier batch timestamps. Windows Clang headless Release on build 26200 passed 20 focused repeats, seven live engine windows and all 50 allocation transitions. Windows Clang Debug 36/36, Release 37/37, MSVC package 36/36 and the three headless presets 26/26 each passed. Native timestamp rollback, reset, replacement, 100 ms engine resolution and Linux validation remain open.
+
 ### R-090 · Deliver and benchmark continuous 100 ms Windows monitoring
 
 **Depends on** R-005, R-085 through R-089. **Area** Recorder, Settings, tray and timeline.
