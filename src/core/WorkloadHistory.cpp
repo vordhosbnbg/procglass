@@ -338,6 +338,7 @@ void WorkloadHistory::beginFrame(Milliseconds begin, Milliseconds end, SubjectKi
     identifyFrame(latest);
     latest.begin = std::min(end, std::max(begin, cutoff));
     latest.end = end;
+    latest.observedPeriod = end - begin;
     latest.coverage = {};
 }
 bool WorkloadHistory::recordNetwork(NetworkFrame frame, std::span<const NetworkCharge> charges) {

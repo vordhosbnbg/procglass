@@ -181,6 +181,8 @@ void AttributionCapture::processSamples(const AttributionInput& input, double se
             if (prev->groupId && p.cgroupId && prev->groupId != p.cgroupId && std::isfinite(sample.cpuCores))
                 ++history_.coverage().migratingTasks;
             if (windows) {
+                if (prev->cycles && p.cpuCycles && *p.cpuCycles >= *prev->cycles)
+                    sample.setCpuCycles(*p.cpuCycles - *prev->cycles);
                 ++matched;
                 while (charge != input.diskCharges.end() && charge->key < p.key)
                     ++charge;
@@ -197,9 +199,11 @@ void AttributionCapture::processSamples(const AttributionInput& input, double se
             // A complete scheduler stream or an independently bracketed birth proves
             // this lifetime had no accumulated CPU at the previous observation.
             sample.cpuCores = static_cast<double>(*cpu) / ticks / seconds;
+            if (windows && p.cpuCycles)
+                sample.setCpuCycles(*p.cpuCycles);
         }
         history_.record(sample);
-        currentProcesses_.push_back({p.key, ref, p.cgroupId, cpu, p.io, p.residentBytes});
+        currentProcesses_.push_back({p.key, ref, p.cgroupId, cpu, p.io, p.residentBytes, p.cpuCycles});
     }
     if (windows && seconds > 0) {
         // A missing endpoint (including birth or exit) leaves that lifetime uncovered.
@@ -225,7 +229,10 @@ void AttributionCapture::processSamples(const AttributionInput& input, double se
                 ++coverage.omitted;
                 continue;
             }
-            history_.record(WorkSample{prior->ref.slot, cpu});
+            WorkSample sample{prior->ref.slot, cpu};
+            if (windows && prior->cycles && exit.cpuCycles && *exit.cpuCycles >= *prior->cycles)
+                sample.setCpuCycles(*exit.cpuCycles - *prior->cycles);
+            history_.record(sample);
             ++coverage.exitedProcesses;
         }
     }

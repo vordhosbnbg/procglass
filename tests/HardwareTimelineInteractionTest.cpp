@@ -1005,11 +1005,11 @@ bool cpuJobContributors() {
     // The competing job beats every individual worker. Only the job total wins.
     const auto sample = [&](double root, double build, double driver, double worker) {
         work.coverage().processScan = true;
-        work.record({.subject = terminal, .cpuCores = .75});
-        work.record({.subject = compiler, .cpuCores = worker, .residentBytes = 512});
-        work.record({.subject = ninja, .cpuCores = driver});
-        work.record({.subject = cmake, .cpuCores = build});
-        work.record({.subject = shell, .cpuCores = root});
+        work.record({terminal, .75});
+        work.record({compiler, worker, noReading, noReading, 512});
+        work.record({ninja, driver});
+        work.record({cmake, build});
+        work.record({shell, root});
     };
     sample(.125, .125, .25, .5);
     work.beginFrame(1s, 2s);
@@ -1263,28 +1263,28 @@ bool ramAndDiskHoverIntervals() {
     work.beginFrame(1s, 4s);
     work.coverage().processScan = true;
     const auto job = work.create(SubjectKind::process, noSubject, LaneBoundary::root);
-    work.record({.subject = job, .readRate = 10, .writeRate = 5, .residentBytes = 1024});
+    work.record({job, noReading, 10, 5, 1024});
     work.beginFrame(4s, 7s);
     work.coverage().processScan = true;
     work.coverage().source = WorkloadCounterSource::bpf;
-    work.record({.subject = job, .cpuCores = .5});
+    work.record({job, .5});
     work.beginFrame(8s, 10s);
     work.coverage().processScan = true;
-    work.record({.subject = job, .residentBytes = 0});
+    work.record({job, noReading, noReading, noReading, 0});
 
     work.beginFrame(2s, 5s, SubjectKind::cgroup);
     work.coverage().groupScan = true;
     const auto unit = work.create(SubjectKind::cgroup, noSubject, LaneBoundary::unit);
     work.metadata(unit).cgroup = "/test.service";
-    work.record({.subject = unit, .readRate = 20, .writeRate = 5});
+    work.record({unit, noReading, 20, 5});
     ContributorList idleDisk;
     idleDisk.add({work.metadata(unit).ref, 0});
     work.record(DeviceContributors{Resource::disk, 1, idleDisk});
     work.beginFrame(5s, 7s, SubjectKind::cgroup);
     work.coverage().groupScan = true;
-    work.record({.subject = unit, .cpuCores = .2});
+    work.record({unit, .2});
     work.beginFrame(8s, 10s, SubjectKind::cgroup);
-    work.record({.subject = unit, .readRate = 20, .writeRate = 5});
+    work.record({unit, noReading, 20, 5});
 
     const TimeRange view{1500ms, 12s};
     HoverContributors ranking;

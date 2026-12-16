@@ -45,10 +45,12 @@ struct ProcessObservation {
     std::optional<LaneBoundary> laneBoundary;
     // The source verified that this lifetime began strictly between these two scans.
     bool cpuFromBirth{};
+    std::optional<std::uint64_t> cpuCycles{};
 };
 struct ProcessExit {
     ProcessKey key;
     std::uint64_t cpuTicks{};
+    std::optional<std::uint64_t> cpuCycles{};
 };
 struct TrackedDisk {
     unsigned slot{};

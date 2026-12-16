@@ -87,6 +87,8 @@ struct ProcessScan::State {
     ProcessReader reader;
     detail::ProcessSnapshot systemSnapshot;
     const unsigned build = detail::systemBuild();
+    // The snapshot offset was verified against QueryProcessCycleTime on this build.
+    const bool cyclesSupported = build == 26200;
     std::vector<detail::ProcessCharges> priorCharges, totals;
     std::vector<ProcessDiskCharge> deltas;
     std::array<detail::SnapshotProcess, limit> records;
@@ -125,6 +127,7 @@ struct ProcessScan::State {
         auto& out = current[count++];
         out.key = key;
         out.cpuFromBirth = false;
+        out.cpuCycles.reset();
         const auto it = std::ranges::lower_bound(old, key, {}, &ProcessObservation::key);
         if (it != old.end() && it->key == key) {
             out.parent = it->parent;
@@ -165,9 +168,13 @@ struct ProcessScan::State {
                     GetProcessTimes(item.handle.get(), &created, &exited, &kernel, &user) &&
                     ticks(created) == item.key.started && ticks(exited) >= lastQuery.wall &&
                     ticks(exited) <= before.wall &&
-                    ticks(user) <= std::numeric_limits<std::uint64_t>::max() - ticks(kernel))
-                    exits[exitCount++] = {item.key, ticks(kernel) + ticks(user)};
-                else
+                    ticks(user) <= std::numeric_limits<std::uint64_t>::max() - ticks(kernel)) {
+                    auto& exit = exits[exitCount++];
+                    exit = {item.key, ticks(kernel) + ticks(user)};
+                    ULONG64 cycles{};
+                    if (cyclesSupported && QueryProcessCycleTime(item.handle.get(), &cycles))
+                        exit.cpuCycles = cycles;
+                } else
                     ++coverage.exitOmitted;
             }
             item.handle.reset();
@@ -225,6 +232,8 @@ struct ProcessScan::State {
         for (const auto& record : std::span(records).first(kept)) {
             auto& out = append(record.key, old);
             out.cpuTicks = record.cpuTicks;
+            if (cyclesSupported)
+                out.cpuCycles = record.cycles;
             out.residentBytes = record.workingSet;
             if (const auto charge = record.charges(build)) {
                 totals.push_back(*charge);

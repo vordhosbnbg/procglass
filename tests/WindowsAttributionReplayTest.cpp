@@ -43,6 +43,7 @@ struct Recording {
         for (unsigned i = 0; i < tasks.size(); ++i) {
             const unsigned pid = 10 + (i / 2) * 10 + i % 2;
             tasks[i].key = disk[i].key = network[i].key = {pid, pid + 100};
+            tasks[i].cpuCycles = 0;
             tasks[i].parent = i % 2 ? pid - 1 : 0;
             tasks[i].command = i % 2 ? "worker.exe" : "job.exe";
         }
@@ -60,6 +61,7 @@ struct Recording {
             disk[i].delta = {};
             if (task.key.pid == burst.pid) {
                 task.cpuTicks += static_cast<std::uint64_t>(burst.cores * period.count() * 10);
+                *task.cpuCycles += 5000000000ULL + burst.pid;
                 disk[i].delta = burst.disk;
                 network[i].bytes.received += burst.network.received;
                 network[i].bytes.sent += burst.network.sent;
@@ -99,6 +101,9 @@ struct Inspection {
         }
         VERIFY(frame && network && network->begin == frame->begin + networkOffset);
         const auto pid = [&](SubjectSlot slot) { return work.metadata(slot).process.pid; };
+        VERIFY(frame->observedPeriod == period);
+        for (const auto& sample : frame->samples)
+            VERIFY(sample.cpuCycles() == (pid(sample.subject) == burst.pid ? 5000000000ULL + burst.pid : 0));
         for (auto resource : {Resource::cpu, Resource::memory, Resource::disk, Resource::network}) {
             const auto io = resource == Resource::disk      ? IoScope::allDisks
                             : resource == Resource::network ? IoScope::allInterfaces
@@ -166,6 +171,45 @@ struct Inspection {
         }
     }
 };
+
+void cycleEdges() {
+    int tick = 0;
+    ProcessObservation task;
+    task.key = {17, 100};
+    AttributionCapture capture(10000000, 4, ProcessGrouping::explicitBoundaries);
+    AttributionInput input{std::span(&task, 1), {.processScan = true, .source = WorkloadCounterSource::windows}};
+    input.period = 100ms;
+    const auto read = [&](std::optional<std::uint64_t> cycles, std::optional<std::uint64_t> delta) {
+        task.cpuCycles = cycles;
+        const auto end = tick++ * 100ms;
+        capture.observe(end, end, input);
+        const auto& work = capture.history();
+        const auto& frame = work.frame(work.frameCount() - 1);
+        VERIFY(frame.samples.size() == 1 && frame.samples.front().cpuCycles() == delta);
+        if (delta)
+            VERIFY(frame.samples.front().cpuCores == 0);
+    };
+    constexpr auto limit = std::uint64_t{1} << 48;
+    read(0, {});
+    read(limit - 2, limit - 2);
+    read(0, {}); // Regression.
+    read(limit - 1, {});
+    read(3 * limit, {});
+    read(3 * limit + 15, 15);
+    WorkloadHistory saved;
+    capture.history().publishTo(saved);
+    read({}, {});
+    read(9, {});
+    read(9, 0);
+    task.key.started++;
+    read(10, {});
+    input.coverage.source = WorkloadCounterSource::procfs;
+    read(12, {});
+    read(14, {});
+    VERIFY(!capture.history().at(450ms) && saved.at(450ms)->samples.front().cpuCycles() == 15);
+    saved.advance(WorkloadHistory::retention + 475ms);
+    VERIFY(saved.at(490ms)->begin == 475ms && saved.at(490ms)->observedPeriod == 100ms);
+}
 
 void tiedWorkers() {
     WorkloadHistory work(4);
@@ -253,6 +297,7 @@ void replay(Milliseconds period, bool suspend) {
 }
 } // namespace
 int main() {
+    cycleEdges();
     tiedWorkers();
     for (const auto period : {100ms, 500ms}) {
         replay(period, false);

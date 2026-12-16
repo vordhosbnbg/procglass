@@ -84,6 +84,8 @@ Expose 100 ms attribution in Settings and retain the economical 500 ms option. K
 
 **Short CPU bursts 2026-12-16 · 0.16.54** On build 26200 the [snapshot cycle comparison](performance/windows.md#cpu-cycles-during-short-process-bursts) agreed with both held process handles across all four runs. Cycles identified the active worker in 240/240 bursts including 81 CPU time ties. Both workers measured zero cycles in 30/30 idle intervals. Windows Clang headless Debug, Release and MSVC headless Release each passed 26/26. Linux was unavailable. History, inspection and mixed-worker checks remain open. Cycle counts are independent of CPU time.
 
+**Cycle history 2026-12-16 · 0.16.55** Build 26200 now records [independent CPU cycle deltas](architecture/0004-platform-capture.md) in the existing 40-byte process rows. Native checks compare live and final counters with a held worker. Replay covers zero, missing, overflow, regression, PID reuse, suspend, clipping, wrap and delayed readers at both cadences with zero warmed allocations. Windows Clang Debug 36/36, Release 37/37, MSVC package 36/36 and the three Windows headless suites 26/26 each passed. Linux was unavailable. Selection and mixed-workload qualification remain open.
+
 ### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
 
 **Depends on** R-073. **Area** Windows GPU counter qualification.

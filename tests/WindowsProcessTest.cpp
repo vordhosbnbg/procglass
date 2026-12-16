@@ -349,6 +349,7 @@ bool checkLifetimeEdges() {
     task.key = {17, 100};
     task.command = "sample.exe";
     task.cpuTicks = 4000000;
+    task.cpuCycles = 5000000000;
     task.residentBytes = 5000;
     task.laneBoundary = LaneBoundary::root;
     AttributionCapture capture(10000000, 8, ProcessGrouping::explicitBoundaries);
@@ -359,10 +360,11 @@ bool checkLifetimeEdges() {
     if (std::isfinite(history.frame(0).samples.front().cpuCores))
         return false;
     // A previous process exits and its PID is reused in the same interval.
-    const ProcessExit final{task.key, 4250000};
+    const ProcessExit final{task.key, 4250000, 10000000001};
     input.exits = std::span(&final, 1);
     task.key.started = 200;
     task.cpuTicks = 500000;
+    task.cpuCycles = 9000000;
     task.cpuFromBirth = true;
     capture.observe(100ms, 100ms, input);
     WorkloadHistory saved;
@@ -371,12 +373,14 @@ bool checkLifetimeEdges() {
     if (!edge || edge->liveSamples().size() != 1 || edge->samples.size() != 2 ||
         saved.metadata(edge->samples.back().subject).process != final.key ||
         saved.metadata(edge->samples.front().subject).process != task.key || edge->samples.front().cpuCores != .5 ||
+        edge->samples.front().cpuCycles() != 9000000 || edge->samples.back().cpuCycles() != 5000000001 ||
         edge->samples.back().cpuCores != .25 || std::isfinite(edge->samples.back().residentBytes))
         return false;
     // Stale final counters cannot add work to another lifetime or bridge a suspend.
     task.cpuFromBirth = false;
     capture.observe(200ms, 200ms, input);
-    if (history.at(150ms)->samples.size() != 1 || history.at(150ms)->samples.front().cpuCores != 0)
+    if (history.at(150ms)->samples.size() != 1 || history.at(150ms)->samples.front().cpuCores != 0 ||
+        history.at(150ms)->samples.front().cpuCycles() != 0)
         return false;
     ProcessExit last{task.key, 499999};
     input.exits = std::span(&last, 1);
@@ -413,6 +417,10 @@ bool checkProcesses(windows::ProcessReader reader) {
         return false;
     const auto key = child->key;
     const auto cpu = child->cpuTicks;
+    const auto baseline = child->cpuCycles;
+    const bool qualified = snapshot && windows::detail::systemBuild() == 26200;
+    if (baseline.has_value() != qualified)
+        return false;
     if (std::ranges::contains(scan.discoveries(), key) != snapshot || child->cpuFromBirth != snapshot ||
         scan.coverage().retainedHandles > windows::ProcessScan::exitLimit)
         return false;
@@ -434,7 +442,7 @@ bool checkProcesses(windows::ProcessReader reader) {
     input.processes = scan.processes();
     input.coverage = scan.coverage().work;
     input.diskCharges = scan.diskCharges();
-    const bool charges = snapshot && windows::detail::systemBuild() == 26200;
+    const bool charges = qualified;
     if (std::ranges::contains(input.diskCharges, key, &ProcessDiskCharge::key) != charges)
         return false;
     capture.observe(150ms, 150ms, input);
@@ -444,6 +452,10 @@ bool checkProcesses(windows::ProcessReader reader) {
         return false;
     for (const auto& sample : frame->samples)
         if (capture.history().metadata(sample.subject).process == key) {
+            if (sample.cpuCycles().has_value() != qualified ||
+                (qualified && (!child->cpuCycles || *child->cpuCycles <= *baseline ||
+                               *child->cpuCycles - *baseline != sample.cpuCycles())))
+                return false;
             found = sample.cpuCores > 0 && sample.residentBytes >= 16 * 1024 * 1024 &&
                     std::isfinite(sample.readRate) == charges && std::isfinite(sample.writeRate) == charges;
         }
@@ -502,7 +514,11 @@ bool checkProcesses(windows::ProcessReader reader) {
     const auto last = std::ranges::find(exits, key, &ProcessExit::key);
     if (!snapshot)
         return last == exits.end();
-    return last != exits.end() && last->cpuTicks == ticks(kernel) + ticks(user) && scan.sample() &&
+    ULONG64 cycles{};
+    if (last == exits.end() || last->cpuCycles.has_value() != qualified ||
+        (qualified && (!QueryProcessCycleTime(fixture.process.get(), &cycles) || last->cpuCycles != cycles)))
+        return false;
+    return last->cpuTicks == ticks(kernel) + ticks(user) && scan.sample() &&
            !std::ranges::contains(scan.exits(), key, &ProcessExit::key);
 }
 // Compare the raw snapshot field against both held process handles while

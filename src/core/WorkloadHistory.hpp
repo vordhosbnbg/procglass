@@ -39,8 +39,32 @@ struct SubjectInfo {
 // Process I/O is across devices. Group I/O uses the hardware row's selected device.
 struct WorkSample {
     SubjectSlot subject{noSubject};
-    double cpuCores{noReading}, readRate{noReading}, writeRate{noReading}, residentBytes{noReading};
+
+  private:
+    // Share the six bytes before the first double with an exact interval delta.
+    // The all-ones value represents missing or unrepresentable counts.
+    static constexpr std::uint64_t missingCycles = (std::uint64_t{1} << 48) - 1;
+    std::uint16_t high_{UINT16_MAX};
+    std::uint32_t low_{UINT32_MAX};
+
+  public:
+    double cpuCores, readRate, writeRate, residentBytes;
+    constexpr WorkSample(SubjectSlot slot = noSubject, double cpu = noReading, double read = noReading,
+                         double write = noReading, double resident = noReading)
+        : subject(slot), cpuCores(cpu), readRate(read), writeRate(write), residentBytes(resident) {}
+    void setCpuCycles(std::uint64_t delta) {
+        const auto value = std::min(delta, missingCycles);
+        high_ = static_cast<std::uint16_t>(value >> 32);
+        low_ = static_cast<std::uint32_t>(value);
+    }
+    [[nodiscard]] std::optional<std::uint64_t> cpuCycles() const {
+        const auto value = (std::uint64_t{high_} << 32) | low_;
+        if (value == missingCycles)
+            return {};
+        return value;
+    }
 };
+static_assert(sizeof(WorkSample) == 40);
 struct Contribution {
     SubjectRef subject;
     double amount{};
@@ -142,6 +166,7 @@ struct WorkCoverage {
 struct WorkFrame {
     std::uint64_t id{};
     Milliseconds begin{}, end{};
+    Milliseconds observedPeriod{}; // Original width, even after retention clips begin.
     WorkCoverage coverage;
     std::vector<WorkSample> samples;
     std::vector<DeviceContributors> devices;
