@@ -42,6 +42,96 @@ int worker(bool allocate) {
     } while (GetTickCount64() < stop);
     return 0;
 }
+
+// Two workers keep their textures alive across the read. Return a reading only
+// after its lifetime join and publication, one process scan after collection.
+int memoryTrial(bool fast) {
+    auto starting = windows::Recorder::start(true, {}, SamplingInterval{5}, fast);
+    if (!starting)
+        return 1;
+    auto& recorder = **starting;
+    const auto period = windows::Recorder::processPeriod(fast);
+    CpuSnapshot snapshot;
+    WorkloadHistory history;
+    struct Pair {
+        Microseconds time{};
+        std::size_t device{};
+        std::array<SubjectRef, 2> refs{};
+        std::array<std::uint64_t, 2> bytes{};
+        bool operator==(const Pair&) const = default;
+    };
+    const auto pairAt = [](const WorkloadHistory& work, std::size_t slot, const DeviceWorkFrame& frame) {
+        Pair result{frame.begin, slot};
+        std::size_t count{};
+        for (auto part : work.clients(Resource::vram, slot, frame))
+            for (const auto& client : part) {
+                if (client.subject == noSubject)
+                    continue;
+                const auto& meta = work.metadata(client.subject);
+                if (meta.name() != "procglass_windows_gpu_probe.exe" || client.pid == GetCurrentProcessId())
+                    continue;
+                if (count == result.refs.size())
+                    return Pair{};
+                result.refs[count] = meta.ref;
+                result.bytes[count++] = static_cast<std::uint64_t>(client.amount);
+            }
+        return count == result.refs.size() ? result : Pair{};
+    };
+    std::array<Pair, 128> retained{};
+    std::size_t total{};
+    char command[16];
+    while (std::fgets(command, sizeof(command), stdin)) {
+        if (command[0] == 'v') {
+            Sleep(static_cast<DWORD>(period.count() * 3));
+            WorkloadHistory final;
+            if (!total || !recorder.readLatest(snapshot, true, &final) || !final.frameCount())
+                return 2;
+            for (const auto& saved : std::span(retained).first(total)) {
+                const auto* frame = final.deviceAt(Resource::vram, saved.device, saved.time, saved.time + 1us);
+                if (!frame || pairAt(final, saved.device, *frame) != saved)
+                    return 3;
+                for (auto ref : saved.refs)
+                    for (const auto& active : final.frame(final.frameCount() - 1).liveSamples())
+                        if (final.metadata(active.subject).process == final.metadata(ref.slot).process)
+                            return 4;
+            }
+            std::printf("%zu\n", total);
+            return 0;
+        }
+        if (total == retained.size())
+            return 5;
+        auto& next = retained[total];
+        const auto deadline = GetTickCount64() + 5000;
+        while (!next.refs[0].serial) {
+            if (GetTickCount64() >= deadline || WaitForSingleObject(recorder.notification(), 1500) != WAIT_OBJECT_0 ||
+                !recorder.readLatest(snapshot, true, &history))
+                return 6;
+            if (history.frameCount() < 4)
+                continue;
+            const auto time = history.frame(history.frameCount() - 1).end;
+            for (std::size_t slot = 0; slot < recorder.devices().gpus.size(); ++slot) {
+                const auto* frame = history.deviceObservation(Resource::vram, slot, time).reading;
+                if (!frame || !frame->available || frame->period != period ||
+                    (total && frame->begin <= retained[total - 1].time))
+                    continue;
+                next = pairAt(history, slot, *frame);
+                if (next.refs[0].serial)
+                    break;
+            }
+        }
+        LARGE_INTEGER published{};
+        QueryPerformanceCounter(&published);
+        std::printf("%lld %lld %zu", published.QuadPart, static_cast<long long>(next.time.count()), next.device);
+        for (std::size_t w = 0; w < next.refs.size(); ++w)
+            std::printf(" %u %llu", history.metadata(next.refs[w].slot).process.pid,
+                        static_cast<unsigned long long>(next.bytes[w]));
+        std::puts("");
+        std::fflush(stdout);
+        ++total;
+    }
+    return 7;
+}
+
 int sample() {
     auto recorder = windows::Recorder::start(true);
     if (!recorder)
@@ -93,6 +183,11 @@ int main(int argc, char** argv) {
         return sample();
     if (argc == 2 && std::string_view(argv[1]) == "--worker")
         return runGpuWorker();
+    if (argc == 3 && std::string_view(argv[1]) == "--memory") {
+        const auto period = std::string_view(argv[2]);
+        if (period == "100" || period == "500")
+            return memoryTrial(period == "100");
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--allocate")
         return worker(true);
     if (argc == 2 && std::string_view(argv[1]) == "--exercise")

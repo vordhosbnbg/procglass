@@ -34,6 +34,8 @@ Replace the [one-second activity and two-second memory schedule](performance/win
 
 **Qualification 2026-12-16 · 0.16.35** On build 26200 and RTX 3080 Ti driver 616.64, [timed D3D11 workers](performance/windows.md#gpu-counter-timing-trials) exposed delayed engine charges. PDH and batched PerfLib found 91/160 correct single-worker winners at 100 ms and direct WDDM found 92/160. All three found 25/40 at 500 ms. Keep activity at one second. Both batch readers matched all 40 fast and ten normal allocation transitions. MSVC headless Release ran the trials. Windows Clang headless Debug, Release and MSVC headless Release passed 25/25 each. Dedicated memory integration, native reset and replacement and a sufficiently fresh activity source remain open.
 
+**Dedicated memory 2026-12-16 · 0.16.36** [Resident D3D11 trials](performance/windows.md#resident-dedicated-memory-snapshots) recovered every 64 MiB change in published history at 100 ms (40/40) and 500 ms (10/10) with hardware fixed at 500 ms. A second reader verified the lifetimes and values after exit. Median time from worker completion through the next two scans was 195 and 992 ms. VRAM expires after two process periods in the tray, hover and pin views. Engine queries remain independent at one second. Windows Clang Debug 35/35, Release 36/36 and Clang headless Debug, Release and MSVC headless Release 25/25 each passed. WSL is unavailable. Engine timing and native reset and replacement remain open.
+
 ### R-089 · Retain and query five minutes of 100 ms contributors
 
 **Depends on** R-050, R-080. **Area** Portable history, replay and inspection.

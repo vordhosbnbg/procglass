@@ -28,6 +28,16 @@ struct ClientList {
     void reset();
     void add(unsigned pid, double amount);
 };
+struct SnapshotClock {
+    std::uint64_t last{};
+    bool accept(std::uint64_t stamp) {
+        if (!stamp)
+            return false;
+        const bool fresh = stamp > last;
+        last = stamp;
+        return fresh;
+    }
+};
 class Engines {
   public:
     static constexpr unsigned limit = 8192;
@@ -50,8 +60,8 @@ class WddmClients {
     WddmClients(const WddmClients&) = delete;
     WddmClients& operator=(const WddmClients&) = delete;
     // Lists borrow the sampler until the next call.
-    void read(std::span<const ProcessObservation> processes, const TrackingSources& sources, bool continuous,
-              bool memoryDue);
+    void readActivity(std::span<const ProcessObservation> processes, const TrackingSources& sources, bool continuous);
+    void readMemory(const TrackingSources& sources);
     [[nodiscard]] const ClientReadings& readings() const;
     [[nodiscard]] const AdapterLuids& adapters() const;
 

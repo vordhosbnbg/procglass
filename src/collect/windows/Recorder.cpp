@@ -63,54 +63,70 @@ struct Workloads {
     ProcessPaths paths;
     AttributionCapture capture;
     WddmClients clients;
-    std::optional<ClockReading> lastPoll, pending;
-    Milliseconds nextPoll{}, nextMemory{};
+    struct Poll {
+        ClockReading time{};
+        bool valid{};
+        void finish(ClockReading begin, ClockReading end) {
+            valid = remainedAwake(begin, end);
+            time = valid ? midpoint(begin, end) : end;
+        }
+    };
+    Poll activity, memory;
+    Milliseconds nextActivity{};
+    const Milliseconds memoryPeriod;
     TrackingSources clientSources;
-    std::uint64_t revision{};
-    bool valid{};
+    std::uint64_t revision{}, activityRevision{};
     Workloads(bool fast, const GpuSampler& gpu)
         : capture(CpuSampler::ticksPerSecond, Recorder::processFrames(fast), ProcessGrouping::explicitBoundaries),
-          clients(gpu) {}
+          clients(gpu), memoryPeriod(Recorder::processPeriod(fast)) {}
 
     void poll(const CaptureClock& clock, Milliseconds due, const TrackingSources& sources, std::uint64_t generation) {
-        nextPoll = (due / 1s + 1) * 1s;
-        const bool memoryDue = due >= nextMemory;
-        if (memoryDue)
-            nextMemory = (due / 2s + 1) * 2s;
-        const auto before = clock.now();
-        const bool continuous = valid && revision == generation && lastPoll && remainedAwake(*lastPoll, before) &&
-                                before.boot - lastPoll->boot <= 2s;
         revision = generation;
         clientSources = sources;
-        if (!memoryDue)
-            clientSources.vram.reset();
-        clients.read(scan.processes(), clientSources, continuous, memoryDue);
-        const auto after = clock.now();
-        valid = remainedAwake(before, after);
-        lastPoll = pending = valid ? midpoint(before, after) : after;
+        if (sources.vram.any()) {
+            const auto before = clock.now();
+            clients.readMemory(sources);
+            memory.finish(before, clock.now());
+        }
+        // An advancing counter timestamp does not guarantee prompt engine charges.
+        // Leave those deltas on their own slower clock, even with 100 ms VRAM.
+        if (due < nextActivity || !sources.gpuBusy.any()) {
+            clientSources.gpuBusy.reset();
+            return;
+        }
+        nextActivity = (due / 1s + 1) * 1s;
+        const auto before = clock.now();
+        const bool continuous = activity.valid && activityRevision == generation &&
+                                remainedAwake(activity.time, before) && before.boot - activity.time.boot <= 2s;
+        clients.readActivity(scan.processes(), sources, continuous);
+        activity.finish(before, clock.now());
+        activityRevision = generation;
     }
 
     // Only resolve a client after the process scan following the point observation.
     void publishClients(ClockReading now, bool usable, std::uint64_t generation, std::size_t count) {
-        if (!pending)
-            return;
-        const bool joined = usable && valid && generation == revision && remainedAwake(*pending, now) &&
-                            capture.history().at(pending->boot);
-        const auto publish = [&](Resource resource, std::size_t slot, const detail::ClientList& list) {
-            const bool available = joined && list.available;
-            capture.observeClients(resource, slot, pending->boot,
-                                   available ? std::span<const GpuClientAmount>(list.values)
-                                             : std::span<const GpuClientAmount>{},
-                                   available, available && !list.omitted, list.omitted);
+        const auto publish = [&](Resource resource, const Poll& sample, const auto& enabled, const auto& lists,
+                                 Milliseconds period) {
+            if (enabled.none())
+                return;
+            const bool joined = usable && sample.valid && generation == revision && remainedAwake(sample.time, now) &&
+                                capture.history().at(sample.time.boot);
+            for (std::size_t slot = 0; slot < count; ++slot) {
+                if (!enabled[slot])
+                    continue;
+                const auto& list = lists[slot];
+                const bool available = joined && list.available;
+                capture.observeClients(resource, slot, sample.time.boot,
+                                       available ? std::span<const GpuClientAmount>(list.values)
+                                                 : std::span<const GpuClientAmount>{},
+                                       available, available && !list.omitted, list.omitted, period);
+            }
         };
         const auto& readings = clients.readings();
-        for (std::size_t i = 0; i < count; ++i) {
-            if (clientSources.gpuBusy[i])
-                publish(Resource::gpu, i, readings.activity[i]);
-            if (clientSources.vram[i])
-                publish(Resource::vram, i, readings.memory[i]);
-        }
-        pending.reset();
+        publish(Resource::gpu, activity, clientSources.gpuBusy, readings.activity, 1s);
+        publish(Resource::vram, memory, clientSources.vram, readings.memory, memoryPeriod);
+        clientSources.gpuBusy.reset();
+        clientSources.vram.reset();
     }
 };
 } // namespace
@@ -266,7 +282,7 @@ struct Recorder::State {
             work->capture.reserveProcessSamples((rows + 63) / 64 * 64);
         work->capture.observe(at.boot, at.awake, input);
         work->publishClients(at, usable, gpuGeneration, catalog.gpus.size());
-        if (usable && due >= work->nextPoll && (requested.gpuBusy.any() || requested.vram.any())) {
+        if (usable && (requested.vram.any() || (requested.gpuBusy.any() && due >= work->nextActivity))) {
             const auto sources = requested;
             const auto generation = gpuGeneration;
             lock.unlock();

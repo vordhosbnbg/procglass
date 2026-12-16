@@ -397,6 +397,19 @@ PDH and PerfLib scanned 345 rows per query. All matched a PID in the snapshot. O
 
 All single-worker bursts finished before the following read. The heavy GPU timestamps spanned 73.8–85.0 ms in the two fast runs, but 35 of those 40 active workers had zero running-time delta. Even at 500 ms the final ten heavy bursts credited the idle peer. A fresh query timestamp cannot establish fresh execution attribution. Keep the one-second engine estimate and leave the 100 ms activity target open. The two batch readers agreed on both workers’ dedicated bytes at all 300 samples. Every alternating allocation switched the larger reading by exactly 67,108,864 bytes (40/40 at 100 ms, 10/10 at 500 ms). This qualifies the memory snapshot independently on this system. Other drivers, adapter replacement and native driver reset remain unverified.
 
+### Resident dedicated memory snapshots
+
+Windows Clang headless Release 0.16.36, same machine and driver, 2026-12-16. Build `procglass_windows_gpu_probe`. Run `python tools/windowsGpu.py fast.csv --memory --period 100 --pairs 20 --worker build/windows-clang-headless-release/procglass_windows_gpu_probe.exe`, then repeat with a new filename, period 500 and five pairs. The real recorder ran the hardware clock at 500 ms in both trials. The two workers warmed both devices, trimmed their own allocation caches and alternated holding one additional 64 MiB texture. The reader waited for each process publication, then asked the workers to swap. [Worker and reader log](windows-vram-resident-0.16.36.csv) uses 10 MHz QPC ticks and capture-relative microseconds.
+
+| Target | Correct worker and exact 64 MiB difference | Observed spacing min / median / max | Later worker completion to publication p50 / p95 / p99 | Snapshots recovered after exit including two initial samples |
+| --- | ---: | ---: | ---: | ---: |
+| 100 ms | 40/40 | 86 / 100 / 113 ms | 195 / 207 / 209 ms | 42/42 |
+| 500 ms | 10/10 | 493 / 500 / 506 ms | 992 / 1,000 / 1,000 ms | 12/12 |
+
+The publication delay includes waiting for the next measurement and a subsequent lifetime check. The percentiles use nearest ranks. The query has its own midpoint and rejects repeated or regressing batch timestamps. After both workers exited, a new reader recovered the same lifetime references and bytes and confirmed the processes were absent from the live rows.
+
+In eight-second `procglass_sampler_probe procglass_sampler_probe PERIOD --diagnose` runs, 0.16.35 → 0.16.36 used 438 → 297 ms of process CPU and 118.29 → 102.35 MiB after full publication at 100 ms. At 500 ms the figures were 250 → 63 ms and 51.72 → 51.95 MiB. All four runs had 79 timer wakes. Process churn differed, including 31 → 0 omitted exit handles in the fast runs. Allocations after four scans were 4,361 → 15 and 291 → 639 respectively. These observations cannot isolate a CPU saving or certify stable-load allocations. The R-090 mode comparison remains open.
+
 ## Windows diagnostics
 
 **Queues and memory · 2026-12-15** Windows Clang Release 0.16.7 samples disk and RAM at each hardware deadline. The ready-thread gauge has a separate 601-interval history. It runs on the first hardware deadline at least 500 ms after its last scheduled poll. Pin a point for the sampled value or select a range for its peak, including an observed end value. A reading requires two valid endpoints. Late samples, suspend, a disabled source or disk rebinding leave a gap. Each diagnostic has its own coverage. None supplies the duration needed for Linux-style stall percentages.

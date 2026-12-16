@@ -61,7 +61,8 @@ class AttributionCapture {
     }
     void observeServices(Milliseconds boot, Milliseconds awake, const ServiceAttributionInput& input);
     void observeClients(Resource resource, std::size_t device, Microseconds time,
-                        std::span<const GpuClientAmount> clients, bool available, bool complete, unsigned omitted);
+                        std::span<const GpuClientAmount> clients, bool available, bool complete, unsigned omitted,
+                        Milliseconds period = {});
     void advance(Milliseconds boot) {
         history_.advance(boot);
     }

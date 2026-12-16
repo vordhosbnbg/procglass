@@ -44,6 +44,48 @@ bool rates() {
     adapters[0] = 7;
     return scan(true, 3, 11) && !out[0].available && out[1].available;
 }
+bool snapshots() {
+    windows::detail::SnapshotClock stamp;
+    if (stamp.accept(0) || !stamp.accept(9) || stamp.accept(9) || stamp.accept(0) || stamp.accept(9) ||
+        stamp.accept(3) || !stamp.accept(4))
+        return false;
+    windows::detail::ClientList list;
+    list.add(32, 0);
+    if (!list.available || !list.values.empty())
+        return false;
+    for (const auto period : {100ms, 500ms}) {
+        AttributionCapture capture(10000000, 12, ProcessGrouping::explicitBoundaries);
+        std::array<ProcessObservation, 2> tasks{};
+        for (unsigned i = 0; i < tasks.size(); ++i) {
+            tasks[i].key = {32 + i, 1};
+            tasks[i].laneBoundary = LaneBoundary::root;
+        }
+        AttributionInput input{tasks, {.processScan = true, .source = WorkloadCounterSource::windows}};
+        input.period = period;
+        for (int i = 0; i < 5; ++i)
+            capture.observe(period * i, period * i, input);
+        for (unsigned i = 0; i < 2; ++i) {
+            const std::array values{GpuClientAmount{32 + i, 67108864}};
+            capture.observeClients(Resource::vram, 0, (i + 1) * period + 3ms, values, true, true, 0, period);
+        }
+        WorkloadHistory reader;
+        capture.history().publishTo(reader);
+        HoverContributors hover;
+        const ContributorScope scope{.resource = Resource::vram, .device = 0};
+        for (unsigned i = 0; i < 2; ++i) {
+            const auto time = (i + 1) * period + 3ms;
+            const auto* frame = clientObservation(reader, scope, time).reading;
+            const auto* ranking = trayContributors(hover, reader, scope, time);
+            if (!frame || frame->period != period || frame->begin != time || !ranking || ranking->count != 1 ||
+                reader.metadata(ranking->ranked[0].subject.slot).process.pid != 32 + i)
+                return false;
+        }
+        if (!trayContributors(hover, reader, scope, 4 * period + 2ms) ||
+            trayContributors(hover, reader, scope, 4 * period + 3ms))
+            return false;
+    }
+    return true;
+}
 bool independent() {
     AttributionCapture capture(10000000, 8, ProcessGrouping::explicitBoundaries);
     ProcessObservation task;
@@ -90,7 +132,7 @@ bool independent() {
 }
 } // namespace
 int main() {
-    if (!names() || !rates() || !independent()) {
+    if (!names() || !rates() || !snapshots() || !independent()) {
         std::fputs("WDDM identity, engine rates or independent GPU lists failed\n", stderr);
         return 1;
     }

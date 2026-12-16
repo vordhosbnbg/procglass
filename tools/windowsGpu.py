@@ -5,6 +5,7 @@ import csv
 from pathlib import Path
 import statistics
 import subprocess
+import sys
 import time
 
 
@@ -19,6 +20,62 @@ def workers(children, commands):
     for child, cmd in zip(children, commands, strict=True):
         print(cmd, file=child.stdin, flush=True)
     return [read(child) for child in children]
+
+
+def memory_trial(options, stack, file):
+    def launch(*args):
+        return stack.enter_context(subprocess.Popen(
+            [options.worker, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True))
+
+    children = [launch("--worker") for _ in range(2)]
+    (a, high, low), (b, high2, low2) = map(read, children)
+    if (high, low) != (high2, low2):
+        raise RuntimeError("Workers use different adapters")
+    for mode in ("render", "compute", "allocate", "idle"):
+        workers(children, (mode, mode))
+    recorder = launch("--memory", str(options.period))
+
+    def latest():
+        print("next", file=recorder.stdin, flush=True)
+        published, stamp, slot, p, x, q, y = read(recorder)
+        if {p, q} != {a, b}:
+            raise RuntimeError("Unexpected client lifetimes")
+        return published, stamp, slot, {p: x, q: y}
+
+    writer = csv.writer(file)
+    writer.writerow(("period_ms", "step", "luid", "slot", "expected_pid", "idle_pid", "submit_qpc",
+                     "finished_qpc", "published_qpc", "observed_us", "expected_bytes", "idle_bytes"))
+    # A notification follows a new poll and publishes the preceding one.
+    # Change residency now, then wait for the following lifetime check.
+    previous = latest()
+    pending = None
+    correct = 0
+    for i in range(2 * options.pairs + 1):
+        if i < 2 * options.pairs:
+            commands = ("allocate", "idle") if i % 2 == 0 else ("idle", "allocate")
+            stamps = workers(children, commands)
+        current = latest()
+        published, stamp, slot, sizes = current
+        if previous[2] != slot or not 0 < stamp - previous[1] < 2 * options.period * 1000:
+            raise RuntimeError("Discontinuous VRAM observations")
+        if pending:
+            active, idle, begin, end = pending
+            writer.writerow((options.period, i - 1, high << 32 | low, slot, active, idle, begin, end,
+                             published, stamp, sizes[active], sizes[idle]))
+            correct += sizes[active] - sizes[idle] == 64 * 1024 * 1024 and end < previous[0]
+        if i < 2 * options.pairs:
+            w = i % 2
+            pending = ((a, b)[w], (b, a)[w], stamps[w][0], max(s[1] for s in stamps))
+        previous = current
+    for child in children:
+        child.stdin.close()
+        if child.wait(timeout=5):
+            raise RuntimeError("Worker shutdown failed")
+    print("verify", file=recorder.stdin, flush=True)
+    retained, = read(recorder)
+    print(f"{options.period} ms VRAM transitions={correct}/{2 * options.pairs} after_exit={retained}")
+    if retained != 2 * options.pairs + 2 or correct != 2 * options.pairs:
+        raise RuntimeError("Incorrect VRAM transition or retention")
 
 
 def sample(reader, order, nodes):
@@ -147,11 +204,15 @@ if __name__ == "__main__":
     base = Path("build/windows-msvc-headless/Release")
     parser.add_argument("output", type=Path)
     parser.add_argument("--period", type=int, choices=(100, 500), default=100)
+    parser.add_argument("--memory", action="store_true", help="Check resident publication and retention after exit")
     parser.add_argument("--pairs", type=int, choices=range(1, 21), default=5)
     parser.add_argument("--worker", type=Path, default=base / "procglass_windows_gpu_probe.exe")
     parser.add_argument("--counters", type=Path, default=base / "procglass_windows_gpu_counters.exe")
     opts = parser.parse_args()
     with ExitStack() as cleanup, opts.output.open("x", newline="", encoding="utf-8") as file:
+        if opts.memory:
+            memory_trial(opts, cleanup, file)
+            sys.exit(0)
         observations = []
         for entry in trial(opts, cleanup):
             if not observations:

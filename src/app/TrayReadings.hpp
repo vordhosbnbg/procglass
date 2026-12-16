@@ -83,10 +83,12 @@ inline const ContributorList* trayContributors(HoverContributors& ranking, const
                                                ClientMetric metric = ClientMetric::primary) {
     if (usesGpuAdapter(scope.resource) && history.hasClientObservations(scope.resource, scope.device)) {
         const auto* reading = clientObservation(history, scope, end).reading;
+        if (!reading || !reading->available)
+            return nullptr;
         const auto frames = history.frameCount();
         const auto scan = frames ? history.frame(frames - 1).end - history.frame(frames - 1).begin : 0ms;
-        const auto window = std::max(clientAgeLimit(scope.resource), 2 * scan);
-        if (reading && reading->available && end - reading->begin <= window)
+        const auto window = std::max(clientAgeLimit(scope.resource, *reading), 2 * scan);
+        if (end - reading->begin <= window)
             return &ranking.prepareDevice(history, *reading, scope, metric);
         return nullptr;
     }

@@ -346,7 +346,7 @@ std::array<std::span<const NetworkCharge>, 2> WorkloadHistory::charges(const Net
 }
 bool WorkloadHistory::recordClients(Resource resource, std::size_t device, Microseconds time,
                                     std::span<const DeviceClientValue> values, bool available, bool complete,
-                                    unsigned omitted) {
+                                    unsigned omitted, Milliseconds period) {
     if (!usesGpuAdapter(resource) || device >= GpuPercentages::capacity || time < Microseconds::zero() ||
         time < latest_ - retention)
         return false;
@@ -377,8 +377,8 @@ bool WorkloadHistory::recordClients(Resource resource, std::size_t device, Micro
         expire(series, retained[0].front().end);
     const auto id = nextPublication();
     const DeviceWorkFrame frame{
-        time,      time + Microseconds{1},  id, series.nextValue, static_cast<unsigned>(count), omitted,
-        available, complete && omitted == 0};
+        time,      time + Microseconds{1},   id,    series.nextValue, static_cast<unsigned>(count), omitted,
+        available, complete && omitted == 0, period};
     if (!series.frames.append(frame))
         return false;
     std::size_t index = 0;

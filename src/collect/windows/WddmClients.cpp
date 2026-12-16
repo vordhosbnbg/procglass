@@ -162,14 +162,15 @@ void detail::Engines::finish(const AdapterLuids& adapters, std::span<ClientList>
 
 struct WddmClients::State {
     AdapterLuids adapters;
-    detail::PerformanceQuery query;
+    detail::PerformanceQuery activityQuery, memoryQuery;
+    detail::SnapshotClock memoryClock;
     detail::CounterArray activity, memory;
     detail::Engines engines;
     ClientReadings readings;
     explicit State(const GpuSampler& gpu) : adapters(discover(gpu)) {
         if (std::ranges::any_of(adapters, [](auto luid) { return luid != 0; })) {
-            query.add(L"\\GPU Engine(*)\\Utilization Percentage", activity.counter);
-            query.add(L"\\GPU Process Memory(*)\\Dedicated Usage", memory.counter);
+            activityQuery.add(L"\\GPU Engine(*)\\Utilization Percentage", activity.counter);
+            memoryQuery.add(L"\\GPU Process Memory(*)\\Dedicated Usage", memory.counter);
         }
     }
     void readRows(std::span<const ProcessObservation> processes, const TrackingSources& sources, bool busy) {
@@ -177,7 +178,13 @@ struct WddmClients::State {
         if (!counter.counter)
             return;
         const auto rows = counter.read();
-        if (!rows)
+        if (!rows || rows->empty())
+            return;
+        const auto timestamp = [](const FILETIME& time) {
+            return (std::uint64_t{time.dwHighDateTime} << 32) | time.dwLowDateTime;
+        };
+        const auto stamp = timestamp(rows->front().RawValue.TimeStamp);
+        if (!busy && !memoryClock.accept(stamp))
             return;
         auto& lists = busy ? readings.activity : readings.memory;
         const auto& enabled = busy ? sources.gpuBusy : sources.vram;
@@ -192,7 +199,8 @@ struct WddmClients::State {
                 continue;
             auto& out = lists[slot];
             const auto& raw = row.RawValue;
-            if (!detail::validCounter(raw.CStatus) || raw.FirstValue < 0 || (busy && raw.SecondValue <= 0)) {
+            if (!detail::validCounter(raw.CStatus) || raw.FirstValue < 0 ||
+                (busy ? raw.SecondValue <= 0 : timestamp(raw.TimeStamp) != stamp)) {
                 ++out.omitted;
                 continue;
             }
@@ -216,21 +224,22 @@ const AdapterLuids& WddmClients::adapters() const {
 const ClientReadings& WddmClients::readings() const {
     return state_->readings;
 }
-void WddmClients::read(std::span<const ProcessObservation> processes, const TrackingSources& sources, bool continuous,
-                       bool memoryDue) {
+void WddmClients::readActivity(std::span<const ProcessObservation> processes, const TrackingSources& sources,
+                               bool continuous) {
     auto& state = *state_;
     auto& out = state.readings;
     for (auto& list : out.activity)
         list.reset();
-    for (auto& list : out.memory)
-        list.reset();
     state.engines.begin(continuous);
-    if ((sources.gpuBusy.any() || (memoryDue && sources.vram.any())) && state.query.collect()) {
-        if (sources.gpuBusy.any())
-            state.readRows(processes, sources, true);
-        if (memoryDue && sources.vram.any())
-            state.readRows(processes, sources, false);
-    }
+    if (state.activity.counter && state.activityQuery.collect())
+        state.readRows(processes, sources, true);
     state.engines.finish(state.adapters, out.activity);
+}
+void WddmClients::readMemory(const TrackingSources& sources) {
+    auto& state = *state_;
+    for (auto& list : state.readings.memory)
+        list.reset();
+    if (state.memory.counter && state.memoryQuery.collect())
+        state.readRows({}, sources, false);
 }
 } // namespace procglass::windows
