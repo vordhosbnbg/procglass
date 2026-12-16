@@ -70,6 +70,8 @@ Expose 100 ms attribution in Settings and retain the economical 500 ms option. K
 
 **Warmed views 2026-12-16 · 0.16.48** With six changing charts and two stable processes, 40 tray icon and tooltip updates and 40 hovered timeline redraws after 80 warm-up steps recorded zero ordinary C++ allocations on the test thread. ImGui also allocated zero buffers during those redraws. These checks substitute shell registration and omit native sampling and Vulkan. Windows Clang Debug 36/36, Release 37/37, MSVC desktop Release 36/36 and Clang headless Debug, Release and MSVC headless Release 26/26 each passed. Linux was unavailable. Native costs and source qualification remain open.
 
+**R-005 repeat 2026-12-16 · 0.16.49** [Two passes in opposite orders](performance/windows.md#windows-monitoring-costs-at-both-process-cadences) covered all six modes at idle, during eight-way builds and during mixed I/O and GPU work. Keep 500 ms as the default. Before opening the timeline, mean idle tray CPU and private memory were 31.8 ms/s and 43.9 MiB at 500 ms, then 55.9 ms/s and 76.7 MiB at 100 ms. Timer wakes were measurable. Total scheduler wakeups were unavailable. Private desktops used simulated shell notifications and real Vulkan. Windows Clang Debug 36/36, Release 37/37 and MSVC desktop Release 36/36 passed. The [Windows guide](WINDOWS.md) records the trade-off. Linux checks, native stable-load allocations, controlled tray selection and source limits remain open.
+
 ### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
 
 **Depends on** R-073. **Area** Windows GPU counter qualification.

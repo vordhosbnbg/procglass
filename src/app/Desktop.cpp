@@ -105,9 +105,12 @@ class Desktop {
         return runSession(showWindow, claimDesktopInstance(tray_, source_ == DesktopSource::replay));
     }
 #ifdef _WIN32
-    int runProbe(bool expectReopen) {
+    int runProbe(bool expectReopen, WindowsDesktopProbe probe) {
+        probe_ = probe;
         const auto result =
-            runSession(true, tray_.claimInstance(L"ProcGlass.Probe." + std::to_wstring(GetCurrentProcessId())));
+            runSession(!probe.cold, tray_.claimInstance(L"ProcGlass.Probe." + std::to_wstring(GetCurrentProcessId())));
+        if (probe.sample)
+            return result;
         const auto selected = timeline_.view().selection();
         const auto at = selected ? selected->begin : Milliseconds{-1};
         const auto covered = snapshot_.history.summarize(snapshot_.end - CpuSnapshot::retention, snapshot_.end).covered;
@@ -200,6 +203,12 @@ class Desktop {
         } else {
             const bool sourceChanged = previousCounterSlot != snapshot_.hardware.activeCounterSlot();
             updateViews(snapshot_.end != previousEnd || sourceChanged, sourceChanged);
+#ifdef _WIN32
+            if (probe_.sample &&
+                !probe_.sample(*recorder_, submittedBeforeClose_ + (renderer_ ? renderer_->submittedFrames() : 0),
+                               visible_, bool(renderer_)))
+                loop_.quit();
+#endif
         }
     }
 
@@ -745,6 +754,7 @@ class Desktop {
     DesktopPreferences savedPreferences_;
 #ifdef _WIN32
     bool fastOverride_{};
+    WindowsDesktopProbe probe_;
 #endif
     DesktopSource source_;
     WorkloadOptions workloadOptions_;
@@ -781,8 +791,10 @@ class Desktop {
 } // namespace
 
 #ifdef _WIN32
-int runWindowsDesktopProbe(WindowsTray::NotifyIcon notify, bool expectReopen) {
-    return std::make_unique<Desktop>(DesktopSource::workloads, WorkloadOptions{}, notify)->runProbe(expectReopen);
+int runWindowsDesktopProbe(WindowsTray::NotifyIcon notify, bool expectReopen, WindowsDesktopProbe probe) {
+    WorkloadOptions options{};
+    options.fast = probe.fast;
+    return std::make_unique<Desktop>(DesktopSource::workloads, options, notify)->runProbe(expectReopen, probe);
 }
 #endif
 

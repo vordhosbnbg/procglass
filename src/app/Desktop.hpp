@@ -3,6 +3,7 @@
 
 #if defined(_WIN32)
 #include "app/WindowsTray.hpp"
+#include <cstdint>
 #endif
 
 namespace procglass {
@@ -10,6 +11,14 @@ enum class DesktopSource { live, workloads, replay };
 int runDesktop(DesktopSource source, WorkloadOptions options = {}, bool showWindow = false);
 #if defined(_WIN32)
 // Private session with default settings and a caller-supplied shell for desktop measurements.
-int runWindowsDesktopProbe(WindowsTray::NotifyIcon notify, bool expectReopen);
+namespace windows {
+class Recorder;
+}
+struct WindowsDesktopProbe {
+    bool fast{}, cold{};
+    // Only the isolated probe supplies a callback. Return false to finish the run.
+    bool (*sample)(windows::Recorder&, std::uint64_t submitted, bool visible, bool renderer){};
+};
+int runWindowsDesktopProbe(WindowsTray::NotifyIcon notify, bool expectReopen, WindowsDesktopProbe probe = {});
 #endif
 } // namespace procglass

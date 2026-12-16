@@ -180,6 +180,34 @@ No hardware or process deadlines were missed. Process publication p50 / p95 / p9
 
 Synthetic append and two-publication checks retained all 96,000 values at 100 ms and all 19,200 at 500 ms for 32 clients. One run took 1,906 and 522 µs respectively. The 19-client cases took 1,789 and 485 µs. A 48-observation burst of 2,048 clients forced early wrap with the new limits. Both held readers stayed valid.
 
+### Windows monitoring costs at both process cadences
+
+Windows Clang Release 0.16.49 on the host above, 2026-12-16. Keep **500 ms by default** for resident monitoring. In the two runs the idle tray averaged 31.8 CPU ms/s and 43.9 MiB of private memory at 500 ms, compared with 55.9 CPU ms/s and 76.7 MiB at 100 ms. The two 100 ms CPU readings were 77.16 and 34.72 ms/s. The memory difference was more consistent. Use the faster setting to separate adjacent 100 ms bursts that a 500 ms scan combines. Switching back keeps the larger history capacity until restart.
+
+[Raw results](windows-costs-0.16.49.csv) contain both passes, elapsed times, working sets, private memory, recorder timer wakes, scan rates, frame submissions and observed engine windows. Triples below give the two-run mean during **idle / build / mixed** work. The last column gives both wall times. Two passes are too few to establish a build slowdown.
+
+| Mode | Process ms | CPU ms/s | Private MiB | Timer wakes/s | Busiest engine % | Build seconds |
+| --- | ---: | --- | --- | --- | --- | --- |
+| Absent | — | — | — | — | — | 12.81, 12.10 |
+| Sampler | 500 | 29.3 / 37.4 / 26.4 | 40.9 / 41.5 / 41.5 | 10.1 / 10.2 / 10.1 | — | 12.03, 12.69 |
+| Sampler | 100 | 38.1 / 53.0 / 45.9 | 73.9 / 74.4 / 74.4 | 10.3 / 10.1 / 10.4 | — | 12.55, 12.80 |
+| Tray before opening | 500 | 31.8 / 31.0 / 32.0 | 43.9 / 44.2 / 44.2 | 12.3 / 10.9 / 13.0 | — | 11.99, 13.13 |
+| Tray before opening | 100 | 55.9 / 62.2 / 49.2 | 76.7 / 77.2 / 77.2 | 12.0 / 11.6 / 12.3 | — | 12.00, 13.37 |
+| Tray after hiding | 500 | 46.2 / 44.4 / 47.5 | 92.5 / 93.1 / 93.3 | 12.9 / 11.3 / 13.2 | — | 12.13, 13.01 |
+| Tray after hiding | 100 | 44.3 / 50.2 / 45.9 | 161.9 / 161.9 / 161.9 | 11.8 / 11.2 / 12.6 | — | 12.52, 12.28 |
+| Visible | 500 | 63.1 / 166.1 / 76.6 | 205.3 / 205.6 / 205.6 | 12.9 / 11.0 / 14.0 | 5.2 / 5.4 / 5.4 | 13.67, 13.26 |
+| Visible | 100 | 83.6 / 206.0 / 110.9 | 269.4 / 270.0 / 270.0 | 11.6 / 11.7 / 13.0 | 6.5 / 6.0 / 9.1 | 12.78, 13.32 |
+| Scrubbing | 500 | 81.6 / 145.4 / 126.2 | 204.6 / 204.9 / 205.0 | 13.0 / 11.3 / 13.3 | 5.8 / 6.0 / 7.2 | 13.23, 12.91 |
+| Scrubbing | 100 | 113.8 / 180.3 / 118.6 | 269.6 / 270.5 / 270.7 | 11.3 / 11.3 / 12.2 | 4.4 / 6.6 / 6.0 | 13.67, 12.79 |
+
+The sampler made its first full reader copy after the mixed run. At 500 ms private memory rose from 41.28 to 52.42 MiB in the first run and from 41.68 to 52.64 MiB in the second. At 100 ms it rose from 74.37 to 118.28 MiB and from 74.47 to 118.15 MiB. The tray and desktop figures already include the readers used by those modes. These short measurements include reserved capacity and only the history accumulated so far. The [five-minute trials](#scheduled-bursts-over-five-minutes) separately measure retention. Allocation instrumentation was off.
+
+All background runs submitted zero frames. Both Vulkan modes submitted 119.6–120.1 frames/s. The renderer released the swapchain when hidden. The GPU column measures this process on adapter 0, weighted by overlap with completed positive WDDM busiest-engine windows. Missing or zero-only client lists have no positive rows to average. A dash means unavailable. These one-second observations can lag the workload. They cannot establish total board load or physical display presentation. Timer wakes count recorder waitable timer expirations, including early wakes. Total scheduler wakeups were unavailable.
+
+Build `procglass_windows_scrub_probe` and `procglass_windows_history_probe` under `windows-clang-release`. From the repository root run `python tools/windowsCosts.py build/windows-clang-release/procglass_windows_scrub_probe.exe build/windows-clang-release/procglass_windows_history_probe.exe build/costs-forward`. Repeat with a fresh output directory and `--reverse`. Each mode runs in a new process with a 100 ms hardware target and five-minute capacity. The private desktop uses default preferences, simulated Explorer notifications and real tray drawing. The hidden trial first shows a window for three seconds and requires a submitted frame. Scrubbing generates in-process mouse motion at 30 Hz.
+
+After 12 seconds of warm-up, measure eight idle seconds, a clean eight-way build of `procglass_windows` and `procglass_presentation` in a dedicated Windows Clang headless Release tree, then eight seconds of mixed work after two seconds of warm-up. The mixed workload alternates 40 active bursts with idle intervals, one step every 100 ms. Each active burst combines a 32 ms CPU task, 48 MiB of touched memory, a 256 KiB direct transfer, a 128 KiB IPv4 loopback TCP transfer and a 64 MiB D3D11 allocation. Desktop observations end at the next recorder notification. Configuration and job startup are outside the timed windows. The absent case uses the same workload without a ProcGlass instance.
+
 ## Device attribution
 
 R-082 source check on Windows 11 x64, 2026-12-15. The local `typeperf -q` inventory included Process V2 I/O byte rates, physical disk rates and network interface counters. None of those counters identifies both a process lifetime and a physical disk or interface. The live monitor leaves the contributor lists unavailable.
