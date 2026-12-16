@@ -206,6 +206,8 @@ Establish whether the installed Windows driver can maintain two 100 ms device co
 
 **2026-12-17 · 0.18.23 · [Ada counter program comparison](performance/nvidia-profile-portability.md#ada-counter-program-comparison).** All five AD10x host targets matched the offline model's configuration inputs under the reference session assumptions. The synthetic full AD102 case requires 6,598 settings and 81 requests, beyond GA102 limits. Four MSVC Release CTests including 22 Python checks passed on Windows 11 x64 build 26200. No Ada device was present. Driver order, credits, packets and rates remain unverified. Live support stays off for Ada. No CI, live profiling or sleep runs.
 
+**2026-12-17 · 0.18.24 · [Read-only Ada layout probe](performance/nvidia-profile-portability.md#read-an-ada-layout-without-sampling).** Added `--read-ada` and bounded JSON input to the offline model. The probe rejected the local RTX 3080 Ti in Ada mode and matched its previously measured layout with `--read`. Four focused MSVC Release CTests passed on Windows 11 x64 build 26200, including synthetic 144-SM discovery and 23 Python checks. Real Ada discovery, counter capture and calibration remain open. No new desktop device support, CI or sleep runs.
+
 **Completed group · Windows NVIDIA history (R-091 and R-092) · 2026-12-16 · 0.18.0**
 
 ### R-092 · Show precise Windows NVIDIA history with independent contributors

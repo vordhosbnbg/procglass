@@ -1,6 +1,8 @@
 """Offline GA102 generation and synthetic LOPC checks. No SDK or GPU required."""
 
 import hashlib
+import io
+import json
 import os
 from pathlib import Path
 import shutil
@@ -149,6 +151,25 @@ class WindowsPmScheduleTest(unittest.TestCase):
                                        ("AD102", [1], [1] * 7), ("AD102", [1], [0]), ("AD102", [1], [4])):
             with self.assertRaises(ValueError):
                 ada.candidate(chip, graphics, memory)
+
+    def testAdaLayoutInput(self):
+        # Sparse graphics and memory groups. The route table is in logical,
+        # not physical, order and the last group uses two nonadjacent TPCs.
+        layout = dict(chip="AD102", gpc=0x801, tpc=[1] + [0] * 10 + [0x24],
+                      fbp=0x21, fbpa=[1, 0, 0, 0, 0, 1], subp=[2, 0, 0, 0, 0, 3],
+                      sm=[[11, 1], [11, 1], [0, 0], [0, 0], [11, 0], [11, 0]])
+        data = json.dumps(layout).encode()
+        inputs = ada.readInputs(io.BytesIO(data))
+        self.assertEqual(inputs, ("AD102", layout["tpc"], layout["subp"]))
+        self.assertEqual(ada.candidate(*inputs)[0], "")
+        for change in (dict(chip="GA102"), dict(chip="AD105"), dict(gpc=1), dict(fbp=1), dict(fbpa=[1] * 6),
+                       dict(tpc=[1] * 13), dict(sm=layout["sm"][:-2]), dict(sm=[[11, 0]] * 6),
+                       dict(sm=[[11, 2]] * 2 + layout["sm"][2:]), dict(sm=[[11, 1], [11, True]] + layout["sm"][2:])):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                ada.layoutInputs(layout | change)
+        for invalid in (b"", data[:-1], data.ljust(4097)):
+            with self.assertRaises(ValueError):
+                ada.readInputs(io.BytesIO(invalid))
 
     def testMetricOffsets(self):
         table = [4 * i for i in range(22)]

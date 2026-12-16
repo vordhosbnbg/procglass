@@ -15,13 +15,18 @@ constexpr Word maxGpcs = 7, maxTpcs = 6, maxFbps = 6, smsPerTpc = 2;
 using Query = DriverRequest<1030>;
 static_assert(sizeof(Query) == 4188 && offsetof(Query, payload) == 68);
 
-struct Layout {
+template <Word Groups> struct PhysicalLayout {
+    static_assert(Groups > 0 && Groups < 32 && Groups * maxTpcs * smsPerTpc <= 512);
     Word gpcs{}, fbps{}, smCount{};
-    std::array<Word, maxGpcs> tpcs{};
+    std::array<Word, Groups> tpcs{};
     std::array<Word, maxFbps> fbpas{}, subpartitions{};
-    std::array<std::array<Word, 2>, maxGpcs * maxTpcs * smsPerTpc> mapping{};
-    bool operator==(const Layout&) const = default;
+    std::array<std::array<Word, 2>, Groups * maxTpcs * smsPerTpc> mapping{};
+    bool operator==(const PhysicalLayout&) const = default;
 };
+
+// Keep the cached and live GA102 type at its original size. Wider
+// layouts are confined to the read-only topology diagnostic.
+using Layout = PhysicalLayout<maxGpcs>;
 
 inline Query query(Word command, Word bytes) {
     return {.bytes = 68 + bytes, .operation = control, .fields = {0, subdevice, command, bytes}};
@@ -60,23 +65,29 @@ template <class Transport, size_t N> bool info(Transport& device, Query& q, cons
     return true;
 }
 
-template <class Transport> bool graphics(Transport& device, Layout& layout) {
-    // The template fixes the chip geometry. Fused-off groups have no requests.
+template <class Transport, Word Groups> bool graphics(Transport& device, PhysicalLayout<Groups>& layout) {
     auto gr = query(grInfo, 528);
-    if (!info(device, gr, std::array{0x14u, 0x17u, 0x20u}) || gr.payload[2] != maxGpcs || gr.payload[4] != maxTpcs ||
-        gr.payload[6] != smsPerTpc)
+    if (!info(device, gr, std::array{0x14u, 0x17u, 0x20u}) || gr.payload[6] != smsPerTpc)
         return false;
+    const auto groups = gr.payload[2], lanes = gr.payload[4];
+    if (!groups || groups > Groups || !lanes || lanes > maxTpcs)
+        return false;
+    if constexpr (Groups == maxGpcs) {
+        // Live and cached profiles require the exact reviewed geometry.
+        if (groups != maxGpcs || lanes != maxTpcs)
+            return false;
+    }
     auto gpc = query(gpcMask, 24);
-    if (!read(device, gpc) || !gpc.payload[4] || gpc.payload[4] >= (1u << maxGpcs))
+    if (!read(device, gpc) || !gpc.payload[4] || gpc.payload[4] >= (1u << groups))
         return false;
     layout.gpcs = gpc.payload[4];
     Word count{};
-    for (Word i = 0; i < maxGpcs; ++i) {
+    for (Word i = 0; i < groups; ++i) {
         if (!(layout.gpcs & (1u << i)))
             continue;
         auto tpc = query(tpcMask, 24);
         tpc.payload[4] = i;
-        if (!read(device, tpc) || tpc.payload[4] != i || !tpc.payload[5] || tpc.payload[5] >= (1u << maxTpcs))
+        if (!read(device, tpc) || tpc.payload[4] != i || !tpc.payload[5] || tpc.payload[5] >= (1u << lanes))
             return false;
         layout.tpcs[i] = tpc.payload[5];
         count += static_cast<Word>(std::popcount(layout.tpcs[i])) * smsPerTpc;
@@ -90,7 +101,7 @@ template <class Transport> bool graphics(Transport& device, Layout& layout) {
     return true;
 }
 
-template <class Transport> bool memory(Transport& device, Layout& layout) {
+template <class Transport, Word Groups> bool memory(Transport& device, PhysicalLayout<Groups>& layout) {
     auto fb = query(fbInfo, 1028);
     if (!info(device, fb, std::array{0x19u, 0x1au, 4u, 0x14u}) || !fb.payload[4] || fb.payload[4] >= (1u << maxFbps) ||
         fb.payload[8] != fb.payload[4] || fb.payload[2] != static_cast<Word>(std::popcount(fb.payload[4])) ||
@@ -124,11 +135,11 @@ template <class Transport> bool memory(Transport& device, Layout& layout) {
     return true;
 }
 
-inline bool valid(const Layout& layout) {
-    if (!layout.gpcs || layout.gpcs >= (1u << maxGpcs) || !layout.fbps || layout.fbps >= (1u << maxFbps))
+template <Word Groups> bool valid(const PhysicalLayout<Groups>& layout) {
+    if (!layout.gpcs || layout.gpcs >= (1u << Groups) || !layout.fbps || layout.fbps >= (1u << maxFbps))
         return false;
     Word count{};
-    for (Word g = 0; g < maxGpcs; ++g) {
+    for (Word g = 0; g < Groups; ++g) {
         const Word mask = layout.tpcs[g];
         if (mask >= (1u << maxTpcs) || bool(mask) != bool(layout.gpcs & (1u << g)))
             return false;
@@ -138,10 +149,10 @@ inline bool valid(const Layout& layout) {
         return false;
     // Each logical pair must occupy a distinct ordinal among the enabled
     // TPCs of its own GPC. Counts alone cannot validate a route table.
-    std::array<Word, maxGpcs> seen{};
+    std::array<Word, Groups> seen{};
     for (Word i = 0; i < count; i += smsPerTpc) {
         const auto [group, ordinal] = layout.mapping[i];
-        if (group >= maxGpcs || ordinal >= static_cast<Word>(std::popcount(layout.tpcs[group])) ||
+        if (group >= Groups || ordinal >= static_cast<Word>(std::popcount(layout.tpcs[group])) ||
             layout.mapping[i] != layout.mapping[i + 1] || (seen[group] & (1u << ordinal)))
             return false;
         seen[group] |= 1u << ordinal;
@@ -154,8 +165,8 @@ inline bool valid(const Layout& layout) {
     return true;
 }
 
-template <class Transport> bool discover(Transport& device, Layout& result) {
-    Layout layout{};
+template <class Transport, Word Groups> bool discover(Transport& device, PhysicalLayout<Groups>& result) {
+    PhysicalLayout<Groups> layout{};
     if (!graphics(device, layout) || !memory(device, layout) || !valid(layout))
         return false;
     result = layout;

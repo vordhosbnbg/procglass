@@ -1,6 +1,8 @@
 """Audit hypothetical Ada PM programs offline. Never export settings or access a device."""
 
+import argparse
 import hashlib
+import json
 from pathlib import Path
 import struct
 import sys
@@ -81,9 +83,71 @@ def summarize(chip, tpcs, subpartitions):
           f"assumed_packets={1 + sms + memory} program_sha256={digest.hexdigest()}")
 
 
+def layoutInputs(layout):
+    """Validate the bounded output of windows_pm_layout --read-ada."""
+    if not isinstance(layout, dict) or not isinstance(layout.get("chip"), str) or targets.get(layout["chip"]) != "ad102":
+        raise ValueError("Expected an Ada chip identifier")
+
+    def masks(name, count, limit):
+        items = layout.get(name)
+        if (not isinstance(items, list) or len(items) != count
+                or any(type(x) is not int or not 0 <= x <= limit for x in items)):
+            raise ValueError(f"Bad {name} masks")
+        return items
+
+    def membership(name, items):
+        expected = sum(1 << i for i, mask in enumerate(items) if mask)
+        if type(layout.get(name)) is not int or not expected or layout[name] != expected:
+            raise ValueError(f"Inconsistent {name} membership")
+
+    tpcs = masks("tpc", 12, 63)
+    subpartitions = masks("subp", 6, 3)
+    membership("gpc", tpcs)
+    membership("fbp", subpartitions)
+    membership("fbp", masks("fbpa", 6, 1))
+    # Logical SM pairs use ordinals within each enabled group. Validate
+    # their bijection before expanding the physical mask for the program.
+    expected = {(g, ordinal) for g, mask in enumerate(tpcs) for ordinal in range(mask.bit_count())}
+    routes = layout.get("sm")
+    if not isinstance(routes, list) or len(routes) != len(expected) * 2:
+        raise ValueError("Incomplete Ada route table")
+    for first, second in zip(routes[::2], routes[1::2], strict=True):
+        if (not isinstance(first, list) or not isinstance(second, list) or len(first) != 2 or first != second
+                or any(type(x) is not int for x in first + second) or tuple(first) not in expected):
+            raise ValueError("Invalid or duplicate Ada SM pair")
+        expected.remove(tuple(first))
+    return layout["chip"], tpcs, subpartitions
+
+
+def readInputs(stream):
+    data = stream.read(4097)
+    if not data or len(data) > 4096:
+        raise ValueError("Expected a nonempty layout of at most 4096 bytes")
+    return layoutInputs(json.loads(data))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--layout", type=Path, help="read --read-ada JSON from a file or - for stdin")
+    args = parser.parse_args()
+    if args.layout is None:
+        print("synthetic_masks=1 live_verified=0")
+        # Compare against the known 80-SM footprint and exercise all twelve
+        # physical groups. Neither example is a discovered Ada configuration.
+        summarize("AD102", [0x3e, 0x3e] + [0x3f] * 5, [3] * 6)
+        summarize("AD102", [0x3f] * 12, [3] * 6)
+        return
+    try:
+        if str(args.layout) == "-":
+            inputs = readInputs(sys.stdin.buffer)
+        else:
+            with args.layout.open("rb") as stream:
+                inputs = readInputs(stream)
+        print("layout_input=1 live_verified=0")
+        summarize(*inputs)
+    except (OSError, ValueError, RecursionError) as error:
+        parser.error(str(error))
+
+
 if __name__ == "__main__":
-    print("synthetic_masks=1 live_verified=0")
-    # Compare against the known 80-SM footprint and exercise all twelve
-    # physical groups. Neither example is a discovered Ada configuration.
-    summarize("AD102", [0x3e, 0x3e] + [0x3f] * 5, [3] * 6)
-    summarize("AD102", [0x3f] * 12, [3] * 6)
+    main()

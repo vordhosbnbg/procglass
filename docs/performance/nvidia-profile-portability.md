@@ -253,6 +253,26 @@ The second case uses [NVIDIA's full AD102 geometry](https://images.nvidia.com/ae
 
 Four MSVC Release CTests passed, including 22 Python checks. The GA102 reference still matched all 4,084 settings, 60 requests and the original header digests. Only an RTX 3080 Ti was installed. No live profiling, CI or sleep runs were performed.
 
+### Read an Ada layout without sampling
+
+0.18.24 · The [layout probe](../../tools/windowsPmLayout.cpp) has a separate `--read-ada` mode. It asks the selected local adapter for its chip ID, graphics and memory masks and logical SM routes. It creates no CUDA context, reserves no profiler and submits no counter program. The [desktop compatibility check](../../src/collect/windows/NvidiaDirectLayout.hpp) remains GA102-only. The probe recognizes the [NVIDIA architecture and implementation IDs](https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/615.71.09/src/common/sdk/nvidia/inc/ctrl/ctrl2080/ctrl2080mc.h) for AD102, AD103, AD104, AD106 and AD107.
+
+Build the standalone probe in an x64 MSVC developer shell with the Windows SDK. Only the probe executable is needed on the machine with the card. From a repository checkout the result can also be piped straight into the offline model.
+
+```powershell
+cmake --preset windows-msvc-headless
+cmake --build --preset windows-msvc-headless-release --target procglass_windows_pm_layout
+$probe = '.\build\windows-msvc-headless\Release\procglass_windows_pm_layout.exe'
+& $probe --list
+& $probe --read-ada | python -I -B tools/windowsPmAda.py --layout -
+```
+
+If several adapters qualify, supply the DXGI index after `--read-ada`. In `--list`, `layout` refers to the original GA102 check. On a separate PC, run `procglass_windows_pm_layout.exe --read-ada` and save its single JSON line as UTF-8. Use `python -I -B tools/windowsPmAda.py --layout ada.json` on the analysis machine. Preserve the probe's `--list` result separately for the driver version. The JSON contains the chip name and topology, with no board UUID.
+
+The model accepts at most 4,096 bytes. It checks up to 12 graphics groups with six TPCs each, two SMs per TPC, and six memory groups with one controller mask and up to two subpartitions each. It rejects invalid masks, missing groups, duplicate routes and unpaired SMs. The model expands physical slots from the masks. Logical routes are checked for consistency, but their association with measured packets still needs an independent pulse replay. A successful read reports `live_verified=0` and cannot enable sampling.
+
+On Windows 11 x64 build 26200 the MSVC Release diagnostic rejected the installed RTX 3080 Ti in Ada mode. Its ordinary read matched every saved GA102 mask and route. Full, sparse and smaller simulated layouts passed, and the 144-SM JSON example reproduced the 6,598-setting estimate. Four focused CTests passed, including 23 Python checks. Ada hardware responses, profiling and recovery remain untested.
+
 ## What the Windows program contains
 
 0.18.8 · [Offline analysis](../../tools/windowsPmTopology.py) of the digest-pinned program. The UUID appears as a separate declaration. The PCI location and video BIOS are checked in [driver code](../../src/collect/windows/NvidiaDirectDriver.hpp). These checks describe what was qualified. Removing them would provide no evidence that the program fits another card.

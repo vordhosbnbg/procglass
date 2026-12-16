@@ -6,12 +6,23 @@
 using namespace procglass::windows::detail::direct;
 using namespace procglass::windows::detail::direct::topology;
 namespace {
-void print(const Layout& layout) {
+// Only this probe can select the wider type. Implementation IDs follow
+// NV2080_CTRL_MC_ARCH_INFO for AD102, AD103, AD104, AD106 and AD107.
+constexpr Word adaGroups = 12;
+constexpr bool adaChip(Word architecture, Word implementation) {
+    return architecture == 0x190 && (implementation == 2 || implementation == 3 || implementation == 4 ||
+                                     implementation == 6 || implementation == 7);
+}
+
+template <Word Groups> void print(const PhysicalLayout<Groups>& layout, [[maybe_unused]] Word implementation) {
     const auto list = [](std::span<const Word> masks) {
         for (size_t i = 0; i < masks.size(); ++i)
             std::printf("%s%u", i ? "," : "", masks[i]);
     };
-    std::printf("{\"gpc\":%u,\"tpc\":[", layout.gpcs);
+    std::putchar('{');
+    if constexpr (Groups == adaGroups)
+        std::printf("\"chip\":\"AD10%u\",", implementation);
+    std::printf("\"gpc\":%u,\"tpc\":[", layout.gpcs);
     list(layout.tpcs);
     std::printf("],\"fbp\":%u,\"fbpa\":[", layout.fbps);
     list(layout.fbpas);
@@ -27,7 +38,8 @@ void print(const Layout& layout) {
 struct Fixture {
     Word failAt{}, calls{};
     bool sparse{};
-    enum class Fault { none, driver, shortReply, duplicate, mismatch, oversize, partial, reordered } fault{};
+    Word groups{maxGpcs};
+    enum class Fault { none, driver, shortReply, duplicate, mismatch, oversize, partial, reordered, highMask } fault{};
     bool submit(Query& q) {
         const auto cmd = q.fields[2];
         if (++calls == failAt || q.operation != control || q.fields[0] || q.fields[1] != subdevice ||
@@ -39,21 +51,37 @@ struct Fixture {
         case grInfo:
             if (fault == Fault::driver)
                 q.fields[4] = 1;
-            p[2] = 7;
+            p[2] = groups;
             p[4] = 6;
             p[6] = 2;
             return q.fields[3] == 528;
         case gpcMask:
-            p[4] = sparse ? 0x77 : 127;
+            p[4] = (1u << groups) - 1;
+            if (sparse)
+                p[4] &= ~(1u << 3);
+            if (fault == Fault::highMask)
+                p[4] |= 1u << groups;
             return q.fields[3] == 24;
         case tpcMask:
             if (sparse && p[4] == 3)
                 return false;
-            p[5] = p[4] < 2 ? 0x3b : 0x3f;
+            p[5] = groups == maxGpcs && p[4] < 2 ? 0x3b : 0x3f;
             return q.fields[3] == 24;
         case smMap:
             if (fault == Fault::shortReply)
                 q.bytes -= 4;
+            if (groups != maxGpcs) {
+                for (Word g = 0; g < groups; ++g) {
+                    if (sparse && g == 3)
+                        continue;
+                    for (Word sm = 0; sm < 12; ++sm) {
+                        const auto i = p[1024]++;
+                        p[2 * i] = g;
+                        p[2 * i + 1] = sm / 2;
+                    }
+                }
+                return q.fields[3] == 4120;
+            }
             for (Word i = 0; i < 80; ++i) {
                 p[2 * i] = i < 20 ? i / 10 : 2 + (i - 20) / 12;
                 if (sparse && p[2 * i] >= 3)
@@ -89,6 +117,33 @@ struct Fixture {
         }
     }
 };
+
+bool adaTest() {
+    using AdaLayout = PhysicalLayout<adaGroups>;
+    for (Word id : {2u, 3u, 4u, 6u, 7u})
+        if (!adaChip(0x190, id) || supportedChip(0x190, id))
+            return false;
+    if (adaChip(0x190, 5) || adaChip(ampere, 2))
+        return false;
+    AdaLayout layout{};
+    Fixture full{.groups = 12};
+    if (!discover(full, layout) || layout.smCount != 144 || layout.mapping[143] != std::array{11u, 5u})
+        return false;
+    Fixture sparse{.sparse = true, .groups = 12};
+    if (!discover(sparse, layout) || layout.smCount != 132 || layout.tpcs[3] || layout.tpcs[11] != 63 ||
+        layout.mapping[131] != std::array{11u, 5u} || layout.subpartitions[1])
+        return false;
+    Fixture smaller{.groups = 5};
+    if (!discover(smaller, layout) || layout.smCount != 60 || layout.tpcs[5])
+        return false;
+    const auto previous = layout;
+    Fixture tooWide{.groups = 13}, badMask{.groups = 5, .fault = Fixture::Fault::highMask};
+    if (discover(tooWide, layout) || discover(badMask, layout) || layout != previous)
+        return false;
+    // The small desktop layout still rejects different physical maxima.
+    Layout live{};
+    return !discover(full, live) && !discover(smaller, live) && live == Layout{};
+}
 
 bool selfTest() {
     Fixture sparse{.sparse = true};
@@ -131,30 +186,15 @@ bool selfTest() {
     for (auto fault : {driver, shortReply, duplicate, mismatch, oversize, partial, reordered})
         if (!rejected(Fixture{.fault = fault}))
             return false;
-    return true;
+    return adaTest();
 }
-} // namespace
 
-int main(int argc, char** argv) {
-    if (argc == 2 && std::string_view(argv[1]) == "--self-test")
-        return selfTest() ? 0 : 1;
-    const bool list = argc == 2 && std::string_view(argv[1]) == "--list";
-    if (!list && ((argc != 2 && argc != 3) || std::string_view(argv[1]) != "--read")) {
-        std::fputs("Use --list, --read [DXGI index] or --self-test.\n", stderr);
-        return 2;
-    }
-    Word wanted{};
-    if (argc == 3) {
-        const std::string_view index(argv[2]);
-        const auto end = index.data() + index.size();
-        auto parsed = std::from_chars(index.data(), end, wanted);
-        if (parsed.ec != std::errc{} || parsed.ptr != end)
-            return 2;
-    }
+template <Word Groups> int scan(bool list, std::optional<Word> wanted) {
     ComPtr<IDXGIFactory1> factory;
     if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))))
         return 1;
-    std::optional<Layout> selected;
+    std::optional<PhysicalLayout<Groups>> selected;
+    Word chip{};
     for (Word i = 0; i < 64; ++i) {
         ComPtr<IDXGIAdapter1> adapter;
         DXGI_ADAPTER_DESC1 desc{};
@@ -163,16 +203,18 @@ int main(int argc, char** argv) {
             break;
         if (FAILED(status) || FAILED(adapter->GetDesc1(&desc)))
             return 1;
-        if ((argc == 3 && i != wanted) || desc.VendorId != 0x10de || (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE))
+        if ((wanted && i != *wanted) || desc.VendorId != 0x10de || (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE))
             continue;
         const auto luid = (std::uint64_t(desc.AdapterLuid.HighPart) << 32) | desc.AdapterLuid.LowPart;
         Device device;
         D3DKMT_ADAPTERADDRESS pci{};
         LARGE_INTEGER driver{};
         Word architecture{}, implementation{};
-        Layout layout{};
+        PhysicalLayout<Groups> layout{};
         const bool ok = device.openSelected(luid, desc, driver, pci) &&
-                        readChip(device, architecture, implementation) && supportedChip(architecture, implementation) &&
+                        readChip(device, architecture, implementation) &&
+                        (Groups == adaGroups ? adaChip(architecture, implementation)
+                                             : supportedChip(architecture, implementation)) &&
                         discover(device, layout);
         if (!device.close())
             return 1;
@@ -185,14 +227,38 @@ int main(int argc, char** argv) {
                 return 2;
             }
             selected = layout;
+            chip = implementation;
         }
     }
     if (list)
         return 0;
     if (!selected) {
-        std::fputs("No compatible GA102 layout. Check --list.\n", stderr);
+        std::fprintf(stderr, "No compatible %s layout. Check --list.\n", Groups == adaGroups ? "Ada" : "GA102");
         return 1;
     }
-    print(*selected);
+    print(*selected, chip);
     return 0;
+}
+} // namespace
+
+int main(int argc, char** argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "--self-test")
+        return selfTest() ? 0 : 1;
+    const bool list = argc == 2 && std::string_view(argv[1]) == "--list";
+    const bool ada = argc >= 2 && std::string_view(argv[1]) == "--read-ada";
+    if (!list && ((argc != 2 && argc != 3) || (!ada && std::string_view(argv[1]) != "--read"))) {
+        std::fputs("Use --list, --read [DXGI index], --read-ada [DXGI index] or --self-test.\n", stderr);
+        return 2;
+    }
+    std::optional<Word> wanted;
+    if (argc == 3) {
+        const std::string_view index(argv[2]);
+        const auto end = index.data() + index.size();
+        Word value{};
+        auto parsed = std::from_chars(index.data(), end, value);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || value >= 64)
+            return 2;
+        wanted = value;
+    }
+    return ada ? scan<adaGroups>(false, wanted) : scan<maxGpcs>(list, wanted);
 }
