@@ -230,8 +230,10 @@ struct Recorder::State {
         if (observer)
             observer(coverage);
         AttributionInput input{work->scan.processes(), coverage.work};
-        if (usable)
+        if (usable) {
             input.exits = work->scan.exits();
+            input.diskCharges = work->scan.diskCharges();
+        }
         input.resolvedInvocations = work->paths.update(clock, work->scan.discoveries());
         input.period = period;
         input.coverage.processScan = usable;

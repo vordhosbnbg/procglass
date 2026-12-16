@@ -156,7 +156,10 @@ std::optional<int> WorkloadTrackView::rowAt(ImVec2 point) const {
 }
 
 ContributorScope WorkloadTrackView::scope(unsigned row) const {
-    return {resources[row], lane_, member_};
+    ContributorScope result{resources[row], lane_, member_};
+    if (windows_ && result.resource == Resource::disk)
+        result.io = IoScope::allDisks;
+    return result;
 }
 bool WorkloadTrackView::hasReading(unsigned row) const {
     return sample_[metrics[row]].reported || (row == 1 && sample_[WorkMetric::writes].reported);
@@ -300,7 +303,8 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
         ImGui::TextDisabled("%s", observed);
     }
     const bool windows = work.hasWindowsProcesses();
-    const char* ioLabel = windows ? "Task I/O unavailable"
+    windows_ = windows;
+    const char* ioLabel = windows ? "Process charges, all disks"
                           : process
                               ? (member_.serial ? "Task I/O, all devices" : "Job root I/O, all devices")
                               : (member_.serial ? "Cgroup residual I/O, selected disk" : "Unit I/O, selected disk");

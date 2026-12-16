@@ -115,8 +115,8 @@ unsigned WorkloadTracks::prepare(const WorkloadHistory& work, SubjectRef lane, S
             v[static_cast<unsigned>(WorkMetric::cpu)].add(sample.cpuCores);
             if (processes)
                 v[static_cast<unsigned>(WorkMetric::resident)].add(sample.residentBytes);
-            // Task storage accounting can include waited-for children. Never sum it across a job.
-            if (!processes || member.serial || sample.subject == lane.slot) {
+            // Only Linux task accounting includes waited-for children.
+            if (!processes || frame.coverage.diskCharges || member.serial || sample.subject == lane.slot) {
                 v[static_cast<unsigned>(WorkMetric::reads)].add(sample.readRate);
                 v[static_cast<unsigned>(WorkMetric::writes)].add(sample.writeRate);
             }

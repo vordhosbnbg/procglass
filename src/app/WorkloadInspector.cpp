@@ -200,11 +200,12 @@ void WorkloadInspector::draw(const WorkloadHistory& history, TimeRange selection
                 ImGui::Text("%s  %s", windows ? "Working set" : "Resident",
                             formatValue(row.residentBytes, Unit::bytes).data());
             }
-            if (!windows)
-                ImGui::TextWrapped("%s  read %s  /  write %s",
-                                   process ? "Task I/O, all devices" : "Cgroup I/O, selected disk",
-                                   formatValue(row.readRate, Unit::bytesPerSecond).data(),
-                                   formatValue(row.writeRate, Unit::bytesPerSecond).data());
+            ImGui::TextWrapped("%s  read %s  /  write %s",
+                               windows   ? "Process charges, all disks"
+                               : process ? "Task I/O, all devices"
+                                         : "Cgroup I/O, selected disk",
+                               formatValue(row.readRate, Unit::bytesPerSecond).data(),
+                               formatValue(row.writeRate, Unit::bytesPerSecond).data());
         }
     } else if (selected_.serial)
         ImGui::TextUnformatted("Selected identity has expired.");
@@ -214,7 +215,10 @@ void WorkloadInspector::draw(const WorkloadHistory& history, TimeRange selection
     if (windows) {
         ImGui::TextWrapped("Observed %zu matching processes. Missed %u. Omitted %u.", rows_.size(), c.missedProcesses,
                            c.omitted);
-        ImGui::TextDisabled("Process disk and service attribution are not recorded.");
+        if (!c.diskCharges)
+            ImGui::TextDisabled("No process disk charges available for this interval.");
+        else if (c.missingTaskIo)
+            ImGui::TextDisabled("Missing disk charges for %u process lifetimes", c.missingTaskIo);
         ImGui::TextDisabled("Jobs use observed parent lifetimes. Command lines are unavailable.");
         if (c.missingTaskMemory)
             ImGui::TextDisabled("%u unavailable process working sets", c.missingTaskMemory);

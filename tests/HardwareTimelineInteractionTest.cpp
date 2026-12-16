@@ -1045,7 +1045,23 @@ bool transferContributors() {
     if (!contributorTooltip(work, ranking, block, 250ms).contains("No process attribution for this physical disk") ||
         !contributorTooltip(work, ranking, network, 250ms).contains("No process attribution for this interface"))
         return false;
-    return !trayContributors(ranking, work, network, 300ms) && !trayContributors(ranking, work, block, 300ms);
+    if (trayContributors(ranking, work, network, 300ms) || trayContributors(ranking, work, block, 300ms))
+        return false;
+    work.beginFrame(300ms, 400ms);
+    work.coverage().processScan = true;
+    work.coverage().source = WorkloadCounterSource::windows;
+    work.coverage().diskCharges = true;
+    work.coverage().missingTaskIo = 1;
+    work.record({job, 0, 0, 0});
+    work.record({disk, 0, 1024, 2048});
+    const auto charges = contributorTooltip(work, ranking, {.resource = Resource::disk, .device = 2}, 350ms);
+    const auto detail = contributorTooltip(
+        work, ranking, {.resource = Resource::disk, .lane = work.metadata(job).ref, .io = IoScope::allDisks}, 350ms);
+    return charges.contains("No process attribution for this physical disk") && charges.contains("all disks") &&
+           charges.contains("bash → loader") && charges.contains("3.0 KiB/s") &&
+           charges.contains("Partial process coverage") && !charges.contains("Block submissions") &&
+           detail.contains("loader") && detail.contains("all disks") && !detail.contains("physical disk") &&
+           !trayContributors(ranking, work, block, 400ms);
 }
 
 bool windowsGpuLabels() {

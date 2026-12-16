@@ -10,6 +10,7 @@ struct ContributorObservation {
     const WorkFrame* scan{};
     const DeviceWorkFrame* device{};
     std::optional<TimeRange> highlight{};
+    bool allDisks{};
 };
 inline ContributorObservation hoveredContributors(const WorkloadHistory* work, ContributorScope scope,
                                                   Milliseconds time, TimeRange viewport, bool hasReading,
@@ -24,7 +25,9 @@ inline ContributorObservation hoveredContributors(const WorkloadHistory* work, C
     };
     if (!scope.lane.serial && (scope.resource == Resource::disk || scope.resource == Resource::network)) {
         const auto* frame = work->at(time, SubjectKind::process);
-        if (frame && jobTransfers(*frame, scope)) {
+        if (frame &&
+            (jobTransfers(*frame, scope) || (scope.resource == Resource::disk && frame->coverage.diskCharges))) {
+            result.allDisks = !jobTransfers(*frame, scope);
             result.scan = frame;
             result.highlight = highlight(frame->begin, frame->end);
             return result;
@@ -86,11 +89,18 @@ inline void writeContributors(TooltipText& out, const WorkloadHistory* work, Con
     out.line(out.normal, "Contributors");
     const auto* frame = observation.scan;
     const auto* device = observation.device;
+    if (observation.allDisks) {
+        if (scope.io == IoScope::device)
+            out.line(out.muted, "No process attribution for this physical disk");
+        scope.device = primaryIoDevice;
+        scope.io = IoScope::allDisks;
+    }
     if (!work)
         out.line(out.muted, "Workload capture is off");
     else if (!hasReading)
         out.line(out.muted, "No chart measurement at this time");
-    else if (work->hasWindowsProcesses() && (scope.resource == Resource::disk || scope.resource == Resource::network) &&
+    else if (work->hasWindowsProcesses() && scope.io == IoScope::device &&
+             (scope.resource == Resource::disk || scope.resource == Resource::network) &&
              (!frame || !jobTransfers(*frame, scope)))
         out.line(out.muted, "%s",
                  scope.resource == Resource::disk ? "No process attribution for this physical disk"
@@ -108,6 +118,8 @@ inline void writeContributors(TooltipText& out, const WorkloadHistory* work, Con
         else
             out.line(out.muted, "Scan %.2f – %.2f s", frame->begin.count() / 1000., frame->end.count() / 1000.);
         const bool transfers = frame && jobTransfers(*frame, scope);
+        if (scope.io == IoScope::allDisks)
+            out.line(out.muted, "Process charges · all disks · read + write");
         if (transfers)
             out.line(out.muted, "%s",
                      scope.resource == Resource::network ? "TCP/UDP · received + sent"
@@ -135,7 +147,9 @@ inline void writeContributors(TooltipText& out, const WorkloadHistory* work, Con
                         out.line(out.normal, "%.*s   %s", int(name.size()), name.data(), value.data());
                 }
                 if (list.partial)
-                    out.line(out.muted, "%s", transfers ? "Partial process coverage" : "Partial client measurement");
+                    out.line(out.muted, "%s",
+                             transfers || scope.io == IoScope::allDisks ? "Partial process coverage"
+                                                                        : "Partial client measurement");
                 if (list.unresolved)
                     out.line(out.muted, "%u clients with unresolved lifetimes", list.unresolved);
                 if (list.omitted)

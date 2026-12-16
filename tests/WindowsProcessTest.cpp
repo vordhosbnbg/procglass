@@ -377,7 +377,7 @@ bool checkProcesses(windows::ProcessReader reader) {
     Fixture fixture;
     windows::ProcessScan scan(reader);
     const bool snapshot = reader == windows::ProcessReader::snapshot;
-    if (!scan.sample() || scan.coverage().retainedHandles ||
+    if (!scan.sample() || scan.coverage().retainedHandles || !scan.diskCharges().empty() ||
         std::ranges::any_of(scan.processes(), &ProcessObservation::cpuFromBirth))
         return false;
     Sleep(20);
@@ -415,6 +415,10 @@ bool checkProcesses(windows::ProcessReader reader) {
         return false;
     input.processes = scan.processes();
     input.coverage = scan.coverage().work;
+    input.diskCharges = scan.diskCharges();
+    const bool charges = snapshot && windows::detail::systemBuild() == 26200;
+    if (std::ranges::contains(input.diskCharges, key, &ProcessDiskCharge::key) != charges)
+        return false;
     capture.observe(150ms, 150ms, input);
     const auto* frame = capture.history().at(75ms);
     bool found{};
@@ -423,7 +427,7 @@ bool checkProcesses(windows::ProcessReader reader) {
     for (const auto& sample : frame->samples)
         if (capture.history().metadata(sample.subject).process == key) {
             found = sample.cpuCores > 0 && sample.residentBytes >= 16 * 1024 * 1024 &&
-                    !std::isfinite(sample.readRate) && !std::isfinite(sample.writeRate);
+                    std::isfinite(sample.readRate) == charges && std::isfinite(sample.writeRate) == charges;
         }
     if (!found)
         return false;

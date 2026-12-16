@@ -35,6 +35,8 @@ struct AttributionInput {
     TransferScan transfers{};
     // Sorted, unique final CPU counters. Exited workers are never a live client baseline.
     std::span<const ProcessExit> exits{};
+    // Sorted, unique lifetimes, including measured zeroes. Missing rows have no delta.
+    std::span<const ProcessDiskCharge> diskCharges{};
 };
 struct ServiceAttributionInput {
     std::span<const CgroupObservation> groups;

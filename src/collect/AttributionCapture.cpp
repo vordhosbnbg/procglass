@@ -157,6 +157,9 @@ void AttributionCapture::processSamples(const AttributionInput& input, double se
     for (auto i = processNodes_.size(); i > 0; --i)
         parentIndex_[key(processNodes_[i - 1]).pid % parentIndex_.size()] = static_cast<std::uint16_t>(i);
     auto prev = previousProcesses_.begin();
+    const bool windows = input.coverage.source == WorkloadCounterSource::windows;
+    auto charge = input.diskCharges.begin();
+    unsigned matched{}, charged{};
     const bool scheduler = input.coverage.source == WorkloadCounterSource::scheduler;
     const bool bpf = input.coverage.source == WorkloadCounterSource::bpf || scheduler;
     const auto ticks = bpf ? 1000000000L : ticks_;
@@ -177,7 +180,17 @@ void AttributionCapture::processSamples(const AttributionInput& input, double se
             // A process delta still measures its own work. Its partition between the two services is unknown.
             if (prev->groupId && p.cgroupId && prev->groupId != p.cgroupId && std::isfinite(sample.cpuCores))
                 ++history_.coverage().migratingTasks;
-            ioRates(sample, prev->io, p.io, seconds);
+            if (windows) {
+                ++matched;
+                while (charge != input.diskCharges.end() && charge->key < p.key)
+                    ++charge;
+                if (charge != input.diskCharges.end() && charge->key == p.key) {
+                    sample.readRate = static_cast<double>(charge->delta.readBytes) / seconds;
+                    sample.writeRate = static_cast<double>(charge->delta.writtenBytes) / seconds;
+                    ++charged;
+                }
+            } else
+                ioRates(sample, prev->io, p.io, seconds);
             if (prev->resident && p.residentBytes)
                 sample.residentBytes = static_cast<double>(*prev->resident);
         } else if ((scheduler || p.cpuFromBirth) && seconds > 0 && ticks > 0 && cpu) {
@@ -187,6 +200,13 @@ void AttributionCapture::processSamples(const AttributionInput& input, double se
         }
         history_.record(sample);
         currentProcesses_.push_back({p.key, ref, p.cgroupId, cpu, p.io, p.residentBytes});
+    }
+    if (windows && seconds > 0) {
+        // A missing endpoint (including birth or exit) leaves that lifetime uncovered.
+        auto& coverage = history_.coverage();
+        coverage.diskCharges = charged != 0;
+        coverage.missingTaskIo =
+            static_cast<unsigned>(previousProcesses_.size() + currentProcesses_.size()) - matched - charged;
     }
     if (seconds > 0 && ticks > 0 && !input.exits.empty()) {
         // A final handle supplies CPU work over the full scan interval, including
@@ -476,6 +496,7 @@ void AttributionCapture::observe(Milliseconds boot, Milliseconds awake, const At
     history_.beginFrame(contiguous ? boot_ : boot, boot);
     history_.coverage() = input.coverage;
     history_.coverage().exitedProcesses = 0;
+    history_.coverage().diskCharges = false;
     if (input.processes.size() > ProcessObservation::limit)
         history_.coverage().omitted += input.processes.size() - ProcessObservation::limit;
     if (history_.retiredSubjects() != retiredAtPrune_) {

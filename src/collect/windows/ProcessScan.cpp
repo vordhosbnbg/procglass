@@ -86,6 +86,9 @@ struct ProcessScan::State {
     std::vector<ProcessObservation> current, previous;
     ProcessReader reader;
     detail::ProcessSnapshot systemSnapshot;
+    const unsigned build = detail::systemBuild();
+    std::vector<detail::ProcessCharges> priorCharges, totals;
+    std::vector<ProcessDiskCharge> deltas;
     std::array<detail::SnapshotProcess, limit> records;
     std::array<ProcessKey, limit> discoveries;
     struct Retained {
@@ -102,6 +105,11 @@ struct ProcessScan::State {
     explicit State(ProcessReader reader) : reader(reader) {
         current.reserve(limit);
         previous.reserve(limit);
+        if (reader == ProcessReader::snapshot) {
+            priorCharges.reserve(limit);
+            totals.reserve(limit);
+            deltas.reserve(limit);
+        }
     }
     std::span<ProcessObservation> beginScan() {
         current.swap(previous);
@@ -199,6 +207,7 @@ struct ProcessScan::State {
         coverage.queryEnd = after.wall;
         if (!total) {
             lastQuery = {};
+            totals.clear();
             for (auto& item : retained)
                 item.handle.reset();
             return false;
@@ -210,10 +219,21 @@ struct ProcessScan::State {
         const auto kept = std::min(*total, limit);
         coverage.work.omitted = *total - kept;
         coverage.enumerationTruncated = *total > kept;
+        priorCharges.swap(totals);
+        totals.clear();
+        auto prior = priorCharges.begin();
         for (const auto& record : std::span(records).first(kept)) {
             auto& out = append(record.key, old);
             out.cpuTicks = record.cpuTicks;
             out.residentBytes = record.workingSet;
+            if (const auto charge = record.charges(build)) {
+                totals.push_back(*charge);
+                while (prior != priorCharges.end() && prior->key < record.key)
+                    ++prior;
+                if (prior != priorCharges.end() && prior->key == record.key)
+                    if (const auto delta = detail::chargeDelta(*prior, *charge))
+                        deltas.push_back({record.key, {delta->read, delta->written}});
+            }
             if (!out.laneBoundary) {
                 discoveries[newCount++] = record.key;
                 out.cpuFromBirth =
@@ -293,11 +313,15 @@ std::span<const ProcessKey> ProcessScan::discoveries() const {
 std::span<const ProcessExit> ProcessScan::exits() const {
     return std::span(state_->exits).first(state_->exitCount);
 }
+std::span<const ProcessDiskCharge> ProcessScan::diskCharges() const {
+    return state_->deltas;
+}
 bool ProcessScan::sample() {
     auto& state = *state_;
     state.coverage = {};
     state.newCount = 0;
     state.exitCount = 0;
+    state.deltas.clear();
     if (state.reader == ProcessReader::snapshot && state.sampleSnapshot())
         return true;
     auto& coverage = state.coverage;

@@ -33,7 +33,8 @@ class ContributorView {
     }
 
   private:
-    WorkloadRanking ranking_;
+    WorkloadRanking ranking_, charges_;
+    bool showAllDisks_{};
     std::optional<TimeRange> rankedRange_;
     SubjectRef selected_;
     WorkloadTrackView details_;

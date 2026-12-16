@@ -31,6 +31,7 @@ class ProcessScan {
     [[nodiscard]] std::span<const ProcessObservation> processes() const;
     [[nodiscard]] std::span<const ProcessKey> discoveries() const;
     [[nodiscard]] std::span<const ProcessExit> exits() const;
+    [[nodiscard]] std::span<const ProcessDiskCharge> diskCharges() const;
     [[nodiscard]] ProcessCoverage coverage() const;
 
   private:

@@ -82,5 +82,6 @@ class WorkloadTrackView {
     ImU32 muted_{};
     float line_{};
     bool focusMember_{}, retained_{}, hovered_{}, coverageLine_{};
+    bool windows_{};
 };
 } // namespace procglass

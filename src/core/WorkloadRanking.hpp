@@ -4,15 +4,18 @@
 
 namespace procglass {
 enum class ClientMetric { primary, memoryActivity };
+enum class IoScope { device, allDisks };
 struct ContributorScope {
     Resource resource{};
     SubjectRef lane{}, member{};
     std::size_t device{primaryIoDevice};
     bool gpuCounters{};
+    IoScope io{IoScope::device};
     bool operator==(const ContributorScope&) const = default;
 };
 [[nodiscard]] inline bool jobTransfers(const WorkFrame& frame, ContributorScope scope) {
-    return !scope.lane.serial && frame.coverage.transfers.covers(scope.resource, scope.device);
+    return scope.io == IoScope::device && !scope.lane.serial &&
+           frame.coverage.transfers.covers(scope.resource, scope.device);
 }
 [[nodiscard]] SubjectKind contributorKind(const WorkloadHistory& work, ContributorScope scope);
 // The cache belongs to the displayed history. Pointer motion inside one scan reuses its result.
@@ -46,7 +49,8 @@ class HoverContributors {
 class WorkloadRanking {
   public:
     void prepare(const WorkloadHistory& work, const HardwareHistory& hardware, Milliseconds latest, Milliseconds from,
-                 Milliseconds to, Resource resource, std::size_t device = primaryIoDevice);
+                 Milliseconds to, Resource resource, std::size_t device = primaryIoDevice,
+                 IoScope io = IoScope::device);
     [[nodiscard]] bool processTransfers() const {
         return transfers_;
     }
@@ -84,6 +88,7 @@ class WorkloadRanking {
     std::uint64_t revision_{};
     Resource resource_{};
     std::size_t device_{primaryIoDevice};
+    IoScope io_{IoScope::device};
     bool transfers_{}, partial_{};
 };
 } // namespace procglass

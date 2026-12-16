@@ -1,5 +1,6 @@
 #include "collect/AttributionCapture.hpp"
 #include "core/WorkloadRanking.hpp"
+#include "core/WorkloadTracks.hpp"
 #include <cmath>
 #include <cstdio>
 
@@ -103,6 +104,90 @@ bool processJoin() {
     return history.retiredSubjects() == 5 && history.slots() == 5 && history.frame(1).samples.size() == 4;
 }
 
+bool windowsDiskCharges() {
+    AttributionCapture capture(10000000, 12, ProcessGrouping::explicitBoundaries);
+    std::array tasks{proc(1, 0, "job"), proc(2, 1, "worker"), proc(3, 0, "other")};
+    std::array charges{ProcessDiskCharge{tasks[0].key, {20, 0}}, ProcessDiskCharge{tasks[1].key, {0, 100}},
+                       ProcessDiskCharge{tasks[2].key, {60, 50}}};
+    AttributionInput input{tasks, {.processScan = true, .source = WorkloadCounterSource::windows}, {}, {}, 100ms};
+    input.diskCharges = charges;
+    std::array transfers{TransferCounter{{tasks[2].key, 1, false}, 0, 0}};
+    input.transfers.counters = transfers;
+    input.transfers.disks.set(1);
+    input.transfers.primaryDisk = 1;
+    capture.observe(0ms, 0ms, input);
+    transfers.front().input = 1;
+    capture.observe(125ms, 125ms, input);
+    charges[0].delta = {};
+    charges[1].delta = {};
+    charges[2].delta = {120, 80};
+    capture.observe(225ms, 225ms, input);
+    WorkloadHistory saved;
+    const auto& work = capture.history();
+    work.publishTo(saved);
+    const auto& frame = saved.frame(1);
+    if (saved.frame(0).coverage.diskCharges || !frame.coverage.diskCharges || frame.coverage.missingTaskIo ||
+        find(saved, 1, 2)->writeRate != 800 || find(saved, 1, 2)->readRate != 0)
+        return false;
+    const auto job = saved.metadata(find(saved, 1, 1)->subject).ref;
+    const auto other = saved.metadata(find(saved, 1, 3)->subject).ref;
+    const auto worker = find(saved, 1, 2)->subject;
+    HoverContributors hover;
+    const ContributorScope all{.resource = Resource::disk, .io = IoScope::allDisks};
+    const auto& jobs = hover.prepare(saved, frame, all);
+    if (jobs.partial || jobs.count != 2 || jobs.ranked[0].subject != job || jobs.ranked[0].amount != 960 ||
+        hover.busiestMember(job.slot) != worker)
+        return false;
+    const auto& physical = hover.prepare(saved, frame, {Resource::disk});
+    if (physical.count != 1 || physical.ranked[0].subject != other || physical.ranked[0].amount != 8 ||
+        hover.prepare(saved, frame, {.resource = Resource::disk, .device = 2}).measured ||
+        hover.prepare(saved, frame, {.resource = Resource::disk, .device = 1, .io = IoScope::allDisks}).measured)
+        return false;
+    auto members = all;
+    members.lane = job;
+    if (hover.prepare(saved, frame, members).ranked[0].subject.slot != worker)
+        return false;
+    WorkloadTracks tracks;
+    tracks.prepare(saved, job);
+    if ((*tracks.at(50ms))[WorkMetric::reads].sum != 160 || (*tracks.at(50ms))[WorkMetric::writes].sum != 800)
+        return false;
+    WorkloadRanking ranking;
+    HardwareHistory hardware(8);
+    const auto rank = [&](const WorkloadHistory& source, Milliseconds from, Milliseconds to) {
+        ranking.prepare(source, hardware, 1s, from, to, Resource::disk, primaryIoDevice, IoScope::allDisks);
+    };
+    rank(saved, 124ms, 124ms);
+    if (ranking.rows().size() != 2 || ranking.rows()[0].subject != job || ranking.rows()[0].amount != 960)
+        return false;
+    rank(saved, 125ms, 125ms);
+    if (ranking.rows().size() != 1 || ranking.rows()[0].subject != other || ranking.rows()[0].amount != 2000)
+        return false;
+    rank(saved, 0ms, 175ms);
+    if (ranking.rows().size() != 2 || ranking.rows()[0].amount != 210 || ranking.rows()[1].amount != 120 ||
+        ranking.observed() != 175ms || ranking.partialTransfers() || std::isfinite(ranking.machine()))
+        return false;
+    ranking.prepare(saved, hardware, 1s, 0ms, 175ms, Resource::disk);
+    if (ranking.rows().size() != 1 || ranking.attributed() != 1)
+        return false;
+    // Neither generic I/O nor a charge from the previous owner of the PID is valid.
+    tasks[0].io->readBytes += 50000;
+    ++tasks[2].key.started;
+    input.diskCharges = std::span(charges).subspan(1);
+    capture.observe(325ms, 325ms, input);
+    const auto& idle = hover.prepare(work, work.frame(3), all);
+    if (!idle.measured || idle.count || !idle.partial || work.frame(3).coverage.missingTaskIo != 3 ||
+        std::isfinite(find(work, 3, 1)->readRate) || std::isfinite(find(work, 3, 3)->readRate))
+        return false;
+    input.diskCharges = {};
+    capture.observe(425ms, 425ms, input);
+    if (work.frame(4).coverage.diskCharges || hover.prepare(work, work.frame(4), all).measured)
+        return false;
+    input.diskCharges = charges;
+    capture.observe(925ms, 525ms, input);
+    rank(work, 225ms, 925ms);
+    return ranking.observed() == 100ms && ranking.partialTransfers() && ranking.rows().empty() &&
+           !work.frame(5).coverage.diskCharges && !work.at(500ms) && saved.frame(1).coverage.diskCharges;
+}
 bool processTransfers(WorkloadCounterSource source) {
     AttributionCapture capture(100, 4);
     std::array tasks{proc(20, 0, "job"), proc(21, 20, "reader"), proc(22, 20, "sender")};
@@ -516,6 +601,10 @@ bool schedulerContinuity() {
 }
 } // namespace
 int main() {
+    if (!windowsDiskCharges()) {
+        std::fputs("Windows process disk charges lost scope, coverage, or lifetime identity\n", stderr);
+        return 1;
+    }
     if (!incrementalFrames() || !processJoin() || !fastSourceTransitions() || !failedProcfsScan())
         return 1;
     if (!processTransfers(WorkloadCounterSource::bpf) || !processTransfers(WorkloadCounterSource::windows)) {

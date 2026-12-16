@@ -128,6 +128,8 @@ Direct reads charged 64–65 operations. Cached readback charged zero in all 16 
 
 The self-read before exit measures counter semantics. A recorder polling every 100 ms can miss that entire lifetime. Sustained alternating-worker checks and live retention are separate requirements.
 
+Version 0.16.28 reads these counters at both process cadences without an additional system query. Two buffers of 2,048 cumulative records and one buffer of 2,048 deltas cost 288 KiB on x64. History reuses the process sample's two rate fields. A lifetime that appears or disappears, an unknown layout or a reset leaves that process uncovered. A whole scan without usable deltas has no charge measurement. Valid zero deltas indicate observed inactivity. The timeline ranks jobs by combined rate at a point and integrates only the covered time within a selection. The all-disk ranking never uses the selected device as a denominator.
+
 ### Optional trace qualification
 
 Build `procglass_windows_trace_probe` with a Windows testing preset. It is separate from the desktop and is never installed. `--self-test` launches one local 40 ms child and one short thread. It uses a fake controller and synthetic ETW records carrying the child's real process and thread IDs. Synthetic thread trials exercise reordered events, missing and duplicate boundaries, overlapping lifetimes, TID reuse, interval cutoffs and local overflow. No arguments or an unknown option prints usage and returns 2 without starting a trace.

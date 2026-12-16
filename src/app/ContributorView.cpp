@@ -25,7 +25,20 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
     if (!dragging || !rankedRange_)
         rankedRange_ = selection;
     ranking_.prepare(work, hardware, latest, rankedRange_->begin, rankedRange_->end, resource, device);
-    if (work.hasWindowsProcesses() && !ranking_.processTransfers() &&
+    bool allDisks = false;
+    if (work.hasWindowsProcesses() && resource == Resource::disk) {
+        charges_.prepare(work, hardware, latest, rankedRange_->begin, rankedRange_->end, resource, primaryIoDevice,
+                         IoScope::allDisks);
+        if (charges_.observed().count()) {
+            if (ranking_.processTransfers())
+                ImGui::Checkbox("Show process charges across all disks", &showAllDisks_);
+            else
+                ImGui::TextWrapped("No process attribution for this physical disk.");
+            allDisks = !ranking_.processTransfers() || showAllDisks_;
+        }
+    }
+    const auto& ranking = allDisks ? charges_ : ranking_;
+    if (!allDisks && work.hasWindowsProcesses() && !ranking.processTransfers() &&
         (resource == Resource::network || resource == Resource::disk)) {
         ImGui::TextWrapped(
             "%s", resource == Resource::disk
@@ -33,26 +46,30 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
                       : "Windows recorded interface totals without identifying the sending or receiving processes.");
         return {};
     }
-    if (!ranking_.processTransfers() &&
+    if (!allDisks && !ranking.processTransfers() &&
         (resource == Resource::network || (resource == Resource::disk && device != primaryIoDevice))) {
         ImGui::TextWrapped("Per-process activity is unavailable for this device and interval.");
         return {};
     }
-    const auto unit = resource == Resource::cpu ? Unit::coreSeconds : Unit::bytes;
-    const auto rows = ranking_.rows();
-    const auto total = ranking_.attributed();
+    const auto unit = resource == Resource::cpu                              ? Unit::coreSeconds
+                      : allDisks && rankedRange_->begin == rankedRange_->end ? Unit::bytesPerSecond
+                                                                             : Unit::bytes;
+    const auto rows = ranking.rows();
+    const auto total = ranking.attributed();
     {
         ValueFont values;
-        ImGui::TextWrapped("Contributors   %.2f to %.2f s   /   %.2f s scanned", ranking_.begin().count() / 1000.,
-                           ranking_.end().count() / 1000., ranking_.observed().count() / 1000.);
+        ImGui::TextWrapped("Contributors   %.2f to %.2f s   /   %.2f s scanned", ranking.begin().count() / 1000.,
+                           ranking.end().count() / 1000., ranking.observed().count() / 1000.);
     }
     if (dragging)
         ImGui::TextDisabled("Release to rank the selected interval.");
-    if (ranking_.processTransfers()) {
+    if (allDisks || ranking.processTransfers()) {
         ImGui::TextWrapped("%s by job · %s",
-                           resource == Resource::network ? "TCP/UDP received + sent" : "Block submissions",
+                           allDisks                        ? "All disks · read + write charges"
+                           : resource == Resource::network ? "TCP/UDP received + sent"
+                                                           : "Block submissions",
                            formatValue(total, unit).data());
-        if (ranking_.partialTransfers())
+        if (ranking.partialTransfers())
             ImGui::TextDisabled("Partial process coverage");
     } else if (resource == Resource::memory)
         ImGui::TextWrapped("Mean sum of observed %s per job over the selection. Shared pages can count more than once.",
@@ -60,7 +77,7 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
     else {
         {
             ValueFont values;
-            const auto machine = ranking_.machine();
+            const auto machine = ranking.machine();
             if (std::isfinite(machine))
                 ImGui::TextWrapped("Machine %s    Attributed %s    %s %s", formatValue(machine, unit).data(),
                                    formatValue(total, unit).data(),

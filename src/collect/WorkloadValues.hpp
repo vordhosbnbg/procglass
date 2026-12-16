@@ -8,6 +8,12 @@ namespace procglass {
 struct ProcessIo {
     std::uint64_t readBytes{}, writtenBytes{};
 };
+// Validated storage charges since the preceding process scan, across all disks.
+// Neither generic process I/O nor physical device transfers belong here.
+struct ProcessDiskCharge {
+    ProcessKey key;
+    ProcessIo delta;
+};
 struct ProcessObservation {
     static constexpr unsigned limit = 2048;
     ProcessKey key;

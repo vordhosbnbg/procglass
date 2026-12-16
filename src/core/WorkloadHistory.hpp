@@ -113,6 +113,10 @@ struct WorkCoverage {
     unsigned missingTaskMemory{};
     TransferCoverage transfers{};
     unsigned exitedProcesses{}; // CPU-only suffix of the process samples.
+    bool diskCharges{};         // Windows read/write rates are process charges across all disks.
+    [[nodiscard]] bool partialDiskCharges() const {
+        return missingTaskIo || missedProcesses || omitted;
+    }
 };
 struct WorkFrame {
     std::uint64_t id{};
