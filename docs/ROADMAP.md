@@ -112,6 +112,8 @@ Expose 100 ms attribution in Settings and retain the economical 500 ms option. K
 
 **Worker counts 2026-12-16 · 0.16.63** The [R-005 probe](../tools/windowsCosts.py) records process-path and GPU requests per second alongside timer wakes. It counts an unfinished GPU request once at the next scan, even across a longer stall. A one-second Clang Release sampler check on build 26200 saw ten timer wakes and ten or two GPU requests at 100 or 500 ms, with no overruns. These counters do not cover every scheduler wakeup. Windows Clang Debug 36/36, Release 37/37, MSVC package 36/36 and all three Windows headless suites 26/26 each passed. All desktop presets built the cost probe. Linux was unavailable.
 
+**Five-minute and cost repeats 2026-12-16 · 0.16.63** [Clang headless Release](performance/windows.md#five-minutes-with-independent-wddm-polling) matched the controlled cycle, working-set, disk, TCP and dedicated-memory winners on all 3,000 and 600 intervals. Two fast VRAM differences exceeded 64 MiB by 80 and 44 KiB. CPU time selected 2,960 and 539 unique expected job and worker pairs. Network and engine coverage remained partial. Across [six R-005 modes](performance/windows.md#cost-with-independent-wddm-polling) in Clang Release, none of 1,725 GPU requests overran a scan. Keep 500 ms as default for lower memory and fewer requests. The six passing Windows suites above apply. Linux checks and the R-087 and R-088 limits remain open.
+
 ### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
 
 **Depends on** R-073. **Area** Windows GPU counter qualification.

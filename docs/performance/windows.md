@@ -411,6 +411,49 @@ At both cadences the [controlled test](../../tests/WindowsGpuClientsTest.cpp) he
 
 Repeat the [resident allocation trial](#resident-dedicated-memory-snapshots) with the same commands. All 40 fast and ten normal transitions identified the expected worker with exactly 64 MiB more dedicated memory. The reader recovered 42 and 12 snapshots after exit. With both `procglass_sampler_probe --steady 100` and `--steady 500` running, the 40-second checks counted zero ordinary C++ allocations across all threads in 176 and 34 stable intervals. The longest consecutive runs were 131 and 26. Process changes and their two-second settling periods excluded 124 and 26 intervals respectively.
 
+### Five minutes with independent WDDM polling
+
+Windows 11 Pro x64 build 26200, RTX 3080 Ti, Clang headless Release 0.16.63. The [100 ms](windows-mixed-100ms-0.16.63.csv.gz) and [500 ms](windows-mixed-500ms-0.16.63.csv.gz) logs repeat the [whole-process comparison](#whole-process-cpu-time-and-controlled-jobs). Run `python tools/windowsHistoryReport.py <log> <period>` to inspect each one. The controller bracketed all 3,000 alternating bursts after ten seconds of warm-up in each trial. Process history retained 300,000 ms in both. The second reader rechecked all 2,996 and 598 surviving process frames after exit, with no changed rankings or lost client observations inside the overlap.
+
+The [previous recorder](#job-ranking-after-the-cpu-tie-fix) had process delivery p50 / p95 / p99 of 9 / 18 / 20 ms at 100 ms and 12 / 20 / 22 ms at 500 ms. Moving WDDM off the recording thread kept those delays similar under normal load. Only the controlled stall establishes behavior during a blocked call. All five hardware streams met 3,000 of 3,000 deadlines. Every process stream met its 3,000 or 600 deadlines except dedicated memory, which always arrived one process scan late for the lifetime check. No scheduled observations were missed at the source periods below. Partial counts overlap successful deliveries. Triples are p50 / p95 / p99 in milliseconds. Delivery starts at the due time. Pulse latency starts at the end of the worker operation.
+
+| Stream | Partial at 100 / 500 ms | Delivery at 100 ms | Delivery at 500 ms | Pulse latency at 100 ms | Pulse latency at 500 ms |
+| --- | ---: | --- | --- | --- | --- |
+| CPU, RAM, disk, interface and VRAM hardware totals | 0 / 0 | 9 / 18 / 20 | 7 / 15 / 19 | — | — |
+| Process CPU time and cycles, each | 23 / 10 | 9 / 18 / 20 | 11 / 19 / 21 | 67.7 / 76.9 / 79.2 | 272.8 / 469.1 / 476.0 |
+| Working set | 94 / 40 | 9 / 18 / 20 | 11 / 19 / 21 | 167.6 / 176.6 / 179.4 | 572.8 / 581.3 / 582.8 |
+| All-disk charges | 94 / 40 | 9 / 18 / 20 | 11 / 19 / 21 | 67.7 / 76.9 / 79.2 | 272.8 / 469.1 / 476.0 |
+| All-interface charges | 3,000 / 600 | 9 / 18 / 20 | 11 / 19 / 21 | 99.3 / 108.6 / 110.9 | 304.5 / 500.8 / 507.7 |
+| Dedicated memory | 0 / 0 | 109 / 118 / 120 | 511 / 519 / 521 | 187.2 / 197.5 / 202.2 | 596.3 / 605.1 / 606.5 |
+| One-second engines | 300 / 300 | 109 / 117 / 119 | 511 / 519 / 522 | — | — |
+
+The controlled jobs and workers ranked correctly in all 3,000 and 600 cycle, working-set, disk and TCP comparisons. Both directions for both workers matched the disk and TCP byte logs exactly. These are all-device charges. A median 99 processes denied network access in both runs. The expected client had more dedicated memory on every comparison. The first two 100 ms differences exceeded the 64 MiB texture by 80 and 44 KiB, respectively. All other differences were exact. The independently timed device busy windows had a median duration of 200 ms. The report found 1,497 and 1,498 distinct windows ending inside the trial, covering 299,146 and 299,417 ms. Neither these windows nor one-second engine observations establish GPU activity at 10 Hz.
+
+Both held handles matched the recorder’s CPU time and cycles on every process interval. At 100 ms, CPU time alone selected 2,960 unique expected job and worker pairs, with 33 job ties and seven worker ties. At 500 ms, it selected 539, with 45 job ties and 16 leads for the other job. No job tie became a false lead. At 285,500 ms the pulse logs favored A by 15.625 ms while whole-process times favored B by 15.625 ms. Worker time outside a pulse contributes to the latter. The cycle comparison includes the entire process interval.
+
+### Cost with independent WDDM polling
+
+Windows Clang Release 0.16.63, build 26200. Repeat the [R-005 workload](#windows-monitoring-costs-at-both-process-cadences) in forward order. The [raw observations](windows-costs-0.16.63.csv) include frame submissions and two new background request rates. A GPU request can read both dedicated memory and engines. A path request can read up to 128 executable paths. Timer wakes count recorder timer expirations. The request counts describe work handed to each thread. Total scheduler wakeups remain unmeasured.
+
+The baseline eight-way build took 12.111 seconds with ProcGlass absent. Triples show idle / build / mixed. GPU percentages use ProcGlass’s busiest WDDM engine. A dash means no engine observation. Each visible window submitted about 120 frames/s. No other probes ran during this pass.
+
+| Mode | Process ms | CPU ms/s | Private MiB | Timer wakes/s | Path batches/s | GPU % | Build seconds |
+| --- | ---: | --- | --- | --- | --- | --- | ---: |
+| Sampler | 500 | 13.7 / 31.6 / 21.5 | 41.1 / 41.7 / 41.7 | 10.0 / 9.9 / 10.1 | 0.0 / 1.2 / 0.5 | — | 12.368 |
+| Sampler | 100 | 56.6 / 69.5 / 64.5 | 73.8 / 74.3 / 74.3 | 10.0 / 10.0 / 10.0 | 0.0 / 5.3 / 0.4 | — | 12.824 |
+| Tray before open | 500 | 31.2 / 39.4 / 48.8 | 44.0 / 44.5 / 44.5 | 12.5 / 11.6 / 13.7 | 0.4 / 1.2 / 0.1 | — | 12.285 |
+| Tray before open | 100 | 30.9 / 40.7 / 30.9 | 76.8 / 77.3 / 77.3 | 13.0 / 11.3 / 14.7 | 0.0 / 2.1 / 0.0 | — | 12.277 |
+| Tray after hide | 500 | 25.1 / 26.9 / 19.3 | 93.9 / 93.8 / 94.1 | 13.7 / 11.5 / 14.4 | 0.0 / 1.1 / 0.1 | — | 12.180 |
+| Tray after hide | 100 | 30.9 / 59.7 / 38.6 | 162.4 / 162.3 / 162.3 | 12.8 / 10.9 / 11.1 | 0.0 / 2.0 / 2.7 | — | 12.214 |
+| Visible | 500 | 123.0 / 228.9 / 52.1 | 205.1 / 205.5 / 205.8 | 11.9 / 11.5 / 14.6 | 0.0 / 0.9 / 0.0 | 5.9 / 5.6 / 6.5 | 12.804 |
+| Visible | 100 | 138.7 / 227.7 / 61.7 | 269.7 / 270.1 / 270.3 | 12.5 / 11.5 / 12.2 | 0.0 / 1.9 / 0.0 | 6.6 / 6.6 / 3.9 | 12.897 |
+| Scrubbing | 500 | 100.3 / 202.9 / 69.5 | 204.8 / 205.5 / 205.5 | 12.1 / 11.3 / 13.3 | 0.0 / 1.2 / 0.0 | 5.8 / 5.8 / 8.1 | 13.074 |
+| Scrubbing | 100 | 113.8 / 220.5 / 79.1 | 271.8 / 271.9 / 272.4 | 12.1 / 11.3 / 11.7 | 0.0 / 2.0 / 0.5 | 5.8 / 5.7 / 7.4 | 12.817 |
+
+In every measured window there was one GPU request per process scan. The 500 ms setting dispatched 286 GPU requests (1.97–2.03/s) and 80 path batches. At 100 ms these counts rose to 1,439 GPU requests (9.98–10.01/s) and 197 path batches. No GPU request was still running at the next scan. The sampler with a published copy occupied 52.84 and 118.23 MiB at 500 and 100 ms, compared with [52.61 and 118.31 MiB on 0.16.59](#cost-with-process-cycle-history).
+
+Idle tray CPU before opening the window was similar at both cadences this time. Other passes and modes vary enough that this comparison cannot isolate the CPU cost of the new thread. The faster cadence consistently uses more memory and now dispatches about eight more GPU requests per second with default graphs. Keep 500 ms as the resident default. The 100 ms setting separates adjacent bursts.
+
 ## Device attribution
 
 R-082 source check on Windows 11 x64, 2026-12-15. The local `typeperf -q` inventory included Process V2 I/O byte rates, physical disk rates and network interface counters. None of those counters identifies both a process lifetime and a physical disk or interface. The live monitor leaves the contributor lists unavailable.
