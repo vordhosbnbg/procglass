@@ -38,6 +38,19 @@ class WindowsPmProgramTest(unittest.TestCase):
         self.dram = sorted(tag & 255 for tag in dramTags)
         self.original = program.generate(self.seed, self.sms, self.dram)
 
+    def testDesktopLayout(self):
+        # The private build embeds the complete route table, even though
+        # swapping two pairs leaves the set of occupied packet slots intact.
+        root = Path(__file__).resolve().parents[1]
+        layout = program.readLayout(root / "docs/performance/windows-nvidia-layout-0.18.10.json")
+        header = program.layoutHeader(layout)
+        cmake = (root / "cmake/WindowsNvidia.cmake").read_text(encoding="utf-8")
+        self.assertIn(hashlib.sha256(header).hexdigest(), cmake)
+        self.assertIn(program.profileDigest, cmake)
+        routes = layout["sm"]
+        routes[:4] = routes[2:4] + routes[:2]
+        self.assertNotEqual(header, program.layoutHeader(layout))
+
     def testRoundTrip(self):
         identity, settings, batches = self.original
         self.assertEqual(audit(settings, self.sms), (3128, 834))
@@ -95,11 +108,13 @@ class WindowsPmProgramTest(unittest.TestCase):
             template.write_bytes(data)
             with self.assertRaisesRegex(ValueError, "pinned"):
                 program.rebuild(template, template)
+            header = Path(tmp) / "layout.inc"
             with (patch.object(program, "seedDigest", hashlib.sha256(data).hexdigest()),
                   patch.object(program, "verify"), patch.object(program, "compareLayout",
                                                                return_value=(self.sms, self.dram))):
                 with self.assertRaisesRegex(ValueError, "approved header"):
-                    program.rebuild(template, template)
+                    program.rebuild(template, template, layoutHeaderPath=header)
+                self.assertFalse(header.exists())
 
 
 if __name__ == "__main__":

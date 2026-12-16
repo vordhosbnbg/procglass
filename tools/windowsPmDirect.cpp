@@ -1,4 +1,7 @@
 #include "collect/windows/NvidiaDirectDriver.hpp"
+#ifdef PROCGLASS_WINDOWS_GENERATED
+#include "collect/windows/NvidiaDirectLayout.hpp"
+#endif
 
 #include <charconv>
 #include <memory>
@@ -173,6 +176,12 @@ int main(int argc, char** argv) {
         std::fputs("An exact match for the single tested adapter and driver is required.\n", stderr);
         return 2;
     }
+#ifdef PROCGLASS_WINDOWS_GENERATED
+    if (capture && !topology::matches(device, topology::expectedLayout)) {
+        std::fputs("The live GPU layout must match the generated profile.\n", stderr);
+        return 2;
+    }
+#endif
     Stream stream(device);
     Lease lease(device);
     const bool buffers = capture || mode == "--buffers";

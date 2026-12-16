@@ -192,6 +192,32 @@ To reproduce the first run’s expected rejection, pass `windows-nvidia-generate
 
 For a live repeat, use the generated `.inc` from the [offline comparison](#reproduce-the-offline-comparison) as the profile in a separate [private build](windows-nvidia-direct.md#run-and-replay). Follow the [stream and clock procedure](windows-nvidia-direct.md#five-minutes-through-the-direct-driver) with fresh filenames. These measurements cover the standalone sampler on the same board and driver. They do not establish portability, desktop rendering latency or process attribution.
 
+## Generated desktop build
+
+0.18.12 · The [private Windows build](../../cmake/WindowsNvidia.cmake) accepts the 3,337-byte template directly. CMake runs the [offline generator](../../tools/windowsPmProgram.py) against the checked-in layout and both recorded SM pulse runs. It verifies separate SHA-256 digests for the resulting configuration and expected layout before compiling them. No GPU or counter access is needed to configure the build. After extraction, the full original profile is no longer a build input.
+
+Use an x64 MSVC developer shell with the [desktop prerequisites](windows-nvidia-direct.md#desktop-build), Python 3.10 or later and the private template from [offline extraction](#reproduce-the-offline-comparison). Set the template path below to the file you extracted. Keep the template, generated headers and executable private.
+
+```powershell
+$template = (Resolve-Path build/direct-nvidia/ga102-616.64-template-0.18.11.json).Path
+cmake --preset windows-msvc-package -B build/windows-msvc-generated -DPROCGLASS_WINDOWS_PACKAGE=OFF "-DPROCGLASS_WINDOWS_PM_TEMPLATE:FILEPATH=$template"
+cmake --build build/windows-msvc-generated --config Release
+ctest --test-dir build/windows-msvc-generated -C Release --output-on-failure
+.\build\windows-msvc-generated\Release\procglass.exe
+```
+
+The package preset supplies the desktop dependencies and static runtime. The explicit override disables packaging. Use a separate build directory from the original profile or CUPTI builds. The generated option cannot be combined with either. No template or Python installation is needed at runtime.
+
+In Settings, select the supported GPU chart and look for **Direct driver · Generated profile**. The build reuses the direct driver's saved **NVIDIA performance counters** switch, off by default. On each new request the [recorder session](../../src/collect/windows/NvidiaDirectSession.cpp) checks the board, driver and selected adapter, then compares a [fresh read-only layout](../../src/collect/windows/NvidiaDirectLayout.hpp) with the compiled one before requesting the profiler. This includes all 80 logical SM routes and every graphics and memory mask. Failure leaves ordinary readings available. No discovery, generation or comparison was added to the 100 ms sample path.
+
+### Desktop verification
+
+On Windows 11 Pro x64 build 26200, RTX 3080 Ti and driver 616.64 the generated MSVC desktop passed all 38 tests in each of Debug and Release. The original profile and CUPTI Release desktops each passed 38/38, ordinary MSVC headless Release 28/28, Windows Clang desktop Debug 36/36 and Release 37/37, and Python 66/66.
+
+* The staged profile matched the [live diagnostic build](#live-sampling-with-the-generated-profile) byte for byte. CMake rejected an unrecognized template, two direct inputs, simultaneous CUPTI and packaging. An unchanged reconfigure left the staged file intact. Changing a disposable copy of the template failed the next build, and restoring it allowed automatic reconfiguration. A staged Desktop install omitted the executable and both private headers.
+* The [layout fixture](../../tools/windowsPmLayout.cpp) rejected a different TPC mask with the same population, swapped SM pairs and a missing memory subpartition. Ordinary counter denial and an elevated contender each left the recorder running for 47 scans with zero counter intervals. With permission, the recorder captured 34 then 35 updates across a toggle with no lost session or reader skips.
+* The [isolated Vulkan desktop](../../tools/windowsScrubProbe.cpp) exercised real window rendering and simulated tray notifications without changing saved preferences. At 500 ms process cadence it restored execution and bandwidth at the 951 ms pin. Busy time was still in its independent startup gap. At 100 ms process cadence it ran for 310.301 s, hid the timeline and reopened it through the tray. It retained 300,000 ms of CPU coverage. At the restored 21.951 s pin, slot zero showed 0.375% execution, 1.715% DRAM bandwidth and 19% busy with hardware and process history available. Its module snapshot included Vulkan, D3D12 and NVML, with no Python, CUDA, CUPTI or NVPerf DLLs. Sleep recovery for this build and support for other hardware or drivers remain unverified.
+
 ## Next qualification
 
 * **Separate identity from compatibility.** Bind the selected adapter by its current identifier and resolve its PCI location at discovery. Keep the current board restrictions for live programming until independently validated. NVML reported 10,240 cores, maximum SM and memory clocks of 2,100 and 9,501 MHz and a 384-bit bus under an ordinary token. These reproduce the [reference rates](windows.md#independent-nvidia-counter-calibration) for this board. They cannot establish its active unit IDs.

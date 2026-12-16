@@ -263,7 +263,10 @@ void SettingsDialog::draw(float size, Appearance& appearance, double now, Worklo
         ImGui::SetItemTooltip("Measure execution and memory bandwidth every 100 ms on a supported GPU. "
                               "Reserves the profiler and can increase idle power. Turn off to release it.");
 #endif
-#ifdef PROCGLASS_WINDOWS_DIRECT
+#ifdef PROCGLASS_WINDOWS_GENERATED
+        ImGui::TextDisabled("Direct driver · Generated profile");
+        ImGui::SetItemTooltip("RTX 3080 Ti · 616.64. ProcGlass checks the GPU layout before each session.");
+#elif defined(PROCGLASS_WINDOWS_DIRECT)
         ImGui::TextDisabled("Direct driver · RTX 3080 Ti · 616.64");
 #endif
         const char* status = !preferences.nvidiaCounters ? "Off · Standard GPU readings"

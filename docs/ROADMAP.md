@@ -182,6 +182,8 @@ Establish whether the installed Windows driver can maintain two 100 ms device co
 
 **2026-12-16 · 0.18.11 · [Live sampling with the generated profile](performance/nvidia-profile-portability.md#live-sampling-with-the-generated-profile).** Windows 11 build 26200, RTX 3080 Ti, 616.64. MSVC Release and Debug captured 80/80 scheduled worker commands. Two Release streams each preserved all 3,000 GPU intervals at 100 ms. The first failed one delivery clock check. The second passed 3,000/3,000 with 16.972 ms p95 and 34.640 ms maximum. Both results replay deterministically. Focused MSVC CTest passed 2/2 per configuration and Python 29/29. Counter permission is still required. This tested the standalone sampler on the original device only.
 
+**2026-12-16 · 0.18.12 · [Generated desktop build](performance/nvidia-profile-portability.md#generated-desktop-build).** The private MSVC desktop can now generate its direct counter configuration from a template at configure time. Each session checks the exact live layout before reserving counters. On Windows 11 build 26200, RTX 3080 Ti and 616.64, ordinary denial, contention, toggle and isolated Vulkan tray reopens at both process cadences passed. The 310 s run restored both counters and independently timed busy and process history at the pin. Generated Debug and Release passed 38/38 each, original profile and CUPTI Release 38/38 each, ordinary MSVC headless Release 28/28, Windows Clang desktop Debug 36/36 and Release 37/37, Python 66/66. Other boards and drivers remain unqualified. The generated build has not been separately tested across sleep.
+
 **Completed group · Windows NVIDIA history (R-091 and R-092) · 2026-12-16 · 0.18.0**
 
 ### R-092 · Show precise Windows NVIDIA history with independent contributors

@@ -2,6 +2,9 @@
 #include "collect/windows/NvidiaSession.hpp"
 
 #include "collect/windows/NvidiaDirectDriver.hpp"
+#ifdef PROCGLASS_WINDOWS_GENERATED
+#include "collect/windows/NvidiaDirectLayout.hpp"
+#endif
 #include <chrono>
 #include <d3d12.h>
 #include <thread>
@@ -50,8 +53,13 @@ bool runNvidiaSession(const CaptureClock& clock, std::uint64_t luid, const PmPub
     direct::Lease lease(device);
     DeviceClock calibration;
     direct::Program program(stream);
-    if (!luid || !direct::matchesCard() || !device.open(luid) || !lease.acquire(false, &stream) ||
-        !calibration.open(device.adapter()) || !program.prepare() || !publish({}))
+    if (!luid || !direct::matchesCard() || !device.open(luid))
+        return false;
+#ifdef PROCGLASS_WINDOWS_GENERATED
+    if (!direct::topology::matches(device, direct::topology::expectedLayout))
+        return false;
+#endif
+    if (!lease.acquire(false, &stream) || !calibration.open(device.adapter()) || !program.prepare() || !publish({}))
         return false;
 
     const auto first = calibration.read();

@@ -162,11 +162,23 @@ def checkSeed(data):
         raise ValueError("Expected the pinned GA102 template")
 
 
-def rebuild(template, layout, reference=None):
+def layoutHeader(layout):
+    """Emit the same read-only masks and logical routes used for generation."""
+    def array(values):
+        return "{" + ",".join(str(value) for value in values) + "}"
+
+    routes = array(array(pair) for pair in layout["sm"])
+    fields = [layout["gpc"], layout["fbp"], len(layout["sm"]), array(layout["tpc"]),
+              array(layout["fbpa"]), array(layout["subp"]), array([routes])]
+    return ("inline constexpr Layout expectedLayout" + array(fields) + ";\n").encode("ascii")
+
+
+def rebuild(template, layout, reference=None, layoutHeaderPath=None):
     with template.open("rb") as file:
         data = file.read(4097)
     checkSeed(data)
-    units = compareLayout(readLayout(layout), verify())
+    observed = readLayout(layout)
+    units = compareLayout(observed, verify())
     program = generate(json.loads(data), *units)
     if reference is not None:
         compare(program, readProfile(reference))
@@ -176,6 +188,9 @@ def rebuild(template, layout, reference=None):
     if reference is not None:
         _, settings, batches = program
         print(f"settings_matched={len(settings)} batches_matched={len(batches)}")
+    if layoutHeaderPath is not None:
+        with layoutHeaderPath.open("xb") as file:
+            file.write(layoutHeader(observed))
     return output
 
 
@@ -190,6 +205,7 @@ def main():
     build.add_argument("layout", type=Path)
     build.add_argument("output", type=Path)
     build.add_argument("--compare", type=Path, help="also check every field against the approved header")
+    build.add_argument("--layout-header", type=Path, help="emit the corresponding C++ layout for the desktop")
     args = parser.parse_args()
     try:
         if args.action == "extract":
@@ -198,7 +214,7 @@ def main():
             data = json.dumps(seed, separators=(",", ":"), sort_keys=True).encode("ascii")
             checkSeed(data)
         else:
-            data = rebuild(args.template, args.layout, args.compare)
+            data = rebuild(args.template, args.layout, args.compare, args.layout_header)
         with args.output.open("xb") as file:
             file.write(data)
     except (OSError, ValueError) as error:
