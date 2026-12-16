@@ -173,13 +173,30 @@ def layoutHeader(layout):
     return ("inline constexpr Layout expectedLayout" + array(fields) + ";\n").encode("ascii")
 
 
-def rebuild(template, layout, reference=None, layoutHeaderPath=None):
+def seedHeader(seed):
+    """Expose just the fixed operations and exemplars to the native assembler."""
+    lines = []
+    for key in ("smBase", "dramBase"):
+        lines.append(f"constexpr Word {key} = {seed[key]};")
+    for key in ("fixed", "groupBases"):
+        lines.append("constexpr Word %s[] = {%s};" % (key, ",".join(map(str, seed[key]))))
+    for key in ("common", "group", "sm", "dram", "setup", "beforeUnits", "beforeCredits",
+                "beforeMetrics", "startStop", "cleanup"):
+        rows = seed[key] if key in seed else seed["constants"][key]
+        lines.append("constexpr Setting %s[] = {" % key)
+        lines.extend("{%u,%u,%u}," % tuple(row) for row in rows)
+        lines.append("};")
+    return ("\n".join(lines) + "\n").encode("ascii")
+
+
+def rebuild(template, layout, reference=None, layoutHeaderPath=None, seedHeaderPath=None):
     with template.open("rb") as file:
         data = file.read(4097)
     checkSeed(data)
     observed = readLayout(layout)
     units = compareLayout(observed, verify())
-    program = generate(json.loads(data), *units)
+    seed = json.loads(data)
+    program = generate(seed, *units)
     if reference is not None:
         compare(program, readProfile(reference))
     output = encode(program)
@@ -191,6 +208,9 @@ def rebuild(template, layout, reference=None, layoutHeaderPath=None):
     if layoutHeaderPath is not None:
         with layoutHeaderPath.open("xb") as file:
             file.write(layoutHeader(observed))
+    if seedHeaderPath is not None:
+        with seedHeaderPath.open("xb") as file:
+            file.write(seedHeader(seed))
     return output
 
 
@@ -206,6 +226,7 @@ def main():
     build.add_argument("output", type=Path)
     build.add_argument("--compare", type=Path, help="also check every field against the approved header")
     build.add_argument("--layout-header", type=Path, help="emit the corresponding C++ layout for the desktop")
+    build.add_argument("--seed-header", type=Path, help="emit the compact native generator inputs")
     args = parser.parse_args()
     try:
         if args.action == "extract":
@@ -214,7 +235,7 @@ def main():
             data = json.dumps(seed, separators=(",", ":"), sort_keys=True).encode("ascii")
             checkSeed(data)
         else:
-            data = rebuild(args.template, args.layout, args.compare, args.layout_header)
+            data = rebuild(args.template, args.layout, args.compare, args.layout_header, args.seed_header)
         with args.output.open("xb") as file:
             file.write(data)
     except (OSError, ValueError) as error:

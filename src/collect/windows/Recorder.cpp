@@ -117,6 +117,7 @@ struct Recorder::State {
     // completed interval copy shares the recorder's publication lock.
     std::condition_variable profileChanged;
     std::thread profiler;
+    std::filesystem::path profileCache;
     bool profileRequested{}, sessionRunning{}, suspended{}, settling{};
     std::uint64_t revision{};
     std::optional<ClockReading> lastProfileCheck;
@@ -180,8 +181,8 @@ struct Recorder::State {
                 const auto ids = clients ? clients->adapters() : WddmClients(gpu).adapters();
                 const auto luid = ids[slot];
                 if (luid && std::ranges::count(ids, luid) == 1) {
-                    started = detail::runNvidiaSession(clock, luid, [&](std::span<const GpuCounterInterval> rows) {
-                        std::lock_guard publish(mutex);
+                    const auto publish = [&](std::span<const GpuCounterInterval> rows) {
+                        std::lock_guard guard(mutex);
                         if (seen != revision || !step.load())
                             return false;
                         if (!rows.empty()) {
@@ -189,7 +190,8 @@ struct Recorder::State {
                             SetEvent(ready.get());
                         }
                         return true;
-                    });
+                    };
+                    started = detail::runNvidiaSession(clock, luid, profileCache, publish);
                 }
             } catch (const std::bad_alloc&) {
                 // Optional profiler startup can fail without ending capture.
@@ -403,13 +405,16 @@ struct Recorder::State {
 
 Recorder::Recorder(bool workloads, const GraphLayout& layout, SamplingInterval interval, bool fast)
     : state_(std::make_unique<State>(workloads, layout, interval, fast)) {}
-std::expected<std::unique_ptr<Recorder>, std::string> Recorder::start(bool workloads, const GraphLayout& layout,
-                                                                      SamplingInterval interval, bool fast,
-                                                                      ProcessObserver observer) {
+std::expected<std::unique_ptr<Recorder>, std::string>
+Recorder::start(bool workloads, const GraphLayout& layout, SamplingInterval interval, bool fast,
+                ProcessObserver observer, [[maybe_unused]] std::filesystem::path profileCache) {
     try {
         auto recorder = std::unique_ptr<Recorder>(new Recorder(workloads, layout, interval, fast));
         auto& state = *recorder->state_;
         state.observer = observer;
+#ifdef PROCGLASS_WINDOWS_NVIDIA
+        state.profileCache = std::move(profileCache);
+#endif
         state.control = detail::ownHandle(CreateEventW(nullptr, FALSE, FALSE, nullptr));
         state.ready = detail::ownHandle(CreateEventW(nullptr, TRUE, FALSE, nullptr));
         state.timer = detail::ownHandle(CreateWaitableTimerW(nullptr, FALSE, nullptr));

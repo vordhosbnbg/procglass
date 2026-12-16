@@ -1,6 +1,7 @@
 #pragma once
 #include "collect/linux/WorkloadOptions.hpp"
 #include "core/WorkloadHistory.hpp"
+#include <filesystem>
 
 #if defined(_WIN32)
 #include "app/WindowsTray.hpp"
@@ -32,8 +33,14 @@ inline DesktopInstance claimDesktopInstance(DesktopTray& tray, bool replay) {
     return tray.claimInstance(replay ? L"org.procglass.ProcGlass.Replay" : L"org.procglass.ProcGlass.Live");
 }
 inline auto startDesktopRecorder(bool workloads, const GraphLayout& graphs, WorkloadOptions options,
-                                 [[maybe_unused]] bool counters) {
-    auto result = DesktopRecorder::start(workloads, graphs, {}, options.fast);
+                                 [[maybe_unused]] bool counters,
+                                 [[maybe_unused]] const std::filesystem::path& settings) {
+    std::filesystem::path cache;
+#ifdef PROCGLASS_WINDOWS_GENERATED
+    if (!settings.empty())
+        cache = settings.parent_path() / L"nvidia-profile.bin";
+#endif
+    auto result = DesktopRecorder::start(workloads, graphs, {}, options.fast, nullptr, std::move(cache));
 #ifdef PROCGLASS_WINDOWS_NVIDIA
     if (result && counters)
         (*result)->setNvidiaCounters(true);
@@ -69,7 +76,7 @@ inline DesktopInstance claimDesktopInstance(DesktopTray&, bool) {
     return DesktopInstance::primary;
 }
 inline auto startDesktopRecorder(bool workloads, const GraphLayout& graphs, WorkloadOptions options,
-                                 bool nvidiaCounters) {
+                                 bool nvidiaCounters, const std::filesystem::path&) {
     return DesktopRecorder::start(workloads, graphs, options, nvidiaCounters);
 }
 inline std::intptr_t recorderNotification(const DesktopRecorder& recorder) {

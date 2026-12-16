@@ -3,6 +3,7 @@
 #include "collect/WorkloadCaptureStatus.hpp"
 #include "core/WorkloadHistory.hpp"
 #include <expected>
+#include <filesystem>
 #include <memory>
 
 namespace procglass::windows {
@@ -37,7 +38,7 @@ class Recorder {
 
     [[nodiscard]] static std::expected<std::unique_ptr<Recorder>, std::string>
     start(bool workloads, const GraphLayout& layout = {}, SamplingInterval interval = {}, bool fast = false,
-          ProcessObserver observer = nullptr);
+          ProcessObserver observer = nullptr, std::filesystem::path profileCache = {});
     ~Recorder();
     Recorder(const Recorder&) = delete;
     Recorder& operator=(const Recorder&) = delete;

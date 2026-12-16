@@ -2,6 +2,7 @@
 #include "collect/windows/CaptureClock.hpp"
 #include "core/HardwareHistory.hpp"
 
+#include <filesystem>
 #include <functional>
 #include <span>
 
@@ -10,5 +11,6 @@ namespace procglass::windows::detail {
 // synchronously and returns false to release the session.
 using PmPublish = std::function<bool(std::span<const GpuCounterInterval>)>;
 // Returns true if the driver started a session before collection ended.
-[[nodiscard]] bool runNvidiaSession(const CaptureClock& clock, std::uint64_t luid, const PmPublish& publish);
+[[nodiscard]] bool runNvidiaSession(const CaptureClock& clock, std::uint64_t luid,
+                                    const std::filesystem::path& profileCache, const PmPublish& publish);
 } // namespace procglass::windows::detail

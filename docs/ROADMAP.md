@@ -184,6 +184,8 @@ Establish whether the installed Windows driver can maintain two 100 ms device co
 
 **2026-12-16 · 0.18.12 · [Generated desktop build](performance/nvidia-profile-portability.md#generated-desktop-build).** The private MSVC desktop can now generate its direct counter configuration from a template at configure time. Each session checks the exact live layout before reserving counters. On Windows 11 build 26200, RTX 3080 Ti and 616.64, ordinary denial, contention, toggle and isolated Vulkan tray reopens at both process cadences passed. The 310 s run restored both counters and independently timed busy and process history at the pin. Generated Debug and Release passed 38/38 each, original profile and CUPTI Release 38/38 each, ordinary MSVC headless Release 28/28, Windows Clang desktop Debug 36/36 and Release 37/37, Python 66/66. Other boards and drivers remain unqualified. The generated build has not been separately tested across sleep.
 
+**2026-12-16 · 0.18.13 · [Native profile generation and cache](performance/nvidia-profile-portability.md#native-generation-and-local-cache).** The generated desktop validates C++ output and encrypted cache hits against the approved program on every session. Private MSVC Release built on Windows 11 x64 build 26200. The focused profile CTest and five offline generator tests passed. Two short elevated recorder sessions on the original RTX 3080 Ti and 616.64 verified creation and reuse in a temporary directory. No other hardware, driver, long run, sleep or CI checks in this increment.
+
 **Completed group · Windows NVIDIA history (R-091 and R-092) · 2026-12-16 · 0.18.0**
 
 ### R-092 · Show precise Windows NVIDIA history with independent contributors

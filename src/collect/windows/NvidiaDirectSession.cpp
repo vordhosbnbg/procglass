@@ -3,7 +3,7 @@
 
 #include "collect/windows/NvidiaDirectDriver.hpp"
 #ifdef PROCGLASS_WINDOWS_GENERATED
-#include "collect/windows/NvidiaDirectLayout.hpp"
+#include "collect/windows/NvidiaDirectProfile.hpp"
 #endif
 #include <chrono>
 #include <d3d12.h>
@@ -46,18 +46,32 @@ class DeviceClock {
 };
 } // namespace
 
-bool runNvidiaSession(const CaptureClock& clock, std::uint64_t luid, const PmPublish& publish) {
+bool runNvidiaSession(const CaptureClock& clock, std::uint64_t luid,
+                      [[maybe_unused]] const std::filesystem::path& profileCache, const PmPublish& publish) {
     using namespace std::chrono;
+#ifdef PROCGLASS_WINDOWS_GENERATED
+    // The writer joins after releasing the lease and before destroying its
+    // immutable input. No file I/O or encryption on the sampling path.
+    direct::Profile profile;
+    std::jthread writer;
+#endif
     direct::Device device;
     direct::Stream stream(device);
     direct::Lease lease(device);
     DeviceClock calibration;
-    direct::Program program(stream);
     if (!luid || !direct::matchesCard() || !device.open(luid))
         return false;
 #ifdef PROCGLASS_WINDOWS_GENERATED
-    if (!direct::topology::matches(device, direct::topology::expectedLayout))
+    direct::topology::Layout layout{};
+    if (!direct::topology::discover(device, layout))
         return false;
+    const auto source = direct::resolveProfile(layout, profileCache, profile);
+    if (source == direct::ProfileSource::rejected)
+        return false;
+    bool pending = source == direct::ProfileSource::generated && !profileCache.empty();
+    direct::Program program(stream, &profile);
+#else
+    direct::Program program(stream);
 #endif
     if (!lease.acquire(false, &stream) || !calibration.open(device.adapter()) || !program.prepare() || !publish({}))
         return false;
@@ -86,6 +100,22 @@ bool runNvidiaSession(const CaptureClock& clock, std::uint64_t luid, const PmPub
         const auto rows = decoder.drain(clock.now(), *pair, std::span(bytes).first(used));
         if (!rows || (!rows->empty() && !publish(*rows)))
             break;
+#ifdef PROCGLASS_WINDOWS_GENERATED
+        if (pending && !rows->empty()) {
+            pending = false;
+            try {
+                writer = std::jthread([&] {
+                    try {
+                        (void)direct::saveProfile(profileCache, profile);
+                    } catch (const std::exception&) {
+                        // Cache persistence is optional. Retry on the next miss.
+                    }
+                });
+            } catch (const std::exception&) {
+                // Starting a writer must never end a live session.
+            }
+        }
+#endif
         next += (1 + (steady_clock::now() - next) / 50ms) * 50ms;
     }
     return true;

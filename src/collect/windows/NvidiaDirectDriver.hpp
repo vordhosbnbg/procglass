@@ -47,9 +47,13 @@ template <size_t Words> struct DriverRequest {
 using Request = DriverRequest<995>;
 static_assert(offsetof(Request, fields) == headerBytes && offsetof(Request, payload) == 68 && sizeof(Request) == 4048);
 
+constexpr LONGLONG qualifiedDriver = 0x0020000000100680LL;
+constexpr char qualifiedBios[] = "94.02.71.00.af";
+constexpr char qualifiedPci[] = "0000:03:00.0";
+
 inline bool matchesBoard(const DXGI_ADAPTER_DESC1& info, LONGLONG version) {
     return info.VendorId == 0x10de && info.DeviceId == 0x2208 && info.SubSysId == 0x39673842 && info.Revision == 0xa1 &&
-           version == 0x0020000000100680LL;
+           version == qualifiedDriver;
 }
 
 class Device {
@@ -359,14 +363,27 @@ class Stream {
 #ifdef PROCGLASS_DIRECT_PROFILE
 struct Setting {
     Word offset, value, mask;
+    bool operator==(const Setting&) const = default;
 };
 struct Batch {
     Word first, count;
+    bool operator==(const Batch&) const = default;
 };
 #include "WindowsCounterProfile.inc"
 // Two optional batches rejected by the reference driver are absent.
 static_assert(std::size(settings) == 4084 && std::size(batches) == 60);
 constexpr size_t startIndex = 53, stopIndex = 55, resetIndex = 57;
+
+struct Profile {
+    std::array<Setting, std::size(settings)> operations{};
+    std::array<Batch, std::size(batches)> requests{};
+
+    // The independently pinned build-time reference is the authority even for a
+    // locally encrypted cache. Never trust a checksum supplied by the file.
+    bool approved() const {
+        return std::ranges::equal(operations, settings) && std::ranges::equal(requests, batches);
+    }
+};
 
 inline bool matchesCard() {
     // Use the installed management library solely for card identity.
@@ -385,8 +402,8 @@ inline bool matchesCard() {
     if (init && shutdown && find && uuid && bios && !init()) {
         void* gpu{};
         char id[96]{}, version[96]{};
-        ok = !find("0000:03:00.0", &gpu) && !uuid(gpu, id, 95) && !bios(gpu, version, 95) &&
-             std::string_view(id) == expectedGpu && std::string_view(version) == "94.02.71.00.af";
+        ok = !find(qualifiedPci, &gpu) && !uuid(gpu, id, 95) && !bios(gpu, version, 95) &&
+             std::string_view(id) == expectedGpu && std::string_view(version) == qualifiedBios;
         ok &= shutdown() == 0;
     }
     FreeLibrary(dll);
@@ -395,8 +412,8 @@ inline bool matchesCard() {
 
 // Only the pinned, two-metric, single-pass program. No user-supplied
 // operations. The driver's PM reservation and all-or-none validation apply.
-inline bool configureBatch(Stream& stream, size_t index) {
-    const auto [first, count] = batches[index];
+inline bool configureBatch(Stream& stream, size_t index, const Profile* profile) {
+    const auto [first, count] = profile ? profile->requests[index] : batches[index];
     if (count == 0) {
         Request credits{
             .bytes = 324, .operation = control, .fields = {deviceClient, stream.profiler(), 0xb0cc010e, 256}};
@@ -426,7 +443,7 @@ inline bool configureBatch(Stream& stream, size_t index) {
     batch.payload[0] = count;
     for (Word i = 0; i < count; ++i) {
         auto* op = &batch.payload[3 + 8 * i];
-        const auto setting = settings[first + i];
+        const auto setting = profile ? profile->operations[first + i] : settings[first + i];
         op[0] = 1;
         op[3] = setting.offset;
         op[5] = setting.value;
@@ -444,41 +461,49 @@ inline bool configureBatch(Stream& stream, size_t index) {
 // release the lease before destroying the device and its allocations.
 class Program {
   public:
-    explicit Program(Stream& stream) : stream_(stream) {}
+    explicit Program(Stream& stream, const Profile* profile = nullptr) : stream_(stream), profile_(profile) {}
     Program(const Program&) = delete;
     Program& operator=(const Program&) = delete;
     ~Program() {
         reset();
     }
     bool prepare() {
+        if (profile_ && !profile_->approved())
+            return false;
         configured_ = true;
         for (size_t i = 0; i < startIndex; ++i)
-            if (!configureBatch(stream_, i))
+            if (!apply(i))
                 return false;
         return true;
     }
     bool start() {
+        if (!configured_)
+            return false;
         armed_ = true;
-        return configureBatch(stream_, startIndex) && configureBatch(stream_, startIndex + 1);
+        return apply(startIndex) && apply(startIndex + 1);
     }
     bool stop() {
         if (!std::exchange(armed_, false))
             return true;
-        bool ok = configureBatch(stream_, stopIndex);
+        bool ok = apply(stopIndex);
         Sleep(1);
-        ok &= configureBatch(stream_, stopIndex + 1);
+        ok &= apply(stopIndex + 1);
         return ok;
     }
     bool reset() {
         bool ok = stop();
         if (std::exchange(configured_, false))
             for (size_t i = resetIndex; i < std::size(batches); ++i)
-                ok &= configureBatch(stream_, i);
+                ok &= apply(i);
         return ok;
     }
 
   private:
+    bool apply(size_t index) {
+        return configureBatch(stream_, index, profile_);
+    }
     Stream& stream_;
+    const Profile* profile_;
     bool configured_{}, armed_{};
 };
 #endif

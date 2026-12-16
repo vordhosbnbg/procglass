@@ -27,14 +27,21 @@ function(configureWindowsCounters)
         set(prefix "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/pm-${token}")
         execute_process(COMMAND "${Python3_EXECUTABLE}" -I -B "${tools}/windowsPmProgram.py"
             generate "${PROCGLASS_WINDOWS_PM_TEMPLATE}" "${layout}" "${prefix}.inc"
-            --layout-header "${prefix}-layout.inc"
+            --layout-header "${prefix}-layout.inc" --seed-header "${prefix}-seed.inc"
             RESULT_VARIABLE result OUTPUT_QUIET)
         if(NOT result STREQUAL "0")
             message(FATAL_ERROR "Failed to generate the private NVIDIA counter configuration")
         endif()
         file(READ "${prefix}.inc" directProfile LIMIT 150000)
         file(READ "${prefix}-layout.inc" directLayout LIMIT 4096)
-        file(REMOVE "${prefix}.inc" "${prefix}-layout.inc")
+        file(READ "${prefix}-seed.inc" directSeed LIMIT 8192)
+        file(REMOVE "${prefix}.inc" "${prefix}-layout.inc" "${prefix}-seed.inc")
+        string(SHA256 seedDigest "${directSeed}")
+        if(NOT seedDigest STREQUAL "5e1b7724e70a893a5389f853e580f9115aa1fc4c37f71392b2756b7e42e0a30f")
+            message(FATAL_ERROR "Unrecognized NVIDIA counter template")
+        endif()
+        file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/direct/WindowsCounterSeed.inc"
+            CONTENT "${directSeed}" @ONLY)
         string(SHA256 layoutDigest "${directLayout}")
         if(NOT layoutDigest STREQUAL "3ebf19ff5d8e3a39ea248fb89782ffeb02d17f923120078d4e5ba2216aa9cf2d")
             message(FATAL_ERROR "Unrecognized NVIDIA counter layout")

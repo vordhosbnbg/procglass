@@ -181,7 +181,7 @@ class Desktop {
             if (source_ == DesktopSource::workloads)
                 workloads_ = std::make_unique<WorkloadHistory>(processFrameCapacity(workloadOptions_));
             auto result = startDesktopRecorder(bool(workloads_), savedPreferences_.graphs, workloadOptions_,
-                                               savedPreferences_.nvidiaCounters);
+                                               savedPreferences_.nvidiaCounters, settingsPath_);
             if (!result) {
                 std::fprintf(stderr, "ProcGlass recorder: %s\n", result.error().c_str());
                 return 1;
