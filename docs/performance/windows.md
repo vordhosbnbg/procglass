@@ -660,6 +660,32 @@ On build 26200, Clang headless Debug, Release and MSVC headless Release each mea
 
 For a separate simulation, a temporary source copy replaced only the body of `systemBuild()` with `return 20348;`. Running the CI PowerShell step locally with MSVC headless Release left the test process unmeasured, with one missing reading, zero denied and zero opened or retained network handles. The next empty scan cleared the missing count. All four publications kept both interface directions and no process network intervals. This exercises the fallback on the installed kernel. Native pre-26100 Windows and older Windows 11 compatibility still need verification.
 
+### Overlapping Windows network jobs
+
+Windows 11 Pro x64 build 26200, 2026-12-16, 0.16.75. The [12 recordings](windows-links-0.16.75.jsonl.gz) cover Windows Clang headless Debug, Release and MSVC headless Release, each with TCP and UDP over IPv4 and IPv6 loopback. Each controller started two independent jobs with one monitored worker each. After a baseline, 12 process intervals alternated the jobs, 12 ran both in opposite directions and six left the connections open without traffic. Job A transferred 32 KiB and B transferred 16 KiB per burst. Each operation also sent a four-byte TCP request and received a 24-byte acknowledgment. A UDP burst used numbered 1,024-byte datagrams. Both endpoints checked contents and logged signed byte counts. The worker's QPC times bracket the entire exchange. Only ordering within one peer uses its monotonic clock.
+
+All 432 transfers matched their job, worker, direction and byte counts in published history. Across all 360 intervals, the probe checked point and hover rankings and the growing selection against lifetime-checked process handles. Each job's TCP counts also matched its own socket. The observed process windows spanned 80–116 ms with 101 denied processes throughout. Every worker finished at least 68 ms before the next network scan. Exchange duration at p50 / p95 / p99 was 5.78 / 6.16 / 6.31 ms, including the deliberate 5 ms pause between halves. The 144 pairs overlapped for at least 5.30 ms each.
+
+Per trial, including control traffic, A received 295,344 and sent 294,984 bytes. B received 147,888 and sent 147,528. Across the 12 trials the single physical interface independently received 568,983 and sent 197,056 octets of unrelated traffic. Each sample records the physical slot, interface LUID and octet differences at the time of that read. Process history stays scoped to all interfaces. [Eight tests](../../tests/WindowsLinksTest.py) replay the log and inject errors including a missed interval, a duplicate datagram, wrong direction, shifted timing and exchanged physical totals with the same aggregate. The two-adapter examples in those tests are synthetic.
+
+Build `procglass_windows_network_probe` with `windows-clang-headless-release`. Use a new output file for every capture. Replay works without sockets or a Windows host.
+
+```powershell
+$probe = "build/windows-clang-headless-release/procglass_windows_network_probe.exe"
+python tools/windowsLinks.py measure tcp $probe build/links-tcp4.jsonl --loopback 4
+python tools/windowsLinks.py verify docs/performance/windows-links-0.16.75.jsonl.gz
+```
+
+For the outstanding two-link trial, use two controlled LAN paths. Replace the documentation addresses below with the actual client and peer addresses and 3 and 7 with the client's interface indices from `Get-NetIPAddress`. Run each peer command on its corresponding peer in a separate terminal, then the measurement on Windows. The [fixture](../../tools/windowsLinks.py) accepts one connection from the specified client, serves the fixed sequence and exits. Start both peers anew for each protocol and address family. For UDP, use `udp` in all three commands and make the same ports available for TCP control and UDP data. Repeat with IPv6 addresses. The two machines need no clock synchronization.
+
+```powershell
+python tools/windowsLinks.py peer tcp 0 192.0.2.2 192.0.2.1 43100
+python tools/windowsLinks.py peer tcp 1 198.51.100.2 198.51.100.1 43101
+python tools/windowsLinks.py measure tcp $probe build/dual-tcp4.jsonl --link 3 192.0.2.1 192.0.2.2 43100 --link 7 198.51.100.1 198.51.100.2 43101
+```
+
+Each worker binds its local address and sets and checks its outgoing interface using the [IPv4](https://learn.microsoft.com/en-us/windows/win32/winsock/ipproto-ip-socket-options) or [IPv6](https://learn.microsoft.com/en-us/windows/win32/winsock/ipproto-ipv6-socket-options) socket option. The two selected interface indices must resolve to distinct physical LUIDs in the probe. A missing baseline, disappearance, change of identity or counter reset fails the run. The verifier compares each link's cumulative octets in each direction with a lower bound from its controlled traffic, allowing for headers, delayed reporting and other traffic. This check alone cannot establish the route taken by each packet. The control rejects TCP retransmissions and missing UDP data. Remote packet loss needs separate evidence. No remote connection was made on this host.
+
 ### Optional trace qualification
 
 Build `procglass_windows_trace_probe` with a Windows testing preset. It is separate from the desktop and is never installed. `--self-test` launches one local 40 ms child and one short thread. It uses a fake controller and synthetic ETW records carrying the child's real process and thread IDs. Synthetic thread trials exercise reordered events, missing and duplicate boundaries, overlapping lifetimes, TID reuse, interval cutoffs and local overflow. No arguments or an unknown option prints usage and returns 2 without starting a trace.

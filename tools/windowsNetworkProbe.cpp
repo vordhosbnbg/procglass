@@ -241,7 +241,7 @@ struct FlowEndpoint {
     }
 };
 
-bool transport(char** roles, Milliseconds period) {
+bool transport(char** roles, Milliseconds period, bool links) {
     DeviceNames names;
     IoSampler io(names);
     TrackingSources sources;
@@ -300,11 +300,20 @@ bool transport(char** roles, Milliseconds period) {
             if (!sources.interfaces[slot])
                 continue;
             const auto& value = current[slot];
+            // An unconnected physical port need not participate. Once a port is
+            // in the baseline, any disappearance or rebinding invalidates the run.
+            if (links && !step && !value) {
+                sources.interfaces.reset(slot);
+                continue;
+            }
             const auto& prior = step ? previous[slot] : current[slot];
             if (!value || !prior || value->identity != prior->identity || value->read < prior->read ||
                 value->written < prior->written)
                 return false;
-            std::printf(" %zu %llu %llu", slot, value->read - prior->read, value->written - prior->written);
+            std::printf(" %zu", slot);
+            if (links)
+                std::printf(" %llu", value->identity);
+            std::printf(" %llu %llu", value->read - prior->read, value->written - prior->written);
         }
         std::putchar('\n');
         std::fflush(stdout);
@@ -454,10 +463,10 @@ bool bursts(char** roles, Milliseconds exitPeriod = {}) {
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc == 7 && std::string_view(argv[1]) == "--transport") {
+    if (argc == 7 && (std::string_view(argv[1]) == "--transport" || std::string_view(argv[1]) == "--links")) {
         const std::string_view ms = argv[2];
         if (ms == "100" || ms == "500")
-            return transport(argv + 3, ms == "100" ? 100ms : 500ms) ? 0 : 1;
+            return transport(argv + 3, ms == "100" ? 100ms : 500ms, std::string_view(argv[1]) == "--links") ? 0 : 1;
     }
     if (argc == 10 && std::string_view(argv[1]) == "--bursts")
         return bursts(argv + 2) ? 0 : 1;
@@ -473,6 +482,8 @@ int main(int argc, char** argv) {
         if (ms == "100" || ms == "500")
             return measure(ms == "100" ? 100ms : 500ms) ? 0 : 1;
     }
-    std::fputs("Use --self-test, --measure 100|500 or the windowsNetwork.py and windowsTcp.py controllers.\n", stderr);
+    std::fputs(
+        "Use --self-test, --measure 100|500 or the windowsNetwork.py, windowsTcp.py and windowsLinks.py controllers.\n",
+        stderr);
     return 2;
 }

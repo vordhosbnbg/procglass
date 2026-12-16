@@ -40,6 +40,8 @@ Probe `ProcessNetworkIoCounters` through [per-process queries](https://learn.mic
 
 **Compatibility 2026-12-16 · 0.16.73** On Windows 11 x64 build 26200 the [network checks](performance/windows.md#network-history-without-process-counters) preserved interface readings at 100 and 500 ms with counters available and with build 20348 simulated. The simulation recorded no process network history and opened no network handles. Windows Clang Debug 36/36, Release 37/37, MSVC package 36/36 and the three headless presets 26/26 each passed. The new Windows Server 2022 CI check awaits a native run. Older Windows 11, remote links including packet loss and simultaneous physical adapters remain open.
 
+**Overlapping jobs 2026-12-16 · 0.16.75** The [two-link fixture](performance/windows.md#overlapping-windows-network-jobs) verified 432/432 transfers across 360 measured 100 ms intervals on Windows 11 build 26200. All 144 concurrent pairs overlapped. These were IPv4 and IPv6 loopback controls. The single physical Ethernet interface counted separate background traffic. Windows Clang headless Debug, Release and MSVC headless Release each passed 26/26 and four trials. Eight replay tests passed and the Clang Release TCP retransmission control passed 8/8. Two physical interfaces with controlled remote peers, packet loss and native older builds remain open.
+
 ### R-088 · Measure GPU engine activity and dedicated memory at 100 ms
 
 **Depends on** R-083. **Area** Windows GPU collection.
