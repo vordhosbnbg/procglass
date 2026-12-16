@@ -69,7 +69,7 @@ def mix(worker, seconds):
     return count
 
 
-def measure(writer, root, desktop, probe, mode, period, quick):
+def measure(writer, root, desktop, probe, mode, period, quick, nvidia=False):
     # A new, dedicated tree for each clean build. Never clean the user's build.
     tree = root / f"{mode}-{period}"
     tree.mkdir()
@@ -82,7 +82,8 @@ def measure(writer, root, desktop, probe, mode, period, quick):
         child = None
         if mode != "absent":
             child = stack.enter_context(subprocess.Popen(
-                [desktop, "--cost", mode, str(period)], stdin=subprocess.PIPE, stdout=subprocess.PIPE))
+                [desktop, "--cost", mode, str(period)] + (["--nvidia"] if nvidia else []),
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE))
             if mode == "hidden":
                 time.sleep(3)
                 if query(child)[6] <= 0:
@@ -121,6 +122,7 @@ def main():
     parser.add_argument("probe", type=Path)
     parser.add_argument("root", type=Path)
     parser.add_argument("--quick", action="store_true")
+    parser.add_argument("--nvidia", action="store_true", help="require an active Windows CUPTI session in each probe")
     parser.add_argument("--modes", nargs="+", choices=modes, default=modes)
     parser.add_argument("--reverse", action="store_true")
     args = parser.parse_args()
@@ -131,7 +133,7 @@ def main():
         writer = csv.DictWriter(stream, fieldnames=fields, lineterminator="\n")
         writer.writeheader()
         for mode, period in (reversed(trials) if args.reverse else trials):
-            measure(writer, args.root, args.desktop.resolve(), args.probe.resolve(), mode, period, args.quick)
+            measure(writer, args.root, args.desktop.resolve(), args.probe.resolve(), mode, period, args.quick, args.nvidia)
             stream.flush()
 
 

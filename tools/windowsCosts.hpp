@@ -9,6 +9,7 @@
 // recorder. Count timer expirations separately from total scheduler wakeups.
 namespace costs {
 using namespace procglass;
+inline bool requireNvidia{};
 struct EngineTime {
     Milliseconds begin{}, end{};
     double weighted{}, measured{};
@@ -41,6 +42,10 @@ inline bool sample(int command, windows::Recorder& recorder, std::uint64_t frame
     static Milliseconds previous{};
     const auto now = recorder.elapsed();
     const auto stats = recorder.statistics();
+#ifdef PROCGLASS_WINDOWS_CUPTI
+    if (requireNvidia && !stats.nvidiaActive)
+        return false;
+#endif
     PROCESS_MEMORY_COUNTERS_EX memory{};
     memory.cb = sizeof(memory);
     FILETIME creation{}, exit{}, kernel{}, user{};
@@ -62,6 +67,10 @@ inline int sampler(bool fast) {
     auto recorder = windows::Recorder::start(true, {}, {}, fast);
     if (!recorder)
         return 1;
+#ifdef PROCGLASS_WINDOWS_CUPTI
+    if (requireNvidia)
+        (*recorder)->setNvidiaCounters(true);
+#endif
     std::unique_ptr<CpuSnapshot> snapshot;
     std::unique_ptr<WorkloadHistory> work;
     for (;;) {

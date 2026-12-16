@@ -21,6 +21,7 @@ struct WindowsDesktopProbe {
     // Only the isolated probe supplies a callback. Return false to finish the run.
     bool (*sample)(windows::Recorder&, std::uint64_t submitted, bool visible, bool renderer){};
     void (*inspect)(const CpuSnapshot&, const WorkloadHistory&, const TimelineView&, bool visible){};
+    bool nvidiaCounters{};
 };
 int runWindowsDesktopProbe(WindowsTray::NotifyIcon notify, bool expectReopen, WindowsDesktopProbe probe = {});
 #endif

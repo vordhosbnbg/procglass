@@ -251,12 +251,18 @@ void SettingsDialog::draw(float size, Appearance& appearance, double now, Worklo
             "Off uses 500 ms. Faster sampling captures shorter bursts and uses more CPU and memory. "
             "History stays available when switching. Restart at 500 ms to release the extra capacity.");
     }
-#ifdef __linux__
+#if defined(__linux__) || defined(PROCGLASS_WINDOWS_CUPTI)
     if (capture.mode != WorkloadCaptureMode::replay) {
         if (checkbox("NVIDIA performance counters", preferences.nvidiaCounters))
             preferencesChanged_ = true;
+#ifdef PROCGLASS_WINDOWS_CUPTI
+        ImGui::SetItemTooltip("Select one supported RTX 3080 Ti GPU chart. Device execution and DRAM bandwidth "
+                              "require local CUPTI and counter access. Reserves the profiler and increases idle power. "
+                              "Turn off to release it. Toggle off and on to retry.");
+#else
         ImGui::SetItemTooltip("Measure execution and memory bandwidth every 100 ms on a supported GPU. "
                               "Reserves the profiler and can increase idle power. Turn off to release it.");
+#endif
         const char* status = !preferences.nvidiaCounters ? "Off · Standard GPU readings"
                              : nvidiaActive              ? "Active at 100 ms · Higher idle power"
                                                          : "Inactive · Standard GPU readings";
@@ -280,7 +286,9 @@ void SettingsDialog::draw(float size, Appearance& appearance, double now, Worklo
     countSlider("Temperature peak labels", preferences.temperaturePeakLabels,
                 "Maximum number of temperature peaks to label on each chart.");
     countSlider("Hover contributors", preferences.hoverContributors,
-                "Show this many contributors per list. Execution and DRAM bandwidth have separate rankings.");
+                capture.mode == WorkloadCaptureMode::windows
+                    ? "Show this many contributors per list. GPU rankings use Windows engine activity."
+                    : "Show this many contributors per list. Execution and DRAM bandwidth have separate rankings.");
     ImGui::Separator();
     if (checkbox("Minimize to tray on close", preferences.minimizeToTrayOnClose))
         preferencesChanged_ = true;

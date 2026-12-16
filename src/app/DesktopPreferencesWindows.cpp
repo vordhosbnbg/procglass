@@ -135,6 +135,10 @@ DesktopPreferences loadPreferences(const fs::path& path) {
                 readBool(value, preferences.minimizeToTrayOnClose);
             else if (key == "StartMinimizedInTray")
                 readBool(value, preferences.startMinimizedInTray);
+#ifdef PROCGLASS_WINDOWS_CUPTI
+            else if (key == "NvidiaCounters")
+                readBool(value, preferences.nvidiaCounters);
+#endif
             else if (key == "FastWorkloads")
                 readBool(value, preferences.fastWindowsWorkloads);
         } else if (section == "Graphs") {
@@ -167,6 +171,10 @@ bool savePreferences(const fs::path& path, const DesktopPreferences& preferences
     data += preferences.minimizeToTrayOnClose ? "true" : "false";
     data += "\nStartMinimizedInTray=";
     data += preferences.startMinimizedInTray ? "true" : "false";
+#ifdef PROCGLASS_WINDOWS_CUPTI
+    data += "\nNvidiaCounters=";
+    data += preferences.nvidiaCounters ? "true" : "false";
+#endif
     data += "\nFastWorkloads=";
     data += preferences.fastWindowsWorkloads ? "true" : "false";
     data += "\n\n[Graphs]\nPeakLabels=" + std::to_string(preferences.peakLabels) +

@@ -162,6 +162,12 @@ bool SDLCALL observeWindow(void* context, SDL_Event* event) {
 } // namespace
 
 int main(int argc, char** argv) {
+#ifdef PROCGLASS_WINDOWS_CUPTI
+    if (argc > 1 && std::string_view(argv[argc - 1]) == "--nvidia") {
+        --argc;
+        costs::requireNvidia = true;
+    }
+#endif
     if (argc == 4 && std::string_view(argv[1]) == "--cost") {
         const std::string_view mode = argv[2], cadence = argv[3];
         if (cadence != "100" && cadence != "500")
@@ -187,7 +193,8 @@ int main(int argc, char** argv) {
                 return trayWindow && PostMessageW(trayWindow, trayMessage, 0, MAKELPARAM(WM_LBUTTONUP, trayIcon));
             return costs::sample(command, recorder, frames, visible, renderer);
         };
-        return procglass::runWindowsDesktopProbe(notify, false, {fast, mode == "cold", measure});
+        return procglass::runWindowsDesktopProbe(notify, false,
+                                                 {fast, mode == "cold", measure, nullptr, costs::requireNvidia});
     }
     const bool continuous = argc == 11 && std::string_view(argv[1]) == "--tray-bursts";
     const bool inspect = continuous || (argc == 11 && std::string_view(argv[1]) == "--inspect");
@@ -196,6 +203,8 @@ int main(int argc, char** argv) {
     const bool fast = mode == "smoke-fast" || mode == "reopen-fast";
     const bool reopen = mode == "reopen" || mode == "reopen-fast" || quick;
     const bool isolated = reopen || mode == "isolated-visible" || mode == "isolated-scrub";
+    if (costs::requireNvidia && !reopen)
+        return 2;
     if (inspect && (!reopen || !inspection::setJobs(argv + 3)))
         return 2;
     if (!isolated && mode != "visible" && mode != "scrub") {
@@ -218,12 +227,12 @@ int main(int argc, char** argv) {
         inspection::startTrayTrial(quick, fast);
     if (!SDL_Init(SDL_INIT_EVENTS) || !SDL_AddEventWatch(observeWindow, &probe))
         return 1;
-    const int result = isolated
-                           ? procglass::runWindowsDesktopProbe(notify, reopen,
-                                                               {.fast = fast,
-                                                                .sample = continuous ? inspection::issue : nullptr,
-                                                                .inspect = inspect ? inspection::observe : nullptr})
-                           : procglass::runDesktop(procglass::DesktopSource::workloads, {}, true);
+    const int result = isolated ? procglass::runWindowsDesktopProbe(notify, reopen,
+                                                                    {.fast = fast,
+                                                                     .sample = continuous ? inspection::issue : nullptr,
+                                                                     .inspect = inspect ? inspection::observe : nullptr,
+                                                                     .nvidiaCounters = costs::requireNvidia})
+                                : procglass::runDesktop(procglass::DesktopSource::workloads, {}, true);
     std::printf("width=%d height=%d events=%u shown=%u hidden=%u\n", probe.width, probe.height, probe.events.load(),
                 probe.shown, probe.hidden);
     if (inspect && !inspection::passed)

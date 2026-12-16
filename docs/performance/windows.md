@@ -1174,6 +1174,23 @@ The [headless regression](../../tests/WindowsCountersTest.cpp) exercises 3,100 r
 
 The 0.17.4 [Windows tray test](../../tests/WindowsTrayTest.cpp) supplies a synthetic 75% execution and 50% bandwidth interval on top of 25% busy and a separately recorded WDDM client. Switching off profiling returns the tray to busy. The engine ranking keeps its own one-second observation. The [timeline test](../../tests/HardwareTimelineInteractionTest.cpp) verifies the engine label and rejects a separate DRAM ranking in that Windows history.
 
+### Optional Windows NVIDIA recorder
+
+0.17.5, Windows 11 x64 build 26200, RTX 3080 Ti, driver 616.64. The standard desktop and installer omit the [optional collector](../../src/collect/windows/NvidiaSession.cpp). For a local MSVC build, use the [headless developer shell](../BUILDING.md#headless-builds-and-checks) with the matching CUDA Runtime, CRT and CUPTI headers on `INCLUDE` as in the [qualification setup](#permission-to-read-nvidia-performance-counters). Set `$dll` to the absolute path of the trusted local `cupti64_2026.3.0.dll`. Keep its SDK companions in that directory. Use a separate build directory.
+
+```powershell
+cmake --preset windows-msvc-headless -B build/windows-msvc-pm -DPROCGLASS_BUILD_APP=ON -DPROCGLASS_BUILD_UI=ON "-DPROCGLASS_WINDOWS_CUPTI_DLL=$dll"
+cmake --build build/windows-msvc-pm --config Release
+cmake --build build/windows-msvc-pm --config Release --target procglass_windows_scrub_probe procglass_windows_sleep_probe
+ctest --test-dir build/windows-msvc-pm -C Release --output-on-failure
+```
+
+This build loads the CUDA driver from System32 and CUPTI from the configured path only on request. The session requires one tracked GPU, a unique physical LUID, the calibrated profile, device scope and one pass. A dedicated thread drains a 4 MiB hardware buffer into one reusable image of at most 128 samples. Availability, configuration and decoded buffers each have a 16 MiB ceiling. Clock discontinuity, overflow or invalid rows stop the session. A generation change prevents late publication after disabling or changing the selected charts. The ordinary busy series continues during profiling. No SDK files are bundled or downloaded during configure or build.
+
+Run the [recorder test](../../tests/WindowsRecorderTest.cpp) with `--require-nvidia-fallback` for denied or contended access. Both tests recorded 41 ordinary scans in four seconds, with no PM rows. With access, `--require-nvidia` saw 37 and 39 updates either side of a toggle. `--nvidia-five-minutes` saw 3,097 updates over 310 seconds with 3,000 retained, no skipped client reads and an unchanged one-interval tray copy. A second profiler failed to acquire the device without disturbing this run. After release the recorder returned to busy and a new session added 39 readings. The test used the fast process setting.
+
+Use `procglass_windows_scrub_probe.exe smoke-fast --nvidia` for the private Vulkan reopen control or `reopen-fast --nvidia` for five minutes. The probe checks that the original pin has execution and bandwidth. The 753 ms pin in the short test correctly lacked busy time during its [startup gap](#timestamped-device-busy-windows). The 310.4-second control retained 300,000 ms of CPU coverage. At the restored 22.106 s pin, slot zero showed 0.157% execution, 1.970% DRAM bandwidth and 35% busy, each from its own source. Hardware and process history were both available. Both tests use simulated shell notifications and leave saved preferences untouched. The [cost script](../../tools/windowsCosts.py) also accepts `--nvidia` and requires an active session at every measurement.
+
 ### Timestamped device busy windows
 
 The previous Windows collector called `nvmlDeviceGetUtilizationRates` every hardware deadline and stored the reading on the hardware interval. On this system two or three 100 ms calls could refer to one driver sample. Windows now drains [buffered utilization samples](https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html) on the hardware clock. Only consecutive usable driver timestamps bound a busy interval. A 500 ms poll can deliver several separate observations. The driver reports a percentage of time busy, with no instruction counts.

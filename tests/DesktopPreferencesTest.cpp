@@ -31,11 +31,16 @@ int main() {
 #ifdef _WIN32
     if (loadPreferences(path).fastWindowsWorkloads)
         return 1;
+    if (loadPreferences(path).nvidiaCounters)
+        return 1;
+#ifdef PROCGLASS_WINDOWS_CUPTI
+    custom.nvidiaCounters = true;
+#endif
     custom.fastWindowsWorkloads = true;
     if (!savePreferences(path, custom) || loadPreferences(path) != custom)
         return 1;
-    std::ofstream(path) << "[Desktop]\nFastWorkloads=invalid\n";
-    if (loadPreferences(path).fastWindowsWorkloads)
+    std::ofstream(path) << "[Desktop]\nFastWorkloads=invalid\nNvidiaCounters=invalid\n";
+    if (loadPreferences(path).fastWindowsWorkloads || loadPreferences(path).nvidiaCounters)
         return 1;
 #endif
 #ifdef __linux__

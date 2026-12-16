@@ -25,6 +25,12 @@ struct Publication {
             for (unsigned i = 0; i < metrics.size(); ++i)
                 if (std::isfinite(snapshot.hardware.valueAt(metrics[i], time, 0)))
                     seen |= 1u << i;
+#ifdef PROCGLASS_WINDOWS_CUPTI
+            if (std::isfinite(snapshot.hardware.valueAt(Metric::gpuExecution, time, 0)))
+                seen |= 1u << 12;
+            if (std::isfinite(snapshot.hardware.valueAt(Metric::gpuBandwidth, time, 0)))
+                seen |= 1u << 13;
+#endif
             if (const auto* row = work.at(time); row && row->coverage.processScan)
                 seen |= 1u << 8;
             if (const auto* net = work.network().at(time); net && net->measured)
@@ -90,14 +96,22 @@ int main(int argc, char** argv) {
     if (argc != 2)
         return 2;
     const auto mode = std::string_view(argv[1]);
-    if (mode != "--observe" && mode != "--baseline")
+    bool profile{};
+#ifdef PROCGLASS_WINDOWS_CUPTI
+    profile = mode == "--observe-nvidia";
+#endif
+    if (mode != "--observe" && mode != "--baseline" && !profile)
         return 2;
     auto fast = std::make_unique<Trial>(true);
     auto normal = std::make_unique<Trial>(false);
     if (!fast->recorder || !normal->recorder)
         return 1;
+#ifdef PROCGLASS_WINDOWS_CUPTI
+    if (profile)
+        fast->recorder->setNvidiaCounters(true);
+#endif
     Sleep(12000);
-    if (!fast->prepare() || !normal->prepare())
+    if (!fast->prepare() || !normal->prepare() || (profile && (fast->baseline & 0x3000u) != 0x3000u))
         return 1;
     if (mode == "--baseline")
         return 0;

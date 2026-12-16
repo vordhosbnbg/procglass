@@ -205,10 +205,89 @@ int checkCadence(bool fast, bool supported, bool requireInterface) {
     starting->reset();
     return GetTickCount64() - stop >= 5000;
 }
+#ifdef PROCGLASS_WINDOWS_CUPTI
+int checkProfiler(bool expectActive, bool full) {
+    auto owner = windows::Recorder::start(true, {}, {}, true);
+    if (!owner || (*owner)->devices().gpus.size() != 1)
+        return 2;
+    auto& recorder = **owner;
+    CpuSnapshot held, latest;
+    WorkloadHistory work{windows::Recorder::processFrames(true)};
+    if (!recorder.readLatest(latest) || latest.hardware.usingGpuCounters(0))
+        return 1;
+    recorder.setNvidiaCounters(true);
+    const auto runs = expectActive ? 2 : 1;
+    for (int pass = 0; pass < runs; ++pass) {
+        if (pass)
+            recorder.setNvidiaCounters(true);
+        const auto start = recorder.elapsed();
+        const auto duration = full && pass == 0 ? 310s : 4s;
+        bool active{}, lost{};
+        Milliseconds last{};
+        unsigned changes{}, gaps{};
+        do {
+            if (WaitForSingleObject(recorder.notification(), 2000) != WAIT_OBJECT_0 ||
+                !recorder.readLatest(latest, true, &work))
+                return 1;
+            const auto& hardware = latest.hardware;
+            if (hardware.usingGpuCounters(0)) {
+                if (!active && !recorder.readLatest(held, false, nullptr, true))
+                    return 1;
+                active = true;
+                hardware.forMetric(Metric::gpuExecution, 0, [&](const auto& ring) {
+                    const auto parts = ring.intervals();
+                    const auto tail = parts[1].empty() ? parts[0] : parts[1];
+                    if (!tail.empty() && tail.back().end > last) {
+                        const auto& sample = tail.back();
+                        if (last.count() && sample.begin != last)
+                            ++gaps;
+                        last = sample.end;
+                        ++changes;
+                    }
+                });
+            } else if (active)
+                lost = true;
+        } while (recorder.elapsed() - start < duration);
+        const auto readings = [&](const HardwareHistory& history) {
+            unsigned count{};
+            history.forMetric(Metric::gpuExecution, 0, [&](const auto& ring) {
+                for (auto part : ring.intervals())
+                    for (const auto& row : part) {
+                        const auto exec = history.valueAt(Metric::gpuExecution, row.begin, 0);
+                        const auto bw = history.valueAt(Metric::gpuBandwidth, row.begin, 0);
+                        if (exec >= 0 && exec <= 1 && bw >= 0 && bw <= 1)
+                            ++count;
+                    }
+            });
+            return count;
+        };
+        const auto retained = readings(latest.hardware);
+        std::printf("pass=%d active=%d lost=%d changes=%u reader_skips=%u retained=%u held=%u scans=%llu\n", pass,
+                    active, lost, changes, gaps, retained, readings(held.hardware), recorder.statistics().scans);
+        std::fflush(stdout);
+        if (!work.frameCount() || !latest.end.count() || active != expectActive || lost ||
+            (active && (retained < (duration > 4s ? 3000u : 12u) || !readings(held.hardware))))
+            return 1;
+        recorder.setNvidiaCounters(false);
+        if (!recorder.readLatest(latest) || latest.hardware.usingGpuCounters(0) ||
+            (active && (!retained || !held.hardware.usingGpuCounters(0) || !readings(latest.hardware))))
+            return 1;
+        Sleep(500);
+        if (!recorder.readLatest(latest) || latest.hardware.usingGpuCounters(0))
+            return 1;
+    }
+    return 0;
+}
+#endif
 } // namespace
 
 int main(int argc, char** argv) {
     const std::string_view mode = argc > 1 ? argv[1] : "";
+#ifdef PROCGLASS_WINDOWS_CUPTI
+    if (argc == 2 &&
+        (mode == "--require-nvidia" || mode == "--require-nvidia-fallback" || mode == "--nvidia-five-minutes"))
+        return checkProfiler(mode != "--require-nvidia-fallback", mode == "--nvidia-five-minutes");
+#endif
     const bool legacy = mode == "--require-legacy-network";
     if (argc > 2 || (argc == 2 && !legacy && mode != "--require-interface"))
         return 2;

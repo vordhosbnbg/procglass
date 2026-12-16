@@ -31,8 +31,14 @@ inline bool initializeDesktopEvents() {
 inline DesktopInstance claimDesktopInstance(DesktopTray& tray, bool replay) {
     return tray.claimInstance(replay ? L"org.procglass.ProcGlass.Replay" : L"org.procglass.ProcGlass.Live");
 }
-inline auto startDesktopRecorder(bool workloads, const GraphLayout& graphs, WorkloadOptions options, bool) {
-    return DesktopRecorder::start(workloads, graphs, {}, options.fast);
+inline auto startDesktopRecorder(bool workloads, const GraphLayout& graphs, WorkloadOptions options,
+                                 [[maybe_unused]] bool counters) {
+    auto result = DesktopRecorder::start(workloads, graphs, {}, options.fast);
+#ifdef PROCGLASS_WINDOWS_CUPTI
+    if (result && counters)
+        (*result)->setNvidiaCounters(true);
+#endif
+    return result;
 }
 inline auto recorderNotification(const DesktopRecorder& recorder) {
     return reinterpret_cast<std::intptr_t>(recorder.notification());

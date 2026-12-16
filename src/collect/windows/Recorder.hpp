@@ -14,6 +14,9 @@ struct RecorderDeadlines {
     Milliseconds hardware{-1}, processes{-1};
 };
 struct RecorderStatistics {
+#ifdef PROCGLASS_WINDOWS_CUPTI
+    bool nvidiaActive{};
+#endif
     std::uint64_t timerWakes{}, scans{}, snapshots{}, missed{}, accessDenied{}, discovered{};
     // Submitted background requests, independent of OS thread scheduling.
     std::uint64_t pathBatches{}, gpuBatches{}, gpuOverruns{};
@@ -43,6 +46,9 @@ class Recorder {
     [[nodiscard]] void* notification() const;
     void setSamplingInterval(SamplingInterval interval);
     void setFastWorkloads(bool fast);
+#ifdef PROCGLASS_WINDOWS_CUPTI
+    void setNvidiaCounters(bool enabled);
+#endif
     void setGraphLayout(const GraphLayout& layout);
     [[nodiscard]] bool readLatest(CpuSnapshot& destination, bool includeHardware = true,
                                   WorkloadHistory* workloads = nullptr, bool includeTrayHardware = false,

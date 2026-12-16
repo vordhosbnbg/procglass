@@ -107,10 +107,27 @@ class Desktop {
 #ifdef _WIN32
     int runProbe(bool expectReopen, WindowsDesktopProbe probe) {
         probe_ = probe;
+#ifdef PROCGLASS_WINDOWS_CUPTI
+        savedPreferences_.nvidiaCounters = probe.nvidiaCounters;
+#endif
         const auto result =
             runSession(!probe.cold, tray_.claimInstance(L"ProcGlass.Probe." + std::to_wstring(GetCurrentProcessId())));
         if (probe.sample && !probe.inspect)
             return result;
+#ifdef PROCGLASS_WINDOWS_CUPTI
+        if (probe.nvidiaCounters) {
+            const auto slot = snapshot_.hardware.activeCounterSlot();
+            const auto pinned = timeline_.view().selection();
+            if (slot >= GpuPercentages::capacity || !pinned)
+                return 1;
+            const auto exec = snapshot_.hardware.valueAt(Metric::gpuExecution, pinned->begin, slot);
+            const auto dram = snapshot_.hardware.valueAt(Metric::gpuBandwidth, pinned->begin, slot);
+            const auto busy = snapshot_.hardware.valueAt(Metric::gpuBusy, pinned->begin, slot);
+            std::printf("profiled_slot=%zu execution=%g bandwidth=%g busy=%g\n", slot, exec, dram, busy);
+            if (!std::isfinite(exec) || !std::isfinite(dram))
+                return 1;
+        }
+#endif
         const auto selected = timeline_.view().selection();
         const auto at = selected ? selected->begin : Milliseconds{-1};
         const auto covered = snapshot_.history.summarize(snapshot_.end - CpuSnapshot::retention, snapshot_.end).covered;
@@ -667,10 +684,11 @@ class Desktop {
                     workloadReplay_->retainSources(replayTracking_);
                 }
             }
-#ifdef __linux__
+#if defined(__linux__) || defined(PROCGLASS_WINDOWS_CUPTI)
             if (recorder_ && preferences.nvidiaCounters != savedPreferences_.nvidiaCounters)
                 recorder_->setNvidiaCounters(preferences.nvidiaCounters);
-#elif defined(_WIN32)
+#endif
+#ifdef _WIN32
             if (preferences.fastWindowsWorkloads != savedPreferences_.fastWindowsWorkloads) {
                 fastOverride_ = false;
                 if (recorder_)

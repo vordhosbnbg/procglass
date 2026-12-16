@@ -11,6 +11,10 @@
 #include "collect/windows/ProcessScan.hpp"
 #include "collect/windows/WddmClients.hpp"
 
+#ifdef PROCGLASS_WINDOWS_CUPTI
+#include "collect/windows/NvidiaSession.hpp"
+#include <condition_variable>
+#endif
 #include <atomic>
 #include <mutex>
 #include <system_error>
@@ -106,6 +110,61 @@ struct Recorder::State {
     std::uint64_t timerWakes{}, gpuGeneration{};
     bool failed{};
     std::thread worker;
+#ifdef PROCGLASS_WINDOWS_CUPTI
+    // Session creation and teardown can block in the driver. Only the
+    // completed interval copy shares the recorder's publication lock.
+    std::condition_variable profileChanged;
+    std::thread profiler;
+    bool profileRequested{};
+    std::uint64_t revision{};
+    std::optional<ClockReading> lastProfileCheck;
+    void changeProfile() {
+        ++revision;
+        capture.observeGpuCounters(GpuPercentages::capacity, {});
+        SetEvent(ready.get());
+        profileChanged.notify_one();
+    }
+    void profile() {
+        std::uint64_t seen{};
+        std::unique_lock lock(mutex);
+        for (;;) {
+            profileChanged.wait(lock, [&] { return seen != revision || !step.load(); });
+            if (!step.load())
+                return;
+            seen = revision;
+            if (!profileRequested || requested.gpuBusy.count() != 1)
+                continue;
+            std::size_t slot{};
+            while (!requested.gpuBusy.test(slot))
+                ++slot;
+            const auto* clients = work ? &work->clients : nullptr;
+            lock.unlock();
+            try {
+                const auto ids = clients ? clients->adapters() : WddmClients(gpu).adapters();
+                const auto luid = ids[slot];
+                if (luid && std::ranges::count(ids, luid) == 1) {
+                    detail::runNvidiaSession(clock, luid, [&](std::span<const GpuCounterInterval> rows) {
+                        std::lock_guard publish(mutex);
+                        if (seen != revision || !step.load())
+                            return false;
+                        if (!rows.empty()) {
+                            capture.observeGpuCounters(slot, rows);
+                            SetEvent(ready.get());
+                        }
+                        return true;
+                    });
+                }
+            } catch (const std::bad_alloc&) {
+                // Optional profiler startup can fail without ending capture.
+            }
+            lock.lock();
+            if (seen == revision) {
+                capture.observeGpuCounters(GpuPercentages::capacity, {});
+                SetEvent(ready.get());
+            }
+        }
+    }
+#endif
 
     State(bool workloads, const GraphLayout& layout, SamplingInterval interval, bool fast)
         : step(interval.step()), requested(resolveGraphs(layout, catalog).tracking), fastWorkloads(fast) {
@@ -176,6 +235,11 @@ struct Recorder::State {
         const bool valid = remainedAwake(before, after);
         const auto at = valid ? midpoint(before, after) : after;
         std::lock_guard lock(mutex);
+#ifdef PROCGLASS_WINDOWS_CUPTI
+        if (profileRequested && lastProfileCheck && !remainedAwake(*lastProfileCheck, after))
+            changeProfile();
+        lastProfileCheck = after;
+#endif
         if (!valid)
             hardware = {};
         hardware.retainSources(*inFlight, primaryDisk, primaryInterface);
@@ -316,6 +380,15 @@ Recorder::~Recorder() {
     if (state_->worker.joinable()) {
         state_->step.store(0);
         SetEvent(state_->control.get());
+#ifdef PROCGLASS_WINDOWS_CUPTI
+        if (state_->profiler.joinable()) {
+            {
+                std::lock_guard lock(state_->mutex);
+                state_->profileChanged.notify_one();
+            }
+            state_->profiler.join();
+        }
+#endif
         state_->worker.join();
     }
 }
@@ -327,7 +400,11 @@ void* Recorder::notification() const {
 }
 RecorderStatistics Recorder::statistics() const {
     std::lock_guard lock(state_->mutex);
-    return state_->stats;
+    auto stats = state_->stats;
+#ifdef PROCGLASS_WINDOWS_CUPTI
+    stats.nvidiaActive = state_->capture.snapshot().hardware.activeCounterSlot() < GpuPercentages::capacity;
+#endif
+    return stats;
 }
 Milliseconds Recorder::elapsed() const {
     return state_->clock.now().boot;
@@ -346,6 +423,22 @@ void Recorder::setFastWorkloads(bool fast) {
     if (state_->work && state_->fastWorkloads.exchange(fast) != fast)
         SetEvent(state_->control.get());
 }
+#ifdef PROCGLASS_WINDOWS_CUPTI
+void Recorder::setNvidiaCounters(bool enabled) {
+    std::lock_guard lock(state_->mutex);
+    if (enabled == state_->profileRequested)
+        return;
+    if (enabled && !state_->profiler.joinable()) {
+        try {
+            state_->profiler = std::thread(&State::profile, state_.get());
+        } catch (const std::system_error&) {
+            return;
+        }
+    }
+    state_->profileRequested = enabled;
+    state_->changeProfile();
+}
+#endif
 void Recorder::setGraphLayout(const GraphLayout& layout) {
     const auto sources = resolveGraphs(layout, state_->catalog).tracking;
     std::lock_guard lock(state_->mutex);
@@ -359,6 +452,10 @@ void Recorder::setGraphLayout(const GraphLayout& layout) {
         if (state_->work)
             state_->work->capture.endClientGeneration(state_->clock.now().boot);
     }
+#ifdef PROCGLASS_WINDOWS_CUPTI
+    if (state_->profileRequested && state_->requested.gpuBusy != sources.gpuBusy)
+        state_->changeProfile();
+#endif
     state_->requested = sources;
 }
 bool Recorder::readLatest(CpuSnapshot& destination, bool includeHardware, WorkloadHistory* workloads,
