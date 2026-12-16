@@ -68,6 +68,8 @@ Expose 100 ms attribution in Settings and retain the economical 500 ms option. K
 
 **Client capacity 2026-12-16 · 0.16.47** A [repeat with 23 active clients](performance/windows.md#client-storage-under-mixed-load) recovered all 3,000 VRAM transitions and retained all 68,977 client values inside the five-minute cutoff. No extra VRAM or engine readings expired during reopening. Controlled CPU had two ties. The other four controlled comparisons matched 3,000/3,000 each. Windows Clang headless Debug, Release and MSVC headless Release each passed 26/26, including 32-client and forced-wrap tests. Linux remains unavailable. Source fidelity, desktop checks and the R-005 comparison remain open.
 
+**Warmed views 2026-12-16 · 0.16.48** With six changing charts and two stable processes, 40 tray icon and tooltip updates and 40 hovered timeline redraws after 80 warm-up steps recorded zero ordinary C++ allocations on the test thread. ImGui also allocated zero buffers during those redraws. These checks substitute shell registration and omit native sampling and Vulkan. Windows Clang Debug 36/36, Release 37/37, MSVC desktop Release 36/36 and Clang headless Debug, Release and MSVC headless Release 26/26 each passed. Linux was unavailable. Native costs and source qualification remain open.
+
 ### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
 
 **Depends on** R-073. **Area** Windows GPU counter qualification.

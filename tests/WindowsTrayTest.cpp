@@ -1,4 +1,6 @@
 #include "app/WindowsTray.hpp"
+#include "AllocationCounter.hpp"
+#include "WindowsViews.hpp"
 #include "collect/windows/NativeHandle.hpp"
 
 #include "collect/windows/Recorder.hpp"
@@ -83,6 +85,26 @@ struct Shell {
         }
     }
 };
+bool warmedTray() {
+    WindowsTray tray([](void*, TrayAction) {}, nullptr, [](DWORD, NOTIFYICONDATAW&) { return true; });
+    test::WindowsViews samples;
+    tray.configure({}, samples.devices, 0);
+    if (!tray.start() || !tray.needsHardware())
+        return false;
+    allocations = 0;
+    for (unsigned i = 0; i < 120; ++i) {
+        if (!samples.advance())
+            return false;
+        counting = i >= 80;
+        tray.refreshTooltips(samples.cpu, samples.hardware, samples.end, &samples.work, 3);
+        tray.update(samples.cpu, samples.hardware, samples.end);
+        counting = false;
+    }
+    if (allocations)
+        std::fprintf(stderr, "40 warmed tray updates allocated %u C++ buffers\n", allocations);
+    return !allocations;
+}
+
 bool checkRecovery() {
     // Exercise the real hidden window, message routing and SDL queue without affecting Explorer.
     static Shell shell;
@@ -302,7 +324,7 @@ int main(int argc, char** argv) {
         return 1;
     const bool passed = history    ? checkHistory(mode == "--history-100ms")
                         : explorer ? checkExplorer()
-                                   : checkSession() && checkRecovery();
+                                   : checkSession() && checkRecovery() && warmedTray();
     SDL_Quit();
     return passed ? 0 : 1;
 }

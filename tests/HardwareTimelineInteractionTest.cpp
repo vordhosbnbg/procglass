@@ -1,3 +1,5 @@
+#include "AllocationCounter.hpp"
+#include "WindowsViews.hpp"
 #include "app/ChartReadouts.hpp"
 #include "app/ContributorTooltip.hpp"
 #include "app/FrameWork.hpp"
@@ -767,6 +769,39 @@ struct TestPainter final : procglass::ChartPainter {
         return true;
     }
 };
+
+bool warmedWindowsTimeline() {
+    using namespace procglass;
+    auto timeline = std::make_unique<HardwareTimeline>();
+    timeline->appearance().animateTransitions = false;
+    timeline->appearance().apply(true);
+    test::WindowsViews samples;
+    auto& io = ImGui::GetIO();
+    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    allocations = 0;
+    int before{};
+    for (int i = 0; i < 120; ++i) {
+        if (!samples.advance())
+            return false;
+        if (i == 40) {
+            const auto row = plottedRow(*timeline, 0);
+            io.AddMousePosEvent(row.Max.x - 12, row.GetCenter().y);
+        }
+        if (i == 80)
+            before = ImGui::GetCurrentContext()->DebugAllocInfo.TotalAllocCount;
+        counting = i >= 80;
+        ImGui::NewFrame();
+        timeline->draw(samples.hardware, samples.end, samples.devices, &samples.work, i * .1, nullptr, {}, nullptr,
+                       nullptr, {WorkloadCaptureMode::windows, CollectorIssue::none, 100});
+        ImGui::Render();
+        counting = false;
+    }
+    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    const auto gui = ImGui::GetCurrentContext()->DebugAllocInfo.TotalAllocCount - before;
+    if (allocations || gui)
+        std::fprintf(stderr, "40 warmed timeline draws allocated %u C++ and %d ImGui buffers\n", allocations, gui);
+    return !allocations && !gui;
+}
 
 bool pinnedObservations() {
     using namespace procglass;
@@ -2381,7 +2416,10 @@ int main() {
     const bool modalMatches = retainedSettings();
     const bool published = retainedPublication();
     const bool observationsStable = pinnedObservations();
+    const bool warmed = warmedWindowsTimeline();
     ImGui::DestroyContext();
+    if (!warmed)
+        return 1;
     if (!peaksMatch) {
         std::fputs("Cached peak annotations differ from fresh labels or repeat preparation\n", stderr);
         return 1;
