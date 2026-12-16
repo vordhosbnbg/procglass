@@ -31,7 +31,7 @@ constexpr Word profilerClass = 0xb2cc;
 constexpr Word deviceClient = 0xff020010; // Device-scoped selector observed on 616.64.
 constexpr Word headerBytes = 12 * sizeof(Word);
 
-struct Request {
+template <size_t Words> struct DriverRequest {
     Word signature = 0x4e564441;
     Word version = 0x10002;
     Word bytes;
@@ -42,8 +42,9 @@ struct Request {
     Word status{};
     // Object requests and RM controls each have five words after the header.
     std::array<Word, 5> fields{};
-    std::array<Word, 995> payload{};
+    std::array<Word, Words> payload{};
 };
+using Request = DriverRequest<995>;
 static_assert(offsetof(Request, fields) == headerBytes && offsetof(Request, payload) == 68 && sizeof(Request) == 4048);
 
 inline bool matchesBoard(const DXGI_ADAPTER_DESC1& info, LONGLONG version) {
@@ -122,7 +123,7 @@ class Device {
     D3DKMT_HANDLE handle() const {
         return device_;
     }
-    bool submit(Request& request) const {
+    template <size_t Words> bool submit(DriverRequest<Words>& request) const {
         if (request.bytes > sizeof(request))
             return false;
         D3DKMT_ESCAPE escape{};

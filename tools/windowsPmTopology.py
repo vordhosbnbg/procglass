@@ -71,6 +71,43 @@ def replay(raw, pm, clock, worker, reverse):
     return identify(phases, reverse)
 
 
+def compareLayout(layout, measured):
+    """Test the GA102 slot hypothesis against independently replayed packets."""
+    def masks(key, count, limit):
+        items = layout.get(key)
+        if (not isinstance(items, list) or len(items) != count
+                or any(type(item) is not int or not 0 < item <= limit for item in items)):
+            raise ValueError(f"Bad {key} masks")
+        return items
+
+    if not isinstance(layout, dict) or layout.get("gpc") != 127 or layout.get("fbp") != 63:
+        raise ValueError("Expected seven graphics and six memory groups")
+    masks("fbpa", 6, 1)  # One controller per group on this chip.
+    enabled = [[i for i in range(6) if mask & (1 << i)] for mask in masks("tpc", 7, 63)]
+    routes = layout.get("sm")
+    if not isinstance(routes, list) or len(routes) != len(measured) or sum(map(len, enabled)) * 2 != len(routes):
+        raise ValueError("Incomplete SM mapping")
+    predicted = {}
+    for sm, route in enumerate(routes):
+        if (not isinstance(route, list) or len(route) != 2 or any(type(x) is not int for x in route)
+                or not 0 <= route[0] < 7 or not 0 <= route[1] < len(enabled[route[0]])):
+            raise ValueError("Invalid SM route")
+        if sm % 2 and route != routes[sm - 1]:
+            raise ValueError("Mismatched SM pair")
+        group, ordinal = route
+        slot = 2 + enabled[group][ordinal] + 6 * (sm % 2)
+        predicted[group * 32 + slot] = sm
+    if predicted != measured:
+        raise ValueError("SM routes disagree with pulse measurements")
+    # Replay verified each trigger against dramTags. This checks membership,
+    # not which physical addresses drive a particular counter.
+    dram = {0x0C0100 + group * 32 + 2 + lane
+            for group, mask in enumerate(masks("subp", 6, 3)) for lane in range(2) if mask & (1 << lane)}
+    if dram != dramTags:
+        raise ValueError("Memory subpartitions disagree with DRAM packets")
+    print(f"sm_routes={len(predicted)} dram_tags={len(dram)}")
+
+
 def audit(settings, mapping):
     """Check structure only. Never output program data or generate settings."""
     blocks = defaultdict(list)
@@ -131,7 +168,14 @@ def verify():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", type=Path, help="optionally compare the local profile without loading a driver")
+    parser.add_argument("--layout", type=Path, help="compare a read-only windowsPmLayout JSON capture")
     args = parser.parse_args()
     measured = verify()
+    if args.layout:
+        with args.layout.open("rb") as file:
+            data = file.read(4097)
+        if len(data) > 4096:
+            raise ValueError("Oversized layout")
+        compareLayout(json.loads(data), measured)
     if args.profile:
         auditProfile(args.profile, measured)

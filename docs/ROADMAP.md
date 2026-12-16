@@ -176,6 +176,8 @@ Establish whether the installed Windows driver can maintain two 100 ms device co
 
 **2026-12-16 · 0.18.9 · [Host configuration check](performance/nvidia-profile-portability.md#chip-schedules-and-device-programs).** The optional CUPTI 13.4.58 diagnostic found 27 distinct single-pass schedules across 31 chip names. Six lack the requested time trigger. The GA102 schedule built from the chip name alone matched all 1,896 bytes of the device-informed schedule. MSVC Debug and Release reproduced the comparison with permission and denied ordinary reads. Release sampled 60/60. Windows headless CTest passed 27/27 per MSVC configuration and 26/26 per Clang configuration in Debug and Release. Direct driver compatibility remains unverified on other hardware and drivers.
 
+**2026-12-16 · 0.18.10 · [Read-only topology discovery](performance/nvidia-profile-portability.md#read-only-discovery-before-sampling).** On Windows 11 build 26200, RTX 3080 Ti and 616.64, a standalone WDDM diagnostic reproduced all 80 SM routes and 12 DRAM packet IDs before counter setup. Ordinary MSVC Debug and Release runs matched 25/25 each. MSVC headless passed 28/28 and the private desktop 38/38 in both configurations, Windows Clang headless 26/26 each and Python 61/61. Physical memory routing, alternate layouts, other boards and driver versions remain unverified. Desktop compatibility checks and permissions are unchanged.
+
 **Completed group · Windows NVIDIA history (R-091 and R-092) · 2026-12-16 · 0.18.0**
 
 ### R-092 · Show precise Windows NVIDIA history with independent contributors

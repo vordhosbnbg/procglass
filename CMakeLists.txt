@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(ProcGlass VERSION 0.18.9 LANGUAGES C CXX)
+project(ProcGlass VERSION 0.18.10 LANGUAGES C CXX)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 option(PROCGLASS_BUILD_APP "Build the executable and its desktop dependencies" ON)
@@ -355,6 +355,13 @@ if(BUILD_TESTING)
             target_link_libraries(procglass_windows_pm_direct PRIVATE dxgi gdi32)
             configureProcGlassTarget(procglass_windows_pm_direct)
             add_test(NAME windows.pm-lease COMMAND procglass_windows_pm_direct --self-test)
+            # This diagnostic has no profile or SDK dependency. Only run its fake transport in CI.
+            add_executable(procglass_windows_pm_layout tools/windowsPmLayout.cpp)
+            target_include_directories(procglass_windows_pm_layout PRIVATE src)
+            target_link_libraries(procglass_windows_pm_layout PRIVATE dxgi gdi32)
+            configureProcGlassTarget(procglass_windows_pm_layout)
+            add_test(NAME windows.pm-layout COMMAND procglass_windows_pm_layout --self-test)
+
             add_executable(procglass_windows_pm_clock EXCLUDE_FROM_ALL tools/windowsPmClock.cpp)
             target_link_libraries(procglass_windows_pm_clock PRIVATE d3d12 dxgi)
             configureProcGlassTarget(procglass_windows_pm_clock)

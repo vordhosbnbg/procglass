@@ -9,7 +9,7 @@ import unittest
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from windowsPmTopology import archive, audit, auditProfile, dramTags, identify, replay, smTags, verify
+from windowsPmTopology import archive, audit, auditProfile, compareLayout, dramTags, identify, replay, smTags, verify
 
 
 def fixture():
@@ -39,6 +39,23 @@ class NvidiaTopologyTest(unittest.TestCase):
         self.assertEqual(mapping[2 * 32 + 2], 0)
         self.assertEqual(mapping[3], 38)
         self.assertEqual(audit(fixture(), mapping), (3128, 834))
+
+    def testReadOnlyLayout(self):
+        path = archive.with_name("windows-nvidia-layout-0.18.10.json")
+        layout = json.loads(path.read_text(encoding="utf-8"))
+        measured = verify()
+        compareLayout(layout, measured)
+        # Keep all counts and the complete slot set but swap two SM pairs.
+        routes = layout["sm"]
+        swapped = routes[2:4] + routes[:2] + routes[4:]
+        with self.assertRaisesRegex(ValueError, "pulse"):
+            compareLayout({**layout, "sm": swapped}, measured)
+        for key, value in (("tpc", [61] + layout["tpc"][1:]), ("tpc", [63] * 7),
+                           ("subp", [3] * 5 + [1]), ("fbpa", [1] * 5), ("fbp", 62),
+                           ("sm", [[0, -1]] + routes[1:]), ("sm", [[0, 5]] + routes[1:]),
+                           ("sm", [[0, 1]] + routes[1:]), ("sm", routes[:-1])):
+            with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                compareLayout({**layout, key: value}, measured)
 
     def testSameCountDifferentLayout(self):
         ids = {tag & 255 for tag in smTags}

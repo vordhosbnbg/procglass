@@ -76,8 +76,45 @@ python -B tests/WindowsPmTopologyTest.py
 python -B tools/windowsPmTopology.py --profile build/direct-nvidia/ga102-616.64-accepted.inc
 ```
 
+## Read-only discovery before sampling
+
+0.18.10 · **The installed Windows driver returned enough information to predict the exact packet set on this board before acquiring counters.** The [diagnostic](../../tools/windowsPmLayout.cpp) opens a temporary WDDM device on the single matching DXGI adapter. It makes 12 fixed GET requests, closes the device and prints a [layout](windows-nvidia-layout-0.18.10.json) only on complete success. It needs no private counter profile, SDK, CUDA context, sampling session or elevation. The desktop does not run the diagnostic.
+
+The request definitions came from NVIDIA’s [graphics controls](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/620.85.02/src/common/sdk/nvidia/inc/ctrl/ctrl2080/ctrl2080gr.h), [graphics information indices](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/620.85.02/src/common/sdk/nvidia/inc/ctrl/ctrl0080/ctrl0080gr.h) and [framebuffer controls](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/620.85.02/src/common/sdk/nvidia/inc/ctrl/ctrl2080/ctrl2080fb.h). We observed the subdevice selector on a Windows GET request from the earlier SDK diagnostic. The [WDDM transport](../../src/collect/windows/NvidiaDirectDriver.hpp) is private to the tested driver. The open headers give us no Windows compatibility guarantee.
+
+| Driver result | Observed value | Check against the two earlier recordings |
+| --- | --- | --- |
+| Graphics processing cluster (GPC) mask | `0x7f` | All seven groups present |
+| Texture processing cluster (TPC) masks by GPC | `0x3e`, `0x3e`, then five `0x3f` | TPC 0 absent in groups 0 and 1. Both lack slots 2 and 8. |
+| SMs per TPC and logical SM routes | Two per enabled TPC, 80 routes | All 80 matched the independently measured CUDA IDs |
+| Framebuffer group (FBP) and controller (FBPA) masks | Both `0x3f`, one controller per group | Six groups |
+| FBPA subpartition masks | `0x3` in every group | All 12 DRAM packet IDs matched |
+
+For this chip the driver’s SM table lists a GPC and a **zero-based ordinal among enabled TPCs**. Look up that ordinal in the set bits of the GPC’s TPC mask, lowest first. With physical bit position `t`, logical SM number `s` and group `g`, the low byte of its packet ID was `32*g + 2 + t + 6*(s % 2)`. For example, SM 38 returned group 0, ordinal 0. Bit 0 is absent, so the first enabled bit is 1. That correctly predicts slot 3. Treating the ordinal as a physical bit would predict the missing slot 2.
+
+For DRAM the low byte was `32*g + 2 + b` for each enabled subpartition bit `b`. This validates packet membership only. All six groups have both bits set, so this test cannot distinguish a permutation of the memory sources, establish address routing or show how a partially disabled memory group behaves.
+
+In a separate ordinary-token check, the profiler-specific subpartition query returned [NV_ERR_NOT_SUPPORTED](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/620.85.02/src/common/sdk/nvidia/inc/nvstatuscodes.h) (`0x56`) for all six entries even though the outer request succeeded. The diagnostic uses the ordinary framebuffer subpartition query and checks every status, index and mask. Reading a layout confers no permission to collect counters.
+
+### Reproduce the layout check
+
+The first command works offline with Python 3.10 or later. For a live comparison use the MSVC x64 developer environment on the tested board and driver. Use a fresh output file and stop on any probe failure.
+
+```powershell
+python -B tools/windowsPmTopology.py --layout docs/performance/windows-nvidia-layout-0.18.10.json
+cmake --preset windows-msvc-headless
+cmake --build --preset windows-msvc-headless-release --target procglass_windows_pm_layout
+$layout = .\build\windows-msvc-headless\Release\procglass_windows_pm_layout.exe --read
+if ($LASTEXITCODE) { throw 'Layout unavailable' }
+$path = Join-Path build ("layout-" + [guid]::NewGuid() + ".json")
+$layout | Set-Content -Encoding ascii -LiteralPath $path
+python -B tools/windowsPmTopology.py --layout $path
+```
+
+MSVC Debug and Release produced the same JSON in 25/25 fresh processes each under a medium-integrity token. Replay used the two 100-interval recordings above. The offline checks reject swapped SM pairs even when every packet ID remains present, a substituted TPC mask with the same population and a missing DRAM subpartition. The CTest fixture injects failure at every request, partial driver replies and invalid mappings without touching a GPU.
+
 ## Next qualification
 
 * **Separate identity from compatibility.** Bind the selected adapter by its current identifier and resolve its PCI location at discovery. Keep the current board restrictions for live programming until independently validated. NVML reported 10,240 cores, maximum SM and memory clocks of 2,100 and 9,501 MHz and a 384-bit bus under an ordinary token. These reproduce the [reference rates](windows.md#independent-nvidia-counter-calibration) for this board. They cannot establish its active unit IDs.
-* **Obtain the active layout before programming.** NVIDIA’s [open Linux driver header](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/620.85.02/src/common/sdk/nvidia/inc/ctrl/ctrl2080/ctrl2080gr.h) describes masks for enabled graphics clusters and the texture processing clusters within each. Check how these relate to SM slots, obtain independent partition evidence and establish a supported Windows source. The pulse test can validate a known layout only after collection starts.
+* **Check the layout on other hardware.** Compare read-only discovery against independent captures on another board. A different missing TPC or a partially enabled memory group would test the slot formulas. Treat changes in active GPCs, FBP geometry or request layout as unsupported until verified.
 * **Change one variable at a time.** Compare an independently generated reference on a second GA102 card with the same driver, then repeat on the original card with a different driver. Compare the full ordered program, batches, resource requirements, exact packet masks, metric scales and trigger times. Only relax a check after confirming the corresponding difference. Require controlled loads, 3,000 intervals, overflow, sleep, cleanup, costs and fallback for each new supported combination. Leave mismatches on ordinary GPU readings.
