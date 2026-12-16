@@ -37,6 +37,49 @@ cmake --build --preset windows-msvc-headless-release --target procglass_windows_
 .\build\windows-msvc-headless\Release\procglass_windows_pm_support.exe --compare-config
 ```
 
+## Offline translation of counter schedules
+
+0.18.17 · Windows 11 x64 build 26200, MSVC headless Release, CUPTI 13.4.58. **The host schedule supplies part of the metric program. A new chip still needs an independent driver capture.** The [comparison tool](../../tools/windowsPmSchedule.py) runs the [SDK diagnostic](../../tools/windowsPmSupport.cpp) in host-only mode. It never requests device access, starts sampling or produces a loadable profile. The desktop and its compatibility checks are unchanged.
+
+### Which chips share a schedule?
+
+The diagnostic sent 110 images through a local pipe. For each of the 27 supported pairs it produced the combined schedule, the reversed pair and the two individual metrics. GA102 also supplied separate DRAM read and write controls. Reversing the pair preserved every byte on all 27 chips. For grouping only, the tool clears the five name bytes and the four-byte numeric field that varies by chip. The 27 distinct full images form **seven groups** after this change. Each individual metric has six groups.
+
+| Chips with identical normalized pair | Bytes | Complete metric records differing from GA102 (of 2) | SM values differing (of 17) | DRAM values differing (of 17) |
+| --- | ---: | ---: | ---: | ---: |
+| GA102, GA103, GA104, GA106, GA107, AD102, AD103, AD104, AD106, AD107 | 1,896 | 0 | 0 | 0 |
+| GA100 | 1,896 | 0 | 1 | 0 |
+| GH100 | 1,896 | 2 | 0 | 0 |
+| GB100, GB102, GB110, GB112 | 1,896 | 2 | 1 | 0 |
+| GR100 | 1,896 | 2 | 1 | 0 |
+| TU102, TU104, TU106, TU116, TU117 | 2,072 | Different DRAM layout | — | — |
+| GB202, GB203, GB205, GB206, GB207 | 1,240 | Separate execution section | — | — |
+
+The images have a `LOPC` identifier and follow the [FlatBuffers table and vector conventions](https://flatbuffers.dev/internals/). Field meanings here are inferences from this SDK version. For the 17 images with the GA102 structure, the individual metrics reproduced the respective fields of the combined schedule. The execution metric accounts for domain IDs 4 and 25 with identical candidate values, and DRAM accounts for ID 30. The TU102 group uses ID 5 for DRAM. The GB202 group uses a separate section tagged 7/7 for execution alongside the 1/2 section for DRAM, still in one SDK pass. The comparison skips translation of both alternate layouts.
+
+### What survived the driver comparison?
+
+The private check uses the [original GA102 program](windows-nvidia-direct.md#desktop-build) on driver 616.64 as a reference. It extracts the existing template, replaces the following fields from the host image and [rebuilds the program](../../tools/windowsPmProgram.py) using the saved board layout and replayed packet IDs.
+
+* Two 24-byte records contain the exact address, value and mask of the first two operations before the per-unit metric sweep. The driver also writes a third operation at the next word after the second. Its origin remains unexplained, so the template supplies it.
+* Within each 28-operation metric block, the first selector, six pairs of control values and four packed event values match positions 0 and 6 through 21 (zero-based). This gives 17 candidate values per unit, **four nonzero on each SM and seven on each memory source**. Only 404 of the 1,564 replaced values are nonzero. The zero matches cannot establish unused field ordering. The event bit positions are a hypothesis for these metrics.
+* The read-only and write-only DRAM selectors form the low two bytes of the combined selector in that order. As a negative control, substituting only the read selector changed one operation per memory source, exactly 12 operations. All 80 SMs were unchanged. This checked the reconstruction offline.
+
+With the combined selector the result matched **4,084/4,084 settings and 60/60 batches**. The private template still supplies per-unit addresses and masks, the other 11 values in each block, fixed operations and board identity. The existing generator supplies the traversal order and batch boundaries. No new board, driver, packet format, permission, timing or rate calibration was qualified. A second capture on a GA10x or AD10x chip with the same normalized schedule would isolate changes in the driver program from changes in these metric fields. GH100 shows why matching per-unit values alone is insufficient.
+
+### Reproduce the offline check
+
+Use the [standalone SDK setup](windows.md#permission-to-read-nvidia-performance-counters) and matching CRT headers. The first Python command needs only the local SDK diagnostic. The second optionally compares the pinned private capture. Keep that file local. The analyzer prints counts and chip names, and discards the images on exit.
+
+```powershell
+cmake --build --preset windows-msvc-headless-release --target procglass_windows_pm_support
+$probe = '.\build\windows-msvc-headless\Release\procglass_windows_pm_support.exe'
+python -B tools/windowsPmSchedule.py $probe
+python -B tools/windowsPmSchedule.py $probe --profile .\build\direct-nvidia\ga102-616.64-accepted.inc
+```
+
+[Five synthetic checks](../../tests/WindowsPmScheduleTest.py) passed, covering identity masking, malformed offsets and lengths, missing or duplicate controls, event fields and replacement of absent template values. The Windows MSVC headless Release lease and layout CTests passed with fake transports. No live profiling, CI or sleep runs were performed.
+
 ## What the Windows program contains
 
 0.18.8 · [Offline analysis](../../tools/windowsPmTopology.py) of the digest-pinned program. The UUID appears as a separate declaration. The PCI location and video BIOS are checked in [driver code](../../src/collect/windows/NvidiaDirectDriver.hpp). These checks describe what was qualified. Removing them would provide no evidence that the program fits another card.

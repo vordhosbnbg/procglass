@@ -1,0 +1,255 @@
+"""Compare host-only CUPTI 13.4.58 schedules and audit the pinned Windows GA102 profile in memory."""
+
+import argparse
+from collections import defaultdict
+from pathlib import Path
+import re
+import struct
+import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from windowsPmProgram import blockBytes, compare, extract, generate, readProfile
+from windowsPmTopology import compareLayout, readLayout, verify
+
+
+def require(condition, message="Unexpected LOPC structure"):
+    if not condition:
+        raise ValueError(message)
+
+
+class Image:
+    """Read just the observed FlatBuffers fields. Offsets in shared vtables can be negative."""
+
+    def __init__(self, data, chip):
+        require(8 <= len(data) <= 4096 and data[4:8] == b"LOPC")
+        self.data = data
+        self.root = self.target(0)
+        self.chipId = self.field(self.root, 2, 4)
+        self.name = self.pointer(self.root, 3)
+        require(self.integer(self.name) == len(chip) == 5)
+        require(data[self.name + 4:self.name + 10] == chip.encode("ascii") + b"\0", "Chip name mismatch")
+
+    def integer(self, pos, size=4, signed=False):
+        require(0 <= pos <= len(self.data) - size)
+        return int.from_bytes(self.data[pos:pos + size], "little", signed=signed)
+
+    def target(self, pos):
+        dest = pos + self.integer(pos)
+        require(pos + 4 <= dest <= len(self.data) - 4 and dest % 4 == 0)
+        return dest
+
+    def field(self, table, index, width, optional=False):
+        vtable = table - self.integer(table, signed=True)
+        length = self.integer(vtable, 2)
+        size = self.integer(vtable + 2, 2)
+        require(4 <= length <= 64 and length % 2 == 0 and vtable + length <= len(self.data))
+        require(4 <= size <= len(self.data) - table)
+        slot = 4 + 2 * index
+        offset = self.integer(vtable + slot, 2) if slot < length else 0
+        if not offset and optional:
+            return None
+        require(4 <= offset <= size - width)
+        return table + offset
+
+    def scalar(self, table, index, width=1):
+        pos = self.field(table, index, width, optional=True)
+        return self.integer(pos, width) if pos is not None else 0
+
+    def pointer(self, table, index):
+        return self.target(self.field(table, index, 4))
+
+    def children(self, table, index, count):
+        vector = self.pointer(table, index)
+        require(self.integer(vector) == count)
+        return [self.target(vector + 4 + 4 * i) for i in range(count)]
+
+    def normalized(self):
+        image = bytearray(self.data)
+        image[self.chipId:self.chipId + 4] = bytes(4)
+        image[self.name + 4:self.name + 9] = bytes(5)
+        return bytes(image)
+
+    def sections(self):
+        group, = self.children(self.root, 1, 1)
+        count = self.integer(self.pointer(group, 1))
+        require(count in (1, 2))
+        headers = self.children(group, 1, count)
+        return [(self.scalar(h, 0), self.scalar(h, 1), self.pointer(h, 2)) for h in headers]
+
+    def word(self, table, index):
+        vector = self.pointer(table, index)
+        require(self.integer(vector) == 4)
+        return self.integer(vector + 4)
+
+    def unit(self, domain):
+        def slots(index, count):
+            rows = self.children(domain, index, count)
+            require([self.scalar(row, 0) for row in rows] == list(range(count)))
+            return rows
+
+        selectors = slots(1, 4)
+        require(not any(self.word(row, 2) for row in selectors))
+        require(not any(self.word(row, 1) for row in selectors[1:]))
+        values = {0: self.word(selectors[0], 1)}
+        for i, row in enumerate(slots(2, 6)):
+            values[6 + 2 * i] = self.scalar(row, 2, 4)
+            values[7 + 2 * i] = self.word(row, 1)
+        for i, row in enumerate(slots(3, 4)):
+            values[18 + i] = packEvent(self.scalar(row, 1), self.scalar(row, 2), self.scalar(row, 3, 4))
+        return values
+
+    def metricFields(self, expectedDomains, expectedRecords):
+        (kind, tag, body), = self.sections()
+        require((kind, tag) == (1, 2))
+        records = self.pointer(body, 1)
+        start = self.pointer(records, 0)
+        require(self.integer(start) == expectedRecords and self.integer(self.pointer(records, 1)) == 0)
+        rows = []
+        for i in range(expectedRecords):
+            pos = start + 4 + i * 24
+            require(pos + 24 <= len(self.data))
+            op, address, value, mask = struct.unpack_from("<IIQQ", self.data, pos)
+            require(op == 0x102 and max(value, mask) < 1 << 32)
+            rows.append((address, value, mask))
+        units = self.children(body, 3, len(expectedDomains))
+        require([self.scalar(unit, 0, 4) for unit in units] == expectedDomains)
+        return rows, [self.unit(unit) for unit in units]
+
+
+def packEvent(source, mode, count):
+    # Candidate field positions inferred from the two measured unit families.
+    require(0 <= source < 128 and 0 <= mode < 64 and 0 <= count < 1 << 19)
+    return (source << 25) | (mode << 19) | count
+
+
+def decodePair(images):
+    rows, (sm, other, dram) = images["pair"].metricFields([4, 25, 30], 2)
+    require(sm == other, "Execution domains disagree")
+    require(images["sm"].metricFields([4, 25], 1) == (rows[:1], [sm, other]), "Execution control differs")
+    require(images["dram"].metricFields([30], 1) == (rows[1:], [dram]), "DRAM control differs")
+    return rows, sm, dram
+
+
+def compareFields(chips):
+    # Compare data fields only. A matching shape says nothing about a
+    # chip's local register layout, driver requests or record decoder.
+    reference = chips["GA102"]
+    rows, sm, dram = decodePair(reference)
+    differences = defaultdict(list)
+    for name, images in chips.items():
+        if len(images["pair"].data) != len(reference["pair"].data):
+            continue
+        records, execution, memory = decodePair(images)
+        counts = (sum(x != y for x, y in zip(rows, records, strict=True)),
+                  sum(execution[i] != sm[i] for i in sm), sum(memory[i] != dram[i] for i in dram))
+        differences[counts].append(name)
+    for (records, execution, memory), names in differences.items():
+        print(f"vs_ga102_records_changed={records} sm_words_changed={execution} "
+              f"dram_words_changed={memory} chips={','.join(names)}")
+
+    read, (r,) = reference["read"].metricFields([30], 1)
+    write, (w,) = reference["write"].metricFields([30], 1)
+    require(read == write == rows[1:] and 0 < r[0] < 256 and 0 < w[0] < 256 and r[0] != w[0])
+    require(dram[0] == r[0] | (w[0] << 8), "Read/write selectors do not explain the combined DRAM selector")
+    return rows, sm, dram
+
+
+def reconstruct(seed, rows, sm, dram):
+    """Replace only the candidate fields. Addresses, masks and other phases still need the template."""
+    require(len(rows) == 2)
+    seed["constants"]["beforeMetrics"][:2] = rows
+    for name, values in (("sm", sm), ("dram", dram)):
+        require(set(values) == {0, *range(6, 22)})
+        for index, value in values.items():
+            local, _, mask = seed[name][index]
+            seed[name][index] = local, value, mask
+
+
+def audit(profile, translation):
+    reference = readProfile(profile)
+    seed = extract(*reference[:2])
+    rows, sm, dram = translation
+    reconstruct(seed, rows, sm, dram)
+    layout = Path(__file__).resolve().parents[1] / "docs/performance/windows-nvidia-layout-0.18.10.json"
+    units = compareLayout(readLayout(layout), verify())
+    program = generate(seed, *units)
+    compare(program, reference)
+
+    # Negative control. Changing only the selector to read-only should
+    # affect exactly one word per memory source and leave SMs untouched.
+    readOnly = dict(dram)
+    readOnly[0] &= 255
+    reconstruct(seed, rows, sm, readOnly)
+    control = generate(seed, *units)
+    changed = [a for a, b in zip(control[1], reference[1], strict=True) if a != b]
+    expected = [((seed["dramBase"] + unit) * blockBytes + seed["dram"][0][0], readOnly[0], seed["dram"][0][2])
+                for unit in units[1]]
+    require(changed == expected, "Read-only selector did not isolate the memory sources")
+    print(f"read_only_changes={len(changed)}")
+    print(f"ga102_records={len(rows)} unit_words={len(sm)}/{len(dram)} "
+          f"nonzero={sum(map(bool, sm.values()))}/{sum(map(bool, dram.values()))} "
+          f"settings_matched={len(program[1])} batches_matched={len(program[2])}")
+
+
+def catalog(output):
+    chips = defaultdict(dict)
+    for line in output.splitlines():
+        if not line.startswith(b"image "):
+            continue
+        _, chip, variant, encoded = line.decode("ascii").split()
+        require(re.fullmatch("[A-Z0-9]{5}", chip) and len(encoded) <= 8192)
+        require(variant in {"pair", "reverse", "sm", "dram", "read", "write"}, "Unknown metric combination")
+        require(variant not in chips[chip] and len(chips) <= 128, "Duplicate image or oversized catalog")
+        chips[chip][variant] = Image(bytes.fromhex(encoded), chip)
+    summary = re.fullmatch(rb"chips=(\d+) single_pass=(\d+) distinct=(\d+)", output.strip().split(b"\n")[-1])
+    require(summary and int(summary[2]) == len(chips) and "GA102" in chips, "Incomplete SDK catalog")
+    for chip, images in chips.items():
+        expected = {"pair", "reverse", "sm", "dram"}
+        if chip == "GA102":
+            expected.update(("read", "write"))
+        require(images.keys() == expected, f"Incomplete controls for {chip}")
+        require(images["pair"].data == images["reverse"].data, f"Order matters on {chip}")
+
+        def tags(variant):
+            return [(kind, tag) for kind, tag, _ in images[variant].sections()]
+
+        require(tags("dram") == [(1, 2)] and tags("sm") in ([(1, 2)], [(7, 7)]))
+        require(tags("pair") == sorted(set(tags("dram") + tags("sm"))), f"Section mismatch on {chip}")
+    return chips
+
+
+def report(chips):
+    for variant in ("pair", "sm", "dram"):
+        groups = defaultdict(list)
+        for chip, images in chips.items():
+            groups[images[variant].normalized()].append(chip)
+        print(f"variant={variant} chips={len(chips)} groups={len(groups)}")
+        if variant == "pair":
+            for data, names in groups.items():
+                sections = chips[names[0]][variant].sections()
+                tags = ",".join(f"{kind}/{tag}" for kind, tag, _ in sections)
+                print(f"bytes={len(data)} sections={tags} chips={','.join(names)}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("probe", type=Path, help="procglass_windows_pm_support.exe with its matching SDK on PATH")
+    parser.add_argument("--profile", type=Path, help="compare privately with the approved GA102 capture")
+    args = parser.parse_args()
+    try:
+        # The probe caps the catalog at 128 chips and each of the six possible images at 4 KiB.
+        result = subprocess.run([args.probe.resolve(), "--catalog-images"], stdout=subprocess.PIPE,
+                                check=True, timeout=60)
+        chips = catalog(result.stdout)
+        report(chips)
+        translation = compareFields(chips)
+        print("ga102_metric_controls=match")
+        if args.profile:
+            audit(args.profile, translation)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    main()

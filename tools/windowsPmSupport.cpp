@@ -24,6 +24,7 @@
 #include <iterator>
 #include <memory>
 #include <new>
+#include <span>
 #include <string_view>
 #include <thread>
 #include <utility>
@@ -53,6 +54,7 @@ bool anchor(const char* label, std::uint64_t& time) {
 }
 
 using Names = std::array<const char*, 2>;
+constexpr Names counters{"sm__thread_inst_executed_pred_on_realtime.sum", "dram__bytes.sum"};
 // The optional history check resolves the same LUID as the Windows
 // recorder. Raw sampling remains available on unqualified adapters.
 struct HistoryCheck {
@@ -330,10 +332,12 @@ struct Schedule {
 enum class ConfigError { unsupported, failure };
 using ConfigResult = std::expected<Schedule, ConfigError>;
 
-ConfigResult buildConfig(CUpti_Profiler_Host_Object* host, std::size_t ordinal, Sampling live) {
-    Names names{"sm__thread_inst_executed_pred_on_realtime.sum", "dram__bytes.sum"};
+ConfigResult buildConfig(CUpti_Profiler_Host_Object* host, std::size_t ordinal, Sampling live, Names names) {
+    if (live.enabled && names != counters)
+        return std::unexpected(ConfigError::failure);
+    const std::span requested{names.data(), names[1] ? names.size() : 1};
     bool deviceWide = true;
-    for (const auto* name : names) {
+    for (const auto* name : requested) {
         CUpti_Profiler_Host_GetMetricProperties_Params property{};
         property.structSize = CUpti_Profiler_Host_GetMetricProperties_Params_STRUCT_SIZE;
         property.pHostObject = host;
@@ -356,8 +360,8 @@ ConfigResult buildConfig(CUpti_Profiler_Host_Object* host, std::size_t ordinal, 
     CUpti_Profiler_Host_ConfigAddMetrics_Params metrics{};
     metrics.structSize = CUpti_Profiler_Host_ConfigAddMetrics_Params_STRUCT_SIZE;
     metrics.pHostObject = host;
-    metrics.ppMetricNames = names.data();
-    metrics.numMetrics = std::size(names);
+    metrics.ppMetricNames = requested.data();
+    metrics.numMetrics = requested.size();
     if (!report("add_metrics", cuptiProfilerHostConfigAddMetrics(&metrics)))
         return std::unexpected(ConfigError::failure);
     CUpti_Profiler_Host_GetConfigImageSize_Params size{};
@@ -390,7 +394,8 @@ ConfigResult buildConfig(CUpti_Profiler_Host_Object* host, std::size_t ordinal, 
     return Schedule{std::move(buffer), size.configImageSize};
 }
 
-ConfigResult configure(const char* chip, const std::uint8_t* availability, std::size_t ordinal, Sampling live) {
+ConfigResult configure(const char* chip, const std::uint8_t* availability, std::size_t ordinal, Sampling live,
+                       Names names = counters) {
     CUpti_Profiler_Host_Initialize_Params init{};
     init.structSize = CUpti_Profiler_Host_Initialize_Params_STRUCT_SIZE;
     init.profilerType = CUPTI_PROFILER_TYPE_PM_SAMPLING;
@@ -398,7 +403,7 @@ ConfigResult configure(const char* chip, const std::uint8_t* availability, std::
     init.pCounterAvailabilityImage = availability;
     if (!report("host_initialize", cuptiProfilerHostInitialize(&init)))
         return std::unexpected(ConfigError::failure);
-    auto result = buildConfig(init.pHostObject, ordinal, live);
+    auto result = buildConfig(init.pHostObject, ordinal, live, names);
     CUpti_Profiler_Host_Deinitialize_Params done{};
     done.structSize = CUpti_Profiler_Host_Deinitialize_Params_STRUCT_SIZE;
     done.pHostObject = init.pHostObject;
@@ -407,9 +412,37 @@ ConfigResult configure(const char* chip, const std::uint8_t* availability, std::
     return result;
 }
 
+// Send only host-generated images to the offline comparison tool through
+// its pipe. No adapter identity, availability data or driver program.
+bool sendImages(const char* chip, const Schedule& pair) {
+    const auto send = [chip](const char* variant, const Schedule& image) {
+        constexpr std::size_t limit = 4096;
+        if (image.size > limit)
+            return false;
+        constexpr char hex[] = "0123456789abcdef";
+        std::array<char, limit * 2 + 1> encoded{};
+        for (std::size_t i = 0; i < image.size; ++i) {
+            encoded[2 * i] = hex[image.bytes[i] >> 4];
+            encoded[2 * i + 1] = hex[image.bytes[i] & 15];
+        }
+        return std::printf("image %s %s %s\n", chip, variant, encoded.data()) > 0;
+    };
+    const auto control = [&](const char* variant, Names names) {
+        const auto image = configure(chip, nullptr, 0, {}, names);
+        return image && send(variant, *image);
+    };
+    if (!send("pair", pair) || !control("reverse", {counters[1], counters[0]}) || !control("sm", {counters[0]}) ||
+        !control("dram", {counters[1]}))
+        return false;
+    return std::string_view(chip) != "GA102" ||
+           (control("read", {"dram__bytes_read.sum"}) && control("write", {"dram__bytes_write.sum"}));
+}
+
 // Offline inventory only. A single-pass schedule establishes neither
 // hardware support for the timer nor compatibility with direct sampling.
-bool catalog() {
+bool catalog(bool images) {
+    if (images && GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) != FILE_TYPE_PIPE)
+        return false;
     CUpti_Profiler_Host_GetSupportedChips_Params list{};
     list.structSize = CUpti_Profiler_Host_GetSupportedChips_Params_STRUCT_SIZE;
     std::array<Schedule, 128> seen{};
@@ -431,6 +464,8 @@ bool catalog() {
         }
         const auto second = configure(name, nullptr, 0, {});
         if (!second || *first != *second)
+            return false;
+        if (images && !sendImages(name, *first))
             return false;
         ++accepted;
         const auto match = std::find(seen.begin(), seen.begin() + i, *first);
@@ -502,7 +537,9 @@ bool query(CUdevice device, std::size_t ordinal, Check check, Sampling live) {
 
 int main(int argc, char** argv) {
     if (argc == 2 && std::string_view(argv[1]) == "--catalog")
-        return catalog() ? 0 : 1;
+        return catalog(false) ? 0 : 1;
+    if (argc == 2 && std::string_view(argv[1]) == "--catalog-images")
+        return catalog(true) ? 0 : 1;
     const bool compare = argc == 2 && std::string_view(argv[1]) == "--compare-config";
     const bool metrics = argc == 2 && std::string_view(argv[1]) == "--metrics";
     const bool history = argc == 4 && std::string_view(argv[1]) == "--history";

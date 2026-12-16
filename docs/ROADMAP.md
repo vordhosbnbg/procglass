@@ -192,6 +192,8 @@ Establish whether the installed Windows driver can maintain two 100 ms device co
 
 **2026-12-16 · 0.18.16 · [Variable GA102 profiles](performance/nvidia-profile-portability.md#profiles-for-variable-ga102-layouts).** The generated desktop adapts requests, credits, rates and packet membership to enabled units. The read-only diagnostic lists NVIDIA devices and accepts a DXGI index. Four focused MSVC Release CTests passed including synthetic full, sparse and moved-unit layouts. On Windows 11 build 26200 the original RTX 3080 Ti and driver 616.64 passed a short live capture and reuse check. The Linux packet test passed on Windows Clang with the stub. Other boards, drivers and native Linux are unverified. Other chips need independent templates. CI, long runs and sleep were omitted.
 
+**2026-12-16 · 0.18.17 · [Offline schedule translation](performance/nvidia-profile-portability.md#offline-translation-of-counter-schedules).** CUPTI 13.4.58 produced seven normalized schedule groups for 27 chip names. Ten GA10x and AD10x chips share one schedule after removing two identity fields. Two complete records and 17 values per measured unit from the GA102 image, combined with the private template and recorded topology, reproduced 4,084 settings and 60 batches. The read-only selector control changed exactly 12 memory settings. Windows 11 x64 build 26200, MSVC headless Release passed two focused CTests and five synthetic Python checks passed. No live runs or CI. Other chips still need independent driver evidence. Desktop support is unchanged.
+
 **Completed group · Windows NVIDIA history (R-091 and R-092) · 2026-12-16 · 0.18.0**
 
 ### R-092 · Show precise Windows NVIDIA history with independent contributors
