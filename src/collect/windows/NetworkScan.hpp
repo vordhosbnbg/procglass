@@ -5,20 +5,12 @@
 
 namespace procglass::windows {
 namespace detail {
-struct NetworkCounters {
-    std::uint64_t received{}, sent{};
-    bool operator==(const NetworkCounters&) const = default;
-};
 enum class NetworkError { unavailable, denied, failed };
 using NetworkResult = std::expected<NetworkCounters, NetworkError>;
 [[nodiscard]] NetworkResult decodeNetworkCounters(unsigned build, long status, unsigned length, NetworkCounters data);
 [[nodiscard]] NetworkResult readNetworkCounters(void* handle);
 } // namespace detail
 
-struct NetworkTotal {
-    ProcessKey key;
-    detail::NetworkCounters bytes;
-};
 struct NetworkCoverage {
     unsigned denied{}, missing{}, opened{}, retained{}, reused{}, cachedDenials{};
     bool supported{};

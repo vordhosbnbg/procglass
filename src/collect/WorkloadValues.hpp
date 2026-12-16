@@ -14,6 +14,19 @@ struct ProcessDiskCharge {
     ProcessKey key;
     ProcessIo delta;
 };
+struct NetworkCounters {
+    std::uint64_t received{}, sent{};
+    bool operator==(const NetworkCounters&) const = default;
+};
+struct NetworkTotal {
+    ProcessKey key;
+    NetworkCounters bytes;
+};
+struct NetworkObservation {
+    Milliseconds boot{}, awake{};
+    std::span<const NetworkTotal> totals; // Sorted by lifetime, including measured zeroes.
+    unsigned denied{}, missing{};
+};
 struct ProcessObservation {
     static constexpr unsigned limit = 2048;
     ProcessKey key;

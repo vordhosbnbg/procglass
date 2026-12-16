@@ -104,6 +104,115 @@ bool processJoin() {
     return history.retiredSubjects() == 5 && history.slots() == 5 && history.frame(1).samples.size() == 4;
 }
 
+bool networkHistory() {
+    AttributionCapture capture(10000000, 12, ProcessGrouping::explicitBoundaries);
+    std::array tasks{proc(1, 0, "job"), proc(2, 1, "worker"), proc(3, 0, "other")};
+    std::array counters{NetworkTotal{tasks[0].key, {}}, NetworkTotal{tasks[1].key, {10, 20}},
+                        NetworkTotal{tasks[2].key, {100, 200}}};
+    AttributionInput input{tasks, {.processScan = true, .source = WorkloadCounterSource::windows}, {}, {}, 100ms};
+    const auto observe = [&](Milliseconds t, Milliseconds network, unsigned denied = 0) {
+        input.network = NetworkObservation{network, network, std::span(counters).subspan(denied), denied};
+        capture.observe(t, t, input);
+    };
+    const auto& work = capture.history();
+    observe(0ms, 3ms);
+    counters[1].bytes.sent += 200;
+    counters[2].bytes.received += 150;
+    observe(100ms, 103ms);
+    counters[2].bytes.received += 250;
+    observe(200ms, 228ms);
+    WorkloadHistory saved;
+    work.publishTo(saved);
+    const auto* first = saved.network().at(102ms);
+    const auto* second = saved.network().at(103ms);
+    if (!first || !second || saved.network().at(2ms) || saved.network().at(228ms) || first->begin != 3ms ||
+        first->end != 103ms || first->partial() || first->measured != 3 || first->count != 2 || second->end != 228ms ||
+        second->count != 1)
+        return false;
+    const auto job = saved.metadata(find(saved, 1, 1)->subject).ref;
+    const auto worker = find(saved, 1, 2)->subject;
+    const auto other = saved.metadata(find(saved, 1, 3)->subject).ref;
+    HoverContributors hover;
+    const auto& jobs = hover.prepareNetwork(saved, *first);
+    if (jobs.count != 2 || jobs.ranked[0].subject != job || jobs.ranked[0].amount != 2000 ||
+        hover.busiestMember(job.slot) != worker ||
+        hover.prepareNetwork(saved, *first, job).ranked[0].subject.slot != worker ||
+        hover.prepareNetwork(saved, *second).ranked[0].subject != other ||
+        hover.prepare(saved, saved.frame(1), {.resource = Resource::network, .device = 0}).measured)
+        return false;
+    WorkloadRanking ranking;
+    HardwareHistory hardware(8);
+    const auto rank = [&](const WorkloadHistory& source, Milliseconds from, Milliseconds to) {
+        ranking.prepare(source, hardware, 1s, from, to, Resource::network, primaryIoDevice, IoScope::allInterfaces);
+    };
+    rank(saved, 102ms, 102ms);
+    if (ranking.rows().size() != 2 || ranking.rows()[0].subject != job || ranking.rows()[0].amount != 2000)
+        return false;
+    rank(saved, 103ms, 103ms);
+    if (ranking.rows().size() != 1 || ranking.rows()[0].subject != other || ranking.rows()[0].amount != 2000)
+        return false;
+    rank(saved, 53ms, 203ms);
+    if (ranking.rows().size() != 2 || ranking.rows()[0].amount != 275 || ranking.rows()[1].amount != 100 ||
+        ranking.observed() != 150ms || ranking.partialTransfers() || std::isfinite(ranking.machine()))
+        return false;
+    ranking.prepare(saved, hardware, 1s, 53ms, 203ms, Resource::network, 0);
+    if (!ranking.rows().empty() || ranking.observed().count())
+        return false;
+    counters[1].bytes.sent = 0;
+    ++tasks[2].key.started;
+    counters[2].key = tasks[2].key;
+    observe(300ms, 303ms, 1);
+    const auto* lost = work.network().at(280ms);
+    if (!lost || lost->denied != 1 || lost->missing != 3 || lost->measured ||
+        hover.prepareNetwork(work, *lost).measured)
+        return false;
+    observe(400ms, 403ms, 1);
+    const auto* idle = work.network().at(380ms);
+    if (!idle || !idle->partial() || idle->measured != 2 || idle->count || !hover.prepareNetwork(work, *idle).measured)
+        return false;
+    input.network.reset();
+    capture.observe(500ms, 500ms, input);
+    observe(600ms, 604ms);
+    counters[1].bytes.sent += 1000;
+    input.network = NetworkObservation{704ms, 604ms, counters};
+    capture.observe(700ms, 700ms, input);
+    rank(work, 3ms, 704ms);
+    return ranking.observed() == 325ms && ranking.partialTransfers() && !work.network().at(405ms) &&
+           !work.network().at(675ms) && saved.charges(*first)[0][0].sent == 2000;
+}
+
+bool networkWrap() {
+    WorkloadHistory work(1), delayed;
+    work.beginFrame(0ms, 1ms);
+    std::array<NetworkCharge, 32> rows;
+    for (auto& row : rows) {
+        const auto slot = work.create(SubjectKind::process, noSubject, LaneBoundary::root);
+        work.record(WorkSample{slot});
+        row = {slot, 5, 0};
+    }
+    const auto original = work.metadata(rows.front().subject).ref;
+    for (unsigned i = 0; i <= WorkloadHistory::networkChargeLimit / rows.size(); ++i) {
+        rows[0].sent = i;
+        if (!work.recordNetwork({.begin = i * 100ms, .end = (i + 1) * 100ms, .measured = 32}, rows))
+            return false;
+        if (i == 1) {
+            work.publishTo(delayed);
+            work.beginFrame(100ms, 200ms);
+        }
+    }
+    const auto* old = delayed.network().at(50ms);
+    const auto* newest = work.network().at(204850ms);
+    if (!old || !newest || work.network().at(50ms) || !work.network().at(150ms) ||
+        work.charges(*newest)[0][0].sent != 2048 || delayed.charges(*old)[0][0].sent != 0 ||
+        work.recordNetwork({.begin = 204850ms, .end = 205000ms, .measured = 32}, rows))
+        return false;
+    work.advance(300150ms);
+    if (work.network().at(149ms) || !work.network().at(150ms) || work.network().at(150ms)->begin != 150ms)
+        return false;
+    work.advance(550s);
+    return !work.contains(original) && delayed.contains(original) && delayed.network().at(50ms) == old;
+}
+
 bool windowsDiskCharges() {
     AttributionCapture capture(10000000, 12, ProcessGrouping::explicitBoundaries);
     std::array tasks{proc(1, 0, "job"), proc(2, 1, "worker"), proc(3, 0, "other")};
@@ -601,6 +710,10 @@ bool schedulerContinuity() {
 }
 } // namespace
 int main() {
+    if (!networkHistory() || !networkWrap()) {
+        std::fputs("Network charges lost their independent timing, scope, coverage, or owner\n", stderr);
+        return 1;
+    }
     if (!windowsDiskCharges()) {
         std::fputs("Windows process disk charges lost scope, coverage, or lifetime identity\n", stderr);
         return 1;

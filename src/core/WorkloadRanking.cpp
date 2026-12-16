@@ -57,6 +57,8 @@ const ContributorList& HoverContributors::prepare(const WorkloadHistory& work, c
     scope_ = scope;
     list_ = {};
     leaders_.clear();
+    if (scope.io == IoScope::allInterfaces)
+        return list_; // Independent windows require a NetworkFrame.
     const bool charges = scope.io == IoScope::allDisks;
     if (charges) {
         if (scope.resource != Resource::disk || scope.device != primaryIoDevice || !frame.coverage.diskCharges)
@@ -132,6 +134,54 @@ const ContributorList& HoverContributors::prepare(const WorkloadHistory& work, c
             list_.add({work.metadata(slot).ref, totals_[slot]});
     return list_;
 }
+const ContributorList& HoverContributors::prepareNetwork(const WorkloadHistory& work, const NetworkFrame& frame,
+                                                         SubjectRef lane) {
+    const ContributorScope scope{.resource = Resource::network, .lane = lane, .io = IoScope::allInterfaces};
+    if (history_ == &work && revision_ == work.publicationId() && frameId_ == frame.id && scope_ == scope)
+        return list_;
+    history_ = &work;
+    revision_ = work.publicationId();
+    frameId_ = frame.id;
+    scope_ = scope;
+    list_ = {};
+    leaders_.clear();
+    if (lane.serial && !work.contains(lane))
+        return list_;
+    list_.measured = !lane.serial && frame.measured;
+    list_.partial = frame.partial();
+    list_.omitted = frame.omitted;
+    if (!lane.serial) {
+        totals_.assign(work.slots(), 0);
+        leaders_.assign(work.slots(), {});
+    }
+    const auto parts = work.charges(frame);
+    const auto rate = [&](unsigned i) {
+        return (i < parts[0].size() ? parts[0][i] : parts[1][i - parts[0].size()]).rate();
+    };
+    static_assert(WorkloadHistory::samplesPerFrame <= UINT16_MAX);
+    std::uint16_t index{};
+    for (const auto part : parts)
+        for (const auto& charge : part) {
+            const auto& m = work.metadata(charge.subject);
+            if (lane.serial) {
+                if (m.lane == lane.slot)
+                    list_.add({m.ref, charge.rate()});
+            } else {
+                totals_[m.lane] += charge.rate();
+                auto& leader = leaders_[m.lane];
+                if (leader.subject == noSubject ||
+                    ranksBefore({m.ref, charge.rate()}, {work.metadata(leader.subject).ref, rate(leader.sample)}))
+                    leader = {charge.subject, index};
+            }
+            ++index;
+        }
+    if (!lane.serial)
+        for (SubjectSlot slot = 0; slot < totals_.size(); ++slot)
+            if (totals_[slot] > 0)
+                list_.add({work.metadata(slot).ref, totals_[slot]});
+    return list_;
+}
+
 const ContributorList& HoverContributors::prepareDevice(const WorkloadHistory& work, const DeviceWorkFrame& frame,
                                                         ContributorScope scope, ClientMetric metric) {
     // The two GPU signals have the same timestamp and lifetime checks. Rank them in
@@ -178,8 +228,9 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
     // A selection uses one accounting source. Never add unit and process bytes for the same disk.
     bool transfers = false;
     const bool charges = io == IoScope::allDisks;
+    const bool network = io == IoScope::allInterfaces;
     const bool point = from == to;
-    if (!charges && (resource == Resource::disk || resource == Resource::network)) {
+    if (io == IoScope::device && (resource == Resource::disk || resource == Resource::network)) {
         for (std::size_t i = 0; i < work.frameCount(); ++i) {
             const auto& frame = work.frame(i);
             if (frame.end > from && (from == to ? frame.begin <= from : frame.begin < to) &&
@@ -201,7 +252,12 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
     requestedTo_ = to;
     resource_ = resource;
     const auto kind = transfers || charges ? SubjectKind::process : contributorKind(work, {resource});
-    if (from == to) {
+    if (point && network) {
+        if (const auto* frame = work.network().at(from)) {
+            from = frame->begin;
+            to = frame->end;
+        }
+    } else if (point) {
         if (const auto* frame = work.at(from, kind)) {
             from = frame->begin;
             to = frame->end;
@@ -225,12 +281,28 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
     }
     totals_.assign(work.slots(), 0);
     if (to <= from || usesGpuAdapter(resource) ||
+        (network && (resource != Resource::network || device != primaryIoDevice)) ||
         (charges && (resource != Resource::disk || device != primaryIoDevice)) ||
-        (!transfers && !charges &&
+        (!transfers && io == IoScope::device &&
          (resource == Resource::network ||
           (resource == Resource::disk && (device != primaryIoDevice || work.hasWindowsProcesses())))))
         return;
-    for (std::size_t i = 0; i < work.frameCount(kind); ++i) {
+    if (network) {
+        for (auto part : work.network().intervals(from, to))
+            for (const auto& frame : part) {
+                const auto overlap = std::min(to, frame.end) - std::max(from, frame.begin);
+                partial_ |= frame.partial();
+                if (!frame.measured)
+                    continue;
+                observed_ += overlap;
+                const auto weight = point ? 1. : overlap.count() / 1000.;
+                for (auto values : work.charges(frame))
+                    for (const auto& charge : values)
+                        totals_[owners_[charge.subject]] += charge.rate() * weight;
+            }
+        partial_ |= observed_ < to - from;
+    }
+    for (std::size_t i = 0; !network && i < work.frameCount(kind); ++i) {
         const auto& f = work.frame(i, kind);
         const auto overlap = std::min(to, f.end) - std::max(from, f.begin);
         if (overlap.count() <= 0)
@@ -241,10 +313,10 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
                 continue;
             observed_ += overlap;
             const auto slot = coverage.slot(resource, device);
-            const bool network = resource == Resource::network;
-            partial_ |= (network ? coverage.partialInterfaces : coverage.partialDisks)[slot];
+            const bool nic = resource == Resource::network;
+            partial_ |= (nic ? coverage.partialInterfaces : coverage.partialDisks)[slot];
             for (const auto& pair : f.transfers)
-                if (pair.network == network && pair.device == slot && owners_[pair.subject] != noSubject)
+                if (pair.network == nic && pair.device == slot && owners_[pair.subject] != noSubject)
                     totals_[owners_[pair.subject]] += pair.rate() * (overlap.count() / 1000.);
             continue;
         }

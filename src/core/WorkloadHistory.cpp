@@ -125,7 +125,8 @@ void WorkloadHistory::FrameSeries::reserveTransfers(std::size_t count) {
 void WorkloadHistory::reserveProcessSamples(std::size_t count) {
     processes_.reserveSamples(std::min<std::size_t>(count, samplesPerFrame));
 }
-void WorkloadHistory::DeviceSeries::publishTo(DeviceSeries& destination) const {
+template <class Frame, class Value>
+void WorkloadHistory::ObservationSeries<Frame, Value>::publishTo(ObservationSeries& destination) const {
     const auto retained = frames.intervals();
     if (!retained[0].empty() && !values.empty()) {
         const auto first = retained[0].front().firstSample;
@@ -151,6 +152,7 @@ unsigned WorkloadHistory::publishTo(WorkloadHistory& destination) const {
     const auto copied = processes_.publishTo(destination.processes_) + services_.publishTo(destination.services_);
     for (std::size_t i = 0; i < deviceClients_.size(); ++i)
         deviceClients_[i].publishTo(destination.deviceClients_[i]);
+    network_.publishTo(destination.network_);
     destination.latest_ = latest_;
     destination.publicationId_ = publicationId_;
     destination.nextSerial_ = nextSerial_;
@@ -225,7 +227,9 @@ void WorkloadHistory::expire(FrameSeries& series, Milliseconds cutoff) {
         first.begin = std::max(first.begin, cutoff);
     }
 }
-void WorkloadHistory::expire(DeviceSeries& series, Microseconds cutoff, std::uint64_t valueFloor) {
+template <class Frame, class Value>
+void WorkloadHistory::expire(ObservationSeries<Frame, Value>& series, decltype(Frame::begin) cutoff,
+                             std::uint64_t valueFloor) {
     for (;;) {
         const auto frames = series.frames.intervals()[0];
         if (frames.empty())
@@ -254,6 +258,12 @@ void WorkloadHistory::advance(Milliseconds time) {
     latest_ = time;
     const auto cutoff = latest_ - retention;
     bool changed = false;
+    const auto network = network_.frames.intervals()[0];
+    if (!network.empty() && network.front().begin < cutoff) {
+        expire(network_, cutoff);
+        network_.frames.discardBefore(cutoff);
+        changed = true;
+    }
     for (auto* series : {&processes_, &services_})
         if (series->count && series->frame(0).begin < cutoff) {
             expire(*series, cutoff);
@@ -286,6 +296,52 @@ void WorkloadHistory::beginFrame(Milliseconds begin, Milliseconds end, SubjectKi
     latest.begin = std::min(end, std::max(begin, cutoff));
     latest.end = end;
     latest.coverage = {};
+}
+bool WorkloadHistory::recordNetwork(NetworkFrame frame, std::span<const NetworkCharge> charges) {
+    auto& series = network_;
+    const auto parts = series.frames.intervals();
+    const auto tail = parts[1].empty() ? parts[0] : parts[1];
+    frame.begin = std::max(frame.begin, latest_ - retention);
+    if (frame.begin < Milliseconds::zero() || frame.end <= frame.begin ||
+        (!tail.empty() && frame.begin < tail.back().end) || charges.size() > frame.measured)
+        return false;
+    // Validate before expiring old frames. The process samples own these slots
+    // until the new interval acquires its own references.
+    const auto count = std::min<std::size_t>(samplesPerFrame, charges.size());
+    for (const auto& charge : charges.first(count))
+        if (charge.subject >= subjects_.size() || !subjects_[charge.subject].ref.serial ||
+            subjects_[charge.subject].kind != SubjectKind::process)
+            return false;
+    if (!series.frames.capacity())
+        series.frames.ensureCapacity(fastFrameLimit);
+    if (series.values.empty() && !charges.empty())
+        series.values.resize(networkChargeLimit);
+    frame.omitted += static_cast<unsigned>(charges.size() - count);
+    frame.count = static_cast<unsigned>(count);
+    frame.firstSample = series.nextValue;
+    for (const auto& charge : charges.first(count))
+        ++references_[charge.subject];
+    const auto past = series.nextValue + count;
+    expire(series, latest_ - retention, past - std::min<std::uint64_t>(past, networkChargeLimit));
+    const auto retained = series.frames.intervals();
+    if (retained[0].size() + retained[1].size() == series.frames.capacity())
+        expire(series, retained[0].front().end);
+    frame.id = nextPublication();
+    if (!series.frames.append(frame)) {
+        for (const auto& charge : charges.first(count))
+            release(charge.subject);
+        return false;
+    }
+    std::size_t index{};
+    for (auto part : ringValues(std::span(series.values), series.nextValue, count))
+        for (auto& value : part)
+            value = charges[index++];
+    series.nextValue = past;
+    publicationId_ = frame.id;
+    return true;
+}
+std::array<std::span<const NetworkCharge>, 2> WorkloadHistory::charges(const NetworkFrame& frame) const {
+    return ringValues(std::span(network_.values), frame.firstSample, frame.count);
 }
 bool WorkloadHistory::recordClients(Resource resource, std::size_t device, Microseconds time,
                                     std::span<const DeviceClientValue> values, bool available, bool complete,

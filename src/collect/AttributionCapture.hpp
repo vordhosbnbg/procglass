@@ -37,6 +37,7 @@ struct AttributionInput {
     std::span<const ProcessExit> exits{};
     // Sorted, unique lifetimes, including measured zeroes. Missing rows have no delta.
     std::span<const ProcessDiskCharge> diskCharges{};
+    std::optional<NetworkObservation> network{};
 };
 struct ServiceAttributionInput {
     std::span<const CgroupObservation> groups;
@@ -101,6 +102,7 @@ class AttributionCapture {
     void subtractGroupCounter(double WorkSample::* counter);
     void diskSamples(const ServiceAttributionInput& input, double seconds);
     void transferSamples(const AttributionInput& input, double seconds);
+    void networkSamples(const AttributionInput& input, bool contiguous);
     void gpuSamples(const AttributionInput& input);
     void groupSamples(const ServiceAttributionInput& input, double seconds);
     WorkloadHistory history_;
@@ -110,6 +112,9 @@ class AttributionCapture {
     std::uint64_t retiredAtPrune_{};
     std::vector<TransferCounter> previousTransfers_;
     TransferScan previousScan_;
+    std::vector<NetworkTotal> priorNetwork_;
+    std::vector<NetworkCharge> charges_;
+    Milliseconds networkBoot_{-1}, networkAwake_{-1};
     std::vector<GroupNode> groupNodes_;
     std::vector<ProcessState> previousProcesses_, currentProcesses_;
     std::vector<GroupState> previousGroups_, currentGroups_;

@@ -232,6 +232,65 @@ void AttributionCapture::processSamples(const AttributionInput& input, double se
     previousProcesses_.swap(currentProcesses_);
 }
 
+void AttributionCapture::networkSamples(const AttributionInput& input, bool contiguous) {
+    using namespace std::chrono_literals;
+    if (!input.network || !input.coverage.processScan || input.network->totals.size() > ProcessObservation::limit) {
+        priorNetwork_.clear();
+        networkBoot_ = -1ms;
+        return;
+    }
+    const auto& now = *input.network;
+    if (priorNetwork_.capacity() < ProcessObservation::limit) {
+        priorNetwork_.reserve(ProcessObservation::limit);
+        charges_.reserve(ProcessObservation::limit);
+    }
+    const auto elapsed = now.boot - networkBoot_;
+    if (contiguous && networkBoot_ >= 0ms && elapsed > 0ms && now.awake >= networkAwake_ &&
+        continuous(elapsed, now.awake - networkAwake_, input.period)) {
+        NetworkFrame frame{.begin = networkBoot_,
+                           .end = now.boot,
+                           .denied = now.denied,
+                           .missing = now.missing + input.coverage.missedProcesses,
+                           .omitted = history_.coverage().omitted};
+        const auto seconds = elapsed.count() / 1000.;
+        charges_.clear();
+        auto prior = priorNetwork_.begin();
+        // processSamples has already swapped in the current lifetime catalogue.
+        auto live = previousProcesses_.begin();
+        for (const auto& total : now.totals) {
+            while (prior != priorNetwork_.end() && prior->key < total.key)
+                ++prior;
+            while (live != previousProcesses_.end() && live->key < total.key)
+                ++live;
+            if (prior == priorNetwork_.end() || prior->key != total.key || live == previousProcesses_.end() ||
+                live->key != total.key || total.bytes.received < prior->bytes.received ||
+                total.bytes.sent < prior->bytes.sent) {
+                ++frame.missing;
+                continue;
+            }
+            ++frame.measured;
+            const auto received = total.bytes.received - prior->bytes.received;
+            const auto sent = total.bytes.sent - prior->bytes.sent;
+            if (received || sent)
+                charges_.push_back(
+                    {live->ref.slot, static_cast<double>(received) / seconds, static_cast<double>(sent) / seconds});
+        }
+        // A disappearing lifetime has no final network reading. Do not count
+        // a still-live but denied process a second time as a disappearance.
+        live = previousProcesses_.begin();
+        for (const auto& previous : priorNetwork_) {
+            while (live != previousProcesses_.end() && live->key < previous.key)
+                ++live;
+            if (live == previousProcesses_.end() || live->key != previous.key)
+                ++frame.missing;
+        }
+        (void)history_.recordNetwork(frame, charges_);
+    }
+    priorNetwork_.assign(now.totals.begin(), now.totals.end());
+    networkBoot_ = now.boot;
+    networkAwake_ = now.awake;
+}
+
 void AttributionCapture::transferSamples(const AttributionInput& input, double seconds) {
     const auto& scan = input.transfers;
     if (scan.counters.size() > TransferScan::limit || (!scan.disks.any() && !scan.interfaces.any())) {
@@ -505,6 +564,8 @@ void AttributionCapture::observe(Milliseconds boot, Milliseconds awake, const At
     }
     const double seconds = contiguous ? elapsed.count() / 1000.0 : 0;
     processSamples(input, seconds);
+    if (input.network || networkBoot_.count() >= 0)
+        networkSamples(input, contiguous);
     transferSamples(input, seconds);
     resolveRetainedInvocations(input.resolvedInvocations);
     if (seconds > 0 && input.gpuClients && input.coverage.processScan)

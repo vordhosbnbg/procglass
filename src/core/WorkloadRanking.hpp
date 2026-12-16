@@ -4,7 +4,7 @@
 
 namespace procglass {
 enum class ClientMetric { primary, memoryActivity };
-enum class IoScope { device, allDisks };
+enum class IoScope { device, allDisks, allInterfaces };
 struct ContributorScope {
     Resource resource{};
     SubjectRef lane{}, member{};
@@ -22,6 +22,7 @@ struct ContributorScope {
 class HoverContributors {
   public:
     const ContributorList& prepare(const WorkloadHistory& work, const WorkFrame& frame, ContributorScope scope);
+    const ContributorList& prepareNetwork(const WorkloadHistory& work, const NetworkFrame& frame, SubjectRef lane = {});
     const ContributorList& prepareDevice(const WorkloadHistory& work, const DeviceWorkFrame& frame,
                                          ContributorScope scope, ClientMetric metric = ClientMetric::primary);
     // Only grouped CPU and transfer rows have a distinct busiest member. Other rows describe themselves.

@@ -435,7 +435,7 @@ bool checkProcesses(windows::ProcessReader reader) {
 
     windows::NetworkScan network;
     const auto totals = network.read(scan.processes(), 150ms);
-    if (network.coverage().supported && !std::ranges::contains(totals, key, &windows::NetworkTotal::key))
+    if (network.coverage().supported && !std::ranges::contains(totals, key, &NetworkTotal::key))
         return false;
     std::array<ProcessKey, windows::ProcessScan::limit> previousKeys{};
     unsigned stableChecks{};
@@ -478,7 +478,7 @@ bool checkProcesses(windows::ProcessReader reader) {
     Sleep(30);
     SetEvent(fixture.stop.get());
     if (WaitForSingleObject(fixture.process.get(), 5000) != WAIT_OBJECT_0 ||
-        std::ranges::contains(network.read(scan.processes(), 4s), key, &windows::NetworkTotal::key) || !scan.sample() ||
+        std::ranges::contains(network.read(scan.processes(), 4s), key, &NetworkTotal::key) || !scan.sample() ||
         find(scan, key.pid) || !GetProcessTimes(fixture.process.get(), &created, &exited, &kernel, &user))
         return false;
     const auto exits = scan.exits();

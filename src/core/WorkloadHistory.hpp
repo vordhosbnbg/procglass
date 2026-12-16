@@ -81,6 +81,23 @@ struct DeviceWorkObservation {
     const DeviceWorkFrame* reading{};
     const DeviceWorkFrame* next{};
 };
+// Process network counters cover all interfaces, including loopback. Keep them
+// on their own observation clock and out of the selected-device transfer table.
+struct NetworkCharge {
+    SubjectSlot subject{noSubject};
+    double received{}, sent{}; // Bytes per second, only for active lifetimes.
+    [[nodiscard]] double rate() const {
+        return received + sent;
+    }
+};
+struct NetworkFrame {
+    Milliseconds begin{}, end{};
+    std::uint64_t id{}, firstSample{};
+    unsigned count{}, measured{}, denied{}, missing{}, omitted{};
+    [[nodiscard]] bool partial() const {
+        return denied || missing || omitted;
+    }
+};
 enum class WorkloadCounterSource { procfs, bpf, missing, scheduler, windows };
 struct TransferCoverage {
     using Mask = std::bitset<DeviceNames::maxIoDevices>;
@@ -135,6 +152,7 @@ class WorkloadHistory {
     static constexpr unsigned catalogLimit = 6144, frameLimit = 76, samplesPerFrame = 3072;
     static constexpr Milliseconds retention = std::chrono::minutes(5);
     static constexpr unsigned fastFrameLimit = 3001, transfersPerFrame = 256;
+    static constexpr unsigned networkChargeLimit = 65536;
     explicit WorkloadHistory(unsigned capacity = frameLimit, unsigned serviceCapacity = frameLimit);
     [[nodiscard]] bool hasWindowsProcesses() const {
         return frameCount() && frame(frameCount() - 1).coverage.source == WorkloadCounterSource::windows;
@@ -154,6 +172,11 @@ class WorkloadHistory {
     void record(WorkSample sample);
     void record(DeviceContributors contributors);
     void recordTransfer(ProcessTransfer transfer);
+    [[nodiscard]] bool recordNetwork(NetworkFrame frame, std::span<const NetworkCharge> charges);
+    [[nodiscard]] const IntervalRing<NetworkFrame>& network() const {
+        return network_.frames;
+    }
+    [[nodiscard]] std::array<std::span<const NetworkCharge>, 2> charges(const NetworkFrame& frame) const;
     [[nodiscard]] bool recordClients(Resource resource, std::size_t device, Microseconds time,
                                      std::span<const DeviceClientValue> values, bool available, bool complete,
                                      unsigned omitted = 0);
@@ -201,12 +224,13 @@ class WorkloadHistory {
         }
         unsigned publishTo(FrameSeries& destination) const;
     };
-    struct DeviceSeries {
-        IntervalRing<DeviceWorkFrame> frames{0};
-        std::vector<DeviceClientValue> values;
+    template <class Frame, class Value> struct ObservationSeries {
+        IntervalRing<Frame> frames{0};
+        std::vector<Value> values;
         std::uint64_t nextValue{};
-        void publishTo(DeviceSeries& destination) const;
+        void publishTo(ObservationSeries& destination) const;
     };
+    using DeviceSeries = ObservationSeries<DeviceWorkFrame, DeviceClientValue>;
     // Copies can share the identity of a completed scan. Editing the copied scan forks it.
     struct ActiveWriter {
         bool owned{};
@@ -221,7 +245,8 @@ class WorkloadHistory {
     [[nodiscard]] WorkFrame& currentFrame();
     void identifyFrame(WorkFrame& frame);
     void expire(FrameSeries& series, Milliseconds cutoff);
-    void expire(DeviceSeries& series, Microseconds cutoff, std::uint64_t valueFloor = 0);
+    template <class Frame, class Value>
+    void expire(ObservationSeries<Frame, Value>& series, decltype(Frame::begin) cutoff, std::uint64_t valueFloor = 0);
     void removeOldest(FrameSeries& series);
     void release(SubjectSlot slot);
     std::vector<SubjectInfo> subjects_;
@@ -229,6 +254,7 @@ class WorkloadHistory {
     std::vector<SubjectSlot> free_;
     FrameSeries processes_, services_;
     std::array<DeviceSeries, 2 * GpuPercentages::capacity> deviceClients_;
+    ObservationSeries<NetworkFrame, NetworkCharge> network_;
     SubjectKind writing_{SubjectKind::process};
     unsigned serviceCapacity_{};
     Milliseconds latest_{};
