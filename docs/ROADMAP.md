@@ -102,6 +102,8 @@ Expose 100 ms attribution in Settings and retain the economical 500 ms option. K
 
 **Whole-process checks 2026-12-16 · 0.16.60** The [native reader](../tools/windowsHistoryProbe.cpp) now compares CPU time over the full scan with held handles and checks point, range and hover worker agreement for both controlled jobs, even when unrelated jobs lead the machine. At 100 ms all 3,000 CPU-time pairs matched on Windows Clang headless Release. CPU time identified the expected job and worker in 2,966 intervals, cycles in 3,000. Windows Clang Debug 36/36, Release 37/37, MSVC package 36/36 and the three headless presets 26/26 each passed. All six built the probe. Linux was unavailable.
 
+**CPU-time audit 2026-12-16 · 0.16.60** Both worker handles [matched all whole-process time and cycle readings](performance/windows.md#whole-process-cpu-time-and-controlled-jobs) on Windows Clang headless Release. The 500 ms job comparison found 19 false leads when equal tick counts were summed as floating-point rates. Removing these leaves 495/600 unique expected CPU-time selections. Cycle, RAM, disk and TCP checked 600/600 at 500 ms and 3,000/3,000 at 100 ms. The rounding correction follows separately.
+
 ### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
 
 **Depends on** R-073. **Area** Windows GPU counter qualification.

@@ -353,6 +353,21 @@ Windows Clang Release 0.16.59 on the same host. A [reverse-order pass](windows-c
 
 After first publication the sampler used 52.61 MiB at 500 ms and 118.31 MiB at 100 ms, compared with [52.43 and 118.1 MiB on 0.16.53](#desktop-cost-after-reserving-wddm-buffers). Unopened idle tray private memory rose from 43.77 to 76.94 MiB when switching from 500 to 100 ms in separate launches. Idle CPU cost was 30.9 versus 65.6 ms/s. All visible trials submitted about 120 frames/s. The range of build times and run-to-run CPU variation limit any claim about the incremental cost of cycle accounting. Keep 500 ms as the default for resident monitoring and offer 100 ms for resolving adjacent bursts.
 
+### Whole-process CPU time and controlled jobs
+
+Windows Clang headless Release 0.16.60, build 26200. The [100 ms](windows-mixed-100ms-0.16.60.csv.gz) and [500 ms](windows-mixed-500ms-0.16.60.csv.gz) runs checked [the mixed workload](#scheduled-bursts-over-five-minutes) with an additional independent reading of CPU time on the same held handles as the cycle reference. The controller took the readings between bursts. Both jobs’ whole-process CPU-time deltas matched exactly on all 3,000 and 600 scans. The 100 ms run had six whole-process ties. At 500 ms there were 38 whole-process ties, and twice the worker with two pulses recorded more CPU time than the worker with three. These counters include activity outside the timed pulse. The comparison cannot retroactively resolve the two reversed pairs from 0.16.59.
+
+The new selection masks cover CPU time, working sets, disk and network in bits 0–3. Require the active job to lead its controlled peer in point and range queries and the expected worker to lead its job without a tie in both queries and hover. For 500 ms, compare the job with three of the five pulses with its peer. For the working set, check the last active job on the next scan. The logs include whole-process time references, total job CPU ticks and the largest individual CPU count in the same job other than the pulse worker.
+
+| Period | Correct CPU job and worker | Job ties | Other job higher | Worker ties within a winning job | Another worker higher | Correct cycles, working set, disk and network, each |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 ms | 2,966/3,000 | 25 | 0 | 8 | 1 | 3,000/3,000 |
+| 500 ms | 495/600 | 63 | 42 | 0 | 0 | 600/600 |
+
+An independent sum of the 100 ns counts caught a rounding error. At 500 ms the old rankings broke 19 exact job ties, nine in favor of the active job and ten in favor of its peer. The table excludes all 19 false leads. The analysis script reports them separately. Counting the selection flags alone would have given the active job 504 wins.
+
+Both recordings bracketed every pulse and retained 300,000 ms. Process delivery p50 / p95 / p99 was 9 / 18 / 20 ms at 100 ms and 12 / 20 / 22 ms at 500 ms. There were 21 and 15 partial CPU and cycle scans, 123 and 58 partial working-set and disk scans, and partial network coverage throughout. No hardware or process deadlines were missed. Every controlled dedicated-memory difference matched. After worker exit, all 2,996 and 598 surviving process frames passed the comparisons. Device busy time still used about 200 ms per observation and all 300 one-second engine observations in each trial were partial.
+
 ## Device attribution
 
 R-082 source check on Windows 11 x64, 2026-12-15. The local `typeperf -q` inventory included Process V2 I/O byte rates, physical disk rates and network interface counters. None of those counters identifies both a process lifetime and a physical disk or interface. The live monitor leaves the contributor lists unavailable.
