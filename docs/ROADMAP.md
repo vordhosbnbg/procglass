@@ -114,6 +114,8 @@ Expose 100 ms attribution in Settings and retain the economical 500 ms option. K
 
 **Five-minute and cost repeats 2026-12-16 · 0.16.63** [Clang headless Release](performance/windows.md#five-minutes-with-independent-wddm-polling) matched the controlled cycle, working-set, disk, TCP and dedicated-memory winners on all 3,000 and 600 intervals. Two fast VRAM differences exceeded 64 MiB by 80 and 44 KiB. CPU time selected 2,960 and 539 unique expected job and worker pairs. Network and engine coverage remained partial. Across [six R-005 modes](performance/windows.md#cost-with-independent-wddm-polling) in Clang Release, none of 1,725 GPU requests overran a scan. Keep 500 ms as default for lower memory and fewer requests. The six passing Windows suites above apply. Linux checks and the R-087 and R-088 limits remain open.
 
+**Desktop repeat 2026-12-16 · 0.16.63** Both [310-second Clang Release trials](performance/windows.md#reopening-with-independent-wddm-polling) on build 26200 retained 300,000 ms of CPU coverage after worker exit. The restored pins and neighboring intervals passed all 36 checks across the two cadences. Real Vulkan rendering used simulated shell callbacks. The six passing Windows suites above apply. Native driver reset, physical suspend, remote and multi-adapter traffic, older Windows builds, 100 ms GPU execution and Linux validation remain open.
+
 ### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
 
 **Depends on** R-073. **Area** Windows GPU counter qualification.

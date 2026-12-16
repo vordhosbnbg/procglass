@@ -431,6 +431,17 @@ The controlled jobs and workers ranked correctly in all 3,000 and 600 cycle, wor
 
 Both held handles matched the recorder’s CPU time and cycles on every process interval. At 100 ms, CPU time alone selected 2,960 unique expected job and worker pairs, with 33 job ties and seven worker ties. At 500 ms, it selected 539, with 45 job ties and 16 leads for the other job. No job tie became a false lead. At 285,500 ms the pulse logs favored A by 15.625 ms while whole-process times favored B by 15.625 ms. Worker time outside a pulse contributes to the latter. The cycle comparison includes the entire process interval.
 
+### Reopening with independent WDDM polling
+
+The [desktop trial](#following-an-exited-worker-through-tray-reopen) used 32 ms pulses in two separate 310-second Clang Release runs on 0.16.63. Each used a private desktop, real Vulkan and a simulated tray callback. The [worker logs and selection checks](windows-reopen-0.16.63.csv.gz) cover one pulse per visible process scan. Every burst with a following trigger finished before it. The workers exited while the timeline was hidden. Both recordings retained 300,000 ms of CPU coverage. At 100 and 500 ms, respectively, the renderer submitted 2,815 and 2,793 frames before hiding, then 79 each after reopening.
+
+| Process period | Pulses | Restored pin | Adjacent checks | Passed |
+| --- | ---: | ---: | --- | ---: |
+| 100 ms | 261 | 21,745 ms | 21,652 and 21,852 ms | 18/18 |
+| 500 ms | 53 | 21,749 ms | 21,254 and 22,255 ms | 18/18 |
+
+Each time checked the CPU-time, cycle, working-set, disk, TCP and dedicated-memory results against the logged worker IDs. Both pins identified a CPU worker with 31.25 ms of charged time. The working-set and dedicated-memory checks used the preceding pulse, matching their observation times. All six VRAM comparisons had an exact 64 MiB lead. These checks cover restored selection and query results. A live Explorer interaction and pixel inspection are outside this fixture.
+
 ### Cost with independent WDDM polling
 
 Windows Clang Release 0.16.63, build 26200. Repeat the [R-005 workload](#windows-monitoring-costs-at-both-process-cadences) in forward order. The [raw observations](windows-costs-0.16.63.csv) include frame submissions and two new background request rates. A GPU request can read both dedicated memory and engines. A path request can read up to 128 executable paths. Timer wakes count recorder timer expirations. The request counts describe work handed to each thread. Total scheduler wakeups remain unmeasured.
