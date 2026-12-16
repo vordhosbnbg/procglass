@@ -214,6 +214,9 @@ inline void writeContributors(TooltipText& out, const WorkloadHistory* work, Con
                                                          : "Per-process VRAM snapshot");
                 else if (scope.resource == Resource::memory && work->hasWindowsProcesses())
                     out.line(out.muted, "Job working sets · shared pages may repeat");
+                if (frame && frame->coverage.source == WorkloadCounterSource::windows &&
+                    scope.resource == Resource::cpu && !scope.lane.serial && primary.tiedForFirst())
+                    out.line(out.muted, "Tied jobs by CPU time");
                 writeRows(primary);
                 if (cycleRanking && frame && scope.resource == Resource::cpu && !scope.lane.serial &&
                     frame->coverage.source == WorkloadCounterSource::windows) {

@@ -297,6 +297,46 @@ void cycleEdges() {
     VERIFY(saved.at(490ms)->begin == 475ms && saved.at(490ms)->observedPeriod == 100ms);
 }
 
+void tiedJobs() {
+    // At 499 ms summing the rounded rates for one and two quanta can differ from three quanta.
+    int tick = 0;
+    WorkloadHistory work(4);
+    HardwareHistory hardware(1);
+    HoverContributors hover;
+    WorkloadRanking selection;
+    SubjectSlot solo{}, root{}, worker{};
+    for (; tick < 3; ++tick) {
+        const auto begin = tick * 499ms, end = begin + 499ms;
+        work.beginFrame(begin, end);
+        work.coverage().source = WorkloadCounterSource::windows;
+        work.coverage().processScan = true;
+        if (!tick) {
+            root = work.create(SubjectKind::process, noSubject, LaneBoundary::root);
+            worker = work.create(SubjectKind::process, root, LaneBoundary::inherited);
+            solo = work.create(SubjectKind::process, noSubject, LaneBoundary::root);
+        }
+        const auto rate = [](int ticks) { return ticks / .499 / 10000000.; };
+        work.record({solo, rate(468750 + int(tick == 2))});
+        work.record({root, rate(156250)});
+        work.record({worker, rate(312500)});
+        const auto verify = [&](std::span<const Contribution> rows) {
+            VERIFY(rows.size() == 2);
+            VERIFY(rows.front().subject.slot == (tick == 2 ? solo : root));
+            VERIFY((rows[0].amount == rows[1].amount) == (tick != 2));
+        };
+        const auto& list = hover.prepare(work, work.frame(tick), {Resource::cpu});
+        verify(list.rows(2));
+        VERIFY(list.tiedForFirst() == (tick != 2));
+        for (auto from : {begin, 0ms}) {
+            selection.prepare(work, hardware, end, from, end, Resource::cpu);
+            verify(selection.rows());
+        }
+        selection.prepare(work, hardware, end, begin, begin, Resource::cpu);
+        verify(selection.rows());
+        VERIFY(selection.busiestMember(root) == worker);
+    }
+}
+
 void tiedWorkers() {
     WorkloadHistory work(4);
     HardwareHistory hardware(1);
@@ -399,6 +439,7 @@ void replay(Milliseconds period, bool suspend) {
 int main() {
     exitCoverage();
     cycleEdges();
+    tiedJobs();
     tiedWorkers();
     for (const auto period : {100ms, 500ms}) {
         replay(period, false);

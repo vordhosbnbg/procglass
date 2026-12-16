@@ -387,9 +387,12 @@ void WindowsTray::refreshTooltips(const CpuHistory& cpu, const HardwareHistory& 
                         appendTooltip(text, stamp.data());
                     }
                 }
+                const bool tiedJobs = item.row.resource == Resource::cpu && ranked->tiedForFirst();
+                if (tiedJobs)
+                    appendTooltip(text, "\nTied jobs by CPU time");
                 const bool compareCycles =
                     item.row.resource == Resource::cpu &&
-                    (!ranked->count || item.ranking.tiedForBusiest(ranked->ranked[0].subject.slot));
+                    (!ranked->count || tiedJobs || item.ranking.tiedForBusiest(ranked->ranked[0].subject.slot));
                 for (const auto& contributor : ranked->rows(count)) {
                     ContributorName label;
                     const auto name = label.format(*workloads, item.ranking, contributor.subject.slot);

@@ -3,6 +3,12 @@
 
 namespace procglass {
 namespace {
+// Windows reports user and kernel CPU time in 100 ns units. Recover the integral
+// count before adding rates from different workers so equal work stays tied.
+constexpr double windowsTicksPerSecond = 10000000.;
+double scanTicks(const WorkFrame& frame) {
+    return frame.observedPeriod.count() * (windowsTicksPerSecond / 1000.);
+}
 double measurement(const WorkSample& sample, Resource resource, CpuMetric cpu) {
     switch (resource) {
     case Resource::cpu:
@@ -157,9 +163,13 @@ const ContributorList& HoverContributors::prepare(const WorkloadHistory& work, c
             }
         }
     }
-    if (!scoped)
-        for (SubjectSlot slot = 0; slot < totals_.size(); ++slot)
-            list_.add({work.metadata(slot).ref, totals_[slot]});
+    if (!scoped) {
+        const auto ticks = windows && scope.resource == Resource::cpu && !cycles ? scanTicks(frame) : 0.;
+        for (SubjectSlot slot = 0; slot < totals_.size(); ++slot) {
+            const auto value = totals_[slot];
+            list_.add({work.metadata(slot).ref, ticks > 0 ? std::round(value * ticks) / ticks : value});
+        }
+    }
     return list_;
 }
 const ContributorList& HoverContributors::prepareNetwork(const WorkloadHistory& work, const NetworkFrame& frame,
@@ -343,6 +353,7 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
         return;
     const bool processMetric =
         work.hasWindowsProcesses() && (resource == Resource::cpu || resource == Resource::memory);
+    const bool cpuTime = processMetric && resource == Resource::cpu && !cycles;
     if (network || charges || processMetric)
         leaders_.assign(work.slots(), {});
     if (network || charges)
@@ -394,16 +405,18 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
             partial_ |= f.coverage.partialDiskCharges();
         } else if (processMetric) {
             if (!f.coverage.processScan ||
-                (cycles && (f.coverage.source != WorkloadCounterSource::windows || f.observedPeriod.count() <= 0)))
+                ((cycles || cpuTime) &&
+                 (f.coverage.source != WorkloadCounterSource::windows || f.observedPeriod.count() <= 0)))
                 continue;
             partial_ |= f.coverage.partialProcesses(resource, cycles);
         } else if ((resource == Resource::disk && f.coverage.groupScan) ||
                    (resource != Resource::disk && f.coverage.processScan))
             observed_ += overlap;
         bool measured = false;
-        const double weight = cycles             ? double(overlap.count()) / f.observedPeriod.count()
-                              : charges && point ? 1.
-                                                 : overlap.count() / 1000.;
+        const auto ticks = cpuTime ? scanTicks(f) : 0.;
+        const double weight = (cycles || cpuTime) ? double(overlap.count()) / f.observedPeriod.count()
+                              : charges && point  ? 1.
+                                                  : overlap.count() / 1000.;
         for (const auto& sample : f.samples) {
             const auto lane = owners_[sample.subject];
             if (lane == noSubject)
@@ -413,7 +426,7 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
             const auto value = measurement(sample, resource, cpu);
             if (processMetric) {
                 if (std::isfinite(value)) {
-                    workerTotals_[sample.subject] += value * weight;
+                    workerTotals_[sample.subject] += (cpuTime ? std::round(value * ticks) : value) * weight;
                     measured = true;
                 } else
                     partial_ = true;
@@ -448,7 +461,9 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
         if (totals_[slot] <= 0)
             continue;
         const auto duration = processMetric ? observed_ : to - from;
-        const auto amount = resource == Resource::memory ? totals_[slot] * 1000. / duration.count() : totals_[slot];
+        const auto amount = resource == Resource::memory ? totals_[slot] * 1000. / duration.count()
+                            : cpuTime                    ? totals_[slot] / windowsTicksPerSecond
+                                                         : totals_[slot];
         ranked_.push_back({work.metadata(slot).ref, amount});
         attributed_ += amount;
     }

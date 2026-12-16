@@ -161,6 +161,8 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
         if (resource == Resource::disk)
             ImGui::TextDisabled("Selected-device reads and writes by service or scope.");
     }
+    if (windowsCpu && rows.size() > 1 && rows[0].amount == rows[1].amount)
+        ImGui::TextDisabled("%s", cycles ? "Tied jobs by CPU cycles" : "Tied jobs by CPU time");
     if (ranking.partial())
         ImGui::TextDisabled("Partial process coverage");
     if (rows.empty()) {

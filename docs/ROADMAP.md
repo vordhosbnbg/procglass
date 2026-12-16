@@ -104,6 +104,8 @@ Expose 100 ms attribution in Settings and retain the economical 500 ms option. K
 
 **CPU-time audit 2026-12-16 · 0.16.60** Both worker handles [matched all whole-process time and cycle readings](performance/windows.md#whole-process-cpu-time-and-controlled-jobs) on Windows Clang headless Release. The 500 ms job comparison found 19 false leads when equal tick counts were summed as floating-point rates. Removing these leaves 495/600 unique expected CPU-time selections. Cycle, RAM, disk and TCP checked 600/600 at 500 ms and 3,000/3,000 at 100 ms. The rounding correction follows separately.
 
+**CPU job ties 2026-12-16 · 0.16.61** Windows selections now accumulate full-scan work in 100 ns units before converting to core-seconds. Hover restores each job’s integral count before comparing rates. The tray, tooltip and list flag equal leaders. A 499 ms replay split three equal quanta across one versus two workers. It failed before the fix and now preserves both the tie and a one-tick lead. Windows Clang Debug 36/36, Release 37/37, MSVC package 36/36 and all three Windows headless suites 26/26 each passed. Linux was unavailable.
+
 ### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
 
 **Depends on** R-073. **Area** Windows GPU counter qualification.

@@ -1201,6 +1201,16 @@ bool transferContributors() {
         !shortBurst.contains("13 cycles") ||
         contributorTooltip(work, ranking, {Resource::cpu}, 350ms).contains("cycles"))
         return false;
+    work.beginFrame(600ms, 1099ms);
+    work.coverage().source = WorkloadCounterSource::windows;
+    work.coverage().processScan = true;
+    const auto solo = work.create(SubjectKind::process, noSubject, LaneBoundary::root);
+    work.metadata(solo).command = "solo.exe";
+    work.record({solo, 468750 / .499 / 10000000});
+    work.record({disk, 312500 / .499 / 10000000});
+    work.record({net, 156250 / .499 / 10000000});
+    if (!contributorTooltip(work, ranking, {Resource::cpu}, 750ms).contains("Tied jobs by CPU time"))
+        return false;
     return charges.contains("No process attribution for this physical disk") && charges.contains("all disks") &&
            charges.contains("bash → loader") && charges.contains("3.0 KiB/s") &&
            charges.contains("Partial process coverage") && !charges.contains("Block submissions") &&

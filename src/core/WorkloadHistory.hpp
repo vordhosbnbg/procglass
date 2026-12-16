@@ -72,6 +72,9 @@ struct Contribution {
 
 struct ContributorList {
     void add(Contribution contribution);
+    [[nodiscard]] bool tiedForFirst() const {
+        return count > 1 && ranked[0].amount == ranked[1].amount;
+    }
     [[nodiscard]] std::span<const Contribution> rows(unsigned limit) const {
         return std::span(ranked).first(std::min(count, limit));
     }

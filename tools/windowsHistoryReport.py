@@ -91,7 +91,7 @@ def report(path, period, seconds):
     whole_process = "time_referenceA" in next(iter(hardware.values()))
     selections = dict.fromkeys(("cpu", "ram", "disk", "network"), 0)
     pairs = exact_times = time_ties = active_times = 0
-    job_ties = job_losses = peer_ties = peer_losses = unexplained = 0
+    job_ties = job_losses = peer_ties = peer_losses = unexplained = false_leads = 0
     if cycles:
         hits["cycles"] = leaders["cycles"] = 0
         exact = checked = job_winners = latest_job_wins = resolved_ties = cycle_ties = 0
@@ -117,8 +117,16 @@ def report(path, period, seconds):
         for name, bit in (("cpu",1),("ram",2),("disk",4),("network",8)):
             leaders[name] += bool(int((later if name == "ram" else row)["leaders" + job]) & bit)
             if whole_process:
-                selections[name] += bool((later if name == "ram" else row)["selected" + job] & bit)
-        if whole_process and not (row["selected" + job] & 1):
+                if name != "cpu":
+                    selections[name] += bool((later if name == "ram" else row)["selected" + job] & bit)
+        if whole_process:
+            # Older logs could rank equal tick counts differently after adding per-worker rates.
+            for k, peer in ((job, other), (other, job)):
+                false_leads += bool(row["selected" + k] & 1) and row["job_ticks" + k] <= row["job_ticks" + peer]
+            selected = (bool(row["selected" + job] & 1) and row["job_ticks" + job] > row["job_ticks" + other]
+                        and row["cpu" + job] > row["peer_ticks" + job])
+            selections["cpu"] += selected
+        if whole_process and not selected:
             # Classify the job comparison first, then the member within a winning job.
             if row["job_ticks" + job] == row["job_ticks" + other]:
                 job_ties += 1
@@ -197,7 +205,8 @@ def report(path, period, seconds):
         print(f"whole_process_time pairs={pairs} exact={exact_times} ties={time_ties} latest_active={active_times}")
         print(f"controlled selections out of {len(schedule)}", selections)
         print(f"CPU selection misses job_ties={job_ties} job_losses={job_losses} "
-              f"peer_ties={peer_ties} peer_losses={peer_losses} unexplained={unexplained}")
+              f"peer_ties={peer_ties} peer_losses={peer_losses} unexplained={unexplained} "
+              f"false_job_leads_either_side={false_leads}")
     if cycles:
         print(f"cycle reference pairs={checked} ties={cycle_ties} exact={exact} "
               f"controlled_job_and_worker_hover_point_range={job_winners}/{len(schedule)} "
