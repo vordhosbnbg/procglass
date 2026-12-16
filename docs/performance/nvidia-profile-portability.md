@@ -133,6 +133,26 @@ Expect `metric_operations=2579 digest_match=1`. Optionally add `--profile` with 
 
 The next independent check is a capture on an AD10x board. Compare the predicted SM tag change, packet layout, device rates and request ordering before considering runtime support. Further offline work can focus on the remaining global setup, reset, stream and group operations.
 
+## Reconstructing the full GA102 program
+
+0.18.19 · Windows 11 x64 build 26200, CUPTI 13.4.58. **All 4,084 settings and 60 request descriptors matched the accepted program without reading a captured template or profile.** The [offline check](../../tools/windowsPmSchedule.py) starts with the SDK schedule and [inspected target](../../tools/windowsPmTarget.py). The [existing generator](../../tools/windowsPmProgram.py) still supplies phase order, traversal of active units and request boundaries. We used the same saved layout and packet replays as the metric check. The original UUID declaration is outside the numeric program.
+
+| Remaining operations | Count | Evidence in the pinned x64 host library |
+| --- | ---: | --- |
+| Unit setup and reset | 1,386 | Five setup writes at RVA `0x1e3180` and one reset at `0x20974b` for each of 231 blocks. The switch at `0x1e9630` supplies the fixed system lanes. |
+| Group controls | 56 | Four sweeps over one system, six memory and seven graphics groups. The loops at `0x1e76e0` and `0x1e92b0` supply bases and masks. |
+| Global configuration | 52 | 49 setup writes, two before unit setup and one before credit installation. These include a two-channel sequence, the unrolled clear and set operations at `0x1eac30` and the trigger at `0x1ea970`. |
+| Start, stop and cleanup | 11 | Two start and two stop writes followed by seven cleanup operations. The two channel resets use the same stride as setup. |
+| **Total outside the metric phase** | **1,505** | **1,263 before and 242 after the 2,579 metric operations.** |
+
+The conversion at `0x1c3f80` selects 108 MHz for this target. The 100 ms interval converts exactly to 10,800,000 ticks. This check uses the recorded single-pass session's trigger, channel, reset and mode choices. It continues to omit the [two rejected optional requests](windows-nvidia-direct.md#requirements-and-boundaries). The matching result establishes one valid sequence for comparison. Other branches and device-specific choices remain unverified.
+
+### Verification without a template
+
+Run the [target check](#reproduce-the-target-check) with `--nvperf-host` alone. Expect `verified_settings=4084 verified_batches=60 template_used=0`. The program digest covers all little-endian 32-bit address, value and mask triples followed by each 32-bit batch start and length, including the three credit markers. The negative control changed exactly 12 memory settings. A separate run with `--profile` compared every field with the original after reconstruction. Eleven [Python tests](../../tests/WindowsPmScheduleTest.py) and the two MSVC headless Release lease and layout CTests passed.
+
+This removes the captured operations as input. The reconstruction remains specific to these SDK bytes and the reviewed GA102 behavior. The saved topology, replay evidence and reference digests remain independent checks. No live counter requests, new device qualification, CI or sleep runs were performed.
+
 ## What the Windows program contains
 
 0.18.8 · [Offline analysis](../../tools/windowsPmTopology.py) of the digest-pinned program. The UUID appears as a separate declaration. The PCI location and video BIOS are checked in [driver code](../../src/collect/windows/NvidiaDirectDriver.hpp). These checks describe what was qualified. Removing them would provide no evidence that the program fits another card.

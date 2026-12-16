@@ -1,13 +1,15 @@
 """Synthetic LOPC checks. No SDK, board or profiling data required."""
 
+import hashlib
 from pathlib import Path
 import struct
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from windowsPmSchedule import Image, catalog, packEvent, packSelectors, reconstruct
-from windowsPmTarget import Target, checkSweep, metricOffsets
+from windowsPmTarget import Target, checkProgram, checkSweep, metricOffsets, triggerTicks
 
 
 def sample(chip="GA102", identifier=7, marker=1):
@@ -63,6 +65,29 @@ class WindowsPmScheduleTest(unittest.TestCase):
         for bad in (0, 111, 512):
             with self.assertRaises(ValueError):
                 metricOffsets(table, tail[:-1] + [bad])
+
+    def testReferenceTrigger(self):
+        self.assertEqual(triggerTicks(108_000_000, 1_000_000_000), 10_800_000)
+        for hz, scale in ((0, 1_000_000_000), (123, 1_000_000_000), (108_000_000, 1_000)):
+            with self.assertRaises(ValueError):
+                triggerTicks(hz, scale)
+
+    def testFullProgramCoversSetupResetAndBatchOrder(self):
+        settings = [(i, 1, 2) for i in range(4084)]
+        batches = [(i, 3) for i in range(60)]
+        packed = b"".join(struct.pack("<III", *s) for s in settings)
+        packed += b"".join(struct.pack("<II", *b) for b in batches)
+        with patch("windowsPmTarget.programDigest", hashlib.sha256(packed).hexdigest()):
+            checkProgram(("", settings, batches))
+            for i in (0, 1262, 3842, 4083):
+                changed = settings.copy()
+                changed[i] = (i, 1, 3)
+                with self.assertRaisesRegex(ValueError, "differs"):
+                    checkProgram(("", changed, batches))
+            with self.assertRaisesRegex(ValueError, "differs"):
+                checkProgram(("", settings, batches[::-1]))
+            with self.assertRaisesRegex(ValueError, "dimensions"):
+                checkProgram(("", settings, batches[:-1]))
 
     def testUnknownTargetRejectedBeforeDecoding(self):
         with self.assertRaisesRegex(ValueError, "pinned"):

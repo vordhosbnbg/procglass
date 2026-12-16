@@ -10,7 +10,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from windowsPmProgram import blockBytes, compare, extract, generate, readProfile
-from windowsPmTarget import Target, checkSweep
+from windowsPmTarget import Target, checkProgram, checkSweep
 from windowsPmTopology import compareLayout, readLayout, verify
 
 
@@ -190,17 +190,22 @@ def audit(profile, translation, target, pair):
     layout = Path(__file__).resolve().parents[1] / "docs/performance/windows-nvidia-layout-0.18.10.json"
     units = compareLayout(readLayout(layout), verify())
     if target:
-        # Prove the metric operations independently before opening any optional profile.
-        sweep = {"constants": {}}
-        reconstruct(sweep, rows, sm, dram, target, pair)
-        print(f"metric_operations={checkSweep(sweep, *units)} digest_match=1")
-    if not profile:
-        return
-    reference = readProfile(profile)
-    seed = extract(*reference[:2])
-    reconstruct(seed, rows, sm, dram, target, pair)
-    program = generate(seed, *units)
-    compare(program, reference)
+        # Assemble every numeric field before opening any optional reference.
+        seed = dict(identity="", constants=target.globalPhases(), **target.unitPhases())
+        reconstruct(seed, rows, sm, dram, target, pair)
+        print(f"metric_operations={checkSweep(seed, *units)} digest_match=1")
+        program = generate(seed, *units)
+        checkProgram(program)
+        print(f"verified_settings={len(program[1])} verified_batches={len(program[2])} template_used=0")
+        if profile:
+            _, settings, batches = readProfile(profile)
+            compare(program, ("", settings, batches))
+    else:
+        reference = readProfile(profile)
+        seed = extract(*reference[:2])
+        reconstruct(seed, rows, sm, dram)
+        program = generate(seed, *units)
+        compare(program, reference)
 
     # Negative control. Changing only the selector to read-only should
     # affect exactly one word per memory source and leave SMs untouched.
@@ -208,11 +213,13 @@ def audit(profile, translation, target, pair):
     readOnly[0] &= 255
     reconstruct(seed, rows, sm, readOnly, target, pair)
     control = generate(seed, *units)
-    changed = [a for a, b in zip(control[1], reference[1], strict=True) if a != b]
+    changed = [a for a, b in zip(control[1], program[1], strict=True) if a != b]
     expected = [((seed["dramBase"] + unit) * blockBytes + seed["dram"][0][0], readOnly[0], seed["dram"][0][2])
                 for unit in units[1]]
     require(changed == expected, "Read-only selector did not isolate the memory sources")
     print(f"read_only_changes={len(changed)}")
+    if not profile:
+        return
     print(f"ga102_image_records={len(rows)} unit_words={len(sm)}/{len(dram)} "
           f"nonzero={sum(map(bool, sm.values()))}/{sum(map(bool, dram.values()))} "
           f"settings_matched={len(program[1])} batches_matched={len(program[2])}")

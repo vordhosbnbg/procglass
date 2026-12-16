@@ -196,6 +196,8 @@ Establish whether the installed Windows driver can maintain two 100 ms device co
 
 **2026-12-16 · 0.18.18 · [NVPerf target translation](performance/nvidia-profile-portability.md#inside-the-windows-nvperf-target).** The offline check reconstructed all 2,579 GA102 metric operations without a private profile. The full template-assisted program matched all 4,084 settings and 60 batches. The 27 chip names use ten HWPM targets. GA10x and AD10x share a schedule but differ in SM tag encoding. The remaining 1,505 settings, other SDK versions and live Ada behavior need further work. Windows 11 x64 build 26200, MSVC headless Release passed two focused CTests. Nine Python checks passed. No live requests, CI or sleep tests. Desktop compatibility is unchanged.
 
+**2026-12-16 · 0.18.19 · [Full offline reconstruction](performance/nvidia-profile-portability.md#reconstructing-the-full-ga102-program).** The remaining 1,505 operations matched. With the pinned NVPerf host, reference layout and reviewed phase rules, all 4,084 numeric settings and 60 batches reproduced the accepted GA102 program without a captured template or profile. A separate comparison matched every field. Eleven Python tests and two MSVC headless Release CTests passed on Windows 11 x64 build 26200. No live runs, CI or sleep tests. Other SDKs and hardware remain unverified.
+
 **Completed group · Windows NVIDIA history (R-091 and R-092) · 2026-12-16 · 0.18.0**
 
 ### R-092 · Show precise Windows NVIDIA history with independent contributors

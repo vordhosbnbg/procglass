@@ -37,6 +37,30 @@ def checkSweep(seed, sms, dram):
     return count
 
 
+# All accepted numeric operations followed by the request boundaries. The UUID
+# declaration in the historical private header is separate from the program.
+programDigest = "05eb2c90cf9205c1e3fd3674b5e692f93e103fd14d0ba9d5113abb2d5b8dc427"
+
+
+def checkProgram(program):
+    _, settings, batches = program
+    if len(settings) != 4084 or len(batches) != 60:
+        raise ValueError("Unexpected GA102 program dimensions")
+    digest = hashlib.sha256()
+    for row in settings:
+        digest.update(struct.pack("<III", *row))
+    for batch in batches:
+        digest.update(struct.pack("<II", *batch))
+    if digest.hexdigest() != programDigest:
+        raise ValueError("Reconstructed program differs from the GA102 reference")
+
+
+def triggerTicks(frequency, nanoseconds):
+    if nanoseconds != 1_000_000_000 or frequency <= 0 or frequency % 10:
+        raise ValueError("Unexpected GA102 time conversion")
+    return frequency // 10
+
+
 def metricOffsets(table, tail):
     """The two six-element tables are traversed together, with one operation from each."""
     pairs = [table[i] for j in range(6) for i in (4 + j, 12 + j)]
@@ -140,3 +164,72 @@ class Target:
             return base // blockBytes, [(a, v, mask) for a, v in zip(offsets, values, strict=True)]
 
         return records, unit(sm, 1, 0x1dca66), unit(dram, 2, 0x1dca7d)
+
+    def unitPhases(self):
+        """Setup/reset for all enabled units, including the fixed system domains."""
+        read = self.read
+        system = read(0x1dc85e8) // blockBytes
+        # The GA102 domain switch at 0x1e9630 emits a zero, a one, then
+        # immediate lane indices for these single-instance system domains.
+        domains = (11, 12, 13, 14, 15, 16, 28, 31, 32)
+        lanes = [0, 1, *(read(read(0x1e98c4 + 4 * (d - 1)) + 11, "B") for d in domains)]
+        fixed = [system + lane for lane in lanes]
+        # Five address displacements in the setup loop and one in the reset loop.
+        offsets = (0x1e3262, 0x1e327b, 0x1e3293, 0x1e32a8, 0x1e32c0, 0x20974e)
+        common = [(read(pos), read(0x1e32c6) if i == 4 else 0, read(0x1ddd33))
+                  for i, pos in enumerate(offsets)]
+        # System, memory groups, then graphics groups. Each sweep writes
+        # the same local word, with two distinct control masks.
+        bases = [read(pos) // blockBytes for pos in (0x1e92ee, 0x1e930d, 0x1e93aa)]
+        enable = read(0x1e92e5)
+        group = [(0, 0, enable), (0, read(0x1e774a), read(0x1e7751)),
+                 (0, 0, enable), (0, enable, enable)]
+        return dict(fixed=fixed, common=common, groupBases=bases, group=group)
+
+    def globalPhases(self):
+        """Follow the reference PM session branches, omitting the two rejected optional requests."""
+        read = self.read
+        full = read(0x1ddd33)
+        control = read(0x1e756e)
+        trigger = read(0x1e6c8b)
+        bit = read(0x1e6c93)
+        masked = (control, read(0x1e7576), read(0x1e757e))
+        setup = [masked, (trigger, 0, bit), (read(0x1e6d7a), read(0x1e6d74), full),
+                 (read(0x1e6e29), read(0x1e6e23), full)]
+
+        # Two channels. Cleanup reuses the same stride.
+        stride = read(0x20f8f3, "B")
+        for i in range(2):
+            setup.extend(((read(0x210be7) + i * stride, 0, full),
+                          (read(0x20f7fb) + i * stride, read(0x20f89c), full)))
+
+        # The reference takes the two-channel branch of the unrolled
+        # clear/set sequence at 0x1eac30. Steps are instruction lengths.
+        def fill(first, step, count, value):
+            setup.extend((read(first + i * step), value, full) for i in range(count))
+
+        fill(0x1eac55, 23, 2, 0)
+        fill(0x1eac87, 24, 7, 0)
+        fill(0x1ead32, 27, 12, full)
+        fill(0x1eae7d, 24, 6, 0)
+        fill(0x1eaf10, 27, 5, full)
+        setup.append((read(0x1eb0c0), full, full))
+        fill(0x1ea9db, 24, 3, 0)
+
+        # 0x1c3f80 selects the GA102 reference frequency. Use the
+        # observed trigger selection for this session. Keep the 100 ms interval exact.
+        ticks = triggerTicks(read(0x1c3f9c), read(0x38d7f8, "d"))
+        setup.extend(((read(0x1eaa3c), read(0x1eaa36), full),
+                      (trigger, 1 + read(0x1eaaa5, "B"), full),
+                      (read(0x1eaae6), ticks, full), (read(0x1eaafe), 0, full),
+                      (read(0x1e7711), 0, full)))
+        beforeUnits = [(read(0x1eab46), read(0x1eab35), full), (control, read(0x1eab5b), full)]
+        startStop = [(control, read(0x1e7006), full), (trigger, bit, bit),
+                     (trigger, 0, bit), (control, 0, bit)]
+        # Reset both channels with the flag enabled in the reference session.
+        restore = read(0x210bd5) | read(0x210bcb, "B")
+        cleanup = [(read(pos), 0, read(0x20d930)) for pos in (0x20d93f, 0x20d9b6)]
+        cleanup.extend((read(0x210be7) + i * stride, restore, full) for i in range(2))
+        cleanup.extend((read(0x210c91) + i * stride, 0, full) for i in range(2))
+        cleanup.append((read(0x20fb1b), read(0x20fb0f), full))
+        return dict(setup=setup, beforeUnits=beforeUnits, beforeCredits=[masked], startStop=startStop, cleanup=cleanup)
