@@ -136,6 +136,8 @@ Expose 100 ms attribution in Settings and retain the economical 500 ms option. K
 
 **Overdue commands 2026-12-16 · 0.16.71** The [workload controller](performance/windows.md#late-and-skipped-workload-commands) skips old commands and separates invalid comparisons from source coverage. A deliberate stale trigger left one skip in 60 scheduled bursts. On the preceding stalled recording, 2,985/3,000 comparisons were isolated. All 2,985 matched cycles, working set, disk, TCP and VRAM. Windows Clang Debug 36/36, Release 37/37, MSVC package 36/36 and the three headless presets 26/26 each passed. Nine Python tests passed. Shared code is unchanged from the Linux verification above.
 
+**Five-minute repeat 2026-12-16 · 0.16.71** The [100 ms repeat](performance/windows.md#repeating-the-fast-control-after-the-worker-stall) on build 26200 used Clang headless Release. All 3,000 bursts met their windows with no skips or exclusions. Cycles, working set, disk, TCP and VRAM identified the expected worker throughout. CPU time resolved 2,953. The longer drain recovered 52 ms of GPU evidence. The 500 ms pilot matched all 60 bursts over 12 process intervals. The six passing Windows suites and shared Linux results above apply. Keep 500 ms as default. R-087 remote traffic, retransmission, older builds and two physical adapters, R-088 timing, native reset and replacement, and physical suspension remain open.
+
 ### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
 
 **Depends on** R-073. **Area** Windows GPU counter qualification.
