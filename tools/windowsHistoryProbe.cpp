@@ -305,8 +305,20 @@ bool record(unsigned period, unsigned seconds, char** pids) {
                 std::ranges::find(reopened.frame().liveSamples(), ref.slot, &WorkSample::subject) !=
                     reopened.frame().liveSamples().end())
                 return mismatch("worker lifetime", reopened.frame().end);
-    std::printf("%u %zu %lld %lld %u %u %u %u\n", matched, view.work.frameCount(), view.work.frame(0).begin.count(),
-                view.frame().end.count(), vramRows, engineRows, lostVram, lostEngine);
+    unsigned snapshots{}, values{}, peak{};
+    Microseconds first{}, lastSnapshot{};
+    for (auto* frame = view.work.deviceObservation(Resource::vram, 0, 0ms).next; frame;
+         frame = view.work.deviceObservation(Resource::vram, 0, frame->begin).next) {
+        if (!snapshots)
+            first = frame->begin;
+        ++snapshots;
+        values += frame->count;
+        peak = std::max(peak, frame->count);
+        lastSnapshot = frame->begin;
+    }
+    std::printf("%u %zu %lld %lld %u %u %u %u %u %u %u %lld\n", matched, view.work.frameCount(),
+                view.work.frame(0).begin.count(), view.frame().end.count(), vramRows, engineRows, lostVram, lostEngine,
+                snapshots, values, peak, (lastSnapshot - first).count() / 1000);
     return matched != 0;
 }
 } // namespace

@@ -87,11 +87,13 @@ def trial(exe, period, seconds, output):
         if any(child.returncode for child in jobs):
             raise RuntimeError("A controller failed")
         send(sampler, "verify")
-        matched, frames, first, last, vram, engine, lost_vram, lost_engine = read(sampler)
+        (matched, frames, first, last, vram, engine, lost_vram, lost_engine,
+         snapshots, values, peak, span) = read(sampler)
         if sampler.wait(timeout=10):
             raise RuntimeError("Post-exit validation failed")
         print(f"period={period} frames={frames} retained_ms={last-first} rechecked={matched} "
               f"vram={vram} engine={engine} expired_vram={lost_vram} expired_engine={lost_engine} "
+              f"vram_snapshots={snapshots} values={values} peak={peak} vram_span_ms={span} "
               f"adapter={roles[0][4:]} log={output}", flush=True)
 
 

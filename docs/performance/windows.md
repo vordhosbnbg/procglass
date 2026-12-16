@@ -170,6 +170,16 @@ At 100 ms all 3,000 bursts were bracketed by publications. The recorder tied the
 
 The first 100 ms trial completed the burst log but failed the post-exit comparison without identifying a stream. The revised check reports the affected stream, looks up the original client observation by its own bounds and counts expired client prefixes separately from changed or missing interior readings. No conclusion about the first failure follows from a later successful run.
 
+#### Client storage under mixed load
+
+Windows Clang headless Release 0.16.47 repeated the [100 ms trial](windows-mixed-100ms-0.16.47.csv.gz) on the same host. The 23 active VRAM clients exceeded the original estimate of 19. The old 65,536-value limit could retain only 2,849 full observations of 23 clients. The [revised budget](../architecture/0001-history-and-presentation.md) reserves 96,032 VRAM values and 16,384 one-second engine values. Combined 100 ms value storage fell from 2 MiB to 1.72 MiB per adapter and owner. Starting at 500 ms costs 556.5 KiB, up from 512 KiB. At 100 ms the engine store now fits about 54 clients per second over five minutes. Either ring can still evict older observations at higher client counts.
+
+All 3,000 VRAM transitions arrived. The final publication after the drain retained 68,977 values in 2,999 snapshots spanning 299,808 ms. The first burst's snapshot at 10,108 ms was outside the cutoff of 10,113 ms. The last was at 310,017 ms. All 2,997 overlapping process frames matched after exit, with 2,996 VRAM and 2,997 engine comparisons and zero additional client evictions. The process ring retained 300,000 ms.
+
+No hardware or process deadlines were missed. Process publication p50 / p95 / p99 was 9 / 18 / 20 ms. All 3,000 VRAM results needed a second process scan, with delivery at 109 / 118 / 120 ms. CPU identified the active worker 2,998 times with two ties. RAM, disk, TCP hub and VRAM matched all 3,000 controlled comparisons. Disk coverage was partial 298 times, network coverage on every scan and engine coverage on all 300 one-second observations. There were 1,501 distinct device busy windows.
+
+Synthetic append and two-publication checks retained all 96,000 values at 100 ms and all 19,200 at 500 ms for 32 clients. One run took 1,906 and 522 µs respectively. The 19-client cases took 1,789 and 485 µs. A 48-observation burst of 2,048 clients forced early wrap with the new limits. Both held readers stayed valid.
+
 ## Device attribution
 
 R-082 source check on Windows 11 x64, 2026-12-15. The local `typeperf -q` inventory included Process V2 I/O byte rates, physical disk rates and network interface counters. None of those counters identifies both a process lifetime and a physical disk or interface. The live monitor leaves the contributor lists unavailable.

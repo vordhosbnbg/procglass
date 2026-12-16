@@ -66,6 +66,8 @@ Expose 100 ms attribution in Settings and retain the economical 500 ms option. K
 
 **Scheduled burst trials 2026-12-16 · 0.16.46** [Native logs and analysis](performance/windows.md#scheduled-bursts-over-five-minutes) account for all 3,000 hardware deadlines at both settings. At 100 ms two controlled jobs had 2,995 correct CPU winners and five ties. Disk, TCP loopback, RAM and dedicated memory matched all 3,000 controlled bursts. Median publication delay was 9 ms for process counters and 109 ms for dedicated memory. Network coverage was partial throughout. At 500 ms five bursts formed one process interval. The post-exit comparison exposed early VRAM eviction at 100 ms. Windows Clang headless Debug, Release and MSVC headless Release each passed 26/26 and built the probe. Linux was unavailable. Client retention, tied winners, source limits, full UI verification and cost measurements remain open.
 
+**Client capacity 2026-12-16 · 0.16.47** A [repeat with 23 active clients](performance/windows.md#client-storage-under-mixed-load) recovered all 3,000 VRAM transitions and retained all 68,977 client values inside the five-minute cutoff. No extra VRAM or engine readings expired during reopening. Controlled CPU had two ties. The other four controlled comparisons matched 3,000/3,000 each. Windows Clang headless Debug, Release and MSVC headless Release each passed 26/26, including 32-client and forced-wrap tests. Linux remains unavailable. Source fidelity, desktop checks and the R-005 comparison remain open.
+
 ### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
 
 **Depends on** R-073. **Area** Windows GPU counter qualification.

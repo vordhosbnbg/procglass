@@ -1,6 +1,5 @@
 #include "core/WorkloadHistory.hpp"
 #include <atomic>
-#include <bit>
 
 namespace procglass {
 namespace {
@@ -17,13 +16,13 @@ std::uint64_t nextPublication() {
     static std::atomic_uint64_t next{1};
     return next.fetch_add(1, std::memory_order_relaxed);
 }
-unsigned windowsClientCapacity(unsigned frames) {
-    // Budget for 20 clients per deadline. Evict whole observations above the byte cap.
-    constexpr unsigned clientsPerScan = 20;
-    static_assert(std::bit_ceil(WorkloadHistory::fastFrameLimit * clientsPerScan) * sizeof(DeviceClientValue) <=
-                  1024 * 1024);
-    return std::bit_ceil(frames * clientsPerScan);
+constexpr unsigned windowsMemoryCapacity(unsigned frames) {
+    // Dedicated memory follows every process deadline. WDDM engine activity
+    // stays at one second, so it only needs the original 16,384-value ring.
+    return std::max(8192u, frames * 32);
 }
+static_assert((windowsMemoryCapacity(WorkloadHistory::fastFrameLimit) + 16384) * sizeof(DeviceClientValue) <=
+              2 * 1024 * 1024);
 std::size_t deviceIndex(Resource resource, std::size_t slot) {
     return slot + (resource == Resource::vram ? GpuPercentages::capacity : 0);
 }
@@ -144,8 +143,8 @@ void WorkloadHistory::ensureProcessFrames(unsigned count) {
         frame.samples.reserve(series.sampleCapacity);
         frame.transfers.reserve(series.transferCapacity);
     }
-    const auto capacity = windowsClientCapacity(count);
-    for (auto& device : deviceClients_) {
+    const auto capacity = windowsMemoryCapacity(count);
+    for (auto& device : std::span(deviceClients_).subspan(deviceIndex(Resource::vram, 0))) {
         auto& values = device.values;
         if (values.empty() || values.size() >= capacity)
             continue;
@@ -410,8 +409,8 @@ bool WorkloadHistory::recordClients(Resource resource, std::size_t device, Micro
         series.frames.ensureCapacity(fastFrameLimit);
     if (series.values.empty() && !values.empty()) {
         auto capacity = resource == Resource::gpu ? 16384u : 8192u;
-        if (hasWindowsProcesses())
-            capacity = std::max(capacity, windowsClientCapacity(static_cast<unsigned>(frameCapacity())));
+        if (resource == Resource::vram && hasWindowsProcesses())
+            capacity = windowsMemoryCapacity(static_cast<unsigned>(frameCapacity()));
         series.values.resize(capacity);
     }
     const auto count = std::min(values.size(), series.values.size());

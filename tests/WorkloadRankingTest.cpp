@@ -128,12 +128,12 @@ bool deviceGenerations() {
            hover.prepareDevice(saved, *memory, a).ranked[0].amount == 32;
 }
 
-bool windowsClientBudget(Milliseconds period) {
+template <unsigned Clients> bool windowsClientBudget(Milliseconds period) {
     const auto intervals = static_cast<unsigned>(WorkloadHistory::retention / period);
     WorkloadHistory writer(intervals + 1), held, reader;
     writer.beginFrame(0ms, period);
     writer.coverage().source = WorkloadCounterSource::windows;
-    std::array<DeviceClientValue, 19> clients;
+    std::array<DeviceClientValue, Clients> clients;
     for (unsigned i = 0; i < clients.size(); ++i) {
         const auto task = writer.create(SubjectKind::process, noSubject, LaneBoundary::root);
         writer.metadata(task).process = {100 + i, 1};
@@ -177,7 +177,7 @@ bool windowsClientBudget(Milliseconds period) {
     // wrap must never expose part of an old client list or overwrite a reader.
     std::array<DeviceClientValue, 2048> burst;
     burst.fill(clients.front());
-    for (unsigned i = 1; i <= 33; ++i) {
+    for (unsigned i = 1; i <= 48; ++i) {
         burst.front().amount = 10000000 + i;
         if (!writer.recordClients(Resource::vram, 0, 300s + i * 1ms, burst, true, true))
             return false;
@@ -189,8 +189,8 @@ bool windowsClientBudget(Milliseconds period) {
     const auto* stale = held.deviceAt(Resource::vram, 0, period, period + 1ms);
     if (!stale || reader.contains(Resource::vram, 0, *stale) || !reader.clients(Resource::vram, 0, *stale)[0].empty())
         return false;
-    const auto* latest = reader.deviceAt(Resource::vram, 0, 300033ms, 300034ms);
-    if (!latest || latest->count != burst.size() || reader.clients(Resource::vram, 0, *latest)[0][0].amount != 10000033)
+    const auto* latest = reader.deviceAt(Resource::vram, 0, 300048ms, 300049ms);
+    if (!latest || latest->count != burst.size() || reader.clients(Resource::vram, 0, *latest)[0][0].amount != 10000048)
         return false;
     writer.advance(601s);
     const auto* first = held.deviceAt(Resource::vram, 0, period, period + 1ms);
@@ -322,8 +322,8 @@ bool incrementalTracks() {
 }
 
 int main() {
-    const bool fast = windowsClientBudget(100ms);
-    const bool normal = windowsClientBudget(500ms);
+    const bool fast = windowsClientBudget<19>(100ms) && windowsClientBudget<32>(100ms);
+    const bool normal = windowsClientBudget<19>(500ms) && windowsClientBudget<32>(500ms);
     if (!fast || !normal || !deviceGenerations() || !expandProcessHistory())
         return 1;
     if (!incrementalTracks() || !delayedPublication() || !delayedClientPublication())
