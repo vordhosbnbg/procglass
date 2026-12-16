@@ -77,7 +77,8 @@ int pulse() {
                                            : WriteFile(file.get(), block.get(), bytes, &actual, nullptr);
             if (!ok || actual != bytes || static_cast<unsigned char*>(block.get())[0] != 37)
                 return 3;
-            while (stamp() - start < hz.QuadPart * 32 / 1000)
+            const auto duration = std::strstr(line, "-64") ? 64 : 32;
+            while (stamp() - start < hz.QuadPart * duration / 1000)
                 YieldProcessor();
         }
         const auto cpu = cpuTime() - before;

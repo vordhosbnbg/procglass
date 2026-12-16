@@ -204,6 +204,8 @@ class Desktop {
             const bool sourceChanged = previousCounterSlot != snapshot_.hardware.activeCounterSlot();
             updateViews(snapshot_.end != previousEnd || sourceChanged, sourceChanged);
 #ifdef _WIN32
+            if (probe_.inspect)
+                probe_.inspect(snapshot_, *workloads_, timeline_.view(), visible_);
             if (probe_.sample &&
                 !probe_.sample(*recorder_, submittedBeforeClose_ + (renderer_ ? renderer_->submittedFrames() : 0),
                                visible_, bool(renderer_)))

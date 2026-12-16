@@ -14,10 +14,13 @@ int runDesktop(DesktopSource source, WorkloadOptions options = {}, bool showWind
 namespace windows {
 class Recorder;
 }
+struct CpuSnapshot;
+class TimelineView;
 struct WindowsDesktopProbe {
     bool fast{}, cold{};
     // Only the isolated probe supplies a callback. Return false to finish the run.
     bool (*sample)(windows::Recorder&, std::uint64_t submitted, bool visible, bool renderer){};
+    void (*inspect)(const CpuSnapshot&, const WorkloadHistory&, const TimelineView&, bool visible){};
 };
 int runWindowsDesktopProbe(WindowsTray::NotifyIcon notify, bool expectReopen, WindowsDesktopProbe probe = {});
 #endif

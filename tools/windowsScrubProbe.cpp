@@ -1,6 +1,7 @@
 #include "app/Desktop.hpp"
 #include "collect/windows/Recorder.hpp"
 #include "windowsCosts.hpp"
+#include "windowsInspect.hpp"
 
 #include <SDL3/SDL.h>
 #include <windows.h>
@@ -47,7 +48,7 @@ bool notify(DWORD command, NOTIFYICONDATAW& data) {
     return true;
 }
 struct Probe {
-    bool scrub{}, reopen{}, quick{}, costs{};
+    bool scrub{}, reopen{}, quick{}, costs{}, inspect{};
     unsigned shown{}, hidden{}, phase{};
     SDL_WindowID window{};
     int width{}, height{};
@@ -91,7 +92,13 @@ Uint64 advanceReopen(Probe& probe, Uint64 elapsed) {
 
 Uint64 SDLCALL advance(void* context, SDL_TimerID, Uint64) {
     auto& probe = *static_cast<Probe*>(context);
-    const auto elapsed = SDL_GetTicksNS() - probe.start;
+    auto elapsed = SDL_GetTicksNS() - probe.start;
+    // Leave room on both sides of the short fixture's pin for 500 ms scans.
+    if (probe.inspect && probe.quick) {
+        if (elapsed < 4 * second)
+            return 4 * second - elapsed;
+        elapsed -= 4 * second;
+    }
     SDL_Event event{};
     const auto duration = (probe.costs ? 300 : probe.reopen ? (probe.quick ? 11 : 310) : 90) * second;
     if (elapsed >= duration) {
@@ -171,11 +178,14 @@ int main(int argc, char** argv) {
         };
         return procglass::runWindowsDesktopProbe(notify, false, {fast, mode == "cold", measure});
     }
-    const std::string_view mode = argc == 2 ? argv[1] : "";
+    const bool inspect = argc == 11 && std::string_view(argv[1]) == "--inspect";
+    const std::string_view mode = inspect ? argv[2] : argc == 2 ? argv[1] : "";
     const bool quick = mode == "smoke" || mode == "smoke-fast";
     const bool fast = mode == "smoke-fast" || mode == "reopen-fast";
     const bool reopen = mode == "reopen" || mode == "reopen-fast" || quick;
     const bool isolated = reopen || mode == "isolated-visible" || mode == "isolated-scrub";
+    if (inspect && (!reopen || !inspection::setJobs(argv + 3)))
+        return 2;
     if (!isolated && mode != "visible" && mode != "scrub") {
         std::fputs("Usage: procglass_windows_scrub_probe "
                    "visible|scrub|isolated-visible|isolated-scrub|smoke|smoke-fast|reopen|reopen-fast\n",
@@ -187,13 +197,18 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "Could not create private desktop (%lu)\n", GetLastError());
         return 1;
     }
-    Probe probe{.scrub = mode == "scrub" || mode == "isolated-scrub", .reopen = reopen, .quick = quick};
+    Probe probe{
+        .scrub = mode == "scrub" || mode == "isolated-scrub", .reopen = reopen, .quick = quick, .inspect = inspect};
     if (!SDL_Init(SDL_INIT_EVENTS) || !SDL_AddEventWatch(observeWindow, &probe))
         return 1;
-    const int result = isolated ? procglass::runWindowsDesktopProbe(notify, reopen, {.fast = fast})
-                                : procglass::runDesktop(procglass::DesktopSource::workloads, {}, true);
+    const int result =
+        isolated ? procglass::runWindowsDesktopProbe(notify, reopen,
+                                                     {.fast = fast, .inspect = inspect ? inspection::observe : nullptr})
+                 : procglass::runDesktop(procglass::DesktopSource::workloads, {}, true);
     std::printf("width=%d height=%d events=%u shown=%u hidden=%u\n", probe.width, probe.height, probe.events.load(),
                 probe.shown, probe.hidden);
+    if (inspect && !inspection::passed)
+        return 1;
     if (reopen && (probe.events != 2 || probe.shown < 2 || !probe.hidden))
         return 1;
     return result || !probe.window || (probe.scrub && !probe.events) ? 1 : 0;

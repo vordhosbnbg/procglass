@@ -42,16 +42,67 @@ def job(exe):
             send(pulse, action)
             send(gpu, "idle" if idle else "allocate")
             if not idle:
-                send(network, "send" if action == "write" else "receive")
+                send(network, "send" if action.startswith("write") else "receive")
             traffic = [0, 0, 0] if idle else read(network)
             print(*read(pulse), *traffic, *read(gpu), flush=True)
 
 
-def trial(exe, period, seconds, output):
+def controllers(exe, workers):
     # A shell boundary makes each Python controller a separate job in the recorder.
     env = dict(os.environ, PG_INTERPRETER=sys.executable, PG_FIXTURE=str(Path(__file__).resolve()),
                PG_PROBE=str(exe.resolve()))
     command = 'cmd.exe /d /s /c ""%PG_INTERPRETER%" "%PG_FIXTURE%" --job "%PG_PROBE%""'
+    jobs = [launch(workers, command, executable=os.environ["ComSpec"], env=env) for _ in range(2)]
+    roles = [read(child) for child in jobs]
+    if roles[0][4:] != roles[1][4:]:
+        raise RuntimeError("Workers on different adapters")
+    pids = [str(pid) for role in roles for pid in role[:4]]
+    return jobs, roles, pids
+
+
+def desktop_trial(exe, period, output, desktop, quick, pulse_ms):
+    """Send one pulse after each visible process publication until the tray hides the window."""
+    mode = ("smoke" if quick else "reopen") + ("-fast" if period == 100 else "")
+    hz = ctypes.c_longlong()
+    if not ctypes.windll.kernel32.QueryPerformanceFrequency(ctypes.byref(hz)):
+        raise ctypes.WinError()
+    with output.open("x", newline="") as log, ExitStack() as capture:
+        writer = csv.writer(log, lineterminator="\n")
+        writer.writerow(["trigger", "scan", "network", "qpc", "qpc_hz", "pulse_ms", "root", "pulse", "hub", "gpu", *events])
+        with ExitStack() as workers:
+            jobs, roles, pids = controllers(exe, workers)
+            app = launch(capture, [desktop.resolve(), "--inspect", mode, *pids])
+            triggers = 0
+            completed = []
+            while True:
+                row = app.stdout.readline().split()
+                if row == ["exit"]:
+                    break
+                if len(row) != 5 or row[0] != "burst" or int(row[1]) != triggers:
+                    raise RuntimeError(f"Bad desktop publication {row}")
+                active = triggers % 2
+                action = "write" if triggers % 4 < 2 else "read"
+                send(jobs[1-active], "idle")
+                send(jobs[active], f"{action}-{pulse_ms}")
+                result = read(jobs[active])
+                if len(result) != len(events)-2 or min(result[0], result[3], result[6]) < int(row[4]):
+                    raise RuntimeError("Bad worker timestamps")
+                completed.append((int(row[4]), max(result[1], result[4], result[7])))
+                writer.writerow([*row[1:], hz.value, pulse_ms, *roles[active][:4], active, action, *result])
+                read(jobs[1-active])
+                log.flush()
+                triggers += 1
+        if any(child.returncode for child in jobs):
+            raise RuntimeError("A controller failed")
+        bracketed = sum(a[1] <= b[0] for a, b in zip(completed, completed[1:]))
+        print(f"period={period} exited after {triggers} bursts, bracketed={bracketed}/{triggers-1}", flush=True)
+        for line in app.stdout:
+            print(line.strip(), flush=True)
+        if app.wait(timeout=10):
+            raise RuntimeError("Reopened selection failed")
+
+
+def trial(exe, period, seconds, output):
     hz = ctypes.c_longlong()
     if not ctypes.windll.kernel32.QueryPerformanceFrequency(ctypes.byref(hz)):
         raise ctypes.WinError()
@@ -59,11 +110,7 @@ def trial(exe, period, seconds, output):
         writer = csv.writer(log, lineterminator="\n")
         writer.writerow([*columns, "qpc_hz", *events])
         with ExitStack() as workers:
-            jobs = [launch(workers, command, executable=os.environ["ComSpec"], env=env) for _ in range(2)]
-            roles = [read(child) for child in jobs]
-            if roles[0][4:] != roles[1][4:]:
-                raise RuntimeError("Workers on different adapters")
-            pids = [str(pid) for role in roles for pid in role[:4]]
+            jobs, roles, pids = controllers(exe, workers)
             sampler = launch(capture, [exe, "--record", str(period), str(seconds), *pids])
             event = [-1, "warmup"] + [0] * (len(events) - 2)
             while True:
@@ -106,7 +153,17 @@ if __name__ == "__main__":
         parser.add_argument("period", type=int, choices=(100, 500))
         parser.add_argument("output", type=Path)
         parser.add_argument("--seconds", type=int, default=300)
+        parser.add_argument("--desktop", type=Path, help="scrub probe executable for the tray reopen test")
+        parser.add_argument("--quick", action="store_true", help="use the 15-second desktop fixture")
+        parser.add_argument("--pulse-ms", type=int, choices=(32, 64), default=32, help="desktop pulse duration")
         args = parser.parse_args()
         if not 1 <= args.seconds <= 300:
             parser.error("--seconds must be between 1 and 300")
-        trial(args.exe.resolve(), args.period, args.seconds, args.output)
+        if args.desktop:
+            if args.seconds != 300:
+                parser.error("--desktop uses a fixed duration")
+            desktop_trial(args.exe.resolve(), args.period, args.output, args.desktop, args.quick, args.pulse_ms)
+        else:
+            if args.quick or args.pulse_ms != 32:
+                parser.error("--quick and --pulse-ms require --desktop")
+            trial(args.exe.resolve(), args.period, args.seconds, args.output)
