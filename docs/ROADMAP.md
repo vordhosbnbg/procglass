@@ -212,7 +212,7 @@ Windows Clang Debug 36/36, Release 37/37, MSVC package 36/36, the three headless
 <details>
 <summary>Original plan before source qualification</summary>
 
-**Current Windows work** [100 ms process collection](#r-085--collect-windows-process-cpu-and-memory-in-one-100-ms-scan) is complete. [Disk attribution](#r-086--attribute-windows-disk-activity-by-process-every-100-ms) is complete on build 26200. [Network attribution](#r-087--attribute-windows-network-traffic-by-process-every-100-ms), [GPU qualification](#r-088--measure-gpu-engine-activity-and-dedicated-memory-at-100-ms) and [monitoring](#r-090--deliver-and-benchmark-continuous-100-ms-windows-monitoring) are in progress. [Contributor history](#r-089--retain-and-query-five-minutes-of-100-ms-contributors) is complete. [Precise NVIDIA execution and memory bandwidth](#r-091--qualify-100-ms-nvidia-execution-and-dram-counters-on-windows) remain optional.
+**Current Windows work** [100 ms process collection](#r-085--collect-windows-process-cpu-and-memory-in-one-100-ms-scan) is complete. [Disk attribution](#r-086--attribute-windows-disk-activity-by-process-every-100-ms) is complete on build 26200. [Network attribution](#r-087--attribute-windows-network-traffic-by-process-every-100-ms), [GPU qualification](#r-088--time-gpu-engines-separately-from-100-ms-dedicated-memory) and [monitoring](#r-090--deliver-and-benchmark-continuous-100-ms-windows-monitoring) are in progress. [Contributor history](#r-089--retain-and-query-five-minutes-of-100-ms-contributors) is complete. [Precise NVIDIA execution and memory bandwidth](#r-091--qualify-100-ms-nvidia-execution-and-dram-counters-on-windows) remain optional.
 
 **Implementation goal · Five minutes of Windows attribution at 100 ms (R-085 through R-090)**
 
