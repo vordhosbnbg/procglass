@@ -1,6 +1,6 @@
 # Direct NVIDIA counters on Windows
 
-2026-12-16 · R-095 · ProcGlass 0.18.1–0.18.3 · Windows 11 Pro x64 build 26200 · one GeForce RTX 3080 Ti (GA102) at PCI `0000:03:00.0` · WDDM driver 616.64
+2026-12-16 · R-095 · ProcGlass 0.18.1–0.18.4 · Windows 11 Pro x64 build 26200 · one GeForce RTX 3080 Ti (GA102) at PCI `0000:03:00.0` · WDDM driver 616.64
 
 **The standalone Windows probe can acquire both 100 ms device counters directly, without loading CUPTI or NVPerf.** The [live results](#direct-six-second-captures) require a private, version-pinned profile prepared once from the SDK reference on this board. The [optional Windows collector](windows.md#optional-windows-nvidia-recorder), packages, permissions and one-second process engine estimates are unchanged.
 
@@ -115,9 +115,30 @@ The [paired results](windows-nvidia-direct-0.18.3.zip) contain the raw buffers, 
 
 Individual deviations reached +10.90% for streaming instructions and +10.41% for arithmetic bytes. This is a whole-device measurement. A worker that generated a burst cannot claim all activity in the interval.
 
+## Five minutes through the direct driver
+
+2026-12-16 · 0.18.4 · Windows 11 Pro x64 build 26200, RTX 3080 Ti, NVIDIA 616.64, local MSVC headless Release. The standalone sampler accumulated 3,001 triggers (one baseline and 3,000 scored intervals) on the running desktop. This run checks continuity and delivery. The shorter paired runs above check the workload response.
+
+The 4 MiB ring wrapped twice during 8,930,976 bytes of recording. The probe requested the available byte count after each 10 ms sleep, copied at most the reported count into preallocated storage and acknowledged only copied bytes. It recorded QPC after each acknowledgement. Replaying all 279,093 raw packets verified membership, sequence and exactly 100,000,000 GPU ns between consecutive triggers. Use the first acknowledgement covering the final byte of a trigger. For example, trigger 747 arrived in two reads of 2,752 and 224 bytes.
+
+Against 9,614 D3D12 clock pairs, delivery after each measured end took 9.916 ms at p50, 17.945 ms at p95, 25.247 ms at p99 and 35.903 ms maximum. Zero of 3,000 exceeded 100 ms. The longest interval between clock pairs was 51.069 ms. All 3,002 byte acknowledgements completed, no overflow was reported, and a subsequent six-second capture succeeded. These times cover copying and acknowledging bytes. Offline decoding, history publication and drawing are separate costs.
+
+The Release binary had 80 imports across 11 DLLs and no delay imports (PE evidence `ev_15d71ccf82c6b4276e6e4c6700d6678018c2ac2d9184664c6868ddc93153d5d1`). The live module sample showed NVML, with no CUDA, CUPTI or NVPerf DLLs.
+
+The [portable record](windows-nvidia-sustained-0.18.4.zip) retains all 3,001 decoded triggers, the raw file SHA-256, command and acknowledgement log, clock pairs and a module snapshot. Replay it with `python tools/windowsPmPackets.py --sustained`. The uncompressed packet file is local. The [clock observer](../../tools/windowsPmClock.cpp) runs separately and uses the same D3D12 mapping as the paired runs. The sustained experiment used its standalone Clang build at 25 ms sleeps with a 314-second deadline. The checked-in MSVC target accepts the duration on the command line.
+
+To repeat on the matching host, build the local profile target above and `procglass_windows_pm_clock` in the same tree. Start the clock command in an ordinary shell and the sampler in a second shell with counter access within ten seconds. These examples use Command Prompt redirection to preserve the raw text. Use a fresh basename each time.
+
+```bat
+build\pm-direct\Release\procglass_windows_pm_clock.exe 320 > build\direct-d3d.log
+build\pm-direct\Release\procglass_windows_pm_direct.exe --stream build\direct.bin 300 > build\direct-pm.txt
+```
+
+After both exit, `python tools/windowsPmPackets.py --stream 300 build/direct` checks the raw stream and paired clocks. Rollover with a functioning reader does not exercise forced overflow. Recovery from overflow, suspend, device loss and desktop resource costs remain unqualified.
+
 ## Next decision
 
-Qualify continuous delivery, ring wrap, overflow detection, clock recovery after sleep, ordinary fallback and R-005 costs before enabling a backend. The tested board and driver are the entire supported scope of this experiment.
+Qualify forced overflow, sleep recovery, ordinary fallback and R-005 costs before enabling a desktop backend. The tested board and driver are the entire supported scope of this experiment.
 
 ### Local evidence identifiers
 

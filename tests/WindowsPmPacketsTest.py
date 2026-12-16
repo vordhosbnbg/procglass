@@ -13,8 +13,8 @@ from zipfile import ZipFile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 from windowsPmCalibration import compare
-from windowsPmPackets import (archive, decode, directArchive, dramTags, packet, smTags, timeTag, triggerBytes,
-                              verify, verifyDirect)
+from windowsPmPackets import (archive, decode, directArchive, dramTags, packet, readTriggers, smTags,
+                              streamArchive, timeTag, triggerBytes, verify, verifyDirect, verifyStream)
 
 
 class WindowsPmPacketsTest(unittest.TestCase):
@@ -37,6 +37,25 @@ class WindowsPmPacketsTest(unittest.TestCase):
                 self.assertEqual(len(errors), 60)
                 self.assertEqual((drift, statistics.median(errors), max(errors)), expected)
                 compare(pm, json.loads(self.logs.read(run + "-worker.json")))
+
+    def testSustainedCapture(self):
+        with ZipFile(streamArchive) as logs:
+            triggers = readTriggers(logs.read("triggers.csv").decode())
+            pm = logs.read("pm.txt").decode()
+            clock = logs.read("d3d.log").decode()
+        self.assertEqual(len(triggers), 3001)
+        self.assertEqual(verifyStream(triggers, clock, pm), [9916090, 17944612, 25247481, 35903459])
+        # A partial transfer moves the read cursor but cannot report the
+        # next trigger until its last byte has been acknowledged.
+        self.assertIn("received=2222848 ", pm)
+        for before, after in (("received=2223072 ", "received=2222848 "),
+                              ("received=8930976 ", "received=8930975 "),
+                              ("released=1", "released=0")):
+            with self.subTest(field=before), self.assertRaises(ValueError):
+                verifyStream(triggers, clock, pm.replace(before, after, 1))
+        triggers[1409] = triggers[1408]
+        with self.assertRaises(ValueError):
+            verifyStream(triggers, clock, pm)
 
     def testPacketOrderAndBaseline(self):
         packets = list(packet.iter_unpack(self.raw[:triggerBytes]))

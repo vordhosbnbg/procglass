@@ -9,10 +9,14 @@
 #include <dxgi1_3.h>
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <array>
+#include <charconv>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <memory>
+#include <span>
 #include <string_view>
 #include <utility>
 
@@ -119,7 +123,7 @@ class Device {
         escape.PrivateDriverDataSize = request.bytes;
         const auto command = request.operation == control ? request.fields[2] : request.operation;
         const auto result = D3DKMTEscape(&escape);
-        if (request.bytes < 324 || result || request.status != 1 || request.fields[4])
+        if ((request.bytes < 324 && command != 0xb0cc0109) || result || request.status != 1 || request.fields[4])
             std::printf("command=%08x nt=%08lx driver=%08x rm=%08x\n", command, static_cast<ULONG>(result),
                         request.status, request.operation == control ? request.fields[4] : 0u);
         return result == 0;
@@ -131,7 +135,19 @@ class Device {
 
 constexpr Word ringBytes = 4 * 1024 * 1024;
 constexpr Word pageBytes = 4096;
-constexpr Word sampleBytes = 60 * 93 * 32;
+constexpr Word triggerBytes = 93 * 32;
+constexpr Word sampleBytes = 60 * triggerBytes;
+
+// Each successful acknowledgement advances the driver's reader by exactly
+// the bytes copied. A trigger can straddle the end of the ring.
+bool copyRing(std::span<const unsigned char> ring, size_t offset, std::span<unsigned char> target) {
+    if (offset >= ring.size() || target.size() > ring.size())
+        return false;
+    const auto first = std::min(target.size(), ring.size() - offset);
+    std::copy_n(ring.begin() + offset, first, target.begin());
+    std::copy_n(ring.begin(), target.size() - first, target.begin() + first);
+    return true;
+}
 
 // Exact 616.64 private allocation descriptor. Keep the two tested sizes
 // fixed. Every handle and address comes from this device and this run.
@@ -223,7 +239,7 @@ class Stream {
         return ok;
     }
 
-    bool available(Word expected) {
+    bool available(Word& size) {
         Request poll{.bytes = 116, .operation = control, .fields = {deviceClient, profiler_, 0xb0cc0109, 48}};
         poll.payload[2] = 1; // Update bytes available, bounded CPU wait below.
         if (!exchange(poll) || poll.payload[11])
@@ -231,18 +247,25 @@ class Stream {
         const auto* count = static_cast<const volatile Word*>(status_.data);
         for (unsigned i = 0; i < 200 && *count == 0xffffffffu; ++i)
             Sleep(1);
-        const auto size = *count;
-        std::printf("available=%u expected=%u\n", size, expected);
-        return size == expected;
+        size = *count;
+        return size <= ringBytes;
     }
-    bool copy(std::array<unsigned char, sampleBytes>& output) {
-        if (!available(sampleBytes))
+    bool drain(std::span<unsigned char> output, size_t& copied) {
+        Word bytes{};
+        if (!available(bytes) || copied > output.size() || bytes > output.size() - copied)
             return false;
+        if (!bytes)
+            return true;
         MemoryBarrier();
-        std::memcpy(output.data(), ring_.data, output.size());
+        const std::span ring(static_cast<const unsigned char*>(ring_.data), ringBytes);
+        if (!copyRing(ring, copied % ringBytes, output.subspan(copied, bytes)))
+            return false;
         Request consume{.bytes = 116, .operation = control, .fields = {deviceClient, profiler_, 0xb0cc0109, 48}};
-        consume.payload[0] = sampleBytes;
-        return exchange(consume) && !consume.payload[11];
+        consume.payload[0] = bytes;
+        if (!exchange(consume) || consume.payload[11])
+            return false;
+        copied += bytes;
+        return true;
     }
 
     bool exchange(Request& request) const {
@@ -390,7 +413,21 @@ bool configureBatch(Stream& stream, size_t index) {
     return true;
 }
 
-bool record(Stream& stream, std::array<unsigned char, sampleBytes>& output) {
+bool collect(Stream& stream, std::span<unsigned char> output, LONGLONG deadline) {
+    size_t copied = 0;
+    LARGE_INTEGER now{};
+    while (copied < output.size()) {
+        Sleep(10);
+        const auto previous = copied;
+        if (!stream.drain(output, copied) || !QueryPerformanceCounter(&now) || now.QuadPart > deadline)
+            return false;
+        if (previous != copied)
+            std::printf("received=%zu qpc=%lld\n", copied, now.QuadPart);
+    }
+    return true;
+}
+
+bool record(Stream& stream, std::span<unsigned char> output, Word seconds) {
     LARGE_INTEGER hz{}, before{}, after{}, end{};
     if (!QueryPerformanceFrequency(&hz))
         return false;
@@ -409,15 +446,21 @@ bool record(Stream& stream, std::array<unsigned char, sampleBytes>& output) {
         if (ok) {
             std::printf("started=%lld qpc_end=%lld qpc_hz=%lld\n", before.QuadPart, after.QuadPart, hz.QuadPart);
             std::fflush(stdout);
-            Sleep(6020);
+            if (seconds)
+                ok = collect(stream, output, after.QuadPart + (seconds + 2) * hz.QuadPart);
+            else
+                Sleep(6020);
         }
         ok &= configureBatch(stream, stopIndex);
         Sleep(1);
         ok &= configureBatch(stream, stopIndex + 1);
         QueryPerformanceCounter(&end);
         std::printf("stopped=%lld\n", end.QuadPart);
-        if (ok)
-            ok = stream.copy(output);
+        if (ok && !seconds) {
+            size_t copied = 0;
+            ok = stream.drain(output, copied) && copied == output.size();
+            std::printf("available=%zu expected=%u\n", copied, sampleBytes);
+        }
     }
     for (size_t i = resetIndex; i < std::size(batches); ++i)
         ok &= configureBatch(stream, i);
@@ -527,6 +570,13 @@ struct TestDevice {
 };
 
 bool selfTest() {
+    const std::array<unsigned char, 5> ring{1, 2, 3, 4, 5};
+    std::array<unsigned char, 5> result{};
+    std::array<unsigned char, 6> oversize{};
+    if (!copyRing(ring, 0, result) || result != ring || !copyRing(ring, 3, result) ||
+        result != std::array<unsigned char, 5>{4, 5, 1, 2, 3} || copyRing(ring, 0, oversize) ||
+        copyRing(ring, 5, result) || copyRing({}, 0, result))
+        return false;
     constexpr std::array sequence{create,   reserveSm, reserveHw, bindPm, getCredits,
                                   unbindPm, releaseHw, releaseSm, destroy};
     for (size_t fail = 0; fail <= sequence.size(); ++fail) {
@@ -558,10 +608,20 @@ int main(int argc, char** argv) {
     const std::string_view mode = argc >= 2 ? argv[1] : "";
     if (argc == 2 && mode == "--self-test")
         return selfTest() ? 0 : 1;
-    const bool capture = argc == 3 && mode == "--capture";
+    Word seconds{};
+    if (argc == 4 && mode == "--stream") {
+        const std::string_view value(argv[3]);
+        const auto* end = value.data() + value.size();
+        const auto parsed = std::from_chars(value.data(), end, seconds);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || seconds < 6 || seconds > 300)
+            return 2;
+    }
+    const bool capture = (argc == 3 && mode == "--capture") || seconds != 0;
     if (!capture &&
         (argc != 2 || (mode != "--lease" && mode != "--hold" && mode != "--partial" && mode != "--buffers"))) {
-        std::fputs("Use --lease, --hold (5 s), --partial, --buffers, --capture FILE or --self-test.\n", stderr);
+        std::fputs(
+            "Use --lease, --hold (5 s), --partial, --buffers, --capture FILE, --stream FILE SECONDS or --self-test.\n",
+            stderr);
         return 2;
     }
 #ifndef PROCGLASS_DIRECT_PROFILE
@@ -574,7 +634,14 @@ int main(int argc, char** argv) {
         std::fputs("This profile requires the original board, PCI address and video BIOS.\n", stderr);
         return 2;
     }
-    static std::array<unsigned char, sampleBytes> output{};
+    // Streaming includes the initial boundary in addition to the scored intervals.
+    const size_t bytes = seconds ? (seconds * 10 + 1) * triggerBytes : sampleBytes;
+    std::unique_ptr<unsigned char[]> owner;
+    if (capture) {
+        owner.reset(new (std::nothrow) unsigned char[bytes]);
+        if (!owner)
+            return 2;
+    }
 #endif
     Device device;
     if (!device.open()) {
@@ -590,11 +657,14 @@ int main(int argc, char** argv) {
     bool ok = acquired;
     if (ok && mode == "--hold")
         Sleep(5000);
-    if (ok && mode == "--buffers")
-        ok = stream.available(0);
+    if (ok && mode == "--buffers") {
+        Word available{};
+        ok = stream.available(available) && !available;
+        std::printf("available=%u expected=0\n", available);
+    }
 #ifdef PROCGLASS_DIRECT_PROFILE
     if (ok && capture)
-        ok = record(stream, output);
+        ok = record(stream, {owner.get(), bytes}, seconds);
 #endif
     const bool released = lease.close();
     const bool closed = device.close();
@@ -606,8 +676,8 @@ int main(int argc, char** argv) {
         std::FILE* file{};
         if (fopen_s(&file, argv[2], "wbx"))
             return 4;
-        const auto written = std::fwrite(output.data(), 1, output.size(), file);
-        if (std::fclose(file) || written != output.size())
+        const auto written = std::fwrite(owner.get(), 1, bytes, file);
+        if (std::fclose(file) || written != bytes)
             return 4;
     }
 #endif
