@@ -262,6 +262,13 @@ class WindowsPmScheduleTest(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 ga102.desktopInputs(directory, {}, program, {})
 
+    def testNativeInputsMatchModel(self):
+        root = Path(__file__).resolve().parents[1]
+        inputs = root / "src/collect/windows/ampere"
+        layout = ga102.readLayout(root / "docs/performance/windows-nvidia-layout-0.18.10.json")
+        self.assertEqual((inputs / "WindowsCounterLayout.inc").read_bytes(), ga102.layoutHeader(layout))
+        self.assertEqual((inputs / "WindowsCounterSeed.inc").read_bytes(), ga102.seedHeader(ga102.counterSeed()))
+
     def testDesktopPinsMatchBuild(self):
         cmake = (Path(__file__).resolve().parents[1] / "cmake/WindowsNvidia.cmake").read_text(encoding="utf-8")
         for digest in ga102.headerDigests.values():

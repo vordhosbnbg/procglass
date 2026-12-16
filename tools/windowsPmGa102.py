@@ -61,8 +61,8 @@ def triggerTicks(frequency, nanoseconds):
     return frequency // 10
 
 
-# These are private build inputs. Keep the assembler and layout byte-identical
-# to their existing pins, and leave the original static probe without a UUID.
+# The native build checks these same two small inputs and expands the
+# anonymous reference. No approved board identity is included.
 headerDigests = {
     "WindowsCounterProfile.inc": "8b7bcc5e541123b5c031ef6517767180ea428f1f93997d9f1cd551633f6545f6",
     "WindowsCounterSeed.inc": "5e1b7724e70a893a5389f853e580f9115aa1fc4c37f71392b2756b7e42e0a30f",
@@ -191,7 +191,7 @@ def buildReference():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--desktop-inputs", type=Path, help="write verified private headers to a new directory")
+    parser.add_argument("--desktop-inputs", type=Path, help="write verified reference headers to a new directory")
     args = parser.parse_args()
     try:
         seed, program, layout = buildReference()

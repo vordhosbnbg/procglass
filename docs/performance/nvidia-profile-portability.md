@@ -12,7 +12,7 @@
 
 ### Standard Windows packages
 
-0.18.32 · The [standard x64 desktop](../WINDOWS.md) includes the generated backend in the per-user MSI and portable ZIP. [CMake](../../cmake/WindowsNvidia.cmake) runs the pinned offline expansion at configure time. The desktop uses C++ for discovery, assembly, validation and encrypted caching. It needs no Python or NVIDIA SDK at runtime. Private input paths, CUPTI and simulated Ada replay are excluded. Both toolchains [resolve the WDDM functions](../../src/collect/windows/DirectKmt.hpp) from the system copy of GDI32. This avoids LLVM-MinGW imports through DXGI that prevented startup on the test machine. Missing functions leave ordinary recording available.
+0.18.32 · The [standard x64 desktop](../WINDOWS.md) includes the generated backend in the per-user MSI and portable ZIP. That version ran Python during configuration. [Native reference generation](#native-reference-generation) replaced this step in 0.18.33. The desktop uses C++ for discovery, assembly, validation and encrypted caching. It needs no Python or NVIDIA SDK at runtime. Private input paths, CUPTI and simulated Ada replay are excluded. Both toolchains [resolve the WDDM functions](../../src/collect/windows/DirectKmt.hpp) from the system copy of GDI32. This avoids LLVM-MinGW imports through DXGI that prevented startup on the test machine. Missing functions leave ordinary recording available.
 
 Windows 11 Pro x64 build 26200, RTX 3080 Ti, NVIDIA 616.64. The MSVC Release package passed 12 focused CTests, the LLVM-MinGW Clang Release package passed 13 including static runtime checks, and Clang Debug passed eight. Coverage included discovery, lease cleanup, generated programs, preferences, timeline and replay. The MSVC package script verified checksums, MSI metadata, notices, runtime imports and archived CPU/replay/layout commands. Extracting the MSI and ZIP independently produced the same executable SHA-256, `3cca4d57444d6e592d1f19ed101218fa750f9e828351bae99f9df14b7884a65f`.
 
@@ -195,7 +195,11 @@ On Windows 11 x64 build 26200 the MSVC Release desktop linked with both legacy i
 
 As of 0.18.32, follow the [standard Windows packaging instructions](../PACKAGING.md#build-the-windows-x64-packages). Both the MSVC and LLVM-MinGW desktop presets use this generator by default. To run the focused offline checks after building, use `ctest --preset windows-msvc-package -R '^windows\.pm-' --output-on-failure` or substitute `windows-clang-package`. Neither the raw probe nor its reference program can enable profiling on an unrecognized device.
 
-To check the generator alone, run `python -I -B tools/windowsPmGa102.py`. Expect `verified_settings=4084 verified_batches=60`. The command runs without opening a device or writing headers. CMake runs the same check and requests the headers in a new temporary directory.
+### Native reference generation
+
+0.18.33 · Standard Windows desktop and package builds work offline with the C++ toolchain and no Python installation. [CMake](../../cmake/WindowsNvidia.cmake) checks the SHA-256 digests of the [seed](../../src/collect/windows/ampere/WindowsCounterSeed.inc) and [reference layout](../../src/collect/windows/ampere/WindowsCounterLayout.inc) during configuration. At build time a [native tool](../../tools/windowsPmReference.cpp) runs the same assembler as the desktop against that layout. It opens no GPU and emits no board identity. A [digest check](../../cmake/WindowsCounterReference.cmake) verifies all 4,084 settings and 60 request boundaries against the original anonymous export before writing the header. Built-in and private inputs have separate output directories.
+
+To reproduce the two checked-in inputs, run `python -I -B tools/windowsPmGa102.py --desktop-inputs NEW_DIRECTORY` with Python 3.10 or later and `zlib`. The independent model replays both SM pulse recordings and verifies all three outputs. Only `WindowsCounterSeed.inc` and `WindowsCounterLayout.inc` belong in the repository. The Python comparisons run when available. Without Python, CTest exercises the native Ampere and Ada fixtures directly. Only the legacy private template importer still requires Python to configure.
 
 ### What replaces the SDK
 

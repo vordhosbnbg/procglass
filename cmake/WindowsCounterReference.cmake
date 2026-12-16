@@ -1,0 +1,6 @@
+execute_process(COMMAND "${generator}" OUTPUT_VARIABLE profile COMMAND_ERROR_IS_FATAL ANY)
+string(SHA256 digest "${profile}")
+if(NOT digest STREQUAL expected)
+    message(FATAL_ERROR "The generated Windows NVIDIA counter program differs from the verified reference")
+endif()
+file(CONFIGURE OUTPUT "${header}" CONTENT "${profile}" @ONLY NEWLINE_STYLE LF)

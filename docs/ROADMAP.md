@@ -224,6 +224,8 @@ Establish whether the installed Windows driver can maintain two 100 ms device co
 
 **2026-12-17 · 0.18.32 · [Standard Windows packages](performance/nvidia-profile-portability.md#standard-windows-packages).** Both x64 desktop toolchains now include opt-in GA102, GA104, GA106 and GA107 counters. The MSI and ZIP contain identical MSVC executables. On Windows 11 Pro x64 build 26200, RTX 3080 Ti and driver 616.64, verified live 100 ms samples with permission, encrypted cache reuse and ordinary-token fallback. Focused MSVC package 12/12, Clang package 13/13 and Clang Debug 8/8 passed. Other Ampere hardware remains unverified. R-094 still uses the separate one-second WDDM estimate.
 
+**2026-12-17 · 0.18.33 · [Native reference generation](performance/nvidia-profile-portability.md#native-reference-generation).** Fixed fresh Windows configuration without Python while keeping Ampere counters enabled. On Windows 11 x64 the affected LLVM-MinGW Clang Release desktop built and passed 7/7 focused checks. Read-only discovery found the RTX 3080 Ti. A fresh `windows-msvc-package` configuration with Python discovery disabled passed 5/5 native counter tests in Release. Both toolchains produced the three pinned headers byte for byte. The verifier rejected an incorrect digest before writing output. Two independent model and pin checks passed. No live profiling or installer rebuild for this build-only change.
+
 **Completed group · Windows NVIDIA history (R-091 and R-092) · 2026-12-16 · 0.18.0**
 
 ### R-092 · Show precise Windows NVIDIA history with independent contributors

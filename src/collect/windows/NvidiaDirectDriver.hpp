@@ -394,7 +394,6 @@ class Stream {
     bool attached_{}, overflow_{};
 };
 
-#ifdef PROCGLASS_DIRECT_PROFILE
 struct Setting {
     Word offset, value, mask;
     bool operator==(const Setting&) const = default;
@@ -403,11 +402,6 @@ struct Batch {
     Word first, count;
     bool operator==(const Batch&) const = default;
 };
-#include "WindowsCounterProfile.inc"
-// Two optional batches rejected by the reference driver are absent.
-static_assert(std::size(settings) == 4084 && std::size(batches) == 60);
-constexpr size_t startIndex = 53;
-
 template <class Plan> bool validSchedule(const Plan& plan, size_t capacity) {
     if (!plan.start || plan.count > plan.requests.size() || plan.start >= plan.count || plan.count - plan.start < 6 ||
         !plan.install || plan.install >= plan.start || plan.used > capacity)
@@ -456,14 +450,22 @@ struct Profile {
     bool wellFormed() const {
         return validSchedule(plan, operations.size());
     }
-    bool matchesReference() const {
-        return plan.used == std::size(settings) && plan.count == std::size(batches) && plan.start == startIndex &&
-               plan.install == 29 && std::ranges::equal(std::span(operations).first(plan.used), settings) &&
-               std::ranges::equal(std::span(plan.requests).first(plan.count), batches) &&
-               plan.graphics == std::array{28u, 28u, 34u, 34u, 34u, 34u, 34u} &&
-               plan.memory == std::array{5u, 5u, 5u, 5u, 5u, 5u};
-    }
+    bool matchesReference() const;
 };
+
+#ifdef PROCGLASS_DIRECT_PROFILE
+#include "WindowsCounterProfile.inc"
+// Two optional batches rejected by the reference driver are absent.
+static_assert(std::size(settings) == 4084 && std::size(batches) == 60);
+constexpr size_t startIndex = 53;
+
+inline bool Profile::matchesReference() const {
+    return plan.used == std::size(settings) && plan.count == std::size(batches) && plan.start == startIndex &&
+           plan.install == 29 && std::ranges::equal(std::span(operations).first(plan.used), settings) &&
+           std::ranges::equal(std::span(plan.requests).first(plan.count), batches) &&
+           plan.graphics == std::array{28u, 28u, 34u, 34u, 34u, 34u, 34u} &&
+           plan.memory == std::array{5u, 5u, 5u, 5u, 5u, 5u};
+}
 
 inline bool matchesCard() {
     // The SDK-only desktop uses live adapter discovery. Its standalone

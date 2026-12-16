@@ -1,0 +1,2 @@
+# The Windows counter generator verifies these inputs byte for byte.
+src/collect/windows/ampere/*.inc text eol=lf
