@@ -344,6 +344,17 @@ In modes 2 and 3 the holder created a new empty delete-on-close file. The writer
 
 [Six sessions](windows-etw-writeback-trials-0.16.23.csv) recorded 853 in-window completions. All had a resolved physical issuer and 778 relied on rundown evidence. All 12 files had full unique sector coverage and zero physical readback bytes. Independent disk counters and physical ETW totals agreed across all 24 device and direction comparisons. No event loss, clock failures or overflows were reported. Peak kernel pool was 2,048 KiB and peak probe working set was 17,748 KiB. All sessions closed and the temporary files were removed. Exit 3 flags incomplete physical coverage or an unresolved test-file write.
 
+## Windows client history capacity
+
+Windows Clang headless Release, 2026-12-16. The workload ranking test appended five minutes of synthetic VRAM snapshots for 19 processes on one adapter. It published once after ten samples and again at five minutes. Each value carries the PID and a distinct byte count. The check reads every retained value, then forces early wrap with 33 observations of 2,048 clients, expires the writer and checks both readers.
+
+| Period | Retained values in 0.16.33 | Retained values in 0.16.34 | Append and two publications, before → after |
+| --- | ---: | ---: | ---: |
+| 100 ms | 8,189 of 57,000 | 57,000 of 57,000 | 979 → 1,503 µs |
+| 500 ms | 8,189 of 11,400 | 11,400 of 11,400 | 397 → 481 µs |
+
+The original 8,192-value buffer fit 431 complete observations. The new [history limits](../architecture/0001-history-and-presentation.md) raise the combined GPU and VRAM value storage per adapter and owner from 384 KiB to 2 MiB at 100 ms or 512 KiB at 500 ms when both streams have clients. The figures exclude frame headers. Each timing is one run including first allocation. This checks retention only. R-088 measures source freshness and R-090 covers resident costs.
+
 ## WDDM process counters
 
 Windows Clang Release 0.16.5, 2026-12-15. An RTX 3080 Ti with NVIDIA 616.64 exposed both Windows counter sets. At discovery, [GDI adapter enumeration](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dkmthk/nf-d3dkmthk-d3dkmtenumadapters2) matched the adapter LUID to its NVML catalog slot by PCI bus, device and function. This implementation supports unambiguous single-node adapters on PCI domain zero. It rejects physical indices other than zero and does not infer a match from adapter order. Multiple boards, linked adapters and driver replacement were not tested natively.

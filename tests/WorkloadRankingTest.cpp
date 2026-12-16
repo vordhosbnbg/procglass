@@ -3,6 +3,7 @@
 #include "collect/WorkloadReplay.hpp"
 #include "core/WorkloadTracks.hpp"
 #include <cmath>
+#include <cstdio>
 
 using namespace procglass;
 using namespace std::chrono_literals;
@@ -83,6 +84,73 @@ bool delayedClientPublication() {
     return !writer.contains(ref) && reader.contains(ref) && !writer.deviceAt(Resource::gpu, 0, 129s, 131s);
 }
 
+bool windowsClientBudget(Milliseconds period) {
+    const auto intervals = static_cast<unsigned>(WorkloadHistory::retention / period);
+    WorkloadHistory writer(intervals + 1), held, reader;
+    writer.beginFrame(0ms, period);
+    writer.coverage().source = WorkloadCounterSource::windows;
+    std::array<DeviceClientValue, 19> clients;
+    for (unsigned i = 0; i < clients.size(); ++i) {
+        const auto task = writer.create(SubjectKind::process, noSubject, LaneBoundary::root);
+        writer.metadata(task).process = {100 + i, 1};
+        writer.record(WorkSample{task});
+        clients[i] = {100 + i, task, 0};
+    }
+    const auto worker = writer.metadata(clients.front().subject).ref;
+    const auto start = std::chrono::steady_clock::now();
+    for (unsigned i = 0; i < intervals; ++i) {
+        for (auto& client : clients)
+            client.amount = double(i * 1000 + client.pid);
+        if (!writer.recordClients(Resource::vram, 0, (i + 1) * period, clients, true, true))
+            return false;
+        if (i == 9)
+            writer.publishTo(held);
+    }
+    writer.publishTo(reader);
+    const auto elapsed = std::chrono::duration_cast<Microseconds>(std::chrono::steady_clock::now() - start);
+    unsigned retained{};
+    for (unsigned i = 0; i < intervals; ++i) {
+        const auto time = (i + 1) * period;
+        const auto* frame = reader.deviceAt(Resource::vram, 0, time, time + 1us);
+        if (!frame)
+            continue;
+        if (frame->begin != time || frame->count != clients.size() || !frame->complete)
+            return false;
+        for (const auto part : reader.clients(Resource::vram, 0, *frame))
+            for (const auto& client : part) {
+                if (client.amount != double(i * 1000 + client.pid) ||
+                    reader.metadata(client.subject).process.pid != client.pid)
+                    return false;
+                ++retained;
+            }
+    }
+    std::printf("VRAM period=%lld ms retained=%u/%zu append and two publications=%lld us\n",
+                static_cast<long long>(period.count()), retained, intervals * clients.size(),
+                static_cast<long long>(elapsed.count()));
+    if (retained != intervals * clients.size())
+        return false;
+    // Force value eviction well before the time limit. Crossing a physical
+    // wrap must never expose part of an old client list or overwrite a reader.
+    std::array<DeviceClientValue, 2048> burst;
+    burst.fill(clients.front());
+    for (unsigned i = 1; i <= 33; ++i) {
+        burst.front().amount = 10000000 + i;
+        if (!writer.recordClients(Resource::vram, 0, 300s + i * 1ms, burst, true, true))
+            return false;
+    }
+    if (writer.deviceAt(Resource::vram, 0, 299s, 300002ms) || !held.contains(worker) ||
+        !held.deviceAt(Resource::vram, 0, period, period + 1ms))
+        return false;
+    writer.publishTo(reader);
+    const auto* latest = reader.deviceAt(Resource::vram, 0, 300033ms, 300034ms);
+    if (!latest || latest->count != burst.size() || reader.clients(Resource::vram, 0, *latest)[0][0].amount != 10000033)
+        return false;
+    writer.advance(601s);
+    const auto* first = held.deviceAt(Resource::vram, 0, period, period + 1ms);
+    return !writer.contains(worker) && reader.contains(worker) && held.contains(worker) && first &&
+           held.clients(Resource::vram, 0, *first)[0][0].amount == 100;
+}
+
 bool incrementalTracks() {
     WorkloadHistory producer, published;
     WorkloadTracks live;
@@ -149,6 +217,10 @@ bool incrementalTracks() {
 }
 
 int main() {
+    const bool fast = windowsClientBudget(100ms);
+    const bool normal = windowsClientBudget(500ms);
+    if (!fast || !normal)
+        return 1;
     if (!incrementalTracks() || !delayedPublication() || !delayedClientPublication())
         return 1;
     WorkloadReplay fixture;

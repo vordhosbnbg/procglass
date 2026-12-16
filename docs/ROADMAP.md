@@ -24,6 +24,16 @@ Probe `ProcessNetworkIoCounters` through [per-process queries](https://learn.mic
 
 **Presentation 2026-12-16 · 0.16.33** [Windows tray and timeline](WINDOWS.md) now label all-disk and all-interface charges with independent time windows. Hover shows network direction and measured, denied and missing counts. Job details show the busiest worker over the point or selected range. Windows Clang Debug 35/35, Release 36/36 and Clang headless Debug, Release and MSVC headless Release 25/25 each passed, including display-free interaction, tray freshness and device isolation. WSL is not installed. Native remote, retransmission, second-adapter and older-build qualification remain open.
 
+### R-089 · Retain and query five minutes of 100 ms contributors
+
+**Depends on** R-050, R-080. **Area** Portable history, replay and inspection.
+
+Retain source, scope, lifetime, time bounds and coverage for each stream. Store process-wide disk and network activity under explicit all-device labels. Require a matching device and generation for a device ranking. Keep [ETW issuer evidence](performance/windows.md#disk-attribution-at-recording-boundaries) separate from sampled charges, even when both cover the same bytes. Preserve exited workers and late observations without advancing the live cursor.
+
+**Accept when** replay identifies different winners in adjacent intervals and over a selection. Rank I/O by combined rate at a point and observed bytes over a range. Integrate CPU time over covered intervals. Keep memory snapshots in bytes and avoid double counting concurrent GPU engines. Show observation time and partial coverage. Verify wrap and delayed readers under explicit record and byte limits. At the [observed 19 clients](performance/windows.md#wddm-process-counters), five minutes of 10 Hz VRAM snapshots require 57,000 client readings per adapter before compression, beyond the original 8,192. Exercise that load and forced overflow.
+
+**Storage 2026-12-16 · 0.16.34** The [19-client retention check](performance/windows.md#windows-client-history-capacity) recovered all 57,000 VRAM readings at 100 ms and 11,400 at 500 ms, up from 8,189 at either cadence. The new limit is 1 MiB per active metric, adapter and owner at 100 ms. Forced value wrap evicted whole observations and delayed readers retained their original values and lifetimes. Windows Clang headless Debug, Release and MSVC headless Release each passed 25/25. Shared Linux checks were unavailable. Generation checks, interval queries and end-to-end replay remain open.
+
 **Implementation goal · Windows workload attribution and diagnostics (R-080 through R-084)**
 
 After a spike on Windows 11 x64, a user can select the recorded interval, identify the responsible jobs and workers where the evidence allows, and see which activity the recorder could not attribute. Implement R-080 through R-084 in priority order. Keep ordinary monitoring usable without elevation, tracing or a background service. Follow the [platform capture decision](architecture/0004-platform-capture.md) and keep [Event Tracing for Windows (ETW) optional](architecture/0005-windows-optional-tracing.md).
@@ -161,14 +171,6 @@ Record a burst in the tray, open the timeline minutes later and identify which j
 Replace the [one-second activity and two-second memory schedule](performance/windows.md#wddm-process-counters) where fresh observations are available. Compare the current PDH queries with batched [PerfLib reads](https://learn.microsoft.com/en-us/windows/win32/api/perflib/nf-perflib-perfquerycounterdata) and direct WDDM node running times. Match the full adapter LUID, physical node, engine and process lifetime. Divide each running-time delta by its own elapsed counter time. Keep the busiest engine per process, device busy time and dedicated bytes independently timed.
 
 **Accept when** alternating render, compute, copy and allocation workers are distinguishable in adjacent intervals on the selected adapter. Check overlap, idle, saturation, repeated timestamps, engine disappearance, driver reset and adapter replacement against an independent timed workload. Report effective update periods, query cost and unresolved clients. Reject stale deltas and preserve valid zero and 100% readings.
-
-### R-089 · Retain and query five minutes of 100 ms contributors
-
-**Depends on** R-050, R-080. **Area** Portable history, replay and inspection.
-
-Retain source, scope, lifetime, time bounds and coverage for each stream. Store process-wide disk and network activity under explicit all-device labels. Require a matching device and generation for a device ranking. Keep [ETW issuer evidence](performance/windows.md#disk-attribution-at-recording-boundaries) separate from sampled charges, even when both cover the same bytes. Preserve exited workers and late observations without advancing the live cursor.
-
-**Accept when** replay identifies different winners in adjacent intervals and over a selection. Rank I/O by combined rate at a point and observed bytes over a range. Integrate CPU time over covered intervals. Keep memory snapshots in bytes and avoid double counting concurrent GPU engines. Show observation time and partial coverage. Verify wrap and delayed readers under explicit record and byte limits. At the [observed 19 clients](performance/windows.md#wddm-process-counters), five minutes of 10 Hz VRAM snapshots require 57,000 client readings per adapter before compression, beyond the current 8,192. Exercise that load and forced overflow.
 
 ### R-090 · Deliver and benchmark continuous 100 ms Windows monitoring
 

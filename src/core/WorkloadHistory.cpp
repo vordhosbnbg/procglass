@@ -1,5 +1,6 @@
 #include "core/WorkloadHistory.hpp"
 #include <atomic>
+#include <bit>
 
 namespace procglass {
 namespace {
@@ -357,8 +358,16 @@ bool WorkloadHistory::recordClients(Resource resource, std::size_t device, Micro
     advance(std::chrono::floor<Milliseconds>(time));
     if (!series.frames.capacity())
         series.frames.ensureCapacity(fastFrameLimit);
-    if (series.values.empty() && !values.empty())
-        series.values.resize(resource == Resource::gpu ? 16384 : 8192);
+    if (series.values.empty() && !values.empty()) {
+        // The Windows qualification machine has 19 active VRAM clients. Budget
+        // for 20 per deadline and evict whole observations above the byte cap.
+        constexpr unsigned clientsPerScan = 20;
+        static_assert(std::bit_ceil(fastFrameLimit * clientsPerScan) * sizeof(DeviceClientValue) <= 1024 * 1024);
+        auto capacity = resource == Resource::gpu ? 16384u : 8192u;
+        if (hasWindowsProcesses())
+            capacity = std::max(capacity, std::bit_ceil(static_cast<unsigned>(frameCapacity()) * clientsPerScan));
+        series.values.resize(capacity);
+    }
     const auto count = std::min(values.size(), series.values.size());
     omitted += static_cast<unsigned>(values.size() - count);
     const auto past = series.nextValue + count;
