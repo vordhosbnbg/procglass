@@ -457,6 +457,10 @@ struct Profile {
 };
 
 inline bool matchesCard() {
+    // The SDK-only desktop uses live adapter discovery. Its standalone
+    // static probe has no approved board identity and cannot capture.
+    if constexpr (sizeof(expectedGpu) == 1)
+        return false;
     // Use the installed management library solely for card identity.
     const auto dll = LoadLibraryExW(L"nvml.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!dll)

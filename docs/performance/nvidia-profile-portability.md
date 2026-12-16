@@ -2,7 +2,7 @@
 
 2026-12-16 · Follow-up to [R-095](../ROADMAP.md#r-095--investigate-direct-windows-nvidia-counters-without-cupti) · Windows 11 Pro x64 build 26200, RTX 3080 Ti (GA102), driver 616.64
 
-**We can regenerate the approved Windows configuration byte for byte from the measured layout and a compact private template. Portability to other boards remains unproven.** Neither a matching product name nor the right number of cores establishes which counter units are present. The [generated desktop](#profiles-for-variable-ga102-layouts) now discovers the target and adapts to other GA102 layouts. Historical results below identify the checks in each version. These experiments used the [qualified Windows program](windows-nvidia-direct.md#desktop-build) and did not program an unknown GPU.
+**We can [build the private Windows desktop](#building-the-desktop-without-a-captured-template) from the pinned SDK and recorded GA102 layout without a captured counter template. All 4,084 settings and 60 batches match the original. Portability to other boards remains unproven.** Neither a matching product name nor the right number of cores establishes which counter units are present. The [generated desktop](#profiles-for-variable-ga102-layouts) now discovers the target and adapts to other GA102 layouts. Historical results below identify the checks in each version. These experiments used the [qualified Windows program](windows-nvidia-direct.md#desktop-build) and did not program an unknown GPU.
 
 ## What Linux already solved
 
@@ -82,7 +82,7 @@ python -B tools/windowsPmSchedule.py $probe --profile .\build\direct-nvidia\ga10
 
 ## Inside the Windows NVPerf target
 
-0.18.18 · Windows 11 x64 build 26200, CUPTI 13.4.58 and driver 616.64. **We reproduced the entire GA102 metric phase without reading a private profile.** The [offline analyzer](../../tools/windowsPmSchedule.py) used the two-metric host image, [target tables and instruction operands](../../tools/windowsPmTarget.py) from the matching `nvperf_host.dll`, the [recorded topology](windows-nvidia-layout-0.18.10.json) and the reference session assumptions below. All 2,579 operations matched the digest of the original metric phase. The other 1,505 settings still require the existing template and generator. Desktop support is unchanged.
+0.18.18 · Windows 11 x64 build 26200, CUPTI 13.4.58 and driver 616.64. **We reproduced the entire GA102 metric phase without reading a private profile.** The [offline analyzer](../../tools/windowsPmSchedule.py) used the two-metric host image, [target tables and instruction operands](../../tools/windowsPmTarget.py) from the matching `nvperf_host.dll`, the [recorded topology](windows-nvidia-layout-0.18.10.json) and the reference session assumptions below. All 2,579 operations matched the digest of the original metric phase. At this stage the other 1,505 settings still came from the existing template and generator.
 
 ### How the target is selected
 
@@ -131,7 +131,7 @@ python -B tools/windowsPmSchedule.py $probe --nvperf-host $hostDll
 
 Expect `metric_operations=2579 digest_match=1`. Optionally add `--profile` with the approved private header for the full program check. Nine [synthetic tests](../../tests/WindowsPmScheduleTest.py) and the two fake-transport CTests passed in the Windows MSVC headless Release environment. No live profiling, CI or sleep runs were performed.
 
-The next independent check is a capture on an AD10x board. Compare the predicted SM tag change, packet layout, device rates and request ordering before considering runtime support. Further offline work can focus on the remaining global setup, reset, stream and group operations.
+The next independent check is a capture on an AD10x board. Compare the predicted SM tag change, packet layout, device rates and request ordering before considering runtime support. The [full reconstruction](#reconstructing-the-full-ga102-program) below covers the remaining operations on GA102.
 
 ## Reconstructing the full GA102 program
 
@@ -152,6 +152,26 @@ The conversion at `0x1c3f80` selects 108 MHz for this target. The 100 ms interva
 Run the [target check](#reproduce-the-target-check) with `--nvperf-host` alone. Expect `verified_settings=4084 verified_batches=60 template_used=0`. The program digest covers all little-endian 32-bit address, value and mask triples followed by each 32-bit batch start and length, including the three credit markers. The negative control changed exactly 12 memory settings. A separate run with `--profile` compared every field with the original after reconstruction. Eleven [Python tests](../../tests/WindowsPmScheduleTest.py) and the two MSVC headless Release lease and layout CTests passed.
 
 This removes the captured operations as input. The reconstruction remains specific to these SDK bytes and the reviewed GA102 behavior. The saved topology, replay evidence and reference digests remain independent checks. No live counter requests, new device qualification, CI or sleep runs were performed.
+
+### Building the desktop without a captured template
+
+0.18.20 · The private Windows desktop can use the reconstructed program. Preparation needs the exact x64 CUPTI 13.4.58 host libraries, the SDK diagnostic, Python 3.10 or later and the checked-in reference layout and packet replays. The original board UUID, private profile and extracted template are unnecessary. This recipe verifies the GA102 reference configuration. It does not qualify different hardware or driver versions.
+
+Use an x64 MSVC developer shell with the [desktop prerequisites](windows-nvidia-direct.md#desktop-build). Set `$probe` and `$hostDll` as in the [target check](#reproduce-the-target-check). Keep the generated files and executable private. Choose a new output directory under an existing parent and a separate build directory.
+
+```powershell
+python -B tools/windowsPmSchedule.py $probe --nvperf-host $hostDll --desktop-inputs build/ga102-inputs
+$inputs = (Resolve-Path build/ga102-inputs).Path
+cmake --preset windows-msvc-package -B build/windows-msvc-sdk -DPROCGLASS_WINDOWS_PACKAGE=OFF "-DPROCGLASS_WINDOWS_PM_INPUT_DIR:PATH=$inputs"
+cmake --build build/windows-msvc-sdk --config Release --target procglass procglass_windows_pm_profile_test procglass_windows_pm_direct procglass_windows_pm_layout
+ctest --test-dir build/windows-msvc-sdk -C Release -R '^windows\.pm-(lease|layout|profile)$' --output-on-failure --no-tests=error
+```
+
+Expect `template_used=0` and `verified_desktop_headers=3`. The exporter checks the complete program and all three header digests before creating the directory. It refuses to overwrite an existing directory. The layout and seed match the prior build byte for byte. The reference profile has the same numeric operations and an empty GPU identity. This disables raw capture in the standalone static probe. The desktop still [discovers the actual adapter, validates its layout and binds the cache to that device](#profiles-for-variable-ga102-layouts).
+
+[CMake](../../cmake/WindowsNvidia.cmake) checks the three digests again and compiles from its own copies. It rejects packaging, the CUPTI backend and combinations of private input modes. The desktop needs neither the preparation SDK nor Python at runtime. The [older template build](#generated-desktop-build) remains available.
+
+On Windows 11 x64 build 26200 the MSVC Release desktop linked with both legacy input paths empty. Its import table contained no CUDA, CUPTI, NVPerf or Python DLLs. The three offline CTests above passed, including C++ regeneration and encrypted cache reuse against the reference. All 13 Python tests passed. Separate configure checks rejected each changed header, trailing data, mixed inputs and packaging. We did not run live profiling, CI or sleep tests for this build.
 
 ## What the Windows program contains
 
@@ -309,6 +329,8 @@ To reproduce the first run’s expected rejection, pass `windows-nvidia-generate
 For a live repeat, use the generated `.inc` from the [offline comparison](#reproduce-the-offline-comparison) as the profile in a separate [private build](windows-nvidia-direct.md#run-and-replay). Follow the [stream and clock procedure](windows-nvidia-direct.md#five-minutes-through-the-direct-driver) with fresh filenames. These measurements cover the standalone sampler on the same board and driver. They do not establish portability, desktop rendering latency or process attribution.
 
 ## Generated desktop build
+
+For a new build, the [SDK preparation route](#building-the-desktop-without-a-captured-template) removes the need to extract a template. The following instructions cover the original template option.
 
 0.18.12 · The [private Windows build](../../cmake/WindowsNvidia.cmake) accepts the 3,337-byte template directly. CMake runs the [offline generator](../../tools/windowsPmProgram.py) against the checked-in layout and both recorded SM pulse runs. It verifies separate SHA-256 digests for the resulting configuration and expected layout before compiling them. No GPU or counter access is needed to configure the build. After extraction, the full original profile is no longer a build input.
 

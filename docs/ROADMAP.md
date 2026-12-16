@@ -198,6 +198,8 @@ Establish whether the installed Windows driver can maintain two 100 ms device co
 
 **2026-12-16 · 0.18.19 · [Full offline reconstruction](performance/nvidia-profile-portability.md#reconstructing-the-full-ga102-program).** The remaining 1,505 operations matched. With the pinned NVPerf host, reference layout and reviewed phase rules, all 4,084 numeric settings and 60 batches reproduced the accepted GA102 program without a captured template or profile. A separate comparison matched every field. Eleven Python tests and two MSVC headless Release CTests passed on Windows 11 x64 build 26200. No live runs, CI or sleep tests. Other SDKs and hardware remain unverified.
 
+**2026-12-16 · 0.18.20 · [Desktop build without a captured template](performance/nvidia-profile-portability.md#building-the-desktop-without-a-captured-template).** Built the private MSVC Release desktop on Windows 11 x64 build 26200 from three verified SDK outputs with both legacy inputs empty. The pinned 13.4.58 SDK is needed only for offline preparation. The desktop keeps live device validation and the standalone static probe cannot capture with the anonymous profile. All 13 Python tests and three offline Windows CTests passed. CMake rejected altered inputs and packaging. No new hardware, driver, live sampling, CI or sleep checks.
+
 **Completed group · Windows NVIDIA history (R-091 and R-092) · 2026-12-16 · 0.18.0**
 
 ### R-092 · Show precise Windows NVIDIA history with independent contributors

@@ -2,6 +2,8 @@
 
 import argparse
 from collections import defaultdict
+from copy import deepcopy
+import hashlib
 from pathlib import Path
 import re
 import struct
@@ -9,7 +11,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from windowsPmProgram import blockBytes, compare, extract, generate, readProfile
+from windowsPmProgram import blockBytes, compare, encode, extract, generate, layoutHeader, readProfile, seedHeader
 from windowsPmTarget import Target, checkProgram, checkSweep
 from windowsPmTopology import compareLayout, readLayout, verify
 
@@ -185,10 +187,36 @@ def reconstruct(seed, rows, sm, dram, target=None, pair=None):
             seed[name][index] = local, value, mask
 
 
-def audit(profile, translation, target, pair):
+# These are private build inputs. Keep the assembler and layout byte-identical
+# to their existing pins, and leave the original static probe without a UUID.
+headerDigests = {
+    "WindowsCounterProfile.inc": "8b7bcc5e541123b5c031ef6517767180ea428f1f93997d9f1cd551633f6545f6",
+    "WindowsCounterSeed.inc": "5e1b7724e70a893a5389f853e580f9115aa1fc4c37f71392b2756b7e42e0a30f",
+    "WindowsCounterLayout.inc": "3ebf19ff5d8e3a39ea248fb89782ffeb02d17f923120078d4e5ba2216aa9cf2d",
+}
+
+
+def desktopInputs(directory, seed, program, layout):
+    checkProgram(program)
+    headers = {
+        "WindowsCounterProfile.inc": encode(('constexpr char expectedGpu[] = "";\n', *program[1:])),
+        "WindowsCounterSeed.inc": seedHeader(seed),
+        "WindowsCounterLayout.inc": layoutHeader(layout),
+    }
+    for name, data in headers.items():
+        require(hashlib.sha256(data).hexdigest() == headerDigests[name], f"Unrecognized SDK output {name}")
+    directory.mkdir()
+    for name, data in headers.items():
+        with (directory / name).open("xb") as file:
+            file.write(data)
+    print("verified_desktop_headers=3")
+
+
+def audit(profile, translation, target, pair, directory=None):
     rows, sm, dram = translation
     layout = Path(__file__).resolve().parents[1] / "docs/performance/windows-nvidia-layout-0.18.10.json"
-    units = compareLayout(readLayout(layout), verify())
+    observed = readLayout(layout)
+    units = compareLayout(observed, verify())
     if target:
         # Assemble every numeric field before opening any optional reference.
         seed = dict(identity="", constants=target.globalPhases(), **target.unitPhases())
@@ -211,13 +239,16 @@ def audit(profile, translation, target, pair):
     # affect exactly one word per memory source and leave SMs untouched.
     readOnly = dict(dram)
     readOnly[0] &= 255
-    reconstruct(seed, rows, sm, readOnly, target, pair)
-    control = generate(seed, *units)
+    controlSeed = deepcopy(seed)
+    reconstruct(controlSeed, rows, sm, readOnly, target, pair)
+    control = generate(controlSeed, *units)
     changed = [a for a, b in zip(control[1], program[1], strict=True) if a != b]
     expected = [((seed["dramBase"] + unit) * blockBytes + seed["dram"][0][0], readOnly[0], seed["dram"][0][2])
                 for unit in units[1]]
     require(changed == expected, "Read-only selector did not isolate the memory sources")
     print(f"read_only_changes={len(changed)}")
+    if directory:
+        desktopInputs(directory, seed, program, observed)
     if not profile:
         return
     print(f"ga102_image_records={len(rows)} unit_words={len(sm)}/{len(dram)} "
@@ -270,7 +301,10 @@ def main():
     parser.add_argument("probe", type=Path, help="procglass_windows_pm_support.exe with its matching SDK on PATH")
     parser.add_argument("--profile", type=Path, help="compare privately with the approved GA102 capture")
     parser.add_argument("--nvperf-host", type=Path, help="inspect the pinned 13.4.58 nvperf_host.dll as data")
+    parser.add_argument("--desktop-inputs", type=Path, help="write verified private headers to a new directory")
     args = parser.parse_args()
+    if args.desktop_inputs and not args.nvperf_host:
+        parser.error("--desktop-inputs requires --nvperf-host")
     try:
         target = Target(args.nvperf_host) if args.nvperf_host else None
         # The probe caps the catalog at 128 chips and each of the six possible images at 4 KiB.
@@ -283,7 +317,7 @@ def main():
         translation = compareFields(chips)
         print("ga102_metric_controls=match")
         if args.profile or target:
-            audit(args.profile, translation, target, chips["GA102"]["pair"])
+            audit(args.profile, translation, target, chips["GA102"]["pair"], args.desktop_inputs)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         parser.error(str(error))
 

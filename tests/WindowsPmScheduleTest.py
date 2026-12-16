@@ -4,10 +4,12 @@ import hashlib
 from pathlib import Path
 import struct
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import windowsPmSchedule as schedule
 from windowsPmSchedule import Image, catalog, packEvent, packSelectors, reconstruct
 from windowsPmTarget import Target, checkProgram, checkSweep, metricOffsets, triggerTicks
 
@@ -88,6 +90,32 @@ class WindowsPmScheduleTest(unittest.TestCase):
                 checkProgram(("", settings, batches[::-1]))
             with self.assertRaisesRegex(ValueError, "dimensions"):
                 checkProgram(("", settings, batches[:-1]))
+
+    def testDesktopExportChecksAllHeadersBeforeWriting(self):
+        program = ("private board identity", [(4, 5, 6)], [(0, 1)])
+        profile = schedule.encode(('constexpr char expectedGpu[] = "";\n', *program[1:]))
+        headers = {"WindowsCounterProfile.inc": profile, "WindowsCounterSeed.inc": b"seed",
+                   "WindowsCounterLayout.inc": b"layout"}
+        pins = {name: hashlib.sha256(data).hexdigest() for name, data in headers.items()}
+        with (tempfile.TemporaryDirectory() as tmp, patch.object(schedule, "checkProgram"),
+              patch.object(schedule, "seedHeader", return_value=b"seed"),
+              patch.object(schedule, "layoutHeader", return_value=b"layout"),
+              patch.object(schedule, "headerDigests", pins)):
+            directory = Path(tmp) / "inputs"
+            for name in headers:
+                with self.subTest(header=name), patch.dict(pins, {name: "invalid"}):
+                    with self.assertRaisesRegex(ValueError, "Unrecognized SDK output"):
+                        schedule.desktopInputs(directory, {}, program, {})
+                    self.assertFalse(directory.exists())
+            schedule.desktopInputs(directory, {}, program, {})
+            self.assertEqual({p.name: p.read_bytes() for p in directory.iterdir()}, headers)
+            with self.assertRaises(FileExistsError):
+                schedule.desktopInputs(directory, {}, program, {})
+
+    def testDesktopPinsMatchBuild(self):
+        cmake = (Path(__file__).resolve().parents[1] / "cmake/WindowsNvidia.cmake").read_text(encoding="utf-8")
+        for digest in schedule.headerDigests.values():
+            self.assertIn(digest, cmake)
 
     def testUnknownTargetRejectedBeforeDecoding(self):
         with self.assertRaisesRegex(ValueError, "pinned"):
