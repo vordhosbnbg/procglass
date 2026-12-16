@@ -635,6 +635,23 @@ The probe checked hover, point and range rankings, worker absence from the live 
 
 Readings covered 160–175 processes including 5–11 exits per interval, with 98–100 denied and 0–5 missing. All intervals were partial. The single physical interface recorded 278,520 B received and 65,035 B sent independently across the trials. The open-socket Clang Release control still matched all 80 transfers exactly. These loopback trials leave remote traffic, retransmission and simultaneous use of two physical adapters untested.
 
+### TCP retransmissions with a paused receiver
+
+Windows 11 Pro x64 build 26200, 2026-12-16, version 0.16.72. Build `procglass_windows_network_probe` with a Windows headless test preset. Run `python -B tools/windowsTcp.py path/to/procglass_windows_network_probe.exe output.csv` with a new filename. The [fixture](../../tools/windowsTcp.py) uses fresh TCP connections between independent local jobs, IPv4 and IPv6 loopback, and process periods of 100 and 500 ms. Each sender queues 256 KiB once. The receiver checks the complete contents immediately or waits 2,000 ms of scheduled time before reading. The 4 KiB receive buffer lets the window close. No packet filter or system setting changes.
+
+The [24 trials](windows-tcp-0.16.72.csv) include Clang headless Debug, Release and MSVC headless Release. Each starts with a warmed baseline. At every boundary the probe checks hover and point workers and integrates both directions over the growing range. It compares process history against a separate handle checked by creation time and each socket's [TCP_INFO_v0](https://learn.microsoft.com/en-us/windows/win32/api/mstcpip/ns-mstcpip-tcp_info_v0). QPC timestamps bracket the operations and the separate reads. The socket queries follow publication. A charge arriving between those reads can fail the comparison even if the eventual totals match. Each `interfaces` entry retains physical slot, received octets and sent octets for its own pair of reads. The probe rejects changes in slot identity.
+
+| Process period | Receiver | Intervals checked | Process bytes per endpoint per transfer | Physical RX / TX across six trials |
+| --- | --- | ---: | ---: | ---: |
+| 100 ms | Immediate | 180/180 | 262,144 | 70,530 / 68,743 |
+| 100 ms | Paused | 180/180 | 262,146 | 281,243 / 57,874 |
+| 500 ms | Immediate | 36/36 | 262,144 | 332,899 / 59,317 |
+| 500 ms | Paused | 36/36 | 262,146 | 37,283 / 32,521 |
+
+The measured pauses were 1,987–2,009 ms from send completion to receive start. All 12 stalled transfers showed a closed send window and an increase in the sender's retransmitted byte count before the receiver resumed. By the end each sender reported two retransmitted bytes and no timeout episodes. Both endpoints counted those two bytes in their respective direction. At 100 ms the initial 12,288 B were followed by two separate one-byte intervals, then 249,856 B on resumption. At 500 ms the first byte was already included in the initial 12,289 B. The [five checks](../../tests/WindowsTcpTest.py) include shifting a byte between publications while preserving the total.
+
+All intervals were partial, with 101–102 denied process queries. The single physical interface counted unrelated background traffic. None of those bytes were charged to the loopback workers by device. This establishes TCP zero-window behavior on this build. Packet loss over a remote link, two physical interfaces in simultaneous use and native older systems still need separate trials.
+
 ### Optional trace qualification
 
 Build `procglass_windows_trace_probe` with a Windows testing preset. It is separate from the desktop and is never installed. `--self-test` launches one local 40 ms child and one short thread. It uses a fake controller and synthetic ETW records carrying the child's real process and thread IDs. Synthetic thread trials exercise reordered events, missing and duplicate boundaries, overlapping lifetimes, TID reuse, interval cutoffs and local overflow. No arguments or an unknown option prints usage and returns 2 without starting a trace.

@@ -36,6 +36,8 @@ Probe `ProcessNetworkIoCounters` through [per-process queries](https://learn.mic
 
 **Exit trials 2026-12-16 · 0.16.68** On build 26200 the [two-job loopback fixture](performance/windows.md#network-rankings-after-worker-exit) recovered the correct job, worker and direction after exit in 48/48 trials across both cadences. All 288 recorded counters matched independently held handles. Two TCP counters later gained another byte. Windows Clang headless Debug, Release and MSVC headless Release each passed 26/26. The Clang Release live-worker control passed 80/80. Remote traffic, retransmissions, concurrent physical adapters and older builds remain open.
 
+**Retransmissions 2026-12-16 · 0.16.72** On build 26200 the [TCP trials](performance/windows.md#tcp-retransmissions-with-a-paused-receiver) matched 432/432 process intervals against held handles and independent socket counters across both cadences, IPv4 and IPv6. All 12 paused transfers counted two retransmitted bytes at each endpoint. All 12 immediate transfers matched payload. Windows Clang headless Debug, Release and MSVC headless Release each passed 26/26 and all eight native trials. Five Python tests passed. The existing Clang Release live and exit controls passed 80/80 and 16/16. Remote links including packet loss, simultaneous physical adapters and older Windows builds remain open.
+
 ### R-088 · Measure GPU engine activity and dedicated memory at 100 ms
 
 **Depends on** R-083. **Area** Windows GPU collection.

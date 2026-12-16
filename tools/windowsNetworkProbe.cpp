@@ -126,8 +126,8 @@ LONGLONG stamp() {
 }
 
 // Hold an independent, lifetime-checked reference handle for each socket
-// worker. Compare the first post-exit reading and a later read separately.
-struct ExitReference {
+// worker, including when its counters are read after exit.
+struct ProcessReference {
     windows::detail::NativeHandle handle;
     NetworkCounters start{}, observed{};
 
@@ -145,8 +145,8 @@ struct ExitReference {
         return true;
     }
 
-    bool read() {
-        if (WaitForSingleObject(handle.get(), 0) != WAIT_OBJECT_0)
+    bool read(DWORD state = WAIT_OBJECT_0) {
+        if (WaitForSingleObject(handle.get(), 0) != state)
             return false;
         const auto result = windows::detail::readNetworkCounters(handle.get());
         if (!result || result->received < start.received || result->sent < start.sent)
@@ -156,19 +156,160 @@ struct ExitReference {
     }
 };
 
+// Process and network scans have independent midpoints. Wait for the next
+// network interval and reject gaps before comparing timed socket operations.
+const NetworkFrame* nextWindow(Recorder& recorder, CpuSnapshot& snapshot, WorkloadHistory& work, Milliseconds last) {
+    const auto deadline = GetTickCount64() + 5000;
+    while (GetTickCount64() <= deadline) {
+        if (WaitForSingleObject(recorder.notification(), 1000) != WAIT_OBJECT_0 ||
+            !recorder.readLatest(snapshot, true, &work))
+            return nullptr;
+        const auto parts = work.network().intervals();
+        const auto tail = parts[1].empty() ? parts[0] : parts[1];
+        if (!tail.empty() && work.frameCount() > 3 && tail.back().end > last)
+            return last < 0ms || tail.back().begin == last ? &tail.back() : nullptr;
+    }
+    return nullptr;
+}
+
+bool resolve(const WorkloadHistory& work, char** roles, std::span<SubjectRef> subjects) {
+    const auto stride = subjects.size() / 2;
+    const auto live = work.frame(work.frameCount() - 1).liveSamples();
+    for (std::size_t i = 0; i < subjects.size(); ++i) {
+        unsigned pid{};
+        const std::string_view text = roles[i];
+        const auto result = std::from_chars(text.data(), text.data() + text.size(), pid);
+        if (result.ec != std::errc{} || result.ptr != text.data() + text.size() || !pid)
+            return false;
+        for (const auto& sample : live) {
+            const auto& m = work.metadata(sample.subject);
+            if (m.process.pid == pid)
+                subjects[i] = m.ref;
+        }
+        if (!work.contains(subjects[i]) || work.metadata(subjects[i].slot).lane != subjects[i / stride * stride].slot ||
+            std::ranges::contains(subjects.first(i), subjects[i]))
+            return false;
+    }
+    return true;
+}
+
+// One socket per job. Even a single byte during a zero-window probe must
+// remain with the right lifetime and direction, regardless of other jobs.
+struct FlowEndpoint {
+    ProcessReference reference;
+    SubjectRef root, worker;
+    NetworkCounters total{};
+    bool open(const WorkloadHistory& work, SubjectRef job, SubjectRef endpoint) {
+        root = job;
+        worker = endpoint;
+        return reference.open(work.metadata(worker.slot).process);
+    }
+
+    bool inspect(const WorkloadHistory& work, const NetworkFrame& frame, const HoverContributors& hover,
+                 const WorkloadRanking& point, const WorkloadRanking& range) {
+        if (!work.contains(root) || !work.contains(worker) || !reference.read(WAIT_TIMEOUT))
+            return false;
+        const auto delta = point.memberIo(worker.slot);
+        const auto seconds = (frame.end - frame.begin).count() / 1000.;
+        const auto rx = std::llround(delta.input * seconds);
+        const auto tx = std::llround(delta.output * seconds);
+        const auto* leader = hover.networkLeader(work, frame, root.slot);
+        if (rx || tx) {
+            if (!leader || leader->subject != worker.slot || point.busiestMember(root.slot) != worker.slot ||
+                leader->received != delta.input || leader->sent != delta.output)
+                return false;
+        } else if (leader)
+            return false;
+        total.received += static_cast<std::uint64_t>(rx);
+        total.sent += static_cast<std::uint64_t>(tx);
+        const auto accumulated = range.memberIo(worker.slot);
+        if (std::llround(accumulated.input) != static_cast<long long>(total.received) ||
+            std::llround(accumulated.output) != static_cast<long long>(total.sent) ||
+            ((total.received || total.sent) && range.busiestMember(root.slot) != worker.slot))
+            return false;
+        std::printf(" %lld %lld %llu %llu", rx, tx, reference.observed.received, reference.observed.sent);
+        return true;
+    }
+};
+
+bool transport(char** roles, Milliseconds period) {
+    DeviceNames names;
+    IoSampler io(names);
+    TrackingSources sources;
+    for (std::size_t i = 0; i < names.interfaces.size(); ++i)
+        if (names.interfaces[i].kind == DeviceKind::interface)
+            sources.interfaces.set(i);
+    IoCounters disks, current, previous;
+    auto starting =
+        Recorder::start(true, {}, {}, period == 100ms, [](const ProcessCoverage&) { beforeNetwork = stamp(); });
+    if (!starting)
+        return false;
+    WorkloadHistory work;
+    CpuSnapshot snapshot;
+    HoverContributors hover;
+    WorkloadRanking point, range;
+    std::array<FlowEndpoint, 2> endpoints;
+    Milliseconds last{-1}, first{};
+    for (unsigned step = 0; step <= 3000 / period.count(); ++step) {
+        const auto* window = nextWindow(**starting, snapshot, work, last);
+        const auto published = stamp();
+        const auto lowerBound = beforeNetwork.load();
+        if (!window || lowerBound >= published)
+            return false;
+        last = window->end;
+        const auto ioBegin = stamp();
+        io.read(sources, disks, current);
+        const auto ioEnd = stamp();
+        std::printf("%u %lld %lld %lld %lld %u %u %u %u %u %lld %lld", step, lowerBound, published,
+                    window->begin.count(), last.count(), window->measured, window->denied, window->missing,
+                    window->exited, window->omitted, ioBegin, ioEnd);
+        if (!step) {
+            std::array<SubjectRef, 4> subjects{};
+            if (!resolve(work, roles, subjects))
+                return false;
+            for (std::size_t i = 0; i < endpoints.size(); ++i) {
+                if (!endpoints[i].open(work, subjects[2 * i], subjects[2 * i + 1]))
+                    return false;
+                std::printf(" 0 0 0 0");
+            }
+            first = last;
+        } else {
+            hover.prepareNetwork(work, *window);
+            point.prepare(work, snapshot.hardware, snapshot.end, window->begin, window->begin, Resource::network,
+                          primaryIoDevice, IoScope::allInterfaces);
+            range.prepare(work, snapshot.hardware, snapshot.end, first, last, Resource::network, primaryIoDevice,
+                          IoScope::allInterfaces);
+            if (point.observed() != last - window->begin || range.observed() != last - first)
+                return false;
+            for (auto& endpoint : endpoints)
+                if (!endpoint.inspect(work, *window, hover, point, range))
+                    return false;
+        }
+        std::printf(" %lld", stamp());
+        // Keep physical adapters separate. Slot identity must remain stable.
+        for (std::size_t slot = 0; slot < current.size(); ++slot) {
+            if (!sources.interfaces[slot])
+                continue;
+            const auto& value = current[slot];
+            const auto& prior = step ? previous[slot] : current[slot];
+            if (!value || !prior || value->identity != prior->identity || value->read < prior->read ||
+                value->written < prior->written)
+                return false;
+            std::printf(" %zu %llu %llu", slot, value->read - prior->read, value->written - prior->written);
+        }
+        std::putchar('\n');
+        std::fflush(stdout);
+        previous = current;
+    }
+    return true;
+}
+
 // The companion drives two independent jobs with three endpoints each. Report
 // the published history, never sample the sockets from this process.
 bool bursts(char** roles, Milliseconds exitPeriod = {}) {
     const bool exiting = exitPeriod.count() != 0;
-    std::array<ExitReference, 8> references;
+    std::array<ProcessReference, 8> references;
     std::array<NetworkFrame, 2> saved;
-    std::array<unsigned, 8> pids{};
-    for (unsigned i = 0; i < pids.size(); ++i) {
-        const std::string_view text = roles[i];
-        const auto result = std::from_chars(text.data(), text.data() + text.size(), pids[i]);
-        if (result.ec != std::errc{} || result.ptr != text.data() + text.size() || !pids[i])
-            return false;
-    }
     DeviceNames names;
     IoSampler io(names);
     TrackingSources sources;
@@ -188,36 +329,20 @@ bool bursts(char** roles, Milliseconds exitPeriod = {}) {
     std::array<SubjectRef, 8> subjects;
     Milliseconds last{-1};
     for (unsigned step = 0; step <= (exiting ? 2u : 20u); ++step) {
-        const NetworkFrame* window{};
-        const auto deadline = GetTickCount64() + 5000;
-        do {
-            if (GetTickCount64() > deadline || WaitForSingleObject(recorder.notification(), 1000) != WAIT_OBJECT_0 ||
-                !recorder.readLatest(snapshot, true, &work))
-                return false;
-            const auto parts = work.network().intervals();
-            const auto tail = parts[1].empty() ? parts[0] : parts[1];
-            if (!tail.empty() && work.frameCount() > 3 && tail.back().end > last)
-                window = &tail.back();
-        } while (!window);
+        const auto* window = nextWindow(recorder, snapshot, work, last);
         const auto published = stamp();
         const auto lowerBound = beforeNetwork.load();
-        if (lowerBound >= published || (step && window->begin != last))
+        if (!window || lowerBound >= published)
             return false;
         last = window->end;
         io.read(sources, disks, current);
         if (!step) {
-            const auto& frame = work.frame(work.frameCount() - 1);
-            for (unsigned i = 0; i < pids.size(); ++i) {
-                for (const auto& sample : frame.liveSamples()) {
-                    const auto& m = work.metadata(sample.subject);
-                    if (m.process.pid == pids[i])
-                        subjects[i] = m.ref;
-                }
-                if (!work.contains(subjects[i]) || work.metadata(subjects[i].slot).lane != subjects[i / 4 * 4].slot)
-                    return false;
-                if (exiting && i % 4 && !references[i].open(work.metadata(subjects[i].slot).process))
-                    return false;
-            }
+            if (!resolve(work, roles, subjects))
+                return false;
+            if (exiting)
+                for (std::size_t i = 0; i < subjects.size(); ++i)
+                    if (i % 4 && !references[i].open(work.metadata(subjects[i].slot).process))
+                        return false;
             std::printf("%lld\n", stamp());
         } else {
             std::uint64_t received{}, sent{};
@@ -320,6 +445,11 @@ bool bursts(char** roles, Milliseconds exitPeriod = {}) {
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 7 && std::string_view(argv[1]) == "--transport") {
+        const std::string_view ms = argv[2];
+        if (ms == "100" || ms == "500")
+            return transport(argv + 3, ms == "100" ? 100ms : 500ms) ? 0 : 1;
+    }
     if (argc == 10 && std::string_view(argv[1]) == "--bursts")
         return bursts(argv + 2) ? 0 : 1;
     if (argc == 11 && std::string_view(argv[1]) == "--exits") {
@@ -334,6 +464,6 @@ int main(int argc, char** argv) {
         if (ms == "100" || ms == "500")
             return measure(ms == "100" ? 100ms : 500ms) ? 0 : 1;
     }
-    std::fputs("Use --self-test, --measure 100|500 or the windowsNetwork.py controller.\n", stderr);
+    std::fputs("Use --self-test, --measure 100|500 or the windowsNetwork.py and windowsTcp.py controllers.\n", stderr);
     return 2;
 }
