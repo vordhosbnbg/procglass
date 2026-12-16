@@ -795,6 +795,14 @@ Separate eight-second traces counted 163 to 80 `GetAll` calls live and 174 to 10
 
 **Completed 2026-12-09 · 0.12.1.** A no-argument launch used the live helper through the manual socket and through the deployment path in a private mount namespace. Each trace captured 51 BPF samples at 100 ms and services at 500 ms. With both sockets hidden, the native startup captured process and service samples at 0, 4 and 8 seconds. `--no-workloads` emitted no workload samples. The `linux.cpu-recorder` fixture covered a delayed first reply, helper timeout, procfs fallback and BPF recovery with a fresh baseline. Clang Debug and Release each passed 27/27. Raw native traces are under `build/profiles/workload-auto-0.12.1/`. [Desktop capture](BPF-COLLECTOR.md#desktop-capture)
 
+### R-095 · Investigate direct Windows NVIDIA counters without CUPTI
+
+**Depends on** R-091 and R-092. **Area** Optional device-wide NVIDIA history.
+
+Can a Windows build with only the installed driver maintain the two 100 ms device counters? First demonstrate permission checks and a reversible profiling lease without CUPTI or NVPerf. Before integration, qualify configuration and mapping ownership on the exact board and driver, cleanup on failure, overflow and sleep recovery, all 3,000 scheduled intervals, R-005 costs and fallback. Keep R-094 process attribution separate.
+
+**2026-12-16 · 0.18.1.** On Windows 11 x64 build 26200, RTX 3080 Ti and driver 616.64, offline decoding matched both CUPTI totals for 118/118 usable intervals. Independent D3D12 mapping differed by at most 40,287 ns over 120 boundaries. Live acquisition still used elevated CUPTI. Ordinary counter access was denied. Windows Clang headless Debug and Release and MSVC headless Release each passed 26/26. Python passed 53/53 including five packet tests. [Evidence, replay and remaining checks](performance/windows-nvidia-direct.md)
+
 ### R-055 · Qualify the cost and fidelity of lower-overhead 100 ms capture
 
 **Depends on** R-005 and R-050 through R-054. Run paired, order-balanced Clang Release comparisons on the same host with the helper and desktop CPU included. Preserve 100 ms process CPU and hardware cadence, the five-minute archive and comparable workloads. Use the unopened tray as the primary cost target. Exercise the warmed 120 Hz overview and a parallel build for coverage, label availability and pacing. Compare each change where practical, and include the ordinary four-second procfs mode and the existing BPF iterator as controls. Separate diagnostic tracing from CPU timing.

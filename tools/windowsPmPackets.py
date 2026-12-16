@@ -1,0 +1,126 @@
+"""Replay six-second Windows GA102 PM streams and check them against the SDK and D3D12 clocks."""
+
+import argparse
+from bisect import bisect_left
+import json
+from pathlib import Path
+import statistics
+import struct
+import sys
+from typing import NamedTuple
+from zipfile import ZipFile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from windowsPmCalibration import compare
+from windowsPmWorkers import checkSamples, records
+
+archive = Path(__file__).resolve().parents[1] / "docs/performance/windows-nvidia-packets-0.18.1.zip"
+packet = struct.Struct("<8I")
+timeTag = 0x0E00FF
+smTags = {0x0A0100 + group * 32 + lane for group in range(7) for lane in range(2, 14)
+          if group >= 2 or lane not in (2, 8)}
+dramTags = {0x0C0100 + group * 32 + lane for group in range(6) for lane in (2, 3)}
+triggerBytes = packet.size * (1 + len(smTags) + len(dramTags))
+periodNs = 100_000_000
+
+
+class Trigger(NamedTuple):
+    gpuNs: int
+    instructions: int
+    dramBytes: int
+
+
+def decode(data):
+    """Decode only this fixed two-counter profile. The first trigger supplies a boundary."""
+    if len(data) != 60 * triggerBytes:
+        raise ValueError("Expected 60 complete Windows GA102 triggers")
+    view = memoryview(data)
+    triggers = []
+    for index in range(60):
+        start = index * triggerBytes
+        remaining = smTags | dramTags | {timeTag}
+        gpuNs = instructions = traffic = 0
+        for _, header, a, b, c, reserved, d, e in packet.iter_unpack(view[start:start + triggerBytes]):
+            tag = header >> 8
+            if tag not in remaining or reserved or (tag not in dramTags and b):
+                raise ValueError("Unknown, duplicate or malformed packet")
+            remaining.remove(tag)
+            if (c if tag == timeTag else d) != index + 1:
+                raise ValueError("Missing or mixed trigger sequence")
+            if tag == timeTag:
+                if a:
+                    raise ValueError("Invalid time packet")
+                gpuNs = d | e << 32
+            elif c or e:
+                raise ValueError("Invalid counter packet")
+            elif tag in smTags:
+                instructions += a * 128
+            else:
+                traffic += (a + b) * 128
+        if not gpuNs or (triggers and gpuNs - triggers[-1].gpuNs != periodNs):
+            raise ValueError("Missing or irregular GPU time boundary")
+        triggers.append(Trigger(gpuNs, instructions, traffic))
+    return triggers
+
+
+def mapClocks(triggers, clockLog, device):
+    """Interpolate timestamps between adjacent same-adapter clock pairs. Never fill gaps."""
+    clock, = records(clockLog, "luid")
+    hz = int(clock["qpc_hz"])
+    if (clock["luid"] != device["luid"] or hz != int(device["qpc_hz"]) or hz <= 0
+            or int(clock["gpu_hz"]) != 10**9):
+        raise ValueError("Different adapter or clock frequency")
+    gpu, cpu = [], []
+    for pair in records(clockLog, "gpu"):
+        g, c = int(pair["gpu"]), int(pair["cpu"])
+        if (not int(pair["begin"]) <= c <= int(pair["end"])
+                or (gpu and (g <= gpu[-1] or c <= cpu[-1]))):
+            raise ValueError("Invalid D3D12 clock pair")
+        gpu.append(g)
+        cpu.append(c)
+    mapped = []
+    for trigger in triggers:
+        right = bisect_left(gpu, trigger.gpuNs)
+        left = right - 1
+        if left < 0 or right == len(gpu) or gpu[right] - gpu[left] > periodNs:
+            raise ValueError("Missing D3D12 clock bracket")
+        # Work with integer differences to retain sub-microsecond precision.
+        span = gpu[right] - gpu[left]
+        elapsed = (trigger.gpuNs - gpu[left]) * (cpu[right] - cpu[left])
+        mapped.append(((cpu[left] * span + elapsed) * 10**9 + hz * span // 2) // (hz * span))
+    return mapped
+
+
+def verify(data, clockLog, pm):
+    triggers = decode(data)
+    device, _, samples = checkSamples(pm)
+    if (records(pm, "chip") != [{"chip": "GA102"}] or "name=NVIDIA GeForce RTX 3080 Ti " not in pm
+            or int(device["node_mask"]) != 1 or records(pm, "stream_seconds")):
+        raise ValueError("Expected a single-node GA102 batch")
+    mapped = mapClocks(triggers, clockLog, device)
+    # The SDK's initial begin timestamp may be invalid. Compare only the
+    # baseline end and the following complete, contiguous intervals.
+    reference = [int(samples[0]["begin_ns"])]
+    for i, (trigger, sample) in enumerate(zip(triggers[1:], samples, strict=True), 1):
+        if (trigger.instructions, trigger.dramBytes) != (int(sample["instructions"]), int(sample["bytes"])):
+            raise ValueError(f"Device totals differ at interval {i}")
+        reference.append(int(sample["end_ns"]))
+    errors = [abs(a - b) for a, b in zip(mapped, reference, strict=True)]
+    if max(errors) > 1_000_000:
+        raise ValueError("D3D12 and SDK boundaries differ by more than 1 ms")
+    drift = (triggers[-1].gpuNs - triggers[0].gpuNs) - (reference[-1] - reference[0])
+    print(f"exact_pairs={len(samples)} elapsed_difference_ns={drift} "
+          f"clock_abs_median_ns={statistics.median(errors)} clock_abs_max_ns={max(errors)}")
+    return drift, errors
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive", nargs="?", type=Path, default=archive)
+    options = parser.parse_args()
+    with ZipFile(options.archive) as logs:
+        for run in ("f", "g"):
+            print(f"capture={run}")
+            pm = logs.read(run + "-pm.txt").decode()
+            verify(logs.read(run + ".bin"), logs.read(run + "-d3d.log").decode(), pm)
+            compare(pm, json.loads(logs.read(run + "-worker.json")))
