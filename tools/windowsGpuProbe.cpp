@@ -5,6 +5,8 @@
 #include <string_view>
 #include <wrl/client.h>
 
+int runGpuWorker();
+
 namespace {
 using namespace procglass;
 using namespace std::chrono_literals;
@@ -89,6 +91,8 @@ int sample() {
 int main(int argc, char** argv) {
     if (argc == 1)
         return sample();
+    if (argc == 2 && std::string_view(argv[1]) == "--worker")
+        return runGpuWorker();
     if (argc == 2 && std::string_view(argv[1]) == "--allocate")
         return worker(true);
     if (argc == 2 && std::string_view(argv[1]) == "--exercise")

@@ -372,6 +372,31 @@ Build `procglass_windows_gpu_probe` with `windows-clang-release`. Start the prob
 
 The two polls had independent timestamps. Earlier startup samples for the active worker were 8.77% and 9.92%. A process can use multiple engines and share allocations with other clients. NVML busy time and memory include different scopes, so differences against their sums do not quantify unattributed work.
 
+### GPU counter timing trials
+
+Windows 11 Pro x64 build 26200, RTX 3080 Ti, NVIDIA 616.64, MSVC headless Release 0.16.35, 2026-12-16. Build the opt-in `procglass_windows_gpu_probe` and `procglass_windows_gpu_counters` targets. Run `python tools/windowsGpu.py output.csv --period 100 --pairs 10` twice, then use `--period 500 --pairs 5` with a new output path each time. The SDK target uses `d3dkmthk.h` and the installed GPU Engine counter 2 and GPU Process Memory counter 4 registrations. No trace, elevation or background service is required.
+
+Two independent D3D11 processes reported their PIDs and full adapter LUID. Each logged QPC submission and completion and [GPU timestamps checked for discontinuities](https://learn.microsoft.com/en-us/windows/win32/api/d3d11/ns-d3d11-d3d11_query_data_timestamp_disjoint). Workers alternated 180 full-screen draws, 180 compute dispatches, 350 copies, a 64 MiB allocation held until the next command and 1,200 dispatches under heavy load. The last case stresses high occupancy without assuming saturation. A separate phase alternated idle and overlapping render and compute. Query order rotated each time. [Raw timing and charge logs](windows-gpu-counters-0.16.35.csv) include the worker timestamps, busiest node, running-time delta, source elapsed ticks, dedicated bytes and observation costs. A zero elapsed field and negative fraction indicate an unusable delta. The direct query has no memory reading.
+
+| Trial | Samples | PDH p50 / p95 µs | [PerfLib batch](https://learn.microsoft.com/en-us/windows/win32/api/perflib/nf-perflib-perfquerycounterdata) p50 / p95 µs | Direct p50 / p95 µs | PDH elapsed range, ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 100 ms A | 120 | 444 / 516 | 241 / 370 | 30 / 35 | 97.1–107.2 |
+| 100 ms B | 120 | 439 / 519 | 269 / 408 | 31 / 36 | 57.9–198.6 and one repeated timestamp |
+| 500 ms | 60 | 504 / 535 | 272 / 435 | 36 / 38 | 496.7–506.2 |
+
+PDH and PerfLib scanned 345 rows per query. All matched a PID in the snapshot. Only the two controlled process lifetimes were checked against held handles. Direct WDDM queried 14 nodes for each held process and excluded client discovery, process opens and memory. Both raw running-time deltas matched PDH on all 300 samples with the same observed 100 ns units. Direct elapsed times use per-node QPC midpoints. Trial B had an overlap overrun followed by a 2.5 ms catch-up read. PDH and PerfLib repeated their timestamps there. An earlier 500 ms attempt stopped at a failed PerfLib batch after 16 intervals. The tool now reports such failures as gaps. The table covers the three complete runs.
+
+| Activity check | PDH and PerfLib, 100 ms | Direct, 100 ms | Each reader, 500 ms |
+| --- | ---: | ---: | ---: |
+| Correct render winner | 25/40 | 25/40 | 10/10 |
+| Correct compute winner | 32/40 | 33/40 | 5/10 |
+| Correct copy winner | 31/40 | 31/40 | 10/10 |
+| Correct heavy compute winner | 3/40 | 3/40 | 0/10 |
+| Both workers measured idle | 16/20 | 17/20 | 4/5 |
+| Both workers positive in overlap | 15/20 | 15/20 | 4/5 |
+
+All single-worker bursts finished before the following read. The heavy GPU timestamps spanned 73.8–85.0 ms in the two fast runs, but 35 of those 40 active workers had zero running-time delta. Even at 500 ms the final ten heavy bursts credited the idle peer. A fresh query timestamp cannot establish fresh execution attribution. Keep the one-second engine estimate and leave the 100 ms activity target open. The two batch readers agreed on both workers’ dedicated bytes at all 300 samples. Every alternating allocation switched the larger reading by exactly 67,108,864 bytes (40/40 at 100 ms, 10/10 at 500 ms). This qualifies the memory snapshot independently on this system. Other drivers, adapter replacement and native driver reset remain unverified.
+
 ## Windows diagnostics
 
 **Queues and memory · 2026-12-15** Windows Clang Release 0.16.7 samples disk and RAM at each hardware deadline. The ready-thread gauge has a separate 601-interval history. It runs on the first hardware deadline at least 500 ms after its last scheduled poll. Pin a point for the sampled value or select a range for its peak, including an observed end value. A reading requires two valid endpoints. Late samples, suspend, a disabled source or disk rebinding leave a gap. Each diagnostic has its own coverage. None supplies the duration needed for Linux-style stall percentages.

@@ -24,6 +24,16 @@ Probe `ProcessNetworkIoCounters` through [per-process queries](https://learn.mic
 
 **Presentation 2026-12-16 · 0.16.33** [Windows tray and timeline](WINDOWS.md) now label all-disk and all-interface charges with independent time windows. Hover shows network direction and measured, denied and missing counts. Job details show the busiest worker over the point or selected range. Windows Clang Debug 35/35, Release 36/36 and Clang headless Debug, Release and MSVC headless Release 25/25 each passed, including display-free interaction, tray freshness and device isolation. WSL is not installed. Native remote, retransmission, second-adapter and older-build qualification remain open.
 
+### R-088 · Measure GPU engine activity and dedicated memory at 100 ms
+
+**Depends on** R-083. **Area** Windows GPU collection.
+
+Replace the [one-second activity and two-second memory schedule](performance/windows.md#wddm-process-counters) where fresh observations are available. Compare the current PDH queries with batched [PerfLib reads](https://learn.microsoft.com/en-us/windows/win32/api/perflib/nf-perflib-perfquerycounterdata) and direct WDDM node running times. Match the full adapter LUID, physical node, engine and process lifetime. Divide each running-time delta by its own elapsed counter time. Keep the busiest engine per process, device busy time and dedicated bytes independently timed.
+
+**Accept when** alternating render, compute, copy and allocation workers are distinguishable in adjacent intervals on the selected adapter. Check overlap, idle, saturation, repeated timestamps, engine disappearance, driver reset and adapter replacement against an independent timed workload. Report effective update periods, query cost and unresolved clients. Reject stale deltas and preserve valid zero and 100% readings.
+
+**Qualification 2026-12-16 · 0.16.35** On build 26200 and RTX 3080 Ti driver 616.64, [timed D3D11 workers](performance/windows.md#gpu-counter-timing-trials) exposed delayed engine charges. PDH and batched PerfLib found 91/160 correct single-worker winners at 100 ms and direct WDDM found 92/160. All three found 25/40 at 500 ms. Keep activity at one second. Both batch readers matched all 40 fast and ten normal allocation transitions. MSVC headless Release ran the trials. Windows Clang headless Debug, Release and MSVC headless Release passed 25/25 each. Dedicated memory integration, native reset and replacement and a sufficiently fresh activity source remain open.
+
 ### R-089 · Retain and query five minutes of 100 ms contributors
 
 **Depends on** R-050, R-080. **Area** Portable history, replay and inspection.
@@ -163,14 +173,6 @@ R-064 covers the native Arch package. R-065 establishes the hosted Release build
 Record a burst in the tray, open the timeline minutes later and identify which job and worker were active in that tenth of a second. Target 10 Hz for hardware and contributors across CPU, RAM, disk, network, GPU and VRAM on Windows 11 x64. Keep ordinary collection usable without elevation, a service or [an armed trace](architecture/0005-windows-optional-tracing.md). R-082 adds device-specific I/O evidence. The optional NVIDIA work can proceed alongside this group.
 
 **What counts as 100 ms** Measure the source's observation window, deadline error and delay until the reading is queryable. Use actual elapsed time for rates. A buffered batch can qualify if it preserves distinct timestamped intervals. Repeated polls of a one-second average cannot. Keep slower sources at their measured resolution, show missing coverage and leave the corresponding 100 ms target open.
-
-### R-088 · Measure GPU engine activity and dedicated memory at 100 ms
-
-**Depends on** R-083. **Area** Windows GPU collection.
-
-Replace the [one-second activity and two-second memory schedule](performance/windows.md#wddm-process-counters) where fresh observations are available. Compare the current PDH queries with batched [PerfLib reads](https://learn.microsoft.com/en-us/windows/win32/api/perflib/nf-perflib-perfquerycounterdata) and direct WDDM node running times. Match the full adapter LUID, physical node, engine and process lifetime. Divide each running-time delta by its own elapsed counter time. Keep the busiest engine per process, device busy time and dedicated bytes independently timed.
-
-**Accept when** alternating render, compute, copy and allocation workers are distinguishable in adjacent intervals on the selected adapter. Check overlap, idle, saturation, repeated timestamps, engine disappearance, driver reset and adapter replacement against an independent timed workload. Report effective update periods, query cost and unresolved clients. Reject stale deltas and preserve valid zero and 100% readings.
 
 ### R-090 · Deliver and benchmark continuous 100 ms Windows monitoring
 
