@@ -4,27 +4,9 @@ Updated 2026-12-16. The Linux and Windows desktops record synchronized CPU, RAM,
 
 Stable IDs survive reordering. **Pending** items describe the implementation path. **Exploration** items preserve a question, its prerequisites, and the evidence needed to adopt a solution. Move an item to **In progress** when work begins and to **Done** after its acceptance checks pass. Record the date, preset, checks run, and outstanding platform limits. Keep long results in a linked report when needed. Run `python3 tools/checkRoadmap.py` after moving or adding items.
 
-**Windows** [Five-minute attribution](#r-090--deliver-and-benchmark-continuous-100-ms-windows-monitoring) is complete in 0.17.0 with one-second engine estimates. [NVIDIA history integration](#r-092--show-precise-windows-nvidia-history-with-independent-contributors) continues independently. R-093 and R-094 track wider hardware coverage and finer GPU attribution.
+**Windows** [Five-minute attribution](#r-090--deliver-and-benchmark-continuous-100-ms-windows-monitoring) is complete in 0.17.0 with one-second engine estimates. [NVIDIA history](#r-092--show-precise-windows-nvidia-history-with-independent-contributors) is complete in 0.18.0 for a local MSVC build with CUPTI and a qualified RTX 3080 Ti. R-093 and R-094 track wider hardware coverage and finer GPU attribution.
 
 ## In progress
-
-### R-092 · Show precise Windows NVIDIA history with independent contributors
-
-**Depends on** R-083, R-091. **Area** GPU recorder and presentation.
-
-Reuse the portable execution and bandwidth history, peaks, tray and inspector. Bind the optional session to the selected adapter. Preserve busy time as an independent fallback. Qualify timestamped per-process SM and memory activity separately. Where only WDDM engine activity is available, label it accordingly. Never apportion device instructions or DRAM bytes using engine percentages or VRAM holdings.
-
-**Accept when** live and replayed bursts agree with the qualified counter intervals in the tray, timeline and inspector. Check distinct activity rankings where supported, missing clients, adapter changes, sleep and resume, toggle, restart and release of a contended session. Verify five-minute retention and ordinary monitoring with profiling disabled, denied or absent from an offline build. Compare R-005 costs and board power with profiling on and off.
-
-**Headless history 2026-12-16 · 0.17.3** The [qualified PM diagnostic](performance/windows.md#nvidia-pm-history-on-the-windows-capture-clock) publishes normalized intervals on the matching Windows adapter. Zero warmed C++ allocations, wrap, held readers, gaps and expiry passed in replay. Live desktop session control and presentation remain open. Keep the independent busy series and WDDM labels. Separate 100 ms process rankings are follow-up work in R-094.
-
-**Independent evidence 2026-12-16 · 0.17.4** The [tray and timeline](WINDOWS.md) now preserve the WDDM engine label and time window alongside a replayed device execution reading. The simulated shell switched from 75% execution to 25% busy without changing the engine contributor or inventing a memory activity ranking. Both new checks failed before the fix and passed afterward. Windows Clang Debug 36/36, Release 37/37, MSVC package 36/36 and 45 Python tests passed. Live recorder control and opt-in desktop verification remain open.
-
-**Local MSVC build 2026-12-16 · 0.17.5** [Opt-in counter collection](performance/windows.md#optional-windows-nvidia-recorder) runs off the recording thread, starts disabled and leaves ordinary builds independent of CUDA. On build 26200 the RTX 3080 Ti retained 3,000 intervals across 310 seconds with one delayed tray reader. Release, restart, permission denial and profiler contention passed. The Vulkan reopen probe recovered execution, bandwidth and busy at the original 22.106 s pin after 310 seconds. Windows Clang Debug 36/36, Release 37/37, MSVC package and local CUPTI Release 36/36 each, three headless presets 26/26 each and 45 Python tests passed. [Linux Clang and Windows CI](https://github.com/vordhosbnbg/procglass/actions/runs/49794208443) passed the preceding presentation changes. The next checks cover sleep with profiling and the cost comparison.
-
-**Sleep recovery 2026-12-16 · 0.17.6** The [S3 test](performance/windows.md#resuming-windows-nvidia-counters) reproduced a failed restart on the RTX 3080 Ti. The recorder now releases the session at suspend and allows one delayed restart if a new session starts and fails early. Both counters recovered on that attempt. All measured streams preserved the gap and both readers retained history. Selecting an absent adapter made zero attempts. Windows Clang Debug 36/36, Release 37/37, MSVC package and local CUPTI Release 36/36 each, three headless presets 26/26 each and 45 Python tests passed. [CI for the opt-in recorder](https://github.com/vordhosbnbg/procglass/actions/runs/49797487915) passed on the preceding revision. The R-005 comparison remains open.
-
-**Independent observation windows 2026-12-16 · 0.17.7** The [GPU inspector check](performance/windows.md#gpu-inspector-windows) failed on 0.17.6 and passed with the Windows Clang Debug fix. A pin now shows both GPU windows. A delayed publication refreshes both the frozen display and the selected range even when the main hardware time has not changed. The previous revision passed [Linux Clang and Windows checks](https://github.com/vordhosbnbg/procglass/actions/runs/49810013123).
 
 **Implementation goal · Windows workload attribution and diagnostics (R-080 through R-084)**
 
@@ -168,6 +150,35 @@ R-064 covers the native Arch package. R-065 establishes the hosted Release build
 
 ## Done
 
+**Completed group · Windows NVIDIA history (R-091 and R-092) · 2026-12-16 · 0.18.0**
+
+### R-092 · Show precise Windows NVIDIA history with independent contributors
+
+**Depends on** R-083, R-091. **Area** GPU recorder and presentation.
+
+Reuse the portable execution and bandwidth history, peaks, tray and inspector. Bind the optional session to the selected adapter. Preserve busy time as an independent fallback. Qualify timestamped per-process SM and memory activity separately. Where only WDDM engine activity is available, label it accordingly. Never apportion device instructions or DRAM bytes using engine percentages or VRAM holdings.
+
+**Accept when** live and replayed bursts agree with the qualified counter intervals in the tray, timeline and inspector. Check distinct activity rankings where supported, missing clients, adapter changes, sleep and resume, toggle, restart and release of a contended session. Verify five-minute retention and ordinary monitoring with profiling disabled, denied or absent from an offline build. Compare R-005 costs and board power with profiling on and off.
+
+**Completed 2026-12-16 · 0.18.0** On Windows 11 x64 build 26200, the optional recorder delivered device-wide 100 ms execution and DRAM bandwidth on the RTX 3080 Ti with NVIDIA 616.64, local CUPTI 13.4.58 and counter access. The [Windows guide](WINDOWS.md) covers configuration and fallbacks. WDDM still supplies one-second process engine estimates. R-093 and R-094 cover equipment and process resolution outside this milestone.
+
+The [R-005 comparison](performance/windows.md#windows-nvidia-recording-costs) covered idle, build and mixed workloads at both process cadences. Before opening the timeline at 500 ms, profiling added about 130 MiB private memory and 6–24 W across two idle passes. Keep profiling off by default. Windows Clang Debug 36/36 and Release 37/37, MSVC package and local CUPTI Release 36/36 each, three headless presets 26/26 each and 45 Python tests passed. [CI for the same C++ sources](https://github.com/vordhosbnbg/procglass/actions/runs/49811572724) verified Linux Clang Debug and Release, Windows MSVC, older network fallback, packaging and fresh installation.
+
+<details>
+<summary>Implementation and verification history</summary>
+
+**Headless history 2026-12-16 · 0.17.3** The [qualified PM diagnostic](performance/windows.md#nvidia-pm-history-on-the-windows-capture-clock) publishes normalized intervals on the matching Windows adapter. Zero warmed C++ allocations, wrap, held readers, gaps and expiry passed in replay. Live desktop session control and presentation remain open. Keep the independent busy series and WDDM labels. Separate 100 ms process rankings are follow-up work in R-094.
+
+**Independent evidence 2026-12-16 · 0.17.4** The [tray and timeline](WINDOWS.md) now preserve the WDDM engine label and time window alongside a replayed device execution reading. The simulated shell switched from 75% execution to 25% busy without changing the engine contributor or inventing a memory activity ranking. Both new checks failed before the fix and passed afterward. Windows Clang Debug 36/36, Release 37/37, MSVC package 36/36 and 45 Python tests passed. Live recorder control and opt-in desktop verification remain open.
+
+**Local MSVC build 2026-12-16 · 0.17.5** [Opt-in counter collection](performance/windows.md#optional-windows-nvidia-recorder) runs off the recording thread, starts disabled and leaves ordinary builds independent of CUDA. On build 26200 the RTX 3080 Ti retained 3,000 intervals across 310 seconds with one delayed tray reader. Release, restart, permission denial and profiler contention passed. The Vulkan reopen probe recovered execution, bandwidth and busy at the original 22.106 s pin after 310 seconds. Windows Clang Debug 36/36, Release 37/37, MSVC package and local CUPTI Release 36/36 each, three headless presets 26/26 each and 45 Python tests passed. [Linux Clang and Windows CI](https://github.com/vordhosbnbg/procglass/actions/runs/49794208443) passed the preceding presentation changes. The next checks cover sleep with profiling and the cost comparison.
+
+**Sleep recovery 2026-12-16 · 0.17.6** The [S3 test](performance/windows.md#resuming-windows-nvidia-counters) reproduced a failed restart on the RTX 3080 Ti. The recorder now releases the session at suspend and allows one delayed restart if a new session starts and fails early. Both counters recovered on that attempt. All measured streams preserved the gap and both readers retained history. Selecting an absent adapter made zero attempts. Windows Clang Debug 36/36, Release 37/37, MSVC package and local CUPTI Release 36/36 each, three headless presets 26/26 each and 45 Python tests passed. [CI for the opt-in recorder](https://github.com/vordhosbnbg/procglass/actions/runs/49797487915) passed on the preceding revision. The R-005 comparison remains open.
+
+**Independent observation windows 2026-12-16 · 0.17.7** The [GPU inspector check](performance/windows.md#gpu-inspector-windows) failed on 0.17.6 and passed with the Windows Clang Debug fix. A pin now shows both GPU windows. A delayed publication refreshes both the frozen display and the selected range even when the main hardware time has not changed. The previous revision passed [Linux Clang and Windows checks](https://github.com/vordhosbnbg/procglass/actions/runs/49810013123).
+
+</details>
+
 ### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
 
 **Depends on** R-073. **Area** Windows GPU counter qualification.
@@ -175,6 +186,8 @@ R-064 covers the native Arch package. R-065 establishes the hosted Release build
 Use the [Linux NVIDIA metrics](USER-GUIDE.md#nvidia-performance-counters) in R-012 as the reference. Evaluate the [NVIDIA GPU Periodic Sampler](https://developer.nvidia.com/nsight-perf-sdk) for device-wide collection across independent applications without modifying them. Start with the RTX 3080 Ti. Require simultaneous thread-instruction and DRAM byte counts with GPU timestamps. Map consecutive complete intervals to capture time and leave gaps across missing records. Divide each measured rate by its validated per-adapter peak. Record the raw counts, elapsed time and reference rates for reproducibility.
 
 **Accept when** arithmetic, streaming, idle and overlapping workloads distinguish Execution from DRAM bandwidth and ordinary busy time. Compare known instruction counts and transferred bytes over repeated 100 ms bursts, account for cache effects and background work, and report timing and magnitude errors against an independent reference. Verify wrap, missing triggers, clock changes, profiler contention and permission denial. Record supported hardware, drivers, distribution constraints, CPU cost and idle board power. If the required scope or precision is unavailable, document the blocker and keep precise capture open.
+
+**Scope at group completion** The [qualification](performance/windows.md#nvidia-pm-history-on-the-windows-capture-clock) and [recorder costs](performance/windows.md#windows-nvidia-recording-costs) apply to a local SDK build on the tested board and driver. No NVIDIA SDK libraries are distributed. See R-092 for desktop integration.
 
 **Open 2026-12-16 · 0.16.37** The [RTX 3080 Ti trials](performance/windows.md#nvidia-device-and-process-sampling-limits) found GPM unsupported, NVML busy samples about 200 ms apart and only one of two alternating workers in either process trace. The NVIDIA graphics SDK is absent and its download requires sign-in. Device-wide simultaneous raw counts, precision, permissions, distribution terms and profiler costs are unverified. Keep precise metrics disabled. Windows Clang headless Release ran both trials. Clang headless Debug, Release and MSVC headless Release passed 25/25 each. This work does not block R-090.
 

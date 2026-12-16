@@ -8,6 +8,8 @@ Measured on Windows 11 x64 build 26200 with an Intel Core i7-5820K (12 logical p
 
 The [GPU coverage audit](#gpu-coverage-across-3000-scheduled-intervals) includes wider intervals and gaps. A WDDM engine ranking spans about one second even at the fast setting. The [remaining qualification](../ROADMAP.md#r-093--extend-windows-network-and-gpu-hardware-coverage) covers older Windows 11, remote loss, concurrent physical links, GPU reset and replacement. [Adjacent GPU worker attribution](../ROADMAP.md#r-094--qualify-per-process-gpu-engine-activity-at-100-ms) remains unqualified. Device-wide counters cannot fill it.
 
+The [optional NVIDIA build](#optional-windows-nvidia-recorder) adds calibrated 100 ms execution and bandwidth for the entire supported GPU. [Power and memory costs](#windows-nvidia-recording-costs) keep it off by default. It leaves the process ranking on its original WDDM window.
+
 ## Windows process cadence
 
 On 2026-12-15, paired Windows Clang Release 0.16.3 recorders sampled the same Windows 11 x64 desktop without elevation. Hardware stayed at 100 ms. The recorders ran without a tray or renderer. A separate pair was collecting the five-minute memory sample in the background. Each row gives two runs in order.
@@ -1206,6 +1208,50 @@ The recorder invalidates the session at suspend and gives its thread up to 500 m
 The final timed S3 trial ran from 13:08:48.672 to 13:09:59.216 UTC on 2026-12-16. Windows reported target and effective state 4 with zero hibernation reads and writes. The observer saw 67,489 ms suspended. After trimming the uncertain edges, both 65,596 ms gaps contained zero CPU coverage and no measured source. Both original pins survived. In the 100 ms recorder, profiling was inactive at ten seconds. By 26 seconds the single retry had succeeded, both counters had fresh samples within the previous second and the pre-sleep intervals were still readable. All 14 sources resumed on this recorder and all 12 on the control. The original power plan was restored and no wake timer remained.
 
 The opt-in recorder test also selected an absent adapter first. It made zero attempts until the tracked GPU was restored. With access the two four-second periods delivered 37 and 39 updates. Without access 47 ordinary scans completed with no PM rows. The Vulkan smoke test recovered its 805 ms pin and both PM values. Busy was still in its startup gap.
+
+### Windows NVIDIA recording costs
+
+Windows 11 Pro x64 build 26200, Core i7-5820K, RTX 3080 Ti, NVIDIA 616.64, local MSVC Release with CUPTI 13.4.58. These are short, paired observations on one machine. Both sides of each pair used the same executable with profiling access. The only setting changed within a pair was NVIDIA profiling. The standard installer does not include CUPTI. Keep profiling off by default. In both passes a never-opened tray with profiling required about 130 MiB more private memory. The power difference depended strongly on the desktop baseline.
+
+[Raw observations](windows-nvidia-costs-0.17.6.zip) include both passes. Pair values below are **off / on**. The first pass, 0.17.5, used eight seconds of warm-up and eight seconds of idle measurement for the five active modes at both process cadences. Before opening the timeline at 500 ms, private memory was 44.63 / 174.14 MiB, CPU time 21.22 / 40.82 ms/s and board power 39.44 / 45.59 W. At 100 ms these were 78.91 / 209.34 MiB, 57.87 / 60.19 ms/s and 38.93 / 45.28 W. Visible and scrubbing trials submitted about 120 frames/s.
+
+The second pass used the 0.17.6 recorder (`e66288e`), a 100 ms hardware deadline and five-minute retention. The [R-005 driver](../../tools/windowsCosts.py) ran the absent control once. It then ran each of the ten pairs once, with profiling first at 500 ms and last at 100 ms. The desktop probe and its control process ran elevated. The workload and NVML observer ran with ordinary privileges. Its shell notifications were simulated. Each probe warmed up for 12 seconds, after three visible seconds for the hidden mode. An eight-second idle window preceded a clean eight-way Windows Clang headless Release build of `procglass_windows` and `procglass_presentation`. The mixed window followed a two-second warm-up with 40 active bursts interleaved with 40 idle slots over eight seconds. The mixed job ran CPU and disk work, dedicated GPU allocations and loopback TCP transfers. The cost probes required active counters at each query when profiling was enabled.
+
+The separate NVML observer logged device power, clocks and utilization once a second. Board watts are medians for the samples inside the workload's performance-counter timestamps. They include other GPU clients. With ProcGlass absent the second pass measured 14.95 W idle and a 12.443-second build. The visible and scrubbing trials in this pass submitted 12.7–12.9 frames/s. In idle visible and scrubbing trials ProcGlass’s busiest WDDM engine rose from roughly 1% with profiling off to 48–50% with profiling on. This is a material cost on this setup. The difference in frame rate between passes limits comparison across them. The 500 ms never-opened tray added 24.05 W in the second pass and 6.15 W in the first.
+
+**Idle trials** · RSS is working set. Timer wakes count recorder timer expirations, excluding the profiler's ten drain deadlines per second. Total scheduler wakeups were unavailable. GPU % is the process's busiest WDDM engine over observed time. A dash means no engine observation. This is separate from the device-wide execution counter.
+
+| Mode | Process ms | CPU ms/s | RSS MiB | Private MiB | Timer wakes/s | Frames/s | GPU % | Board W |
+| --- | ---: | --- | --- | --- | --- | --- | --- | --- |
+| Sampler | 100 | 52.6 / 52.6 | 58.2 / 185.4 | 76.7 / 207.6 | 12.3 / 12.1 | 0.0 / 0.0 | — / — | 15.0 / 38.9 |
+| Sampler | 500 | 21.5 / 33.1 | 45.0 / 172.5 | 42.5 / 173.7 | 10.9 / 10.7 | 0.0 / 0.0 | — / — | 15.1 / 39.1 |
+| Tray before open | 500 | 1.9 / 36.9 | 50.2 / 176.7 | 44.5 / 174.9 | 13.8 / 12.3 | 0.0 / 0.0 | — / — | 15.4 / 39.5 |
+| Tray before open | 100 | 63.7 / 60.2 | 63.7 / 189.8 | 78.9 / 209.1 | 13.8 / 12.6 | 0.0 / 0.0 | — / — | 15.3 / 40.0 |
+| Hidden | 100 | 61.7 / 61.7 | 135.3 / 256.9 | 166.2 / 294.3 | 13.8 / 13.0 | 0.0 / 0.0 | — / — | 15.3 / 40.8 |
+| Hidden | 500 | 0.0 / 46.7 | 105.6 / 228.6 | 93.6 / 223.9 | 12.7 / 12.6 | 0.0 / 0.0 | — / — | 15.7 / 41.3 |
+| Visible | 500 | 21.1 / 32.6 | 180.4 / 302.0 | 203.6 / 332.5 | 13.6 / 12.9 | 12.9 / 12.9 | 1.1 / 49.4 | 30.8 / 41.6 |
+| Visible | 100 | 49.9 / 57.5 | 207.0 / 328.4 | 272.2 / 400.5 | 12.9 / 12.3 | 12.9 / 12.9 | 1.1 / 48.3 | 30.7 / 42.2 |
+| Scrub | 100 | 95.8 / 90.1 | 206.8 / 328.7 | 272.3 / 400.4 | 12.0 / 14.0 | 12.9 / 12.9 | 1.1 / 49.5 | 31.3 / 41.7 |
+| Scrub | 500 | 75.4 / 27.1 | 181.4 / 302.6 | 204.6 / 332.3 | 12.0 / 13.1 | 12.9 / 12.9 | 1.1 / 49.5 | 31.1 / 42.6 |
+
+**Parallel build and mixed trials**
+
+| Mode | Process ms | Build s | Build CPU ms/s | Build W | Mixed CPU ms/s | Mixed W |
+| --- | ---: | --- | --- | --- | --- | --- |
+| Sampler | 100 | 11.81 / 12.38 | 63.5 / 68.1 | 14.8 / 39.2 | 44.9 / 60.4 | 28.2 / 39.4 |
+| Sampler | 500 | 12.70 / 12.23 | 23.4 / 26.8 | 17.0 / 39.2 | 25.3 / 27.3 | 28.8 / 39.5 |
+| Tray before open | 500 | 11.91 / 12.33 | 18.2 / 36.7 | 15.3 / 39.5 | 1.9 / 33.0 | 29.0 / 40.1 |
+| Tray before open | 100 | 13.36 / 11.91 | 61.8 / 64.1 | 16.4 / 40.0 | 75.2 / 52.5 | 29.2 / 40.5 |
+| Hidden | 100 | 13.28 / 12.93 | 54.0 / 51.7 | 15.2 / 40.7 | 59.8 / 67.5 | 29.9 / 41.3 |
+| Hidden | 500 | 15.07 / 11.93 | 13.5 / 24.7 | 15.7 / 41.3 | 0.0 / 25.3 | 30.7 / 41.8 |
+| Visible | 500 | 12.55 / 12.83 | 34.6 / 37.3 | 31.3 / 41.4 | 29.3 / 23.2 | 31.6 / 42.0 |
+| Visible | 100 | 12.01 / 12.63 | 73.7 / 96.9 | 31.5 / 42.1 | 69.6 / 63.2 | 31.9 / 44.0 |
+| Scrub | 100 | 12.68 / 11.96 | 77.9 / 75.1 | 31.6 / 41.7 | 76.6 / 78.0 | 31.4 / 42.5 |
+| Scrub | 500 | 12.44 / 12.05 | 74.9 / 26.9 | 31.6 / 42.3 | 85.8 / 32.9 | 31.7 / 43.6 |
+
+The [probe](../../tools/windowsCosts.hpp) measures CPU time with `GetProcessTimes`. Its coarse increments include zeros in short samples with confirmed recorder activity. Single build times and CPU changes in either direction are descriptive. Local development overlapped parts of this pass, including the hidden 500 ms build without profiling. The benchmark executable and the two library targets' sources stayed fixed. The recorder counted 0 WDDM request overruns across the measured windows. The [core default decision](#cost-with-independent-wddm-polling) also uses longer attribution and retention trials.
+
+In the archive, `costs.csv` includes per-window durations, recorder timer wakes, scans, path and GPU requests, memory and frames. `times.csv` maps trial index, profiling flag, mode, period and workload to start and end in performance-counter nanoseconds. Join those bounds to `power.csv`. The earlier `idle.txt` stores frequency, then mode, period, profiling flag, two performance-counter ticks and the probe's before and after rows, plus the sampler publication row. Use that frequency to match `idle-power.csv`.
 
 ### Timestamped device busy windows
 
