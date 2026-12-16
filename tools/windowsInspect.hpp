@@ -54,117 +54,185 @@ inline int index(Milliseconds at, bool network = false) {
     return -1;
 }
 
-inline bool verify(const CpuSnapshot& snapshot, const WorkloadHistory& work, Milliseconds time) {
-    const auto* scan = work.at(time);
-    const auto* net = work.network().at(time);
-    if (!scan || !net || !snapshot.hardware.at(time))
-        return false;
-    const auto n = index(scan->begin);
-    const auto k = index(net->begin, true);
-    if (n < 1 || k < 0)
-        return false;
-    const TimeRange range{snapshot.end - CpuSnapshot::retention, snapshot.end};
+struct Result {
+    bool time{}, cycles{}, hasCycles{}, ram{}, disk{}, network{};
+    int vramTrigger{-1};
+    double vramLead{};
+    double activeSeconds{}, idleSeconds{};
+    bool workerTie{};
+
+    bool strict() const {
+        return time && (!hasCycles || cycles) && ram && disk && network && vramLead == 64 * 1024 * 1024;
+    }
+};
+
+struct Inspector {
     HoverContributors hover;
     WorkloadRanking ranking;
-    bool ok = true;
-    const auto check = [&](Resource resource, CpuMetric cpu = CpuMetric::time) {
-        const auto cycles = cpu == CpuMetric::cycles;
-        const bool network = resource == Resource::network, disk = resource == Resource::disk;
-        const auto trigger = network ? k : resource == Resource::memory ? n - 1 : n;
-        const auto& job = jobs[trigger % 2];
-        const auto root = job.refs[Job::root];
-        const auto member = job.refs[network ? Job::hub : Job::pulse];
-        const auto io = network ? IoScope::allInterfaces : disk ? IoScope::allDisks : IoScope::device;
-        const auto begin = network ? net->begin : scan->begin, end = network ? net->end : scan->end;
-        const auto obs = hoveredContributors(&work, {.resource = resource, .cpu = cpu}, time, range, true, hover);
-        if (!obs.highlight || (network ? obs.network != net : obs.scan != scan) || obs.allDisks != disk)
-            return false;
-        const auto& list = network ? hover.prepareNetwork(work, *net)
-                                   : hover.prepare(work, *scan, {.resource = resource, .io = io, .cpu = cpu});
-        const auto hovered = hover.busiestMember(root.slot);
-        bool match = list.measured && hovered == member.slot && !hover.tiedForBusiest(root.slot);
-        if (resource == Resource::cpu && !cycles) {
-            double pulse{}, peer{};
-            unsigned peerPid{};
-            for (const auto& row : scan->samples) {
-                const auto& meta = work.metadata(row.subject);
-                if (meta.lane != root.slot || !std::isfinite(row.cpuCores))
-                    continue;
-                const double ms = row.cpuCores * (end - begin).count();
-                if (row.subject == member.slot)
-                    pulse = ms;
-                else if (ms > peer) {
-                    peer = ms;
-                    peerPid = meta.process.pid;
+    Result verify(const CpuSnapshot& snapshot, const WorkloadHistory& work, Milliseconds time, bool verbose) {
+        Result result;
+        const auto* scan = work.at(time);
+        const auto* net = work.network().at(time);
+        if (!scan || !net || !snapshot.hardware.at(time))
+            return result;
+        const auto n = index(scan->begin);
+        const auto k = index(net->begin, true);
+        if (n < 1 || k < 0)
+            return result;
+        const TimeRange range{snapshot.end - CpuSnapshot::retention, snapshot.end};
+        const auto check = [&](Resource resource, CpuMetric cpu = CpuMetric::time) {
+            const auto cycles = cpu == CpuMetric::cycles;
+            const bool network = resource == Resource::network, disk = resource == Resource::disk;
+            const auto trigger = network ? k : resource == Resource::memory ? n - 1 : n;
+            const auto& job = jobs[trigger % 2];
+            const auto root = job.refs[Job::root];
+            const auto member = job.refs[network ? Job::hub : Job::pulse];
+            const auto io = network ? IoScope::allInterfaces : disk ? IoScope::allDisks : IoScope::device;
+            const auto begin = network ? net->begin : scan->begin, end = network ? net->end : scan->end;
+            const auto obs = hoveredContributors(&work, {.resource = resource, .cpu = cpu}, time, range, true, hover);
+            if (!obs.highlight || (network ? obs.network != net : obs.scan != scan) || obs.allDisks != disk)
+                return false;
+            const auto& list = network ? hover.prepareNetwork(work, *net)
+                                       : hover.prepare(work, *scan, {.resource = resource, .io = io, .cpu = cpu});
+            const auto hovered = hover.busiestMember(root.slot);
+            bool match = list.measured && hovered == member.slot && !hover.tiedForBusiest(root.slot);
+            if (resource == Resource::cpu && !cycles) {
+                double pulse{}, peer{};
+                unsigned peerPid{};
+                for (const auto& row : scan->samples) {
+                    const auto& meta = work.metadata(row.subject);
+                    if (meta.lane != root.slot || !std::isfinite(row.cpuCores))
+                        continue;
+                    const double ms = row.cpuCores * (end - begin).count();
+                    if (row.subject == member.slot)
+                        pulse = ms;
+                    else if (ms > peer) {
+                        peer = ms;
+                        peerPid = meta.process.pid;
+                    }
+                }
+                result.workerTie = pulse == peer;
+                if (verbose)
+                    std::printf("trigger=%d pulse_ms=%.3f other_worker_ms=%.3f other_pid=%u\n", trigger, pulse, peer,
+                                peerPid);
+                match &= pulse > peer;
+            }
+            // A separate application can legitimately lead the machine. Compare
+            // these two known jobs and verify each winner's actual worker.
+            for (bool point : {true, false}) {
+                ranking.prepare(work, snapshot.hardware, snapshot.end, point ? time : begin, point ? time : end,
+                                resource, primaryIoDevice, io, cpu);
+                const auto rows = ranking.rows();
+                const auto amount = [&](SubjectRef subject) {
+                    const auto row = std::ranges::find(rows, subject, &Contribution::subject);
+                    return row != rows.end() ? row->amount : 0.;
+                };
+                const auto active = amount(root);
+                const auto idle = amount(jobs[1 - trigger % 2].refs[Job::root]);
+                const auto leader = ranking.busiestMember(root.slot);
+                match &= active > idle && leader == member.slot && ranking.observed() == end - begin &&
+                         !ranking.tiedForBusiest(root.slot);
+                if (point && resource == Resource::cpu && !cycles) {
+                    result.activeSeconds = active;
+                    result.idleSeconds = idle;
+                }
+                if (verbose && point && (resource == Resource::cpu || !match)) {
+                    const auto pid = [&](SubjectSlot slot) {
+                        return slot == noSubject ? 0u : work.metadata(slot).process.pid;
+                    };
+                    std::printf("trigger=%d active=%.6f idle=%.6f hovered=%u selected=%u observed_ms=%lld\n", trigger,
+                                active, idle, pid(hovered), pid(leader), ranking.observed().count());
+                }
+                if (network || disk) {
+                    const auto amounts = ranking.memberIo(member.slot);
+                    const double factor = point ? (end - begin).count() / 1000. : 1.;
+                    const auto bytes = network ? 128 * 1024 : 256 * 1024;
+                    const bool output = trigger % 4 < 2;
+                    match &= std::abs(amounts.input * factor - (output ? 0 : bytes)) < 1. &&
+                             std::abs(amounts.output * factor - (output ? bytes : 0)) < 1.;
                 }
             }
-            std::printf("trigger=%d pulse_ms=%.3f other_worker_ms=%.3f other_pid=%u\n", trigger, pulse, peer, peerPid);
-            match &= pulse > peer;
-        }
-        // A separate application can legitimately lead the machine. Compare
-        // these two known jobs and verify each winner's actual worker.
-        for (bool point : {true, false}) {
-            ranking.prepare(work, snapshot.hardware, snapshot.end, point ? time : begin, point ? time : end, resource,
-                            primaryIoDevice, io, cpu);
-            const auto rows = ranking.rows();
-            const auto amount = [&](SubjectRef subject) {
-                const auto row = std::ranges::find(rows, subject, &Contribution::subject);
-                return row != rows.end() ? row->amount : 0.;
-            };
-            const auto active = amount(root);
-            const auto idle = amount(jobs[1 - trigger % 2].refs[Job::root]);
-            const auto leader = ranking.busiestMember(root.slot);
-            match &= active > idle && leader == member.slot && ranking.observed() == end - begin &&
-                     !ranking.tiedForBusiest(root.slot);
-            if (point && (resource == Resource::cpu || !match)) {
-                const auto pid = [&](SubjectSlot slot) {
-                    return slot == noSubject ? 0u : work.metadata(slot).process.pid;
-                };
-                std::printf("trigger=%d active=%.6f idle=%.6f hovered=%u selected=%u observed_ms=%lld\n", trigger,
-                            active, idle, pid(hovered), pid(leader), ranking.observed().count());
+            if (verbose)
+                std::printf("pin=%lld stream=%s trigger=%d job=%u worker=%u point_hover_range=%d\n", time.count(),
+                            network                     ? "TCP"
+                            : disk                      ? "disk"
+                            : cycles                    ? "cycles"
+                            : resource == Resource::cpu ? "CPU"
+                                                        : "RAM",
+                            trigger, job.pids[Job::root], job.pids[network ? Job::hub : Job::pulse], match);
+            return match;
+        };
+        result.time = check(Resource::cpu);
+        result.ram = check(Resource::memory);
+        result.disk = check(Resource::disk);
+        result.network = check(Resource::network);
+        result.hasCycles =
+            std::ranges::any_of(scan->samples, [](const auto& sample) { return sample.cpuCycles().has_value(); });
+        if (result.hasCycles)
+            result.cycles = check(Resource::cpu, CpuMetric::cycles);
+        const ContributorScope scope{.resource = Resource::vram, .device = 0};
+        const auto* client = selectedClients(work, scope, snapshot.hardware, {time, time});
+        if (!client || !client->available ||
+            hoveredContributors(&work, scope, time, range, true, hover).device != client)
+            return result;
+        const auto stamp = std::chrono::floor<Milliseconds>(client->begin);
+        const auto* at = work.at(stamp);
+        const auto v = at ? index(at->begin) - 1 : -1;
+        if (v < 0 || selectedClients(work, scope, snapshot.hardware, {stamp, stamp + 1ms}) != client)
+            return result;
+        std::array<double, 2> bytes{};
+        for (auto part : work.clients(Resource::vram, 0, *client))
+            for (const auto& row : part)
+                for (unsigned j = 0; j < 2; ++j)
+                    if (row.subject == jobs[j].refs[Job::gpu].slot)
+                        bytes[j] = row.amount;
+        if (bytes[0] <= 0 || bytes[1] <= 0)
+            return result;
+        result.vramTrigger = v;
+        result.vramLead = bytes[v % 2] - bytes[1 - v % 2];
+        if (verbose)
+            std::printf("pin=%lld stream=VRAM trigger=%d worker=%u delta=%.0f\n", time.count(), v,
+                        jobs[v % 2].pids[Job::gpu], result.vramLead);
+        return result;
+    }
+
+    bool retained(const CpuSnapshot& snapshot, const WorkloadHistory& work) {
+        // The first trigger has no preceding memory action. The last has
+        // no following publication to bound its work before worker exit.
+        const auto oldest = std::max(snapshot.end, work.frame(work.frameCount() - 1).end) - CpuSnapshot::retention;
+        int expired{}, intervals{}, matched{}, exact{};
+        for (int n = 1; n + 1 < count; ++n) {
+            const auto start = triggers[n], next = triggers[n + 1];
+            if (std::min(start.scan, start.network) < oldest) {
+                ++expired;
+                continue;
             }
-            if (network || disk) {
-                const auto amounts = ranking.memberIo(member.slot);
-                const double factor = point ? (end - begin).count() / 1000. : 1.;
-                const auto bytes = network ? 128 * 1024 : 256 * 1024;
-                const bool output = trigger % 4 < 2;
-                match &= std::abs(amounts.input * factor - (output ? 0 : bytes)) < 1. &&
-                         std::abs(amounts.output * factor - (output ? bytes : 0)) < 1.;
-            }
+            ++intervals;
+            const auto begin = std::max(start.scan, start.network);
+            const auto end = std::min(next.scan, next.network);
+            const auto at = begin + (end - begin) / 2;
+            const auto* scan = work.at(at);
+            const auto* net = work.network().at(at);
+            // Never compare a later scan after a missed publication against
+            // the action issued to the worker in an earlier interval.
+            const bool aligned = begin < end && scan && net && scan->begin == start.scan && scan->end == next.scan &&
+                                 net->begin == start.network && net->end == next.network;
+            const auto r = aligned ? verify(snapshot, work, at, false) : Result{};
+            const bool memory = r.vramTrigger == n - 1 && r.vramLead > 0;
+            const bool identified = (r.hasCycles ? r.cycles : r.time) && r.ram && r.disk && r.network && memory;
+            matched += identified;
+            exact += r.strict() && memory;
+            std::printf("retained=%d at_ms=%lld aligned=%d cpu=%d active_s=%.7f idle_s=%.7f worker_tie=%d cycles=%d "
+                        "ram=%d disk=%d tcp=%d vram_trigger=%d vram_lead=%.0f identified=%d\n",
+                        n, at.count(), aligned, r.time, r.activeSeconds, r.idleSeconds, r.workerTie,
+                        r.hasCycles ? static_cast<int>(r.cycles) : -1, r.ram, r.disk, r.network, r.vramTrigger,
+                        r.vramLead, identified);
         }
-        std::printf("pin=%lld stream=%s trigger=%d job=%u worker=%u point_hover_range=%d\n", time.count(),
-                    network                     ? "TCP"
-                    : disk                      ? "disk"
-                    : cycles                    ? "cycles"
-                    : resource == Resource::cpu ? "CPU"
-                                                : "RAM",
-                    trigger, job.pids[Job::root], job.pids[network ? Job::hub : Job::pulse], match);
-        return match;
-    };
-    for (const auto resource : {Resource::cpu, Resource::memory, Resource::disk, Resource::network})
-        ok &= check(resource);
-    if (std::ranges::any_of(scan->samples, [](const auto& sample) { return sample.cpuCycles().has_value(); }))
-        ok &= check(Resource::cpu, CpuMetric::cycles);
-    const ContributorScope scope{.resource = Resource::vram, .device = 0};
-    const auto* client = selectedClients(work, scope, snapshot.hardware, {time, time});
-    if (!client || !client->available || hoveredContributors(&work, scope, time, range, true, hover).device != client)
-        return false;
-    const auto stamp = std::chrono::floor<Milliseconds>(client->begin);
-    const auto* at = work.at(stamp);
-    const auto v = at ? index(at->begin) - 1 : -1;
-    if (v < 0 || selectedClients(work, scope, snapshot.hardware, {stamp, stamp + 1ms}) != client)
-        return false;
-    std::array<double, 2> bytes{};
-    for (auto part : work.clients(Resource::vram, 0, *client))
-        for (const auto& row : part)
-            for (unsigned j = 0; j < 2; ++j)
-                if (row.subject == jobs[j].refs[Job::gpu].slot)
-                    bytes[j] = row.amount;
-    const auto delta = bytes[v % 2] - bytes[1 - v % 2];
-    std::printf("pin=%lld stream=VRAM trigger=%d worker=%u delta=%.0f\n", time.count(), v, jobs[v % 2].pids[Job::gpu],
-                delta);
-    return ok && delta == 64 * 1024 * 1024;
-}
+        std::printf("reopened=%d expired=%d unpaired=2 inspected=%d identified=%d exact=%d oldest_ms=%lld\n", count,
+                    expired, intervals, matched, exact, oldest.count());
+        return intervals > 0 && matched == intervals;
+    }
+};
 
 inline void observe(const CpuSnapshot& snapshot, const WorkloadHistory& work, const TimelineView& view, bool visible) {
     if (!visible) {
@@ -198,9 +266,11 @@ inline void observe(const CpuSnapshot& snapshot, const WorkloadHistory& work, co
             const auto& frame = work.frame(n);
             return frame.begin + (frame.end - frame.begin) / 2;
         };
-        passed = verify(snapshot, work, pin->begin);
-        passed &= verify(snapshot, work, middle(i - 1));
-        passed &= verify(snapshot, work, middle(i + 1));
+        Inspector inspector;
+        passed = inspector.verify(snapshot, work, pin->begin, true).strict();
+        passed &= inspector.verify(snapshot, work, middle(i - 1), true).strict();
+        passed &= inspector.verify(snapshot, work, middle(i + 1), true).strict();
+        passed &= inspector.retained(snapshot, work);
         return;
     }
     if (count == static_cast<int>(triggers.size()) || (count && triggers[count - 1].scan == latest.end))

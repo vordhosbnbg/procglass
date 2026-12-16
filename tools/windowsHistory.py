@@ -63,6 +63,17 @@ def controllers(exe, workers):
     return jobs, roles, pids
 
 
+def desktopCompletion(publication, active, idle):
+    # Both jobs change their working sets and GPU allocations. The idle
+    # job's cleanup must also precede the next publication.
+    if len(active) != len(events) - 2 or len(idle) != len(active):
+        raise RuntimeError("Bad worker timestamps")
+    windows = [(active, i) for i in (0, 3, 6)] + [(idle, i) for i in (0, 6)]
+    if not all(publication <= data[i] <= data[i + 1] for data, i in windows):
+        raise RuntimeError("Bad worker timestamps")
+    return max(data[i + 1] for data, i in windows)
+
+
 def desktop_trial(exe, period, output, desktop, quick, pulse_ms):
     """Send one pulse after each visible process publication until the tray hides the window."""
     mode = ("smoke" if quick else "reopen") + ("-fast" if period == 100 else "")
@@ -71,7 +82,8 @@ def desktop_trial(exe, period, output, desktop, quick, pulse_ms):
         raise ctypes.WinError()
     with output.open("x", newline="") as log, ExitStack() as capture:
         writer = csv.writer(log, lineterminator="\n")
-        writer.writerow(["trigger", "scan", "network", "qpc", "qpc_hz", "pulse_ms", "root", "pulse", "hub", "gpu", *events])
+        writer.writerow(["trigger", "scan", "network", "qpc", "qpc_hz", "pulse_ms", "root", "pulse", "hub", "gpu", *events,
+                         "idle_cpu_start", "idle_cpu_end", "idle_gpu_start", "idle_gpu_finish"])
         with ExitStack() as workers:
             jobs, roles, pids = controllers(exe, workers)
             app = launch(capture, [desktop.resolve(), "--inspect", mode, *pids])
@@ -88,11 +100,11 @@ def desktop_trial(exe, period, output, desktop, quick, pulse_ms):
                 send(jobs[1-active], "idle")
                 send(jobs[active], f"{action}-{pulse_ms}")
                 result = read(jobs[active])
-                if len(result) != len(events)-2 or min(result[0], result[3], result[6]) < int(row[4]):
-                    raise RuntimeError("Bad worker timestamps")
-                completed.append((int(row[4]), max(result[1], result[4], result[7])))
-                writer.writerow([*row[1:], hz.value, pulse_ms, *roles[active][:4], active, action, *result])
-                read(jobs[1-active])
+                idle = read(jobs[1-active])
+                published = int(row[4])
+                completed.append((published, desktopCompletion(published, result, idle)))
+                writer.writerow([*row[1:], hz.value, pulse_ms, *roles[active][:4], active, action, *result,
+                                 idle[0], idle[1], idle[6], idle[7]])
                 log.flush()
                 triggers += 1
         if any(child.returncode for child in jobs):
@@ -101,7 +113,10 @@ def desktop_trial(exe, period, output, desktop, quick, pulse_ms):
         print(f"period={period} exited after {triggers} bursts, bracketed={bracketed}/{triggers-1}", flush=True)
         for line in app.stdout:
             print(line.strip(), flush=True)
-        if app.wait(timeout=10):
+        status = app.wait(timeout=10)
+        if bracketed != triggers - 1:
+            raise RuntimeError("Desktop worker overlapped a later publication")
+        if status:
             raise RuntimeError("Reopened selection failed")
 
 

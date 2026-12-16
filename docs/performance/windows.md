@@ -519,6 +519,23 @@ The [desktop trial](#following-an-exited-worker-through-tray-reopen) used 32 ms 
 
 Each time checked the CPU-time, cycle, working-set, disk, TCP and dedicated-memory results against the logged worker IDs. Both pins identified a CPU worker with 31.25 ms of charged time. The working-set and dedicated-memory checks used the preceding pulse, matching their observation times. All six VRAM comparisons had an exact 64 MiB lead. These checks cover restored selection and query results. A live Explorer interaction and pixel inspection are outside this fixture.
 
+### Retained selections after worker exit
+
+Windows 11 Pro x64 build 26200, 2026-12-16, 0.16.76. The [desktop controller](../../tools/windowsHistory.py) now records CPU and GPU cleanup on the idle job as well as the active worker's timestamps. It rejects a trial if either job finishes after the next publication. The [inspection probe](../../tools/windowsInspect.hpp) still checks the restored pin and its two neighbors. It also checks each retained pair of consecutive publications with a preceding memory action. The first command has no earlier action for the gauge comparison and the last has no subsequent publication before exit. The log accounts for both separately.
+
+For a pair to match, the process and network histories must each have one complete interval between their respective trigger times. Use the midpoint of their intersection for hover and point queries. The range queries cover each stream's own window. Each disk and TCP worker must match both direction and bytes. Check the RAM worker against the preceding trigger. VRAM requires both GPU clients on the adapter, the correct snapshot for the preceding action and a larger reading for the active worker. Record the measured difference separately. Report CPU time independently of cycle counts. The worker check uses cycles where supported. The three original pin checks also require unique CPU-time winners and an exact 64 MiB lead.
+
+The [worker timestamps and results](windows-reopen-0.16.76.csv.gz) come from two separate 310-second Clang Release runs with 32 ms pulses. Follow the [private desktop procedure](#following-an-exited-worker-through-tray-reopen) without `--quick`. Each ran Vulkan, hid the timeline, let both jobs exit and reopened it through a simulated shell callback. In the CSV each inspected row uses the command in that row for interval charges and the previous command for RAM and VRAM. A pin column belongs to the command that produced the corresponding value.
+
+| Process period | Commands | Expired | Unpaired | Identified | Unique CPU time | Exact 64 MiB lead | Pin and neighbors, ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 100 ms | 261 | 13 | 2 | 246/246 | 245 | 246 | 21,753 and 21,652 / 21,852 |
+| 500 ms | 53 | 2 | 2 | 49/49 | 47 | 49 | 21,758 and 21,255 / 22,255 |
+
+Both recordings retained 300,000 ms of CPU coverage. The shortest time from the end of either job's work to the next trigger was 61.38 ms at 100 ms and 373.27 ms at 500 ms. All 36 pin checks passed. The wider comparison found one CPU-time job tie in fast capture and two worker ties in normal capture. Cycles resolved all three. Every inspected row matched RAM, disk, TCP and VRAM. These are comparisons of known jobs after exit. The separate [3,000-interval trial](#repeating-the-fast-control-after-the-worker-stall) measured continuous load. The desktop trials issued work only before the window was hidden.
+
+Short `--quick` controls ran at both cadences with Clang Debug, Release and MSVC package. All 282 comparable intervals identified the expected worker. Four had CPU-time ties. In each trial the first two VRAM differences exceeded 64 MiB by 80 and 44 KiB, respectively. All other differences were exact. The tests exercise the desktop's queries and restored selection on a private desktop. Explorer and final screen pixels remain outside this check.
+
 ### Cost with independent WDDM polling
 
 Windows Clang Release 0.16.63, build 26200. Repeat the [R-005 workload](#windows-monitoring-costs-at-both-process-cadences) in forward order. The [raw observations](windows-costs-0.16.63.csv) include frame submissions and two new background request rates. A GPU request can read both dedicated memory and engines. A path request can read up to 128 executable paths. Timer wakes count recorder timer expirations. The request counts describe work handed to each thread. Total scheduler wakeups remain unmeasured.

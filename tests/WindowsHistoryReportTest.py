@@ -7,7 +7,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
-from windowsHistory import canStartPulse
+from windowsHistory import canStartPulse, desktopCompletion
 from windowsHistoryReport import controlWindows, gpuCoverage, report
 
 
@@ -16,6 +16,19 @@ class WindowsHistoryReportTest(unittest.TestCase):
     def pulse(due, begin, end):
         return dict(hardware_due=due, qpc=due, action="write", cpu_start=begin, cpu_end=end,
                     net_start=begin, net_finish=end, gpu_start=begin, gpu_finish=end)
+
+    def testDesktopCompletionIncludesIdleCleanup(self):
+        active = [101, 133, 1, 103, 105, 131072, 102, 110, 0, 0, 1]
+        idle = [100, 103, 0, 0, 0, 0, 101, 205, 0, 0, 1]
+        self.assertEqual(desktopCompletion(100, active, idle), 205)
+        idle[7] = 110
+        self.assertEqual(desktopCompletion(100, active, idle), 133)
+        for row, index in ((idle, 0), (idle, 7), (active, 1), (active, 3), (active, 6)):
+            previous = row[index]
+            row[index] = 99
+            with self.assertRaises(RuntimeError):
+                desktopCompletion(100, active, idle)
+            row[index] = previous
 
     def testControllerOverrun(self):
         rows = {0: dict(qpc=1), 100: self.pulse(100, 2, 34), 200: self.pulse(200, 101, 133),

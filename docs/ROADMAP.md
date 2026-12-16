@@ -146,6 +146,8 @@ Expose 100 ms attribution in Settings and retain the economical 500 ms option. K
 
 **Five-minute repeat 2026-12-16 · 0.16.71** The [100 ms repeat](performance/windows.md#repeating-the-fast-control-after-the-worker-stall) on build 26200 used Clang headless Release. All 3,000 bursts met their windows with no skips or exclusions. Cycles, working set, disk, TCP and VRAM identified the expected worker throughout. CPU time resolved 2,953. The longer drain recovered 52 ms of GPU evidence. The 500 ms pilot matched all 60 bursts over 12 process intervals. The six passing Windows suites and shared Linux results above apply. Keep 500 ms as default. R-087 remote traffic, retransmission, older builds and two physical adapters, R-088 timing, native reset and replacement, and physical suspension remain open.
 
+**Reopened history 2026-12-16 · 0.16.76** The [two 310-second trials](performance/windows.md#retained-selections-after-worker-exit) on build 26200 used Clang Release, Vulkan and simulated shell callbacks. Both retained 300,000 ms of CPU coverage after worker exit. Cycle, RAM, disk, TCP and VRAM checks passed for all 246 and 49 comparable intervals at 100 and 500 ms. CPU time resolved 245 and 47. Fifteen pairs expired and four boundary commands had no comparable pair. All 36 pin checks passed. Windows Clang Debug 36/36, Release 37/37, MSVC package 36/36, the three headless presets 26/26 each and ten report tests passed. Six short desktop trials identified all 282 comparable intervals. Shared code is unchanged. The R-087 and R-088 limits and physical suspension remain open.
+
 ### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
 
 **Depends on** R-073. **Area** Windows GPU counter qualification.
