@@ -477,6 +477,21 @@ Version 0.16.70 records every newly visible busy interval, including batches. Ea
 
 Clang headless Release, Windows 11 Pro x64 build 26200. In a six-second pilot the one-period drain ended at 16,100 ms with a final device window ending at 15,936 ms. The longer drain in a second pilot captured 31 intersecting busy windows and all 6,000 ms. The six [report tests](../../tests/WindowsHistoryReportTest.py) include a batch containing 0% and 100% readings, missing and invalid entries and an empty follow-up poll. The updated report preserved the GPU coverage counts across all 15 prior five-minute logs.
 
+### Full batch coverage and a late GPU worker
+
+On Windows 11 Pro x64 build 26200, Clang headless Release 0.16.70 captured [100 ms](windows-mixed-100ms-0.16.70.csv.gz) and [500 ms](windows-mixed-500ms-0.16.70.csv.gz) process history with 100 ms hardware deadlines. Both retained 300,000 ms. Both supplied all 3,000 hardware readings per stream, all 3,000 or 600 process readings per stream, and 300 engine deadlines. VRAM always arrived one process period late for lifetime verification. A fresh reader checked 2,996 and 598 surviving process frames after exit.
+
+| Stream | Process period | Timely | Late | Partial | Empty | Covered ms | Delivery p50 / p95 / p99, ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Device busy | 100 ms | 115 | 2,873 | 12 | 0 | 299,984 | 116 / 214 / 219 |
+| Device busy | 500 ms | 115 | 2,877 | 8 | 0 | 299,990 | 116 / 215 / 220 |
+| Engines | 100 ms | 0 | 3,000 | 0 | 0 | 300,000 | 520 / 1,006 / 1,013 |
+| Engines | 500 ms | 0 | 3,000 | 0 | 0 | 300,000 | 925 / 1,412 / 1,420 |
+
+Each trial had 1,501 busy and 301 engine windows intersecting the [100 ms grid](#gpu-coverage-across-3000-scheduled-intervals). The first publication delivered 19 busy windows including warm-up. Subsequent batches contained at most one. A separate per-millisecond count matched both busy results. No interval ended ahead of the reader. Every grid interval required wider windows. All engine lists were incomplete.
+
+At 500 ms all 3,000 pulses fit between their assigned publications. Cycles, working set, disk, TCP and VRAM identified the expected worker in all 600 comparisons. CPU time resolved 521, with 57 tied jobs and 22 leads for the other job. At 100 ms the GPU worker command assigned to 135,100 ms took 844 ms from submission through completion. The controller waited, then sent work for queued publications back to back. Fourteen bursts through 136,400 ms failed the timestamp check. The unfiltered comparisons against the planned schedule gave 2,986 exact disk and 2,987 exact network intervals. The 135,900 ms scan contained three 256 KiB disk and three 128 KiB network operations after seven scans with none from either controlled worker. The timestamp log shows their delayed execution. Retain the failed control separately from the [clean earlier recording](#five-minutes-with-post-exit-network-observations).
+
 ### Reopening with independent WDDM polling
 
 The [desktop trial](#following-an-exited-worker-through-tray-reopen) used 32 ms pulses in two separate 310-second Clang Release runs on 0.16.63. Each used a private desktop, real Vulkan and a simulated tray callback. The [worker logs and selection checks](windows-reopen-0.16.63.csv.gz) cover one pulse per visible process scan. Every burst with a following trigger finished before it. The workers exited while the timeline was hidden. Both recordings retained 300,000 ms of CPU coverage. At 100 and 500 ms, respectively, the renderer submitted 2,815 and 2,793 frames before hiding, then 79 each after reopening.

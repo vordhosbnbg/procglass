@@ -132,6 +132,8 @@ Expose 100 ms attribution in Settings and retain the economical 500 ms option. K
 
 **Buffered GPU readings 2026-12-16 · 0.16.70** The [mixed control](performance/windows.md#measuring-buffered-gpu-delivery) records complete busy batches and waits 1.5 seconds for observations crossing the last deadline. The Clang headless Release pilot covered 6,000/6,000 ms on build 26200. Six report tests passed and the earlier counts matched across 15 archived logs. Windows Clang Debug 36/36, Release 37/37, MSVC package 36/36 and the three headless presets 26/26 each passed. All six built the probe. The R-087, R-088 and Linux limits remain open.
 
+**Native and shared verification 2026-12-16 · 0.16.70** [Linux CI](https://github.com/vordhosbnbg/procglass/actions/runs/49743213542/job/153236572465) on `04986fd` passed 32/32 each in `linux-clang-debug` and `linux-clang-release` with Clang 23.1.5, including shared attribution. The [Windows trials](performance/windows.md#full-batch-coverage-and-a-late-gpu-worker) retained 300,000 ms at both cadences. GPU busy covered 299,984 and 299,990 ms with no future timestamps. At 100 ms an 844 ms worker command left 14 bursts outside their planned intervals. At 500 ms all 3,000 bursts met their windows. The Windows suites above apply. Remote and multi-adapter traffic, retransmission, older builds, native suspension, GPU timing, reset and replacement remain open.
+
 ### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
 
 **Depends on** R-073. **Area** Windows GPU counter qualification.
