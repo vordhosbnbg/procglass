@@ -74,6 +74,8 @@ Expose 100 ms attribution in Settings and retain the economical 500 ms option. K
 
 **Exited workers 2026-12-16 · 0.16.50** Two [310-second Vulkan trials](performance/windows.md#following-an-exited-worker-through-tray-reopen) retained 300,000 ms of CPU. After simulated tray activation, the pin and both adjacent intervals matched CPU, RAM, disk, TCP and VRAM at both cadences with 64 ms pulses. Hover, point and range queries used the actual publication. Two of three shorter 500 ms controls missed the CPU worker at the pin with 32 ms pulses. A separate 30-burst recorder check matched all five streams. Windows Clang Debug 36/36, Release 37/37, MSVC desktop Release 36/36 and Clang headless Debug, Release and MSVC headless Release 26/26 each passed. Linux was unavailable. Short CPU bursts, native stable-load allocations and source limits remain open.
 
+**Worker ties 2026-12-16 · 0.16.51** The [tray and timeline](WINDOWS.md) now identify equal leading workers within a job. A stable display order still selects one member. Replay covers equal 15.625 ms readings, a later larger worker, reversed iteration, point and range queries for CPU, RAM, disk and network, and tooltip text. Windows Clang Debug 36/36, Release 37/37, MSVC desktop Release 36/36 and Clang headless Debug, Release and MSVC headless Release 26/26 each passed. Linux was unavailable. Equal readings cannot resolve the true worker, and the two earlier missed CPU selections remain unresolved.
+
 ### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
 
 **Depends on** R-073. **Area** Windows GPU counter qualification.

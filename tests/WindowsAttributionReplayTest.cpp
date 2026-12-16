@@ -167,6 +167,50 @@ struct Inspection {
     }
 };
 
+void tiedWorkers() {
+    WorkloadHistory work(4);
+    HardwareHistory hardware(1);
+    HoverContributors hover;
+    WorkloadRanking selection;
+    SubjectSlot job{}, a{}, b{};
+    for (int tick = 0; tick < 3; ++tick) {
+        const auto begin = tick * 100ms, end = begin + 100ms;
+        work.beginFrame(begin, end);
+        work.coverage().source = WorkloadCounterSource::windows;
+        work.coverage().processScan = work.coverage().diskCharges = true;
+        if (!tick) {
+            job = work.create(SubjectKind::process, noSubject, LaneBoundary::root);
+            a = work.create(SubjectKind::process, job, LaneBoundary::inherited);
+            b = work.create(SubjectKind::process, job, LaneBoundary::inherited);
+        }
+        // Two equal 15.625 ms readings, followed by a larger third
+        // reading, then two equal leaders with an additional smaller worker.
+        const auto last = tick == 0 ? 0 : tick == 1 ? 2 : .5;
+        work.record({b, .15625, 100, 0, 100});
+        work.record({a, .15625, 0, 100, 100});
+        work.record({job, last * .15625, last * 100, 0, last * 100});
+        const std::array traffic{NetworkCharge{b, 100, 0}, NetworkCharge{a, 0, 100}, NetworkCharge{job, 0, last * 100}};
+        VERIFY(work.recordNetwork({.begin = begin, .end = end, .measured = 3}, traffic));
+        const auto expected = tick == 1 ? job : a;
+        for (auto resource : {Resource::cpu, Resource::memory, Resource::disk, Resource::network}) {
+            const auto io = resource == Resource::disk      ? IoScope::allDisks
+                            : resource == Resource::network ? IoScope::allInterfaces
+                                                            : IoScope::device;
+            if (resource == Resource::network)
+                hover.prepareNetwork(work, *work.network().at(begin));
+            else
+                hover.prepare(work, *work.at(begin), {.resource = resource, .io = io});
+            VERIFY(hover.tiedForBusiest(job) == (tick != 1) && hover.busiestMember(job) == expected);
+            for (auto to : {begin, end}) {
+                selection.prepare(work, hardware, end, begin, to, resource, primaryIoDevice, io);
+                VERIFY(selection.tiedForBusiest(job) == (tick != 1) && selection.busiestMember(job) == expected);
+            }
+            selection.prepare(work, hardware, end, 0ms, end, resource, primaryIoDevice, io);
+            VERIFY(selection.tiedForBusiest(job) && selection.busiestMember(job) == (tick == 1 ? job : a));
+        }
+    }
+}
+
 void replay(Milliseconds period, bool suspend) {
     const auto count = static_cast<int>(WorkloadHistory::retention / period);
     const auto gap = suspend ? count / 2 : count + 1;
@@ -209,6 +253,7 @@ void replay(Milliseconds period, bool suspend) {
 }
 } // namespace
 int main() {
+    tiedWorkers();
     for (const auto period : {100ms, 500ms}) {
         replay(period, false);
         replay(period, true);

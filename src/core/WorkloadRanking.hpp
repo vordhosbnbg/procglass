@@ -18,6 +18,12 @@ struct ContributorScope {
            frame.coverage.transfers.covers(scope.resource, scope.device);
 }
 [[nodiscard]] SubjectKind contributorKind(const WorkloadHistory& work, ContributorScope scope);
+struct JobLeader {
+    SubjectSlot subject{noSubject};
+    std::uint16_t sample{}; // Valid only in the scan used for hover.
+    bool tied{};
+};
+
 // The cache belongs to the displayed history. Pointer motion inside one scan reuses its result.
 class HoverContributors {
   public:
@@ -29,14 +35,13 @@ class HoverContributors {
     [[nodiscard]] SubjectSlot busiestMember(SubjectSlot root) const {
         return root < leaders_.size() && leaders_[root].subject != noSubject ? leaders_[root].subject : root;
     }
+    [[nodiscard]] bool tiedForBusiest(SubjectSlot root) const {
+        return root < leaders_.size() && leaders_[root].tied;
+    }
     [[nodiscard]] const NetworkCharge* networkLeader(const WorkloadHistory& work, const NetworkFrame& frame,
                                                      SubjectSlot root) const;
 
   private:
-    struct JobLeader {
-        SubjectSlot subject{noSubject};
-        std::uint16_t sample{}; // Index used only while ranking this scan.
-    };
     const WorkloadHistory* history_{};
     std::uint64_t revision_{};
     std::uint64_t frameId_{};
@@ -88,7 +93,10 @@ class WorkloadRanking {
         return owners_[slot];
     }
     [[nodiscard]] SubjectSlot busiestMember(SubjectSlot lane) const {
-        return lane < leaders_.size() ? leaders_[lane] : noSubject;
+        return lane < leaders_.size() ? leaders_[lane].subject : noSubject;
+    }
+    [[nodiscard]] bool tiedForBusiest(SubjectSlot lane) const {
+        return lane < leaders_.size() && leaders_[lane].tied;
     }
     [[nodiscard]] MemberIo memberIo(SubjectSlot member) const {
         return member < members_.size() ? members_[member] : MemberIo{};
@@ -97,7 +105,7 @@ class WorkloadRanking {
   private:
     std::vector<double> totals_;
     std::vector<SubjectSlot> owners_;
-    std::vector<SubjectSlot> leaders_;
+    std::vector<JobLeader> leaders_;
     std::vector<MemberIo> members_;
     std::vector<double> workerTotals_;
     std::vector<Contribution> ranked_;

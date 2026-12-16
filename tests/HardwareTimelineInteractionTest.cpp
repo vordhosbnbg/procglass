@@ -1128,6 +1128,14 @@ bool transferContributors() {
     if (!diskTip.list || diskTip.list->count != 1 || diskTip.list->ranked[0].amount != 3072 ||
         ranking.busiestMember(job) != disk || trayCharges(ranking, work, Resource::disk, 650ms).list)
         return false;
+    work.beginFrame(400ms, 500ms);
+    work.coverage().source = WorkloadCounterSource::windows;
+    work.coverage().processScan = true;
+    work.record({net, .15625});
+    work.record({disk, .15625});
+    const auto tied = contributorTooltip(work, ranking, {Resource::cpu}, 450ms);
+    if (!tied.contains("tied workers") || ranking.busiestMember(job) != disk)
+        return false;
     return charges.contains("No process attribution for this physical disk") && charges.contains("all disks") &&
            charges.contains("bash → loader") && charges.contains("3.0 KiB/s") &&
            charges.contains("Partial process coverage") && !charges.contains("Block submissions") &&

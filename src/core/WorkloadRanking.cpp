@@ -28,6 +28,17 @@ SubjectSlot owner(const WorkloadHistory& work, SubjectSlot slot, Resource resour
 bool ranksBefore(const Contribution& a, const Contribution& b) {
     return a.amount != b.amount ? a.amount > b.amount : a.subject.serial < b.subject.serial;
 }
+// Identity gives a stable display order, never evidence of a larger measurement.
+void considerWorker(const WorkloadHistory& work, JobLeader& leader, Contribution candidate, double previous,
+                    std::uint16_t index = 0) {
+    if (leader.subject == noSubject || candidate.amount > previous) {
+        leader = {candidate.subject.slot, index, false};
+    } else if (candidate.amount == previous && candidate.subject.slot != leader.subject) {
+        leader.tied = true;
+        if (candidate.subject.serial < work.metadata(leader.subject).ref.serial)
+            leader = {candidate.subject.slot, index, true};
+    }
+}
 } // namespace
 void ContributorList::add(Contribution item) {
     if (!std::isfinite(item.amount))
@@ -130,9 +141,9 @@ const ContributorList& HoverContributors::prepare(const WorkloadHistory& work, c
             totals_[lane] = std::fmax(0., totals_[lane]) + amount;
             if (jobs && amount > 0) {
                 auto& leader = leaders_[lane];
-                if (leader.subject == noSubject ||
-                    ranksBefore({m.ref, amount}, {work.metadata(leader.subject).ref, amountAt(leader.sample)}))
-                    leader = {subject, static_cast<std::uint16_t>(i)};
+                considerWorker(work, leader, {m.ref, amount},
+                               leader.subject == noSubject ? 0. : amountAt(leader.sample),
+                               static_cast<std::uint16_t>(i));
             }
         }
     }
@@ -179,9 +190,8 @@ const ContributorList& HoverContributors::prepareNetwork(const WorkloadHistory& 
             } else {
                 totals_[m.lane] += charge.rate();
                 auto& leader = leaders_[m.lane];
-                if (leader.subject == noSubject ||
-                    ranksBefore({m.ref, charge.rate()}, {work.metadata(leader.subject).ref, rate(leader.sample)}))
-                    leader = {charge.subject, index};
+                considerWorker(work, leader, {m.ref, charge.rate()},
+                               leader.subject == noSubject ? 0. : rate(leader.sample), index);
             }
             ++index;
         }
@@ -319,7 +329,7 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
     const bool processMetric =
         work.hasWindowsProcesses() && (resource == Resource::cpu || resource == Resource::memory);
     if (network || charges || processMetric)
-        leaders_.assign(work.slots(), noSubject);
+        leaders_.assign(work.slots(), {});
     if (network || charges)
         members_.assign(work.slots(), {});
     if (processMetric)
@@ -409,9 +419,8 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
             continue;
         totals_[lane] += value;
         auto& leader = leaders_[lane];
-        if (leader == noSubject ||
-            ranksBefore({work.metadata(slot).ref, value}, {work.metadata(leader).ref, memberValue(leader)}))
-            leader = slot;
+        considerWorker(work, leader, {work.metadata(slot).ref, value},
+                       leader.subject == noSubject ? 0. : memberValue(leader.subject));
     }
     for (SubjectSlot slot = 0; slot < totals_.size(); ++slot) {
         if (totals_[slot] <= 0)

@@ -393,6 +393,8 @@ void WindowsTray::refreshTooltips(const CpuHistory& cpu, const HardwareHistory& 
                     if (name.size() <= 60) {
                         appendTooltip(text, "\n");
                         appendTooltip(text, name);
+                        if (item.ranking.tiedForBusiest(contributor.subject.slot))
+                            appendTooltip(text, " (tie)");
                         if (charges.list || (usesGpuAdapter(item.row.resource) && workloads->hasWindowsProcesses())) {
                             appendTooltip(text, " ");
                             appendTooltip(text, formatValue(contributor.amount, reading.unit).data());

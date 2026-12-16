@@ -169,8 +169,10 @@ inline void writeContributors(TooltipText& out, const WorkloadHistory* work, Con
                     const auto value = formatValue(entry.amount, unit);
                     if (m.kind == SubjectKind::process) {
                         const auto pidLabel = ranking.busiestMember(m.ref.slot) == m.ref.slot ? "PID" : "Job PID";
-                        out.line(out.normal, "%.*s  %s %u   %s", int(name.size()), name.data(), pidLabel, m.process.pid,
-                                 value.data());
+                        out.line(out.normal, "%.*s  %s %u   %s%s", int(name.size()), name.data(), pidLabel,
+                                 m.process.pid, value.data(),
+                                 work->hasWindowsProcesses() && ranking.tiedForBusiest(m.ref.slot) ? " · tied workers"
+                                                                                                   : "");
                         if (network)
                             if (const auto* leader = ranking.networkLeader(*work, *network, m.ref.slot))
                                 out.line(out.muted, "PID %u · received %s · sent %s",

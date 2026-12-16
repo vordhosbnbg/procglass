@@ -47,7 +47,7 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
                 };
                 if (leader == noSubject)
                     ImGui::TextDisabled("No positive charge recorded for this job.");
-                describe("Busiest worker", leader);
+                describe(charges_.tiedForBusiest(selected_.slot) ? "Busiest worker (tie)" : "Busiest worker", leader);
                 const auto member = details_.member();
                 if (work.contains(member) && member.slot != leader)
                     describe("Selected worker", member.slot);
@@ -58,8 +58,9 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
                 const auto leader = ranking_.busiestMember(selected_.slot);
                 if (leader != noSubject) {
                     const auto& worker = work.metadata(leader);
-                    ImGui::TextWrapped("Busiest worker · %.*s PID %u%s", int(worker.name().size()),
-                                       worker.name().data(), worker.process.pid,
+                    ImGui::TextWrapped("Busiest worker%s · %.*s PID %u%s",
+                                       ranking_.tiedForBusiest(selected_.slot) ? " (tie)" : "",
+                                       int(worker.name().size()), worker.name().data(), worker.process.pid,
                                        ranking_.partial() ? " · partial" : "");
                 }
             }
