@@ -194,6 +194,8 @@ The shorter 15-second controls used 32 ms pulses. All three 100 ms runs passed. 
 
 Build both probes as in the [cost comparison](#windows-monitoring-costs-at-both-process-cadences). Run `python tools/windowsHistory.py build/windows-clang-release/procglass_windows_history_probe.exe 100 build/pin.csv --desktop build/windows-clang-release/procglass_windows_scrub_probe.exe --pulse-ms 64`. Repeat with 500 and a new filename. For the shorter control use `--quick --pulse-ms 32`. The app and controller use private pipes for the workload triggers. No system input, elevation, trace or saved preference changes are needed.
 
+On 0.16.53 a [repeat of the 32 ms controls](windows-reopen-0.16.53.csv.gz) passed with both private desktops running concurrently. At 100 ms the app triggered 81 bursts and restored a pin at 4,749 ms. At 500 ms it triggered 17 and restored a pin at 4,757 ms. Both recorded 31.25 ms of CPU for the expected worker in the pinned interval. All five checks passed there and in each neighboring interval. The test rejects a CPU tie even if the stable display order selects the expected worker.
+
 ### Windows monitoring costs at both process cadences
 
 Windows Clang Release 0.16.49 on the host above, 2026-12-16. Keep **500 ms by default** for resident monitoring. In the two runs the idle tray averaged 31.8 CPU ms/s and 43.9 MiB of private memory at 500 ms, compared with 55.9 CPU ms/s and 76.7 MiB at 100 ms. The two 100 ms CPU readings were 77.16 and 34.72 ms/s. The memory difference was more consistent. Use the faster setting to separate adjacent 100 ms bursts that a 500 ms scan combines. Switching back keeps the larger history capacity until restart.
@@ -242,6 +244,25 @@ Windows Clang headless Release 0.16.53 repeated three pairs with call-site loggi
 A regression test warms 2,049 known engine instances with only one active worker, then makes all workers active without changing their identities. Activity, dedicated memory, lifetime joining and publication allocated 33 ordinary C++ buffers before the change and zero afterward. Both client lists keep 2,048 workers and count the overflow. Each matched adapter reserves two 32 KiB buffers at startup, and all matched adapters share one 32 KiB lifetime join buffer. That is 96 KiB of reserved capacity on this machine. Unmatched slots reserve nothing. These buffers do not change the retained history limits.
 
 Separate display-free checks after 80 warm-up steps recorded zero ordinary C++ allocations on the test thread for 40 tray icon and tooltip updates and 40 hovered timeline redraws with all six charts changing. ImGui also allocated zero draw buffers over those redraws. The tests omit Explorer and Vulkan. They cannot establish zero allocations inside a driver or across a change in process or counter inventory.
+
+#### Desktop cost after reserving WDDM buffers
+
+One Windows Clang Release 0.16.53 pass repeated the [same workload](#windows-monitoring-costs-at-both-process-cadences) in forward order. A repository check overlapped the 100 ms sampler warm-up, so both sampler trials ran again in isolation. [Raw readings](windows-costs-0.16.53.csv) include both sets, resident memory, per-process engine windows, frame submissions and exact observation durations. The table uses the isolated sampler repeat. Triples give **idle / build / mixed** readings. The absent build took 12.714 seconds.
+
+| Mode | Process ms | CPU ms/s | Private MiB | Timer wakes/s | Build seconds |
+| --- | ---: | --- | --- | --- | ---: |
+| Sampler | 500 | 25.4 / 31.1 / 25.4 | 40.7 / 41.3 / 41.3 | 10.1 / 10.0 / 10.1 | 12.039 |
+| Sampler | 100 | 31.2 / 59.2 / 35.2 | 73.5 / 74.1 / 74.1 | 10.1 / 10.0 / 10.2 | 12.941 |
+| Tray before opening | 500 | 15.4 / 21.1 / 9.7 | 43.8 / 44.3 / 44.3 | 13.8 / 11.5 / 12.4 | 12.523 |
+| Tray before opening | 100 | 46.3 / 49.2 / 50.2 | 76.4 / 77.0 / 77.0 | 11.5 / 11.0 / 10.7 | 12.626 |
+| Tray after hiding | 500 | 36.7 / 50.8 / 42.4 | 94.5 / 94.5 / 94.7 | 13.0 / 11.0 / 14.2 | 12.275 |
+| Tray after hiding | 100 | 48.2 / 74.3 / 48.2 | 162.1 / 162.0 / 162.0 | 12.2 / 11.5 / 12.0 | 12.146 |
+| Visible | 500 | 68.4 / 53.7 / 117.2 | 204.6 / 204.9 / 204.9 | 11.9 / 11.3 / 14.4 | 12.763 |
+| Visible | 100 | 86.8 / 87.2 / 133.1 | 268.7 / 269.2 / 269.5 | 11.2 / 12.1 / 13.2 | 12.886 |
+| Scrubbing | 500 | 92.6 / 78.2 / 133.1 | 206.1 / 206.1 / 206.1 | 12.1 / 11.8 / 13.1 | 12.765 |
+| Scrubbing | 100 | 119.1 / 110.7 / 139.0 | 270.1 / 270.5 / 271.1 | 12.0 / 11.4 / 12.0 | 12.688 |
+
+At 500 and 100 ms respectively, the idle tray used 43.8 and 76.4 MiB before opening, compared with two-run means of 43.9 and 76.7 MiB on 0.16.49. The sampler with its first full reader used 52.43 and 118.1 MiB. Process churn and the variation between runs exceed the size of the new reservation. The repeat measures the overall cost of this revision. It cannot isolate a CPU change from reserving the buffers. The default stays at 500 ms.
 
 ## Device attribution
 

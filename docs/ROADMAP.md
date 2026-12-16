@@ -80,6 +80,8 @@ Expose 100 ms attribution in Settings and retain the economical 500 ms option. K
 
 **GPU scratch space 2026-12-16 · 0.16.53** Startup now reserves 64 KiB per matched adapter and 32 KiB once for lifetime matching. In the [2,049-client test and three native repeat pairs](performance/windows.md#reserving-space-for-active-clients), allocations for an idle-to-active transition fell from 33 to zero. Sampling and full publication allocated zero ordinary C++ buffers in 643 stable 100 ms and 126 stable 500 ms intervals. Churn still allocated. Windows Clang Debug 36/36, Release 37/37, MSVC desktop Release 36/36 and Clang headless Debug, Release and MSVC headless Release 26/26 each passed. Linux was unavailable. Short CPU selections, remote network qualification and 100 ms GPU activity remain open.
 
+**Verification 2026-12-16 · 0.16.53** The [six-mode repeat](performance/windows.md#desktop-cost-after-reserving-wddm-buffers) measured 43.8 and 76.4 MiB of private memory in the unopened tray at 500 and 100 ms. After the first full sampler publication it measured 52.43 and 118.1 MiB. Keep 500 ms as the default. The [short reopen trials](performance/windows.md#following-an-exited-worker-through-tray-reopen) passed at both cadences this time. The earlier CPU misses, R-087 remote and multi-adapter checks, R-088 timing and reset checks, and shared Linux validation still prevent group completion. Windows Clang Release ran the probes. The full Windows test results above apply to the same code. No Linux runtime was available.
+
 ### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
 
 **Depends on** R-073. **Area** Windows GPU counter qualification.
