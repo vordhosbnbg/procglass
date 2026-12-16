@@ -25,6 +25,17 @@ class CaptureSchedule {
                 nextHardware_ = std::max(now, *lastHardware_ + interval.duration());
         }
     }
+    void setWorkloadPeriod(Milliseconds period, Milliseconds now) {
+        if (!workloadPeriod_ || *workloadPeriod_ == period || period <= Milliseconds::zero())
+            return;
+        workloadPeriod_ = period;
+        if (lastWorkload_) {
+            // Keep the 100 and 500 ms grids aligned to the capture origin.
+            // A control wake must never resample the most recent deadline.
+            const auto earliest = std::max(now, *lastWorkload_ + Milliseconds{1});
+            nextWorkload_ = (earliest + period - Milliseconds{1}) / period * period;
+        }
+    }
     void setServicePeriod(Milliseconds period, Milliseconds now) {
         if (servicePeriod_ == period)
             return;
@@ -65,6 +76,8 @@ class CaptureSchedule {
         if (workloadsEnabled_) {
             if (workloadPeriod_)
                 due.workloads = take(nextWorkload_, *workloadPeriod_);
+            if (due.workloads)
+                lastWorkload_ = *due.workloads;
             if (servicePeriod_)
                 due.services = take(nextService_, *servicePeriod_);
         }
@@ -90,7 +103,7 @@ class CaptureSchedule {
     bool workloadsEnabled_, gpuClients_;
     std::optional<Milliseconds> workloadPeriod_, servicePeriod_;
     Milliseconds gpuUsagePeriod_, gpuMemoryPeriod_;
-    std::optional<Milliseconds> lastHardware_;
+    std::optional<Milliseconds> lastHardware_, lastWorkload_;
     Milliseconds nextHardware_{}, nextWorkload_{}, nextService_{};
     Milliseconds nextGpuUsage_{}, nextGpuMemory_{};
 };

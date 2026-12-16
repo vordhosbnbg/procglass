@@ -52,6 +52,43 @@ bool checkScheduling(bool fast) {
            work.frame(0).begin == end * period - WorkloadHistory::retention && work.retiredSubjects() > 0 &&
            !std::isfinite(work.frame(work.frameCount() - 1).samples.front().cpuCores);
 }
+bool changeCadence() {
+    CaptureSchedule schedule(true, 500ms, std::nullopt);
+    const auto first = schedule.takeDue(0ms);
+    schedule.setWorkloadPeriod(100ms, 320ms);
+    const auto before = schedule.takeDue(320ms);
+    const auto shared = schedule.takeDue(400ms);
+    schedule.setWorkloadPeriod(500ms, 400ms);
+    const auto normal = schedule.takeDue(500ms);
+    schedule.setWorkloadPeriod(100ms, 500ms);
+    if (first.hardware != 0ms || first.workloads != 0ms || before.hardware != 300ms || before.workloads ||
+        shared.hardware != 400ms || shared.workloads != 400ms || normal.hardware != 500ms ||
+        normal.workloads != 500ms || schedule.takeDue(500ms).workloads || schedule.nextDeadline() != 600ms)
+        return false;
+    const auto late = schedule.takeDue(966ms);
+    return late.hardware == 900ms && late.workloads == 900ms && schedule.nextDeadline() == 1s;
+}
+
+bool switched(windows::Recorder& recorder, bool fast, CpuSnapshot& snapshot, WorkloadHistory& work) {
+    const auto period = windows::Recorder::processPeriod(fast);
+    const auto before = recorder.statistics().scans;
+    recorder.setFastWorkloads(fast);
+    const auto deadline = GetTickCount64() + 5000;
+    while (GetTickCount64() < deadline) {
+        if (WaitForSingleObject(recorder.notification(), 1500) != WAIT_OBJECT_0 ||
+            !recorder.readLatest(snapshot, true, &work))
+            return false;
+        if (recorder.statistics().scans < before + 4 || work.frameCount() < 3)
+            continue;
+        const auto& last = work.frame(work.frameCount() - 1);
+        const auto elapsed = last.end - work.frame(work.frameCount() - 3).end;
+        if (elapsed > period && elapsed < 3 * period && findSelf(work, last))
+            return recorder.workloadCaptureStatus().processIntervalMs == period.count() &&
+                   work.frameCapacity() == windows::Recorder::processFrames(true);
+    }
+    return false;
+}
+
 int checkCadence(bool fast) {
     auto starting = windows::Recorder::start(true, {}, {}, fast);
     if (!starting) {
@@ -115,6 +152,10 @@ int checkCadence(bool fast) {
 
     // Controls interrupt a long timer. Joining while it is armed should never wait for the full cadence.
     recorder.setSamplingInterval(SamplingInterval{SamplingInterval::lastStep});
+    if (!fast && (!switched(recorder, true, latest, latestWork) || !switched(recorder, false, latest, latestWork) ||
+                  !latestWork.at(captureAt) || latestWork.at(captureAt)->id != oldWork->id ||
+                  heldWork.publicationId() != oldId || !findSelf(heldWork, *oldWork)))
+        return 1;
     const auto stop = GetTickCount64();
     starting->reset();
     return GetTickCount64() - stop >= 5000;
@@ -122,5 +163,6 @@ int checkCadence(bool fast) {
 } // namespace
 
 int main() {
-    return !checkScheduling(false) || !checkScheduling(true) || checkCadence(false) || checkCadence(true);
+    return !changeCadence() || !checkScheduling(false) || !checkScheduling(true) || checkCadence(false) ||
+           checkCadence(true);
 }

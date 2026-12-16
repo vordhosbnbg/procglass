@@ -74,12 +74,12 @@ struct Workloads {
     Poll activity, memory;
     std::optional<Microseconds> activityBegin;
     Milliseconds nextActivity{};
-    const Milliseconds memoryPeriod;
+    Milliseconds previousPeriod;
     TrackingSources clientSources;
     std::uint64_t revision{}, activityRevision{};
     Workloads(bool fast, const GpuSampler& gpu)
         : capture(CpuSampler::ticksPerSecond, Recorder::processFrames(fast), ProcessGrouping::explicitBoundaries),
-          clients(gpu), memoryPeriod(Recorder::processPeriod(fast)) {}
+          clients(gpu), previousPeriod(Recorder::processPeriod(fast)) {}
 
     void poll(const CaptureClock& clock, Milliseconds due, const TrackingSources& sources, std::uint64_t generation) {
         revision = generation;
@@ -132,7 +132,7 @@ struct Workloads {
         };
         const auto& readings = clients.readings();
         publish(Resource::gpu, activity, clientSources.gpuBusy, readings.activity, 1s);
-        publish(Resource::vram, memory, clientSources.vram, readings.memory, memoryPeriod);
+        publish(Resource::vram, memory, clientSources.vram, readings.memory, previousPeriod);
         clientSources.gpuBusy.reset();
         clientSources.vram.reset();
     }
@@ -155,7 +155,7 @@ struct Recorder::State {
     std::optional<TrackingSources> inFlight;
     unsigned primaryDisk{missingDevice}, primaryInterface{missingDevice};
     std::unique_ptr<Workloads> work;
-    const Milliseconds period;
+    std::atomic<bool> fastWorkloads;
     RecorderStatistics stats;
     ProcessObserver observer{};
     std::uint64_t timerWakes{}, gpuGeneration{};
@@ -163,7 +163,7 @@ struct Recorder::State {
     std::thread worker;
 
     State(bool workloads, const GraphLayout& layout, SamplingInterval interval, bool fast)
-        : step(interval.step()), requested(resolveGraphs(layout, catalog).tracking), period(processPeriod(fast)) {
+        : step(interval.step()), requested(resolveGraphs(layout, catalog).tracking), fastWorkloads(fast) {
         const auto defaults = resolveGraphs({}, catalog);
         for (const auto& row : std::span(defaults.rows).first(defaults.count)) {
             if (row.resource == Resource::disk)
@@ -252,7 +252,7 @@ struct Recorder::State {
         if (work)
             work->capture.advance(at.boot);
     }
-    void sampleProcesses(Milliseconds due) {
+    void sampleProcesses(Milliseconds due, Milliseconds period) {
         const auto before = clock.now();
         const bool sampled = work->scan.sample();
         const auto after = clock.now();
@@ -278,7 +278,9 @@ struct Recorder::State {
             input.network = NetworkObservation{time.boot, time.awake, totals, network.denied, network.missing};
         }
         input.resolvedInvocations = work->paths.update(clock, work->scan.discoveries());
-        input.period = period;
+        // A transition from 500 to 100 ms can finish a legitimate slower
+        // interval. Use its actual elapsed time with the prior lateness bound.
+        input.period = std::max(period, work->previousPeriod);
         input.coverage.processScan = usable;
         if (!usable)
             input.processes = {};
@@ -296,6 +298,7 @@ struct Recorder::State {
             work->capture.reserveProcessSamples((rows + 63) / 64 * 64);
         work->capture.observe(at.boot, at.awake, input);
         work->publishClients(at, usable, gpuGeneration, catalog.gpus.size());
+        work->previousPeriod = period;
         if (usable && (requested.vram.any() || (requested.gpuBusy.any() && due >= work->nextActivity))) {
             const auto sources = requested;
             const auto generation = gpuGeneration;
@@ -304,20 +307,30 @@ struct Recorder::State {
         }
     }
     void collect() {
-        CaptureSchedule schedule{bool(work), period, std::nullopt};
+        auto fast = work && work->previousPeriod == processPeriod(true);
+        CaptureSchedule schedule{bool(work), processPeriod(fast), std::nullopt};
         LogicalCpuCounters logical;
         for (;;) {
             const auto requestedStep = step.load();
             if (requestedStep == 0)
                 return;
             const SamplingInterval interval{requestedStep};
+            const auto requestedFast = fastWorkloads.load();
+            if (work && fast != requestedFast) {
+                fast = requestedFast;
+                if (fast) {
+                    std::lock_guard lock(mutex);
+                    work->capture.ensureProcessFrames(processFrames(fast));
+                }
+            }
             const auto now = clock.now();
+            schedule.setWorkloadPeriod(processPeriod(fast), now.boot);
             schedule.setInterval(interval, now.boot);
             const auto due = schedule.takeDue(now.boot);
             if (due.hardware)
                 sampleHardware(interval, logical, *due.hardware);
             if (due.workloads)
-                sampleProcesses(*due.workloads);
+                sampleProcesses(*due.workloads, processPeriod(fast));
             if (due.hardware || due.workloads) {
                 std::lock_guard lock(mutex);
                 stats.timerWakes = timerWakes;
@@ -373,12 +386,17 @@ Milliseconds Recorder::elapsed() const {
     return state_->clock.now().boot;
 }
 WorkloadCaptureStatus Recorder::workloadCaptureStatus() const {
-    return state_->work ? WorkloadCaptureStatus{WorkloadCaptureMode::windows, CollectorIssue::none,
-                                                static_cast<std::uint16_t>(state_->period.count())}
-                        : WorkloadCaptureStatus{};
+    return state_->work
+               ? WorkloadCaptureStatus{WorkloadCaptureMode::windows, CollectorIssue::none,
+                                       static_cast<std::uint16_t>(processPeriod(state_->fastWorkloads.load()).count())}
+               : WorkloadCaptureStatus{};
 }
 void Recorder::setSamplingInterval(SamplingInterval interval) {
     if (state_->step.exchange(interval.step()) != interval.step())
+        SetEvent(state_->control.get());
+}
+void Recorder::setFastWorkloads(bool fast) {
+    if (state_->work && state_->fastWorkloads.exchange(fast) != fast)
         SetEvent(state_->control.get());
 }
 void Recorder::setGraphLayout(const GraphLayout& layout) {

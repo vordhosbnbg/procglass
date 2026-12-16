@@ -36,6 +36,7 @@ class Recorder {
     // A borrowed, coalescing Win32 event handle. readLatest acknowledges it.
     [[nodiscard]] void* notification() const;
     void setSamplingInterval(SamplingInterval interval);
+    void setFastWorkloads(bool fast);
     void setGraphLayout(const GraphLayout& layout);
     [[nodiscard]] bool readLatest(CpuSnapshot& destination, bool includeHardware = true,
                                   WorkloadHistory* workloads = nullptr, bool includeTrayHardware = false);

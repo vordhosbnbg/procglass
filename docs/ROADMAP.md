@@ -60,6 +60,8 @@ Expose 100 ms attribution in Settings and retain the economical 500 ms option. K
 
 **History growth 2026-12-16 · 0.16.43** [Bounded history](architecture/0001-history-and-presentation.md) can grow from normal to fast capacity without discarding earlier samples. Tests cover wrapped process and client storage, reader publication, member tracks and expiry. Windows Clang headless Debug, Release and MSVC headless Release each passed 26/26. Linux was unavailable. The live control and native measurements follow separately.
 
+**Recorder control 2026-12-16 · 0.16.44** A control event now switches Windows process, network and dedicated-memory capture between 100 and 500 ms without restarting the recorder. Deadlines stay on the original clock. A pending VRAM snapshot keeps its previous cadence and the first process interval uses the slower lateness limit. Native tests switched both ways with the hardware timer at ten seconds, verified the earlier reader and checked shared and skipped deadlines. Windows Clang headless Debug, Release and MSVC headless Release each passed 26/26. Linux was unavailable. Settings and group measurements remain open.
+
 ### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
 
 **Depends on** R-073. **Area** Windows GPU counter qualification.

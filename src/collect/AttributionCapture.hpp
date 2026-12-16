@@ -56,6 +56,9 @@ class AttributionCapture {
     explicit AttributionCapture(long cpuTicksPerSecond, unsigned capacity = WorkloadHistory::frameLimit,
                                 ProcessGrouping grouping = ProcessGrouping::posix);
     void observe(Milliseconds boot, Milliseconds awake, const AttributionInput& input);
+    void ensureProcessFrames(unsigned count) {
+        history_.ensureProcessFrames(count);
+    }
     void reserveProcessSamples(std::size_t count) {
         history_.reserveProcessSamples(count);
     }
