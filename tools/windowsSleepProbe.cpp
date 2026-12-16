@@ -134,8 +134,31 @@ int main(int argc, char** argv) {
         std::printf("elapsed_ms=%lld awake_ms=%lld suspended_ms=%lld\n", boot.count(), awake.count(),
                     (boot - awake).count());
         Sleep(10000);
+#ifdef PROCGLASS_WINDOWS_CUPTI
+        if (profile) {
+            const auto stats = fast->recorder->statistics();
+            std::printf("at_10s attempts=%llu active=%d\n", stats.nvidiaAttempts, stats.nvidiaActive);
+            Sleep(16000);
+        }
+#endif
         const bool a = fast->verify();
         const bool b = normal->verify();
+#ifdef PROCGLASS_WINDOWS_CUPTI
+        if (profile) {
+            const auto stats = fast->recorder->statistics();
+            const auto before = fast->held.snapshot.end - 3s;
+            const auto end = fast->held.snapshot.end - 1s;
+            const auto held = fast->held.observed(before, end) & fast->current.observed(before, end) & 0x3000u;
+            const auto last = fast->current.snapshot.end;
+            const auto fresh = fast->current.observed(last - 1s, last) & 0x3000u;
+            std::printf("at_26s attempts=%llu suspends=%llu resumes=%llu active=%d retained_pm=%x fresh_pm=%x\n",
+                        stats.nvidiaAttempts, stats.nvidiaSuspends, stats.nvidiaResumes, stats.nvidiaActive, held,
+                        fresh);
+            if (!stats.nvidiaActive || stats.nvidiaAttempts < 2 || stats.nvidiaAttempts > 3 || held != 0x3000u ||
+                fresh != 0x3000u)
+                return 1;
+        }
+#endif
         return a && b ? 0 : 1;
     }
     std::fputs("No sleep of at least five seconds observed\n", stderr);

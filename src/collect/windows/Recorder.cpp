@@ -14,6 +14,8 @@
 #ifdef PROCGLASS_WINDOWS_CUPTI
 #include "collect/windows/NvidiaSession.hpp"
 #include <condition_variable>
+#include <powrprof.h>
+#include <type_traits>
 #endif
 #include <atomic>
 #include <mutex>
@@ -115,25 +117,60 @@ struct Recorder::State {
     // completed interval copy shares the recorder's publication lock.
     std::condition_variable profileChanged;
     std::thread profiler;
-    bool profileRequested{};
+    bool profileRequested{}, sessionRunning{}, suspended{}, settling{};
     std::uint64_t revision{};
     std::optional<ClockReading> lastProfileCheck;
-    void changeProfile() {
+    void changeProfile(bool afterWake = false) {
+        settling = afterWake;
         ++revision;
         capture.observeGpuCounters(GpuPercentages::capacity, {});
         SetEvent(ready.get());
-        profileChanged.notify_one();
+        profileChanged.notify_all();
+    }
+    static ULONG CALLBACK power(void* context, ULONG event, void*) {
+        auto& self = *static_cast<State*>(context);
+        std::unique_lock lock(self.mutex);
+        if (event == PBT_APMSUSPEND) {
+            ++self.stats.nvidiaSuspends;
+            self.suspended = true;
+            self.changeProfile();
+            // The profiler thread owns all driver calls. Give it a bounded
+            // chance to release the device before Windows stops the driver.
+            self.profileChanged.wait_for(lock, 500ms, [&] { return !self.sessionRunning; });
+        } else if (event == PBT_APMRESUMEAUTOMATIC) {
+            ++self.stats.nvidiaResumes;
+            self.suspended = false;
+            self.lastProfileCheck.reset();
+            self.changeProfile(true);
+        }
+        return ERROR_SUCCESS;
     }
     void profile() {
+        DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS subscription{power, this};
+        HPOWERNOTIFY handle{};
+        // Unregister after dropping the publication lock. Clock discontinuity
+        // detection remains available if registration fails.
+        const auto status = PowerRegisterSuspendResumeNotification(DEVICE_NOTIFY_CALLBACK, &subscription, &handle);
+        const std::unique_ptr<std::remove_pointer_t<HPOWERNOTIFY>, decltype(&PowerUnregisterSuspendResumeNotification)>
+            registration(status == ERROR_SUCCESS ? handle : nullptr, PowerUnregisterSuspendResumeNotification);
         std::uint64_t seen{};
         std::unique_lock lock(mutex);
         for (;;) {
-            profileChanged.wait(lock, [&] { return seen != revision || !step.load(); });
+            const auto cancelled = [&] { return seen != revision || !step.load(); };
+            profileChanged.wait(lock, cancelled);
             if (!step.load())
                 return;
             seen = revision;
-            if (!profileRequested || requested.gpuBusy.count() != 1)
+            if (suspended || !profileRequested || requested.gpuBusy.count() != 1)
                 continue;
+            // Allow the display driver to resume. A settings change or
+            // shutdown cancels both waits without waiting for the driver.
+            if (settling && profileChanged.wait_for(lock, 1s, cancelled))
+                continue;
+            const auto start = clock.now().awake;
+            bool started{};
+            ++stats.nvidiaAttempts;
+            sessionRunning = true;
             std::size_t slot{};
             while (!requested.gpuBusy.test(slot))
                 ++slot;
@@ -143,7 +180,7 @@ struct Recorder::State {
                 const auto ids = clients ? clients->adapters() : WddmClients(gpu).adapters();
                 const auto luid = ids[slot];
                 if (luid && std::ranges::count(ids, luid) == 1) {
-                    detail::runNvidiaSession(clock, luid, [&](std::span<const GpuCounterInterval> rows) {
+                    started = detail::runNvidiaSession(clock, luid, [&](std::span<const GpuCounterInterval> rows) {
                         std::lock_guard publish(mutex);
                         if (seen != revision || !step.load())
                             return false;
@@ -158,10 +195,18 @@ struct Recorder::State {
                 // Optional profiler startup can fail without ending capture.
             }
             lock.lock();
-            if (seen == revision) {
-                capture.observeGpuCounters(GpuPercentages::capacity, {});
-                SetEvent(ready.get());
-            }
+            sessionRunning = false;
+            profileChanged.notify_all();
+            if (cancelled())
+                continue;
+            capture.observeGpuCounters(GpuPercentages::capacity, {});
+            SetEvent(ready.get());
+            // A session can start after S3 and then deliver invalid timestamps.
+            // Keep the gap and try a fresh anchor once after 15 seconds.
+            // Never repeat a denied or unavailable startup.
+            const auto remaining = start + 15s - clock.now().awake;
+            if (settling && started && remaining > 0ms && !profileChanged.wait_for(lock, remaining, cancelled))
+                changeProfile();
         }
     }
 #endif
@@ -236,8 +281,8 @@ struct Recorder::State {
         const auto at = valid ? midpoint(before, after) : after;
         std::lock_guard lock(mutex);
 #ifdef PROCGLASS_WINDOWS_CUPTI
-        if (profileRequested && lastProfileCheck && !remainedAwake(*lastProfileCheck, after))
-            changeProfile();
+        if (profileRequested && !suspended && lastProfileCheck && !remainedAwake(*lastProfileCheck, after))
+            changeProfile(true);
         lastProfileCheck = after;
 #endif
         if (!valid)
@@ -384,7 +429,7 @@ Recorder::~Recorder() {
         if (state_->profiler.joinable()) {
             {
                 std::lock_guard lock(state_->mutex);
-                state_->profileChanged.notify_one();
+                state_->profileChanged.notify_all();
             }
             state_->profiler.join();
         }

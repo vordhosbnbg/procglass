@@ -9,5 +9,6 @@ namespace procglass::windows::detail {
 // Runs on the optional counter thread. Publish borrows a bounded batch
 // synchronously and returns false to release the session.
 using PmPublish = std::function<bool(std::span<const GpuCounterInterval>)>;
-void runNvidiaSession(const CaptureClock& clock, std::uint64_t luid, const PmPublish& publish);
+// Returns true if the driver started a session before collection ended.
+[[nodiscard]] bool runNvidiaSession(const CaptureClock& clock, std::uint64_t luid, const PmPublish& publish);
 } // namespace procglass::windows::detail

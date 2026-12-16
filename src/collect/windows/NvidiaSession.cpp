@@ -336,21 +336,21 @@ struct Session {
 };
 } // namespace
 
-void runNvidiaSession(const CaptureClock& clock, std::uint64_t luid, const PmPublish& publish) {
+bool runNvidiaSession(const CaptureClock& clock, std::uint64_t luid, const PmPublish& publish) {
     using namespace std::chrono;
     Session session;
     if (!session.open(luid))
-        return;
+        return false;
     std::uint64_t start{};
     if (session.cuptiGetTimestamp(&start) != CUPTI_SUCCESS)
-        return;
+        return true;
     const auto anchor = clock.now();
     NvidiaPm mapper(anchor, start);
     auto next = steady_clock::now() + 115ms;
     for (;;) {
         std::this_thread::sleep_until(next);
         if (!session.drain(clock, mapper, publish))
-            return;
+            return true;
         next += (1 + (steady_clock::now() - next) / 100ms) * 100ms;
     }
 }

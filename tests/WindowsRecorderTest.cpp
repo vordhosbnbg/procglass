@@ -215,7 +215,13 @@ int checkProfiler(bool expectActive, bool full) {
     WorkloadHistory work{windows::Recorder::processFrames(true)};
     if (!recorder.readLatest(latest) || latest.hardware.usingGpuCounters(0))
         return 1;
+    // A missing adapter must never substitute the only installed GPU.
+    recorder.setGraphLayout(GraphLayout{std::vector<GraphSpec>{{Resource::gpu, "missing-adapter"}}});
     recorder.setNvidiaCounters(true);
+    Sleep(500);
+    if (recorder.statistics().nvidiaAttempts || recorder.statistics().nvidiaActive)
+        return 1;
+    recorder.setGraphLayout({});
     const auto runs = expectActive ? 2 : 1;
     for (int pass = 0; pass < runs; ++pass) {
         if (pass)
@@ -265,7 +271,8 @@ int checkProfiler(bool expectActive, bool full) {
         std::printf("pass=%d active=%d lost=%d changes=%u reader_skips=%u retained=%u held=%u scans=%llu\n", pass,
                     active, lost, changes, gaps, retained, readings(held.hardware), recorder.statistics().scans);
         std::fflush(stdout);
-        if (!work.frameCount() || !latest.end.count() || active != expectActive || lost ||
+        if (recorder.statistics().nvidiaAttempts != static_cast<unsigned>(pass + 1) || !work.frameCount() ||
+            !latest.end.count() || active != expectActive || lost ||
             (active && (retained < (duration > 4s ? 3000u : 12u) || !readings(held.hardware))))
             return 1;
         recorder.setNvidiaCounters(false);

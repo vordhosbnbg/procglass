@@ -16,6 +16,7 @@ struct RecorderDeadlines {
 struct RecorderStatistics {
 #ifdef PROCGLASS_WINDOWS_CUPTI
     bool nvidiaActive{};
+    std::uint64_t nvidiaAttempts{}, nvidiaSuspends{}, nvidiaResumes{};
 #endif
     std::uint64_t timerWakes{}, scans{}, snapshots{}, missed{}, accessDenied{}, discovered{};
     // Submitted background requests, independent of OS thread scheduling.
