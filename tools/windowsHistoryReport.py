@@ -88,6 +88,10 @@ def report(path, period, seconds):
     # next scan. Both describe the state established by the last burst.
     hits = dict.fromkeys(("cpu", "ram", "disk", "network", "vram"), 0)
     leaders = dict.fromkeys(("cpu", "ram", "disk", "network"), 0)
+    whole_process = "time_referenceA" in next(iter(hardware.values()))
+    selections = dict.fromkeys(("cpu", "ram", "disk", "network"), 0)
+    pairs = exact_times = time_ties = active_times = 0
+    job_ties = job_losses = peer_ties = peer_losses = unexplained = 0
     if cycles:
         hits["cycles"] = leaders["cycles"] = 0
         exact = checked = job_winners = latest_job_wins = resolved_ties = cycle_ties = 0
@@ -112,6 +116,28 @@ def report(path, period, seconds):
         other = "B" if job == "A" else "A"
         for name, bit in (("cpu",1),("ram",2),("disk",4),("network",8)):
             leaders[name] += bool(int((later if name == "ram" else row)["leaders" + job]) & bit)
+            if whole_process:
+                selections[name] += bool((later if name == "ram" else row)["selected" + job] & bit)
+        if whole_process and not (row["selected" + job] & 1):
+            # Classify the job comparison first, then the member within a winning job.
+            if row["job_ticks" + job] == row["job_ticks" + other]:
+                job_ties += 1
+            elif row["job_ticks" + job] < row["job_ticks" + other]:
+                job_losses += 1
+            elif row["cpu" + job] == row["peer_ticks" + job]:
+                peer_ties += 1
+            elif row["cpu" + job] < row["peer_ticks" + job]:
+                peer_losses += 1
+            else:
+                unexplained += 1
+        if whole_process and due - period in process:
+            previous_scan = process[due - period]
+            if all(row["time_reference" + k] >= previous_scan["time_reference" + k] >= 0 for k in "AB"):
+                times = {k: row["time_reference" + k] - previous_scan["time_reference" + k] for k in "AB"}
+                pairs += 1
+                exact_times += all(row["cpu" + k] == times[k] for k in "AB")
+                time_ties += times[job] == times[other]
+                active_times += times[job] > times[other]
         cpu = {suffix: sum(e["cpu_ticks"] for e in group if e["job"] == i) for i,suffix in enumerate("AB")}
         cpu_job = max(cpu, key=cpu.get)
         if cpu["A"] == cpu["B"]:
@@ -167,6 +193,11 @@ def report(path, period, seconds):
                                  if name not in ("ram","vram") or e is last_burst)
     print(f"bursts={burst_count} bracketed_by_publications={brackets} scheduled={len(hw)}")
     print(f"CPU worker-clock ties={cpu_ties} recorder ties={measured_ties} reversed={wrong}")
+    if whole_process:
+        print(f"whole_process_time pairs={pairs} exact={exact_times} ties={time_ties} latest_active={active_times}")
+        print(f"controlled selections out of {len(schedule)}", selections)
+        print(f"CPU selection misses job_ties={job_ties} job_losses={job_losses} "
+              f"peer_ties={peer_ties} peer_losses={peer_losses} unexplained={unexplained}")
     if cycles:
         print(f"cycle reference pairs={checked} ties={cycle_ties} exact={exact} "
               f"controlled_job_and_worker_hover_point_range={job_winners}/{len(schedule)} "

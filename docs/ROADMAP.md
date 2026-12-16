@@ -100,6 +100,8 @@ Expose 100 ms attribution in Settings and retain the economical 500 ms option. K
 
 **Cost repeat 2026-12-16 · 0.16.59** The [reverse-order R-005 pass](performance/windows.md#cost-with-process-cycle-history) on Windows Clang Release measured 43.8/76.9 MiB and 30.9/65.6 CPU ms/s in the idle tray at 500/100 ms. Full sampler publication used 52.6/118.3 MiB. Keep 500 ms as the default. The probe counts recorder timer wakes only. The six passing Windows suites above cover this code. Linux is unavailable.
 
+**Whole-process checks 2026-12-16 · 0.16.60** The [native reader](../tools/windowsHistoryProbe.cpp) now compares CPU time over the full scan with held handles and checks point, range and hover worker agreement for both controlled jobs, even when unrelated jobs lead the machine. At 100 ms all 3,000 CPU-time pairs matched on Windows Clang headless Release. CPU time identified the expected job and worker in 2,966 intervals, cycles in 3,000. Windows Clang Debug 36/36, Release 37/37, MSVC package 36/36 and the three headless presets 26/26 each passed. All six built the probe. Linux was unavailable.
+
 ### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
 
 **Depends on** R-073. **Area** Windows GPU counter qualification.

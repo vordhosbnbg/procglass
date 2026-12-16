@@ -34,12 +34,12 @@ using Pages = std::unique_ptr<void, Release>;
 Pages allocate(std::size_t n) {
     return Pages{VirtualAlloc(nullptr, n, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE)};
 }
-unsigned long long cpuTime() {
+long long cpuTime(HANDLE process = GetCurrentProcess()) {
     FILETIME creation{}, exit{}, kernel{}, user{};
-    if (!GetProcessTimes(GetCurrentProcess(), &creation, &exit, &kernel, &user))
-        return 0;
+    if (!GetProcessTimes(process, &creation, &exit, &kernel, &user))
+        return -1;
     const auto ticks = [](FILETIME t) { return (std::uint64_t{t.dwHighDateTime} << 32) | t.dwLowDateTime; };
-    return ticks(kernel) + ticks(user);
+    return static_cast<long long>(ticks(kernel) + ticks(user));
 }
 int pulse() {
     wchar_t temp[MAX_PATH]{}, name[MAX_PATH]{};
@@ -82,8 +82,10 @@ int pulse() {
             while (stamp() - start < hz.QuadPart * duration / 1000)
                 YieldProcessor();
         }
-        const auto cpu = cpuTime() - before;
-        std::printf("%lld %lld %llu\n", start, stamp(), cpu);
+        const auto after = cpuTime();
+        if (before < 0 || after < before)
+            return 3;
+        std::printf("%lld %lld %lld\n", start, stamp(), after - before);
         std::fflush(stdout);
     }
     return 0;
@@ -138,6 +140,45 @@ struct Inspection {
         const auto row = std::ranges::find(rows, root, &Contribution::subject);
         return row == rows.end() ? 0. : row->amount;
     }
+    // Compare the two fixture jobs even when unrelated machine activity leads the top three.
+    // A bit requires a unique job in point and range rankings and a matching worker
+    // in both selections and hover, even for a job outside the displayed rows.
+    std::array<unsigned, 2> selections(const std::array<Job, 2>& jobs, const WorkFrame& scan, const NetworkFrame* net) {
+        std::array<unsigned, 2> result{};
+        const auto inspect = [&](Resource resource, IoScope io, unsigned bit) {
+            const bool network = resource == Resource::network;
+            const auto begin = network ? net->begin : scan.begin;
+            const auto end = network ? net->end : scan.end;
+            if (begin >= end)
+                return;
+            const auto& list = network ? hover.prepareNetwork(work, *net)
+                                       : hover.prepare(work, scan, {.resource = resource, .io = io});
+            if (!list.measured)
+                return;
+            point.prepare(work, snapshot.hardware, snapshot.end, begin, begin, resource, primaryIoDevice, io);
+            range.prepare(work, snapshot.hardware, snapshot.end, begin, end, resource, primaryIoDevice, io);
+            if (point.observed() != end - begin || range.observed() != end - begin)
+                return;
+            for (unsigned i = 0; i < jobs.size(); ++i) {
+                const auto root = jobs[i].root;
+                const auto other = jobs[1 - i].root;
+                const auto worker = network ? jobs[i].hub : jobs[i].pulse;
+                const auto wins = [&](const WorkloadRanking& selected) {
+                    return amountFor(selected, root) > amountFor(selected, other) &&
+                           selected.busiestMember(root.slot) == worker.slot && !selected.tiedForBusiest(root.slot);
+                };
+                if (wins(point) && wins(range) && hover.busiestMember(root.slot) == worker.slot &&
+                    !hover.tiedForBusiest(root.slot))
+                    result[i] |= bit;
+            }
+        };
+        inspect(Resource::cpu, IoScope::device, 1);
+        inspect(Resource::memory, IoScope::device, 2);
+        inspect(Resource::disk, IoScope::allDisks, 4);
+        if (net)
+            inspect(Resource::network, IoScope::allInterfaces, 8);
+        return result;
+    }
     const WorkFrame& frame() const {
         return work.frame(work.frameCount() - 1);
     }
@@ -187,8 +228,10 @@ struct Inspection {
             return -1.;
         };
         std::printf(" %u %u %u", scan.coverage.missingTaskCpu, scan.coverage.missingTaskCycles, scan.coverage.omitted);
+        const auto selected = selections(jobs, scan, net);
         selectCycles(scan, scan.begin);
-        for (const auto& job : jobs) {
+        for (unsigned i = 0; i < jobs.size(); ++i) {
+            const auto& job = jobs[i];
             const auto pulse = std::ranges::find(scan.liveSamples(), job.pulse.slot, &WorkSample::subject);
             const auto measured = pulse != scan.liveSamples().end() && work.contains(job.pulse);
             const auto seconds = (scan.end - scan.begin).count() / 1000.;
@@ -201,6 +244,14 @@ struct Inspection {
                             received = charge.received * networkSeconds;
                             sent = charge.sent * networkSeconds;
                         }
+            double jobTicks{}, peerTicks{};
+            for (const auto& member : scan.samples)
+                if (work.metadata(member.subject).lane == job.root.slot && std::isfinite(member.cpuCores)) {
+                    const auto ticks = member.cpuCores * seconds * 10000000;
+                    jobTicks += ticks;
+                    if (member.subject != job.pulse.slot)
+                        peerTicks = std::max(peerTicks, ticks);
+                }
             unsigned leaders{};
             const auto winner = [&](const ContributorList& list, SubjectRef worker) {
                 return list.count && list.ranked[0].subject == job.root &&
@@ -225,12 +276,13 @@ struct Inspection {
                 amountFor(point, job.root) == amountFor(range, job.root))
                 leaders |= 32;
             const auto delta = measured ? pulse->cpuCycles() : std::nullopt;
-            std::printf(" %.0f %.0f %.0f %.0f %.0f %.0f %.0f %.5f %u %lld %lld %.0f %u",
+            std::printf(" %.0f %.0f %.0f %.0f %.0f %.0f %.0f %.5f %u %lld %lld %.0f %u %lld %u %.0f %.0f",
                         measured ? pulse->cpuCores * seconds * 10000000 : -1., measured ? pulse->residentBytes : -1.,
                         measured ? pulse->readRate * seconds : -1., measured ? pulse->writeRate * seconds : -1.,
                         received, sent, amount(Resource::vram, vram, job.gpu), amount(Resource::gpu, gpu, job.gpu),
                         leaders, delta ? static_cast<long long>(*delta) : -1LL, job.cycles(),
-                        amountFor(point, job.root), cycles.partial);
+                        amountFor(point, job.root), cycles.partial, cpuTime(job.reference.get()), selected[i], jobTicks,
+                        peerTicks);
         }
         std::putchar('\n');
         std::fflush(stdout);
@@ -328,7 +380,12 @@ bool record(unsigned period, unsigned seconds, char** pids) {
                 old.samples[j].cpuCycles() != current->samples[j].cpuCycles())
                 return mismatch("worker cycles", old.end);
         const auto at = old.end - 1ms;
-        if (const auto* net = view.work.network().at(at)) {
+        const auto* previousNet = view.work.network().at(at);
+        const auto* currentNet = reopened.work.network().at(at);
+        if (old.begin == current->begin && previousNet && currentNet && previousNet->begin == currentNet->begin &&
+            view.selections(jobs, old, previousNet) != reopened.selections(jobs, *current, currentNet))
+            return mismatch("controlled job and worker", old.end);
+        if (const auto* net = previousNet) {
             const auto* after = reopened.work.network().at(at);
             if (!after || after->id != net->id ||
                 !same(view.hover.prepareNetwork(view.work, *net), reopened.hover.prepareNetwork(reopened.work, *after)))
