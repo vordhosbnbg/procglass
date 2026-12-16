@@ -126,6 +126,8 @@ Expose 100 ms attribution in Settings and retain the economical 500 ms option. K
 
 **GPU coverage 2026-12-16 · 0.16.65** The [100 ms audit](performance/windows.md#gpu-coverage-across-3000-scheduled-intervals) accounted for all 3,000 intervals on each GPU stream at both cadences. Device busy left six and three intervals empty. Engine lists were incomplete throughout. Every covered interval needed a source window wider than 100 ms. Two device timestamps were 1 ms ahead of publication at 500 ms. Four Python tests and independent counts over 13 recordings passed. The final Clang headless Release probes counted zero ordinary C++ allocations across 147 and 28 stable intervals at 100 and 500 ms. Windows Clang Debug 36/36, Release 37/37, MSVC package 36/36 and all three Windows headless suites 26/26 each passed. The R-087, R-088 and Linux limits remain open.
 
+**Mixed workloads 2026-12-16 · 0.16.68** After the network changes, [Clang headless Release on build 26200](performance/windows.md#five-minutes-with-post-exit-network-observations) matched every controlled cycle, working-set, disk, TCP and VRAM comparison across 3,000 and 600 process intervals. CPU time resolved 2,975 and 553 unique expected job and worker pairs. Network coverage remained partial. Across 232 stable intervals the probe counted zero ordinary C++ allocations. The three headless Windows presets each passed 26/26. The R-087, R-088 and Linux limits remain open.
+
 ### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
 
 **Depends on** R-073. **Area** Windows GPU counter qualification.

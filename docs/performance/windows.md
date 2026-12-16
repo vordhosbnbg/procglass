@@ -433,6 +433,25 @@ The controlled jobs and workers ranked correctly in all 3,000 and 600 cycle, wor
 
 Both held handles matched the recorder’s CPU time and cycles on every process interval. At 100 ms, CPU time alone selected 2,960 unique expected job and worker pairs, with 33 job ties and seven worker ties. At 500 ms, it selected 539, with 45 job ties and 16 leads for the other job. No job tie became a false lead. At 285,500 ms the pulse logs favored A by 15.625 ms while whole-process times favored B by 15.625 ms. Worker time outside a pulse contributes to the latter. The cycle comparison includes the entire process interval.
 
+### Five minutes with post-exit network observations
+
+Windows 11 Pro x64 build 26200, Clang headless Release 0.16.68, 2026-12-16. The [100 ms](windows-mixed-100ms-0.16.68.csv.gz) and [500 ms](windows-mixed-500ms-0.16.68.csv.gz) logs repeat the [mixed control](#five-minutes-with-independent-wddm-polling). Both bracketed all 3,000 alternating bursts by publication time, retained 300,000 ms of process history and met all 3,000 hardware deadlines per stream. After exit, a second reader rechecked 2,997 and 598 surviving process frames. No client observations were lost within the overlap.
+
+| Network and process results | 100 ms | 500 ms |
+| --- | ---: | ---: |
+| On-time process intervals with correct controlled cycles, working set, disk and TCP | 3,000/3,000 | 600/600 |
+| Network observations after exit across all processes | 976 in 295 intervals | 289 in 72 intervals |
+| Denied processes per interval, min–max | 98–102 | 101–104 |
+| Other missing network readings, total | 989 | 283 |
+| Network publication after deadline p50 / p95 / p99, ms | 9 / 17 / 20 | 12 / 20 / 21 |
+| End of transfer to publication p50 / p95 / p99, ms | 99.3 / 107.9 / 111.5 | 304.5 / 501.0 / 508.8 |
+
+All network intervals were contiguous and partial. None overflowed. Both controlled workers' per-direction TCP and disk charges were exact, including the groups of five pulses per 500 ms observation. The socket workers stayed alive until the end of each recording. The [exit fixture](#network-rankings-after-worker-exit) checks independent post-exit totals. Whole-process time and cycles matched both held handles on every interval. CPU time gave a unique expected job and worker in 2,975 and 553 comparisons. There were 16 job and nine worker ties at 100 ms. At 500 ms there were 35 job ties and 12 leads for the other job. No job tie became a false lead. CPU time and cycles each had 76 and 31 partial intervals. Working sets and disk each had 373 and 106.
+
+All dedicated memory observations found the expected worker one process interval late. The 64 MiB difference was exact except twice at 100 ms, by 80 and 44 KiB. Device busy covered 299,962 and 299,978 ms with median 200 ms windows. No end was ahead of the reader in these two recordings. All 3,000 intervals on the [100 ms grid](#gpu-coverage-across-3000-scheduled-intervals) at each cadence had incomplete engine lists and required wider busy and engine windows.
+
+Two [allocation probes](#native-allocation-checks) counted zero ordinary C++ allocations in 194 and 38 stable sampling and publication intervals. The other intervals allocated 4,792 and 1,244 times respectively, including discovery and churn.
+
 ### GPU coverage across 3,000 scheduled intervals
 
 The [0.16.65 report](../../tools/windowsHistoryReport.py) checks each 100 ms interval from 10,000 through 310,000 ms in the [0.16.63 recordings](#five-minutes-with-independent-wddm-polling). These are the latest windows visible in each publication. Identical windows count once. Clip at both boundaries, including a final observation returned during the drain. Reject overlapping source windows. Sum durations only. Never split the activity value into 100 ms estimates.
