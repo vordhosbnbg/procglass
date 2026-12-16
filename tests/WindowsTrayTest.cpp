@@ -114,6 +114,39 @@ bool warmedTray() {
     return !allocations && cycleTip;
 }
 
+bool profiledTray() {
+    static std::wstring tip;
+    tip.clear();
+    WindowsTray tray([](void*, TrayAction) {}, nullptr,
+                     [](DWORD command, NOTIFYICONDATAW& data) {
+                         if (command == NIM_MODIFY)
+                             tip = data.szTip;
+                         return true;
+                     });
+    test::WindowsViews samples;
+    DesktopPreferences preferences;
+    preferences.graphs.rows.emplace().push_back({Resource::gpu, {}});
+    tray.configure(preferences, samples.devices, 0);
+    if (!tray.start())
+        return false;
+    for (unsigned i = 0; i < 10; ++i)
+        if (!samples.advance())
+            return false;
+    const std::array counters{GpuCounterInterval{900ms, 1s, .75, .50}};
+    samples.hardware.observeGpuCounters(0, counters);
+    const auto update = [&] {
+        tray.refreshTooltips(samples.cpu, samples.hardware, samples.end, &samples.work, 3);
+        tray.update(samples.cpu, samples.hardware, samples.end);
+    };
+    update();
+    if (!tip.starts_with(L"GPU execution 75") || !tip.contains(L"Busiest engine 0.00-1.00s") ||
+        !tip.contains(L"worker.exe") || !tip.contains(L"25"))
+        return false;
+    samples.hardware.observeGpuCounters(GpuPercentages::capacity, {});
+    update();
+    return tip.starts_with(L"GPU 25") && tip.contains(L"Busiest engine") && !tip.contains(L"execution");
+}
+
 bool checkRecovery() {
     // Exercise the real hidden window, message routing and SDL queue without affecting Explorer.
     static Shell shell;
@@ -333,7 +366,7 @@ int main(int argc, char** argv) {
         return 1;
     const bool passed = history    ? checkHistory(mode == "--history-100ms")
                         : explorer ? checkExplorer()
-                                   : checkSession() && checkRecovery() && warmedTray();
+                                   : checkSession() && checkRecovery() && warmedTray() && profiledTray();
     SDL_Quit();
     return passed ? 0 : 1;
 }

@@ -1172,6 +1172,8 @@ Compute rates from the raw nanosecond duration using the [calibrated peaks](#ind
 
 The [headless regression](../../tests/WindowsCountersTest.cpp) exercises 3,100 records with alternating instruction counts, a retained reader, buffer wrap and independent adapter lookups. Warm conversion and publication allocated zero ordinary C++ buffers. Synthetic faults cover sleep, profiler and capture clock disagreement, duplicate and missing windows, invalid counts and late batches. This qualification covers device-wide counters with working profiling permissions. It supplies no new process evidence. Driver denial, a missing SDK or a competing profiler must leave ordinary capture usable.
 
+The 0.17.4 [Windows tray test](../../tests/WindowsTrayTest.cpp) supplies a synthetic 75% execution and 50% bandwidth interval on top of 25% busy and a separately recorded WDDM client. Switching off profiling returns the tray to busy. The engine ranking keeps its own one-second observation. The [timeline test](../../tests/HardwareTimelineInteractionTest.cpp) verifies the engine label and rejects a separate DRAM ranking in that Windows history.
+
 ### Timestamped device busy windows
 
 The previous Windows collector called `nvmlDeviceGetUtilizationRates` every hardware deadline and stored the reading on the hardware interval. On this system two or three 100 ms calls could refer to one driver sample. Windows now drains [buffered utilization samples](https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html) on the hardware clock. Only consecutive usable driver timestamps bound a busy interval. A 500 ms poll can deliver several separate observations. The driver reports a percentage of time busy, with no instruction counts.

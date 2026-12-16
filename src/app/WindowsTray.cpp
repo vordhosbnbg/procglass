@@ -355,7 +355,8 @@ void WindowsTray::refreshTooltips(const CpuHistory& cpu, const HardwareHistory& 
             continue;
         std::array<wchar_t, 128> text{};
         const auto reading = latestReading(cpu, hardware, item.row, end);
-        appendTooltip(text, resourceLabel(item.row.resource));
+        const bool counters = item.row.resource == Resource::gpu && hardware.usingGpuCounters(item.row.slot);
+        appendTooltip(text, counters ? "GPU execution" : resourceLabel(item.row.resource));
         appendTooltip(text, " ");
         appendTooltip(text, formatValue(reading.value, reading.unit).data());
         if (workloads && count && std::isfinite(reading.value)) {

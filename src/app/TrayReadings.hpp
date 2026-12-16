@@ -83,6 +83,9 @@ inline TrayCharges trayCharges(HoverContributors& ranking, const WorkloadHistory
 inline const ContributorList* trayContributors(HoverContributors& ranking, const WorkloadHistory& history,
                                                ContributorScope scope, Milliseconds end,
                                                ClientMetric metric = ClientMetric::primary) {
+    // A device-wide PM session supplies no per-client DRAM counters.
+    if (metric == ClientMetric::memoryActivity && history.hasWindowsProcesses())
+        return nullptr;
     if (usesGpuAdapter(scope.resource) && history.hasClientObservations(scope.resource, scope.device)) {
         const auto* reading = clientObservation(history, scope, end, true).reading;
         if (!reading || !reading->available)

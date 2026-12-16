@@ -18,6 +18,8 @@ Reuse the portable execution and bandwidth history, peaks, tray and inspector. B
 
 **Headless history 2026-12-16 · 0.17.3** The [qualified PM diagnostic](performance/windows.md#nvidia-pm-history-on-the-windows-capture-clock) publishes normalized intervals on the matching Windows adapter. Zero warmed C++ allocations, wrap, held readers, gaps and expiry passed in replay. Live desktop session control and presentation remain open. Keep the independent busy series and WDDM labels. Separate 100 ms process rankings are follow-up work in R-094.
 
+**Independent evidence 2026-12-16 · 0.17.4** The [tray and timeline](WINDOWS.md) now preserve the WDDM engine label and time window alongside a replayed device execution reading. The simulated shell switched from 75% execution to 25% busy without changing the engine contributor or inventing a memory activity ranking. Both new checks failed before the fix and passed afterward. Windows Clang Debug 36/36, Release 37/37, MSVC package 36/36 and 45 Python tests passed. Live recorder control and opt-in desktop verification remain open.
+
 **Implementation goal · Windows workload attribution and diagnostics (R-080 through R-084)**
 
 After a spike on Windows 11 x64, a user can select the recorded interval, identify the responsible jobs and workers where the evidence allows, and see which activity the recorder could not attribute. Implement R-080 through R-084 in priority order. Keep ordinary monitoring usable without elevation, tracing or a background service. Follow the [platform capture decision](architecture/0004-platform-capture.md) and keep [Event Tracing for Windows (ETW) optional](architecture/0005-windows-optional-tracing.md).

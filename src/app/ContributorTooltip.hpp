@@ -200,7 +200,7 @@ inline void writeContributors(TooltipText& out, const WorkloadHistory* work, Con
             const auto& primary = network  ? ranking.prepareNetwork(*work, *network)
                                   : device ? ranking.prepareDevice(*work, *device, scope)
                                            : ranking.prepare(*work, *frame, scope);
-            if (scope.gpuCounters && device) {
+            if (scope.gpuCounters && device && !work->hasWindowsProcesses()) {
                 out.line(out.muted, "Execution · sampled SM activity");
                 writeRows(primary);
                 out.line(out.muted, "DRAM BW · sampled memory activity");

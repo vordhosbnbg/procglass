@@ -1268,6 +1268,13 @@ bool windowsGpuLabels() {
         !trayContributors(ranking, work, gpu, 4500ms) || trayContributors(ranking, work, gpu, 6010ms) ||
         !contributorTooltip(work, ranking, gpu, 2500ms).contains("Engine window 2.010"))
         return false;
+    auto profiled = gpu;
+    profiled.gpuCounters = true;
+    const auto window = contributorTooltip(work, ranking, profiled, 2500ms);
+    if (!window.contains("Engine window 2.010") || !window.contains("WDDM") ||
+        !window.contains("job.exe → render.exe") || window.contains("SM activity") || window.contains("DRAM BW") ||
+        trayContributors(ranking, work, profiled, 3500ms, ClientMetric::memoryActivity))
+        return false;
     return busy.contains("busiest engine") && busy.contains("0.410 s") && !busy.contains("SM activity") &&
            bytes.contains("dedicated bytes") && bytes.contains("render.exe") && bytes.contains("100 ms target") &&
            contributorTooltip(work, ranking, gpu, 4500ms).contains("No client observation");
