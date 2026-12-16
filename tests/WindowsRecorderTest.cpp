@@ -1,10 +1,12 @@
 #include "collect/CaptureSchedule.hpp"
 #include "collect/windows/NativeHandle.hpp"
 #include "collect/windows/NetworkScan.hpp"
+#include "collect/windows/ProcessSnapshot.hpp"
 #include "collect/windows/Recorder.hpp"
 
 #include <cmath>
 #include <cstdio>
+#include <string_view>
 
 namespace {
 using namespace procglass;
@@ -16,6 +18,11 @@ bool findSelf(const WorkloadHistory& work, const WorkFrame& frame) {
                    meta.invocationObserved && meta.executable.find('\\') == std::string::npos;
     return false;
 }
+auto networkTail(const WorkloadHistory& work) {
+    const auto parts = work.network().intervals();
+    return parts[1].empty() ? parts[0] : parts[1];
+}
+
 bool checkScheduling(bool fast) {
     const auto period = windows::Recorder::processPeriod(fast);
     CaptureSchedule schedule(true, period, std::nullopt);
@@ -48,7 +55,7 @@ bool checkScheduling(bool fast) {
         task.key.started = i;
         capture.observe(i * period, (i - 1) * period, input);
     }
-    return work.frameCount() == capacity - 1 && work.slots() <= capacity &&
+    return networkTail(work).empty() && work.frameCount() == capacity - 1 && work.slots() <= capacity &&
            work.frame(0).begin == end * period - WorkloadHistory::retention && work.retiredSubjects() > 0 &&
            !std::isfinite(work.frame(work.frameCount() - 1).samples.front().cpuCores);
 }
@@ -89,7 +96,23 @@ bool switched(windows::Recorder& recorder, bool fast, CpuSnapshot& snapshot, Wor
     return false;
 }
 
-int checkCadence(bool fast) {
+bool checkNetwork(const CpuSnapshot& snapshot, const WorkloadHistory& work, bool supported, bool requireInterface) {
+    const auto tail = networkTail(work);
+    const auto* hardware = snapshot.hardware.at(snapshot.end - 1ms);
+    if (!hardware)
+        return false;
+    const auto rx = hardware->measured[Metric::receive];
+    const auto tx = hardware->measured[Metric::transmit];
+    std::printf("end_ms=%lld process_network=%s rx=%g tx=%g\n", static_cast<long long>(snapshot.end.count()),
+                tail.empty() ? "absent" : "recorded", rx, tx);
+    if (requireInterface && (!std::isfinite(rx) || !std::isfinite(tx) || rx < 0 || tx < 0))
+        return false;
+    if (!supported)
+        return tail.empty();
+    return !tail.empty() && tail.back().measured && tail.back().begin < tail.back().end;
+}
+
+int checkCadence(bool fast, bool supported, bool requireInterface) {
     auto starting = windows::Recorder::start(true, {}, {}, fast);
     if (!starting) {
         std::fputs(starting.error().c_str(), stderr);
@@ -128,11 +151,9 @@ int checkCadence(bool fast) {
     const auto oldEnd = held.end;
     const auto captureAt = heldWork.frame(heldWork.frameCount() - 1).end - 1ms;
     const auto oldId = heldWork.publicationId();
-    const auto oldNetwork = heldWork.network().intervals()[0];
-    if (windows::detail::readNetworkCounters(GetCurrentProcess()) &&
-        (oldNetwork.empty() || !oldNetwork.back().measured || oldNetwork.back().end <= oldNetwork.back().begin))
-        return 1;
-    if (held.hardware.at(oldEnd - 1ms) == nullptr)
+    const auto oldNetwork = networkTail(heldWork);
+    std::printf("period_ms=%d\n", fast ? 100 : 500);
+    if (!checkNetwork(held, heldWork, supported, requireInterface))
         return 1;
     recorder.setSamplingInterval(SamplingInterval{2});
     Sleep(720);
@@ -150,9 +171,10 @@ int checkCadence(bool fast) {
         stats.gpuOverruns > stats.gpuBatches || (recorder.devices().gpus.empty() && stats.gpuBatches))
         return 1;
     const auto* oldWork = heldWork.at(captureAt);
-    if (!oldNetwork.empty() && (latestWork.network().intervals()[0].empty() ||
-                                heldWork.network().at(oldNetwork.back().begin) != &oldNetwork.back() ||
-                                latestWork.network().intervals()[0].back().end <= oldNetwork.back().end))
+    if (!checkNetwork(latest, latestWork, supported, requireInterface))
+        return 1;
+    if (!oldNetwork.empty() && (heldWork.network().at(oldNetwork.back().begin) != &oldNetwork.back() ||
+                                networkTail(latestWork).back().end <= oldNetwork.back().end))
         return 1;
     if (!oldWork || !findSelf(heldWork, *oldWork))
         return 1;
@@ -169,7 +191,19 @@ int checkCadence(bool fast) {
 }
 } // namespace
 
-int main() {
-    return !changeCadence() || !checkScheduling(false) || !checkScheduling(true) || checkCadence(false) ||
-           checkCadence(true);
+int main(int argc, char** argv) {
+    const std::string_view mode = argc > 1 ? argv[1] : "";
+    const bool legacy = mode == "--require-legacy-network";
+    if (argc > 2 || (argc == 2 && !legacy && mode != "--require-interface"))
+        return 2;
+    const auto build = windows::detail::systemBuild();
+    const bool supported = windows::detail::readNetworkCounters(GetCurrentProcess()).has_value();
+    std::printf("build=%u process_network=%s\n", build, supported ? "available" : "unavailable");
+    if (legacy && (!build || build >= 26100 || supported)) {
+        std::fputs("Legacy checks require a known build below 26100 without process network counters.\n", stderr);
+        return 2;
+    }
+    const bool requireInterface = legacy || mode == "--require-interface";
+    return !changeCadence() || !checkScheduling(false) || !checkScheduling(true) ||
+           checkCadence(false, supported, requireInterface) || checkCadence(true, supported, requireInterface);
 }

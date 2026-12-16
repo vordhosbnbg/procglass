@@ -38,6 +38,8 @@ Probe `ProcessNetworkIoCounters` through [per-process queries](https://learn.mic
 
 **Retransmissions 2026-12-16 · 0.16.72** On build 26200 the [TCP trials](performance/windows.md#tcp-retransmissions-with-a-paused-receiver) matched 432/432 process intervals against held handles and independent socket counters across both cadences, IPv4 and IPv6. All 12 paused transfers counted two retransmitted bytes at each endpoint. All 12 immediate transfers matched payload. Windows Clang headless Debug, Release and MSVC headless Release each passed 26/26 and all eight native trials. Five Python tests passed. The existing Clang Release live and exit controls passed 80/80 and 16/16. Remote links including packet loss, simultaneous physical adapters and older Windows builds remain open.
 
+**Compatibility 2026-12-16 · 0.16.73** On Windows 11 x64 build 26200 the [network checks](performance/windows.md#network-history-without-process-counters) preserved interface readings at 100 and 500 ms with counters available and with build 20348 simulated. The simulation recorded no process network history and opened no network handles. Windows Clang Debug 36/36, Release 37/37, MSVC package 36/36 and the three headless presets 26/26 each passed. The new Windows Server 2022 CI check awaits a native run. Older Windows 11, remote links including packet loss and simultaneous physical adapters remain open.
+
 ### R-088 · Measure GPU engine activity and dedicated memory at 100 ms
 
 **Depends on** R-083. **Area** Windows GPU collection.

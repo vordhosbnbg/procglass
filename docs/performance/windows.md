@@ -652,6 +652,14 @@ The measured pauses were 1,987–2,009 ms from send completion to receive start.
 
 All intervals were partial, with 101–102 denied process queries. The single physical interface counted unrelated background traffic. None of those bytes were charged to the loopback workers by device. This establishes TCP zero-window behavior on this build. Packet loss over a remote link, two physical interfaces in simultaneous use and native older systems still need separate trials.
 
+### Network history without process counters
+
+Windows 11 Pro x64 build 26200, 2026-12-16, 0.16.73. The [earlier MSVC job](https://github.com/vordhosbnbg/procglass/actions/runs/49743213542/job/153236572683) ran on build 26100. It passed the network tests but did not exercise the build check below 26100. The [new CI job](../../.github/workflows/ci.yml) runs separately on [Windows Server 2022](https://learn.microsoft.com/en-us/windows/release-health/windows-server-release-info). The [recorder test](../BUILDING.md#headless-builds-and-checks) rejects unknown and newer builds in legacy mode. A native result is pending.
+
+On build 26200, Clang headless Debug, Release and MSVC headless Release each measured one process in the native probe. All three rejected the legacy-only mode. With `--require-interface`, all 12 held and current publications contained measured process network intervals and finite receive and transmit rates. Each run checked both 500 and 100 ms process sampling before and after a hardware cadence change. A rate of zero is valid.
+
+For a separate simulation, a temporary source copy replaced only the body of `systemBuild()` with `return 20348;`. Running the CI PowerShell step locally with MSVC headless Release left the test process unmeasured, with one missing reading, zero denied and zero opened or retained network handles. The next empty scan cleared the missing count. All four publications kept both interface directions and no process network intervals. This exercises the fallback on the installed kernel. Native pre-26100 Windows and older Windows 11 compatibility still need verification.
+
 ### Optional trace qualification
 
 Build `procglass_windows_trace_probe` with a Windows testing preset. It is separate from the desktop and is never installed. `--self-test` launches one local 40 ms child and one short thread. It uses a fake controller and synthetic ETW records carrying the child's real process and thread IDs. Synthetic thread trials exercise reordered events, missing and duplicate boundaries, overlapping lifetimes, TID reuse, interval cutoffs and local overflow. No arguments or an unknown option prints usage and returns 2 without starting a trace.

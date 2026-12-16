@@ -43,8 +43,17 @@ bool selfTest() {
     task.key = {GetCurrentProcessId(), ticks(created)};
     const auto tasks = std::span(&task, 1);
     const auto first = scan.read(tasks, 0ms);
-    if (!scan.coverage().supported)
-        return first.empty() && scan.coverage().missing == 1 && !scan.coverage().retained;
+    const auto coverage = scan.coverage();
+    const auto build = systemBuild();
+    const auto probe = readNetworkCounters(GetCurrentProcess());
+    std::printf("build=%u process_network=%s opened=%u missing=%u\n", build,
+                coverage.supported ? "available" : "unavailable", coverage.opened, coverage.missing);
+    if (coverage.supported != probe.has_value() ||
+        (build < 26100 && probe != std::unexpected(NetworkError::unavailable)))
+        return false;
+    if (!coverage.supported)
+        return first.empty() && scan.exits().empty() && coverage.missing == 1 && !coverage.denied && !coverage.opened &&
+               !coverage.retained && scan.read({}, 100ms).empty() && scan.exits().empty() && !scan.coverage().missing;
     if (first.size() != 1 || first[0].key != task.key || scan.coverage().opened != 1 ||
         scan.read(tasks, 100ms).size() != 1 || scan.coverage().opened || scan.coverage().reused != 1)
         return false;
