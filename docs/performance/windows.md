@@ -991,6 +991,31 @@ The installed driver returned success with `isSupportedDevice = 0` for [NVML GPM
 
 Device timestamp sets matched exactly. Phase 1 included an anomalous 228 µs pair and a worker lasting 112 ms. Phase 0 had no such overrun, yet one worker had no process readings. Neither the device series nor the process lists resolve adjacent 100 ms work. Treat ordinary busy time as a slower independent series. Do not rank SM or memory activity from these process lists, WDDM engine percentages or allocations. Probe CPU includes Python and child communication. Board power includes the desktop and two idle D3D11 contexts. Neither measurement estimates the cost of profiling. R-091 still needs a qualified SDK run, independent magnitude and timing checks, failure tests and costs. R-092 stays gated on that evidence.
 
+### Permission to read NVIDIA performance counters
+
+Windows 11 Pro x64 build 26200, RTX 3080 Ti at PCI `0000:03:00.0`, NVIDIA 616.64, ordinary user, 2026-12-16. The [CUPTI PM Sampling API](https://docs.nvidia.com/cupti/api/group__CUPTI__PM__SAMPLING__API.html) provides a separate way to check the device's profiling capability and access to its counter list. The [Windows diagnostic](../../tools/windowsPmSupport.cpp) initializes the profiler library and requests that list. It never enables a PM session, selects metrics, starts sampling or changes driver permissions.
+
+The MSVC headless Debug and Release runs in 0.16.77 returned identical results. A separate call through Python's foreign function interface also reproduced the denial.
+
+| Request | Observation |
+| --- | --- |
+| CUPTI version and profiler initialization | 130400, success |
+| Device support for PM sampling | Supported, including architecture and SKU |
+| Size query for the counter availability image | Success, 9,232 bytes requested |
+| Read that image into a 9,232-byte buffer | Error 35, `CUPTI_ERROR_INSUFFICIENT_PRIVILEGES` |
+| Profiler deinitialization | Success |
+
+The [driver permission check](https://developer.nvidia.com/ERR_NVGPUCTRPERM) stopped this route before metric selection. Neither a positive capability flag nor a buffer size proves access. Even a successful image read would leave the simultaneous instruction and DRAM counters, device scope across independent D3D11 clients, 100 ms timestamps, accuracy, overhead and power to be measured. Keep execution and bandwidth disabled. The device busy chart and WDDM contributors continue independently.
+
+**Reproduction.** The standalone MSVC target is excluded from ordinary builds and installation. This test used the Windows x64 `cuda_cupti` 13.4.58 and `cuda_cudart` 13.4.49 development files from [NVIDIA's CUDA 13.4.1 manifest](https://developer.download.nvidia.com/compute/cuda/redist/redistrib_13.4.1.json). Both archives matched the listed SHA-256 digests. No toolkit was installed. From a developer shell, make the two SDK include directories available through `INCLUDE`, their x64 import libraries through `LIB` and the matching CUPTI DLL directory through `PATH` for this diagnostic. Use the existing [MSVC headless preset](../BUILDING.md#headless-builds-and-checks).
+
+```powershell
+cmake --build --preset windows-msvc-headless-release --target procglass_windows_pm_support
+.\build\windows-msvc-headless\Release\procglass_windows_pm_support.exe
+```
+
+Exit 0 requires an availability image for every enumerated CUDA device. Exit 1 indicates an unavailable device or failed counter query, including the observed permission denial. Exit 2 indicates setup or cleanup failure. No SDK files ship with ProcGlass. The [toolkit license](https://docs.nvidia.com/cuda/eula/index.html) lists CUPTI among its components. Redistribution of the exact versioned binaries and any companion libraries would require separate review.
+
 ### Timestamped device busy windows
 
 The previous Windows collector called `nvmlDeviceGetUtilizationRates` every hardware deadline and stored the reading on the hardware interval. On this system two or three 100 ms calls could refer to one driver sample. Windows now drains [buffered utilization samples](https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html) on the hardware clock. Only consecutive usable driver timestamps bound a busy interval. A 500 ms poll can deliver several separate observations. The driver reports a percentage of time busy, with no instruction counts.
