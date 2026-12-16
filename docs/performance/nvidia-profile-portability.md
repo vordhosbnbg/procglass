@@ -229,6 +229,30 @@ Run `python -I -B tools/windowsPmMetrics.py` without any SDK. The check hashes t
 
 The [private MSVC Release build](#building-ga102-counters-without-the-nvidia-sdk) still matched all 4,084 GA102 settings, 60 batches and three header digests. Four CTests passed, including [19 Python checks](../../tests/WindowsPmScheduleTest.py) for the catalog, malformed records, source collisions and isolated generation. No new chip was enabled. No live profiling, CI or sleep runs were performed.
 
+## Ada counter program comparison
+
+0.18.23 · Windows 11 x64 build 26200. **The [offline model](../../tools/windowsPmAda.py) expands Ada settings and request boundaries without an SDK. Live Ada support remains unverified.** AD102, AD103, AD104, AD106 and AD107 selected the same hardware target in the pinned 13.4.58 host library. For each, the model's unit, group, metric, timing and session inputs matched the [static target reconstruction](../../tools/windowsPmTarget.py) under the session assumptions below. Neither comparison involves a program captured from an Ada driver.
+
+### Which operations change
+
+* The second dispatch at RVA `0x1db9f0` selects the periodic constructors at `0x1ea4a0` and `0x1f3060`. They share 30 of 33 callback addresses, including the main configuration and reset paths. Two differences encode and decode source IDs. The third is a group-control wrapper that still calls `0x1e92b0` and also clears a field in the local output state. The clock conversion at `0x1c3f80` selects 108 MHz for both families, giving 10,800,000 ticks for the proposed 100 ms period.
+* The Ada domain switch at `0x1f2070` assigns three lanes to system domain 10, omits domain 11 and moves the remaining single-lane system domains up by one. The writer at `0x2087a0` stores the lane count used by the setup loop at `0x1e3180`. This yields 12 system blocks instead of 11. At equal active masks it adds five setup operations and one reset. The final three system blocks still follow the later memory sweeps.
+* The two SM sweeps keep lane starts 2 and 8. The [wider source ID](#why-matching-selectors-cannot-select-the-decoder) preserves group 8 and above. Sparse tests check that group 0 and group 8 stay distinct. The address, value and mask comparison includes both mirrored memory routes.
+
+### Size and evidence limits
+
+Run `python -I -B tools/windowsPmAda.py` for two synthetic cases. The script prints counts and a digest over numeric settings and batch boundaries. It never writes a profile. For an independent check of the target inputs, run the [SDK target comparison](#reproduce-the-target-check) and expect `ada_targets=5 matching_seeds=1 live_verified=0`.
+
+| Input to the offline model | Settings | Requests including credit markers | Assumed packets per trigger |
+| --- | ---: | ---: | ---: |
+| Ada with the reference board's 80 SM and 12 memory masks | 4,090 | 60 | 93 |
+| Full AD102 geometry with 144 SMs and 12 memory sources | 6,598 | 81 | 157 |
+| Current GA102 desktop capacity | 4,232 | 64 | 97 |
+
+The second case uses [NVIDIA's full AD102 geometry](https://images.nvidia.com/aem-dam/Solutions/geforce/ada/nvidia-ada-gpu-architecture.pdf#page=7). Both cases assume six memory groups with two sources each, one timestamp, the accepted GA102 two-channel mode, the same exclusions, traversal order and batch splitting. The three markers stand in for credit changes. Actual credit allocations, driver requests, returned packet format, cadence and calibration need independent Ada measurements. The [native profile](../../src/collect/windows/NvidiaDirectDriver.hpp) and [decoder](../../src/collect/windows/NvidiaDirectRecords.hpp) retain their GA102 bounds and the desktop rejects Ada.
+
+Four MSVC Release CTests passed, including 22 Python checks. The GA102 reference still matched all 4,084 settings, 60 requests and the original header digests. Only an RTX 3080 Ti was installed. No live profiling, CI or sleep runs were performed.
+
 ## What the Windows program contains
 
 0.18.8 · [Offline analysis](../../tools/windowsPmTopology.py) of the digest-pinned program. The UUID appears as a separate declaration. The PCI location and video BIOS are checked in [driver code](../../src/collect/windows/NvidiaDirectDriver.hpp). These checks describe what was qualified. Removing them would provide no evidence that the program fits another card.

@@ -65,12 +65,14 @@ def unitOrder(seed, sms, dram):
     # auxiliary block per enabled TPC, skipping disabled physical slots.
     blocks = slots(graphics, gpcs, [0]) + slots(graphics, gpcs, [1])
     blocks.extend(graphics + unit for unit in first)
-    blocks += slots(memory, fbps, [0]) + slots(graphics, gpcs, [20, 21]) + fixed[:8]
+    # The last three system blocks belong to domains 28, 31 and 32.
+    # Domain 10 has a different width on Ada, shifting this split.
+    blocks += slots(memory, fbps, [0]) + slots(graphics, gpcs, [20, 21]) + fixed[:-3]
     blocks.extend(graphics + unit for unit in second)
     blocks.extend(graphics + unit + 12 for unit in first)
-    blocks += slots(memory, fbps, range(4, 12)) + fixed[8:9] + slots(memory, fbps, [1])
+    blocks += slots(memory, fbps, range(4, 12)) + fixed[-3:-2] + slots(memory, fbps, [1])
     blocks.extend(memory + unit for unit in dram)
-    blocks += fixed[9:]
+    blocks += fixed[-2:]
     system, fb, gr = seed["groupBases"]
     groups = [system] + [fb + i for i in fbps] + [gr + i for i in gpcs]
     return blocks, groups, first + second

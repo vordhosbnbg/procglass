@@ -204,6 +204,8 @@ Establish whether the installed Windows driver can maintain two 100 ms device co
 
 **2026-12-17 · 0.18.22 · [Cross-architecture metric generation](performance/nvidia-profile-portability.md#cross-architecture-metric-generation).** The shared offline model matched the selected 13.4.58 SDK fields on 27 chip names across ten targets. The GA10x and AD10x schedules agree, but their graphics source IDs can alias different groups. The private GA102 desktop rebuilt with the original digests on Windows 11 x64 build 26200. Four MSVC Release CTests passed, including 19 Python checks. Other targets still need full driver programs and hardware verification. The GB20x execution descriptor remains open. No live profiling, CI or sleep runs.
 
+**2026-12-17 · 0.18.23 · [Ada counter program comparison](performance/nvidia-profile-portability.md#ada-counter-program-comparison).** All five AD10x host targets matched the offline model's configuration inputs under the reference session assumptions. The synthetic full AD102 case requires 6,598 settings and 81 requests, beyond GA102 limits. Four MSVC Release CTests including 22 Python checks passed on Windows 11 x64 build 26200. No Ada device was present. Driver order, credits, packets and rates remain unverified. Live support stays off for Ada. No CI, live profiling or sleep runs.
+
 **Completed group · Windows NVIDIA history (R-091 and R-092) · 2026-12-16 · 0.18.0**
 
 ### R-092 · Show precise Windows NVIDIA history with independent contributors

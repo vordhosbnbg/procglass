@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import windowsPmAda as ada
 import windowsPmGa102 as ga102
 from windowsPmGa102 import checkProgram, checkSweep, triggerTicks
 from windowsPmMetrics import families, metricFields, metricWords, packEvent, sourceTag, verifyCatalog
@@ -113,6 +114,41 @@ class WindowsPmScheduleTest(unittest.TestCase):
                      ("gh100", 4, 0, 2), ("ga102", 5, 0, 1)):
             with self.assertRaises(ValueError):
                 sourceTag(*args)
+
+    def testAdaProgramBoundariesAndIsolation(self):
+        same = ada.candidate("AD102", [0x3e, 0x3e] + [0x3f] * 5, [3] * 6)
+        self.assertEqual((len(same[1]), len(same[2])), (4090, 60))
+        full = ada.candidate("AD102", [0x3f] * 12, [3] * 6)
+        self.assertEqual((len(full[1]), len(full[2])), (6598, 81))
+        self.assertEqual([i for i, batch in enumerate(full[2]) if batch == (0, 0)], [1, 30, 33])
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp) / "inputs"
+            with self.assertRaisesRegex(ValueError, "dimensions"):
+                ga102.desktopInputs(directory, ga102.counterSeed("AD102"), full, {})
+            self.assertFalse(directory.exists())
+
+    def testAdaDomainOrderAndSparseHighTags(self):
+        seed = ga102.counterSeed("AD102")
+        lanes = [block - 0x260000 // 512 for block in seed["fixed"]]
+        self.assertEqual(lanes, [0, 1, 2, 3, 14, 15, 18, 19, 21, 20, 16, 17])
+        # Domain 28 follows memory auxiliary blocks, domains 31/32 follow
+        # the measured memory source. The two SM sweeps straddle group 8.
+        blocks, _, _ = ada.unitOrder(seed, [2, 8, 258, 264], [2])
+        second = blocks.index(seed["smBase"] + 8)
+        self.assertEqual(blocks[second - 9:second], seed["fixed"][:-3])
+        self.assertEqual(blocks[-5:], [seed["fixed"][-3], seed["dramBase"] + 1,
+                                       seed["dramBase"] + 2, *seed["fixed"][-2:]])
+        for chip in families["ad102"]:
+            _, rows, _ = ada.candidate(chip, [1] + [0] * 7 + [1], [1])
+            tags = [v for a, v, _ in rows if 0x180000 <= a < 0x240000 and a % 512 == 0x128]
+            self.assertEqual(tags, [0x402, 0x502, 0x408, 0x508, 0x602])
+
+    def testAdaMasksAndFamilyBounds(self):
+        for chip, graphics, memory in (("AD105", [1], [1]), ("GA102", [1], [1]), ("AD102", [1] * 13, [1]),
+                                       ("AD102", [0], [1]), ("AD102", [64], [1]), ("AD102", [True], [1]),
+                                       ("AD102", [1], [1] * 7), ("AD102", [1], [0]), ("AD102", [1], [4])):
+            with self.assertRaises(ValueError):
+                ada.candidate(chip, graphics, memory)
 
     def testMetricOffsets(self):
         table = [4 * i for i in range(22)]

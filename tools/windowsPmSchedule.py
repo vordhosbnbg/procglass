@@ -10,8 +10,8 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from windowsPmGa102 import checkProgram, checkSweep, desktopInputs
-from windowsPmMetrics import Fields, packEvent, verifyCatalog
+from windowsPmGa102 import checkProgram, checkSweep, counterSeed, desktopInputs
+from windowsPmMetrics import Fields, families, packEvent, verifyCatalog
 from windowsPmProgram import blockBytes, compare, extract, generate, readProfile
 from windowsPmTarget import Target
 from windowsPmTopology import compareLayout, readLayout, verify
@@ -178,6 +178,16 @@ def decodePair(images):
     return rows, sm, dram
 
 
+def auditAda(chips, target):
+    # Compare the CPU-only model with the selected host target. Both
+    # reconstructions use the GA102 session choices, pending a driver trace.
+    for chip in families["ad102"]:
+        images = chips[chip]
+        inspected = target.adaSeed(images["pair"], *decodePair(images))
+        require(inspected == counterSeed(chip), f"Ada counter fields differ for {chip}")
+    print(f"ada_targets={len(families['ad102'])} matching_seeds=1 live_verified=0")
+
+
 def compareFields(chips):
     # Compare data fields only. A matching shape says nothing about a
     # chip's local register layout, driver requests or record decoder.
@@ -322,6 +332,7 @@ def main():
             names = target.report(chips)
             verifyCatalog({chip: (names[chip], observedFields(images)) for chip, images in chips.items()})
             print(f"metric_model_chips={len(chips)} sdk_match=1")
+            auditAda(chips, target)
         translation = compareFields(chips)
         print("ga102_metric_controls=match")
         if args.profile or target:

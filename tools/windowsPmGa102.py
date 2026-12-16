@@ -7,7 +7,7 @@ import struct
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from windowsPmMetrics import metricFields, packEvent, sourceTag
+from windowsPmMetrics import metricFields, packEvent, sourceTag, targets
 from windowsPmProgram import blockBytes, encode, generate, layoutHeader, seedHeader
 from windowsPmTopology import compareLayout, readLayout, verify
 
@@ -87,14 +87,14 @@ def desktopInputs(directory, seed, program, layout):
     print("verified_desktop_headers=3")
 
 
-# Hardware model for the one qualified pair and session mode. The source
-# IDs, local registers and group geometry are GA102-specific. The existing
-# assembler expands them over the actual units and splits driver requests.
+# Hardware model for the one qualified pair and session mode. The Ada
+# comparison uses the same session choices as hypotheses. Only the GA102
+# reference can pass the private export checks.
 full = 0xffffffff
 
 
 def metricUnit(words, tag):
-    """Apply the GA102 local register layout to the 22 schedule words."""
+    """Apply the shared local register layout to the 22 schedule words."""
     banks = (0x50, 0x40, 0x48, 0x58)
     offsets = [*banks, 0xcc, 0xd0]
     for i, offset in enumerate([bank + 4 for bank in banks] + [0x60, 0x64]):
@@ -150,22 +150,31 @@ def globalPhases(records):
                 startStop=startStop, cleanup=cleanup)
 
 
-def counterSeed():
+def counterSeed(chip="GA102"):
     # Physical unit bases in 512-byte blocks. System lanes follow the
     # domain traversal, independent of the enabled graphics/memory masks.
-    fixed = [0x260000 // blockBytes + lane for lane in (0, 1, 2, 13, 14, 17, 18, 20, 19, 15, 16)]
+    family = targets.get(chip)
+    if chip == "GA102":
+        lanes = (0, 1, 2, 13, 14, 17, 18, 20, 19, 15, 16)
+    elif family == "ad102":
+        # Domain 10 covers three lanes, domain 11 is absent, and the
+        # remaining single-lane domains move up by one on the Ada target.
+        lanes = (0, 1, 2, 3, 14, 15, 18, 19, 21, 20, 16, 17)
+    else:
+        raise ValueError("No counter program for this chip")
+    fixed = [0x260000 // blockBytes + lane for lane in lanes]
     groupBases = [base // blockBytes for base in (0x248000, 0x246000, 0x244000)]
     enable = 1 << 8
     group = [(0, 0, enable), (0, 4, 4), (0, 0, enable), (0, enable, enable)]
     common = [(offset, 0, full) for offset in (0x108, 0x110, 0x100, 0x124)]
     common.extend(((0xc8, enable, full), (0x9c, 0, full)))
-    fields = metricFields("GA102")
+    fields = metricFields(chip)
     units = dict(fields.domains)
     if fields.separate or units.keys() != {4, 25, 30} or units[4] != units[25]:
-        raise ValueError("Unexpected GA102 schedule")
+        raise ValueError("Unexpected counter schedule")
     return dict(identity="", fixed=fixed, groupBases=groupBases, group=group, common=common,
-                smBase=0x180000 // blockBytes, sm=metricUnit(units[4], sourceTag("ga102", 4, 0, 0)),
-                dramBase=0x200000 // blockBytes, dram=metricUnit(units[30], sourceTag("ga102", 30, 0, 0)),
+                smBase=0x180000 // blockBytes, sm=metricUnit(units[4], sourceTag(family, 4, 0, 0)),
+                dramBase=0x200000 // blockBytes, dram=metricUnit(units[30], sourceTag(family, 30, 0, 0)),
                 constants=globalPhases(fields.routes))
 
 
