@@ -1092,7 +1092,10 @@ bool windowsGpuLabels() {
     WorkloadHistory work;
     work.beginFrame(0ms, 1s);
     work.coverage().source = WorkloadCounterSource::windows;
-    const auto pid = work.create(SubjectKind::process, noSubject, LaneBoundary::root);
+    const auto job = work.create(SubjectKind::process, noSubject, LaneBoundary::root);
+    work.metadata(job).command = "job.exe";
+    work.record({job});
+    const auto pid = work.create(SubjectKind::process, job, LaneBoundary::inherited);
     work.metadata(pid).command = "render.exe";
     work.record({pid});
     const std::array activity{DeviceClientValue{10, pid, .8}}, memory{DeviceClientValue{10, pid, 4096}};
@@ -1117,6 +1120,8 @@ bool windowsGpuLabels() {
         return false;
     const auto busy = contributorTooltip(work, ranking, gpu, 550ms);
     const auto bytes = contributorTooltip(work, ranking, vram, 550ms);
+    if (!busy.contains("job.exe → render.exe") || !bytes.contains("job.exe → render.exe"))
+        return false;
     if (!work.recordClients(Resource::gpu, 0, 3010ms, activity, true, true, 0, 1s, 2010ms) ||
         work.recordClients(Resource::gpu, 0, 4s, activity, true, true, 0, 1s, 3s) ||
         !work.recordClients(Resource::gpu, 0, 4010ms, {}, true, true, 0, 1s, 3010ms))

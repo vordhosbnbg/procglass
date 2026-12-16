@@ -215,6 +215,7 @@ class WorkloadHistory {
     [[nodiscard]] std::size_t frameCapacity(SubjectKind kind = SubjectKind::process) const;
     [[nodiscard]] std::size_t frameCount(SubjectKind kind = SubjectKind::process) const;
     [[nodiscard]] const WorkFrame& frame(std::size_t chronological, SubjectKind kind = SubjectKind::process) const;
+    [[nodiscard]] std::size_t firstEndingAfter(Milliseconds time, SubjectKind kind = SubjectKind::process) const;
     [[nodiscard]] const WorkFrame* at(Milliseconds time, SubjectKind kind = SubjectKind::process) const;
     WorkCoverage& coverage();
     [[nodiscard]] std::uint64_t frameRevision(SubjectKind kind) const;

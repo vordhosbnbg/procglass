@@ -154,8 +154,8 @@ bool networkHistory() {
         return false;
     rank(saved, 53ms, 203ms);
     if (ranking.rows().size() != 2 || ranking.rows()[0].amount != 275 || ranking.rows()[1].amount != 100 ||
-        ranking.busiestIoMember(job.slot) != worker || ranking.memberIo(worker).output != 100 ||
-        ranking.memberIo(other.slot).input != 275 || ranking.observed() != 150ms || ranking.partialTransfers() ||
+        ranking.busiestMember(job.slot) != worker || ranking.memberIo(worker).output != 100 ||
+        ranking.memberIo(other.slot).input != 275 || ranking.observed() != 150ms || ranking.partial() ||
         std::isfinite(ranking.machine()))
         return false;
     ranking.prepare(saved, hardware, 1s, 53ms, 203ms, Resource::network, 0);
@@ -180,8 +180,8 @@ bool networkHistory() {
     input.network = NetworkObservation{704ms, 604ms, counters};
     capture.observe(700ms, 700ms, input);
     rank(work, 3ms, 704ms);
-    return ranking.observed() == 325ms && ranking.partialTransfers() && !work.network().at(405ms) &&
-           !work.network().at(675ms) && saved.charges(*first)[0][0].sent == 2000;
+    return ranking.observed() == 325ms && ranking.partial() && !work.network().at(405ms) && !work.network().at(675ms) &&
+           saved.charges(*first)[0][0].sent == 2000;
 }
 
 bool networkWrap() {
@@ -276,9 +276,9 @@ bool windowsDiskCharges() {
         return false;
     rank(saved, 0ms, 175ms);
     if (ranking.rows().size() != 2 || ranking.rows()[0].amount != 210 || ranking.rows()[1].amount != 120 ||
-        ranking.busiestIoMember(job.slot) != worker || ranking.memberIo(worker).output != 100 ||
+        ranking.busiestMember(job.slot) != worker || ranking.memberIo(worker).output != 100 ||
         ranking.memberIo(other.slot).input != 120 || ranking.memberIo(other.slot).output != 90 ||
-        ranking.observed() != 175ms || ranking.partialTransfers() || std::isfinite(ranking.machine()))
+        ranking.observed() != 175ms || ranking.partial() || std::isfinite(ranking.machine()))
         return false;
     ranking.prepare(saved, hardware, 1s, 0ms, 175ms, Resource::disk);
     if (ranking.rows().size() != 1 || ranking.attributed() != 1)
@@ -299,7 +299,7 @@ bool windowsDiskCharges() {
     input.diskCharges = charges;
     capture.observe(925ms, 525ms, input);
     rank(work, 225ms, 925ms);
-    return ranking.observed() == 100ms && ranking.partialTransfers() && ranking.rows().empty() &&
+    return ranking.observed() == 100ms && ranking.partial() && ranking.rows().empty() &&
            !work.frame(5).coverage.diskCharges && !work.at(500ms) && saved.frame(1).coverage.diskCharges;
 }
 bool processTransfers(WorkloadCounterSource source) {
@@ -384,7 +384,7 @@ bool processTransfers(WorkloadCounterSource source) {
         return false;
     if (source == WorkloadCounterSource::windows) {
         ranking.prepare(work, hardware, 700ms, 100ms, 700ms, Resource::network, 3);
-        if (!ranking.processTransfers() || ranking.observed() != 200ms || !ranking.partialTransfers())
+        if (!ranking.processTransfers() || ranking.observed() != 200ms || !ranking.partial())
             return false;
         ranking.prepare(work, hardware, 700ms, 400ms, 700ms, Resource::disk);
         if (ranking.processTransfers() || !ranking.rows().empty() || std::isfinite(ranking.machine()))

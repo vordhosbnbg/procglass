@@ -25,7 +25,7 @@ class HoverContributors {
     const ContributorList& prepareNetwork(const WorkloadHistory& work, const NetworkFrame& frame, SubjectRef lane = {});
     const ContributorList& prepareDevice(const WorkloadHistory& work, const DeviceWorkFrame& frame,
                                          ContributorScope scope, ClientMetric metric = ClientMetric::primary);
-    // Only grouped CPU and transfer rows have a distinct busiest member. Other rows describe themselves.
+    // A grouped row can have a distinct busiest member. Individual rows describe themselves.
     [[nodiscard]] SubjectSlot busiestMember(SubjectSlot root) const {
         return root < leaders_.size() && leaders_[root].subject != noSubject ? leaders_[root].subject : root;
     }
@@ -63,7 +63,7 @@ class WorkloadRanking {
     [[nodiscard]] bool processTransfers() const {
         return transfers_;
     }
-    [[nodiscard]] bool partialTransfers() const {
+    [[nodiscard]] bool partial() const {
         return partial_;
     }
     [[nodiscard]] std::span<const Contribution> rows() const {
@@ -87,7 +87,7 @@ class WorkloadRanking {
     [[nodiscard]] SubjectSlot owner(SubjectSlot slot) const {
         return owners_[slot];
     }
-    [[nodiscard]] SubjectSlot busiestIoMember(SubjectSlot lane) const {
+    [[nodiscard]] SubjectSlot busiestMember(SubjectSlot lane) const {
         return lane < leaders_.size() ? leaders_[lane] : noSubject;
     }
     [[nodiscard]] MemberIo memberIo(SubjectSlot member) const {
@@ -99,6 +99,7 @@ class WorkloadRanking {
     std::vector<SubjectSlot> owners_;
     std::vector<SubjectSlot> leaders_;
     std::vector<MemberIo> members_;
+    std::vector<double> workerTotals_;
     std::vector<Contribution> ranked_;
     double attributed_{}, machine_{noReading};
     Milliseconds observed_{}, from_{}, to_{}, requestedFrom_{}, requestedTo_{}, latest_{-1};

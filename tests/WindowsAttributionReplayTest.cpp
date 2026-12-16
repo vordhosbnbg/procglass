@@ -1,0 +1,244 @@
+#include "app/TrayReadings.hpp"
+#include "collect/AttributionCapture.hpp"
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <new>
+
+// Count single-threaded, first-party C++ work buffers separately from native reader costs.
+namespace {
+unsigned allocations{};
+bool counting{};
+} // namespace
+void* operator new(std::size_t n) {
+    allocations += counting;
+    if (auto* p = std::malloc(n ? n : 1))
+        return p;
+    throw std::bad_alloc();
+}
+void* operator new[](std::size_t n) {
+    return ::operator new(n);
+}
+void operator delete(void* p) noexcept {
+    std::free(p);
+}
+void operator delete[](void* p) noexcept {
+    ::operator delete(p);
+}
+void operator delete(void* p, std::size_t) noexcept {
+    ::operator delete(p);
+}
+void operator delete[](void* p, std::size_t) noexcept {
+    ::operator delete(p);
+}
+
+namespace {
+using namespace procglass;
+using namespace std::chrono_literals;
+
+void check(bool ok, int tick, int line) {
+    if (!ok) {
+        std::fprintf(stderr, "Replay mismatch at interval %d, line %d\n", tick, line);
+        std::exit(1);
+    }
+}
+#define VERIFY(ok) check(bool(ok), tick, __LINE__)
+
+constexpr auto start = 2s;
+constexpr auto finish = start + WorkloadHistory::retention;
+constexpr auto networkOffset = 3ms;
+struct Burst {
+    unsigned pid;
+    double cores;
+    std::uint64_t resident;
+    ProcessIo disk;
+    NetworkCounters network;
+};
+constexpr Burst bursts[]{{11, .25, 8192, {1024, 0}, {0, 2048}}, {21, .75, 16384, {0, 4096}, {8192, 0}}};
+
+struct Recording {
+    std::array<ProcessObservation, 4> tasks;
+    std::array<ProcessDiskCharge, 4> disk;
+    std::array<NetworkTotal, 4> network;
+    AttributionCapture capture;
+    Milliseconds period;
+    int gap;
+    Recording(Milliseconds period, int gap)
+        : capture(10000, static_cast<unsigned>(WorkloadHistory::retention / period + 1),
+                  ProcessGrouping::explicitBoundaries),
+          period(period), gap(gap) {
+        capture.reserveProcessSamples(tasks.size());
+        for (unsigned i = 0; i < tasks.size(); ++i) {
+            const unsigned pid = 10 + (i / 2) * 10 + i % 2;
+            tasks[i].key = disk[i].key = network[i].key = {pid, pid + 100};
+            tasks[i].parent = i % 2 ? pid - 1 : 0;
+            tasks[i].command = i % 2 ? "worker.exe" : "job.exe";
+        }
+    }
+
+    void append(int tick) {
+        const auto end = start + (tick + 1) * period;
+        const auto awake = end - (tick >= gap ? 50ms : 0ms);
+        const auto& burst = bursts[(tick + 2) % 2];
+        const auto& next = bursts[(tick + 3) % 2];
+        for (unsigned i = 0; i < tasks.size(); ++i) {
+            auto& task = tasks[i];
+            // The snapshot observed at the left endpoint holds until the next scan.
+            task.residentBytes = task.key.pid == next.pid ? next.resident : 0;
+            disk[i].delta = {};
+            if (task.key.pid == burst.pid) {
+                task.cpuTicks += static_cast<std::uint64_t>(burst.cores * period.count() * 10);
+                disk[i].delta = burst.disk;
+                network[i].bytes.received += burst.network.received;
+                network[i].bytes.sent += burst.network.sent;
+            }
+        }
+        AttributionInput input{tasks, {.processScan = true, .source = WorkloadCounterSource::windows}, {}, {}, period};
+        input.diskCharges = disk;
+        input.network = NetworkObservation{end + networkOffset, awake + networkOffset, network};
+        capture.observe(end, awake, input);
+        if (tick < 0)
+            return;
+        const std::array memory{GpuClientAmount{burst.pid, double(burst.resident)}};
+        capture.observeClients(Resource::vram, 0, end - period + 5ms, memory, tick != gap, true, 0, period);
+        if ((end - start) % 1s == 0ms) {
+            const auto pid = bursts[((end - start) / 1s - 1) % 2].pid;
+            const std::array engine{GpuClientAmount{pid, .625}};
+            const auto suspended = (start + gap * period >= end - 1s && start + gap * period < end);
+            capture.observeClients(Resource::gpu, 0, end - 1ms, engine, !suspended, true, 0, 1s, end - 1001ms);
+        }
+    }
+};
+
+struct Inspection {
+    HardwareHistory hardware{1};
+    HoverContributors hover;
+    WorkloadRanking ranking;
+    void point(const WorkloadHistory& work, Milliseconds period, int tick, int gap) {
+        const auto& burst = bursts[tick % 2];
+        const auto middle = start + period * tick + period / 2;
+        const auto* frame = work.at(middle);
+        const auto* network = work.network().at(middle + networkOffset);
+        const auto* memory = work.deviceAt(Resource::vram, 0, middle - period / 2, middle);
+        VERIFY(memory && memory->begin == middle - period / 2 + 5ms);
+        if (tick == gap) {
+            VERIFY(!frame && !network && !memory->available);
+            return;
+        }
+        VERIFY(frame && network && network->begin == frame->begin + networkOffset);
+        const auto pid = [&](SubjectSlot slot) { return work.metadata(slot).process.pid; };
+        for (auto resource : {Resource::cpu, Resource::memory, Resource::disk, Resource::network}) {
+            const auto io = resource == Resource::disk      ? IoScope::allDisks
+                            : resource == Resource::network ? IoScope::allInterfaces
+                                                            : IoScope::device;
+            const auto& list = resource == Resource::network
+                                   ? hover.prepareNetwork(work, *network)
+                                   : hover.prepare(work, *frame, {.resource = resource, .io = io});
+            VERIFY(list.count == 1 && !list.partial);
+            const auto job = list.ranked.front().subject.slot;
+            VERIFY(pid(job) == burst.pid - 1 && pid(hover.busiestMember(job)) == burst.pid);
+            const auto at = resource == Resource::network ? middle + networkOffset : middle;
+            ranking.prepare(work, hardware, finish, at, at, resource, primaryIoDevice, io);
+            VERIFY(ranking.rows().size() == 1 && ranking.rows().front().subject.slot == job);
+            const auto leader = ranking.busiestMember(job);
+            VERIFY(leader != noSubject && pid(leader) == burst.pid && !ranking.partial() &&
+                   ranking.observed() == period);
+            const double seconds = period.count() / 1000.;
+            if (io == IoScope::device) {
+                VERIFY(list.ranked.front().amount == (resource == Resource::cpu ? burst.cores : burst.resident));
+                VERIFY(std::abs(ranking.attributed() -
+                                (resource == Resource::cpu ? burst.cores * seconds : burst.resident)) < 1e-8);
+            } else {
+                const auto row = ranking.memberIo(leader);
+                VERIFY(row.input ==
+                       (resource == Resource::disk ? burst.disk.readBytes : burst.network.received) / seconds);
+                VERIFY(row.output ==
+                       (resource == Resource::disk ? burst.disk.writtenBytes : burst.network.sent) / seconds);
+                VERIFY(row.total() == list.ranked.front().amount && row.total() == ranking.attributed());
+            }
+        }
+        const auto& vram = hover.prepareDevice(work, *memory, {.resource = Resource::vram, .device = 0});
+        if (tick == gap + 1)
+            VERIFY(!vram.count && vram.unresolved == 1);
+        else
+            VERIFY(vram.count == 1 && pid(vram.ranked[0].subject.slot) == burst.pid &&
+                   vram.ranked[0].amount == burst.resident);
+    }
+    void range(const WorkloadHistory& work, Milliseconds period, int tick, int gap) {
+        const auto a = tick / 2 - (gap < tick ? 1 : 0);
+        const auto b = tick / 2;
+        for (auto resource : {Resource::cpu, Resource::memory, Resource::disk, Resource::network}) {
+            const auto io = resource == Resource::disk      ? IoScope::allDisks
+                            : resource == Resource::network ? IoScope::allInterfaces
+                                                            : IoScope::device;
+            const auto offset = resource == Resource::network ? networkOffset : 0ms;
+            ranking.prepare(work, hardware, finish, start + offset, finish + offset, resource, primaryIoDevice, io);
+            VERIFY(ranking.observed() == (a + b) * period && ranking.partial() == (gap < tick));
+            VERIFY(ranking.rows().size() == 2 && work.metadata(ranking.rows()[0].subject.slot).process.pid == 20);
+            const double sum = resource == Resource::cpu      ? (.25 * a + .75 * b) * period.count() / 1000.
+                               : resource == Resource::memory ? (8192. * a + 16384. * b) / (a + b)
+                               : resource == Resource::disk   ? 1024. * a + 4096. * b
+                                                              : 2048. * a + 8192. * b;
+            VERIFY(std::abs(ranking.attributed() - sum) < 1e-6);
+        }
+        for (int i = 0; i < 300; ++i) {
+            const auto when = start + i * 1s + 500ms;
+            const auto* engine = work.deviceAt(Resource::gpu, 0, when, when + 1ms);
+            VERIFY(engine && engine->interval && engine->period == 1s);
+            const auto& clients = hover.prepareDevice(work, *engine, {.resource = Resource::gpu, .device = 0});
+            if (i == gap * period / 1s)
+                VERIFY(!clients.measured);
+            else
+                VERIFY(clients.count == 1 &&
+                       work.metadata(clients.ranked[0].subject.slot).process.pid == bursts[i % 2].pid);
+        }
+    }
+};
+
+void replay(Milliseconds period, bool suspend) {
+    const auto count = static_cast<int>(WorkloadHistory::retention / period);
+    const auto gap = suspend ? count / 2 : count + 1;
+    Recording recording(period, gap);
+    WorkloadHistory live, held;
+    Inspection inspect;
+    for (int tick = -2; tick < 0; ++tick)
+        recording.append(tick);
+    allocations = 0;
+    for (int tick = 0; tick < count; ++tick) {
+        counting = tick >= 20;
+        recording.append(tick);
+        recording.capture.history().publishTo(live);
+        inspect.point(live, period, tick, gap);
+        counting = false;
+        if (tick == 19)
+            recording.capture.history().publishTo(held);
+    }
+    const int tick = count;
+    std::printf("period=%lld ms intervals=%d gaps=%d warmed allocations=%u\n", static_cast<long long>(period.count()),
+                count, int(suspend), allocations);
+    VERIFY(!allocations);
+    inspect.range(live, period, tick, gap);
+    const auto tray = trayCharges(inspect.hover, live, Resource::network, finish + networkOffset);
+    VERIFY(tray.list && tray.list->count == 1 && live.metadata(tray.list->ranked[0].subject.slot).process.pid == 20);
+
+    // All workers exit. Reopen with a fresh reader, then stall it through producer eviction.
+    recording.capture.observe(finish + period, finish + period - (suspend ? 50ms : 0ms),
+                              {{}, {.processScan = true, .source = WorkloadCounterSource::windows}, {}, {}, period});
+    WorkloadHistory reopened;
+    recording.capture.history().publishTo(reopened);
+    recording.capture.advance(finish + 301s);
+    VERIFY(!recording.capture.history().frameCount() && reopened.frame(reopened.frameCount() - 1).samples.empty());
+    inspect.point(held, period, 0, gap);
+    for (int i = 0; i < count; ++i) {
+        inspect.point(live, period, i, gap);
+        if (i)
+            inspect.point(reopened, period, i, gap);
+    }
+}
+} // namespace
+int main() {
+    for (const auto period : {100ms, 500ms}) {
+        replay(period, false);
+        replay(period, true);
+    }
+}

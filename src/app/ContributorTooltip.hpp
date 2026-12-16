@@ -182,8 +182,9 @@ inline void writeContributors(TooltipText& out, const WorkloadHistory* work, Con
                 }
                 if (list.partial)
                     out.line(out.muted, "%s",
-                             transfers || scope.io != IoScope::device ? "Partial process coverage"
-                                                                      : "Partial client measurement");
+                             !device && (transfers || scope.io != IoScope::device || work->hasWindowsProcesses())
+                                 ? "Partial process coverage"
+                                 : "Partial client measurement");
                 if (list.unresolved)
                     out.line(out.muted, "%u clients with unresolved lifetimes", list.unresolved);
                 if (list.omitted)

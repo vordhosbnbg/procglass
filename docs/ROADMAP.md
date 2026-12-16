@@ -42,18 +42,6 @@ Replace the [one-second activity and two-second memory schedule](performance/win
 
 **Engine windows 2026-12-16 · 0.16.40** [Hover and pin](WINDOWS.md) now use the interval between consecutive WDDM query midpoints. A Clang Debug run with two D3D11 workers on build 26200 returned seven active windows of 990–1,010 ms and 34 dedicated memory rows. Windows Clang Debug 35/35, Release 36/36 and Clang headless Debug, Release and MSVC headless Release 25/25 each passed, including adjacent windows, stale timestamps, engine disappearance, selection and tray expiry. Linux was unavailable. This preserves one-second evidence. The delayed 100 ms engine charges and native reset and replacement checks remain open.
 
-### R-089 · Retain and query five minutes of 100 ms contributors
-
-**Depends on** R-050, R-080. **Area** Portable history, replay and inspection.
-
-Retain source, scope, lifetime, time bounds and coverage for each stream. Store process-wide disk and network activity under explicit all-device labels. Require a matching device and generation for a device ranking. Keep [ETW issuer evidence](performance/windows.md#disk-attribution-at-recording-boundaries) separate from sampled charges, even when both cover the same bytes. Preserve exited workers and late observations without advancing the live cursor.
-
-**Accept when** replay identifies different winners in adjacent intervals and over a selection. Rank I/O by combined rate at a point and observed bytes over a range. Integrate CPU time over covered intervals. Keep memory snapshots in bytes and avoid double counting concurrent GPU engines. Show observation time and partial coverage. Verify wrap and delayed readers under explicit record and byte limits. At the [observed 19 clients](performance/windows.md#wddm-process-counters), five minutes of 10 Hz VRAM snapshots require 57,000 client readings per adapter before compression, beyond the original 8,192. Exercise that load and forced overflow.
-
-**Storage 2026-12-16 · 0.16.34** The [19-client retention check](performance/windows.md#windows-client-history-capacity) recovered all 57,000 VRAM readings at 100 ms and 11,400 at 500 ms, up from 8,189 at either cadence. The new limit is 1 MiB per active metric, adapter and owner at 100 ms. Forced value wrap evicted whole observations and delayed readers retained their original values and lifetimes. Windows Clang headless Debug, Release and MSVC headless Release each passed 25/25. Shared Linux checks were unavailable. Generation checks, interval queries and end-to-end replay remain open.
-
-**Device isolation 2026-12-16 · 0.16.41** Validate each [observation](architecture/0004-platform-capture.md) against the retained metric, adapter and unique ID. Windows GPU tracking changes invalidate pending work and end the previous reading. Tests cover two adapters at the same timestamp, unknown slots, swapped metrics, stopped tracking, replacement captures, recycled offsets, measured idle and held readers. Windows Clang headless Debug, Release and MSVC headless Release passed 25/25 each. Linux checks and full replay remain open.
-
 ### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
 
 **Depends on** R-073. **Area** Windows GPU counter qualification.
@@ -217,6 +205,20 @@ Reuse the portable execution and bandwidth history, peaks, tray and inspector. B
 **Blocked by R-091 · 2026-12-16** [Native samples](performance/windows.md#nvidia-device-and-process-sampling-limits) do not qualify for execution, DRAM bandwidth or separate SM and memory rankings. Retain the independent busy series and WDDM labels. Session integration and verification await qualified counters.
 
 ## Done
+
+### R-089 · Retain and query five minutes of 100 ms contributors
+
+**Depends on** R-050, R-080. **Area** Portable history, replay and inspection.
+
+Retain source, scope, lifetime, time bounds and coverage for each stream. Store process-wide disk and network activity under explicit all-device labels. Require a matching device and generation for a device ranking. Keep [ETW issuer evidence](performance/windows.md#disk-attribution-at-recording-boundaries) separate from sampled charges, even when both cover the same bytes. Preserve exited workers and late observations without advancing the live cursor.
+
+**Accept when** replay identifies different winners in adjacent intervals and over a selection. Rank I/O by combined rate at a point and observed bytes over a range. Integrate CPU time over covered intervals. Keep memory snapshots in bytes and avoid double counting concurrent GPU engines. Show observation time and partial coverage. Verify wrap and delayed readers under explicit record and byte limits. At the [observed 19 clients](performance/windows.md#wddm-process-counters), five minutes of 10 Hz VRAM snapshots require 57,000 client readings per adapter before compression, beyond the original 8,192. Exercise that load and forced overflow.
+
+**Storage 2026-12-16 · 0.16.34** The [19-client retention check](performance/windows.md#windows-client-history-capacity) recovered all 57,000 VRAM readings at 100 ms and 11,400 at 500 ms, up from 8,189 at either cadence. The new limit is 1 MiB per active metric, adapter and owner at 100 ms. Forced value wrap evicted whole observations and delayed readers retained their original values and lifetimes. Windows Clang headless Debug, Release and MSVC headless Release each passed 25/25. Shared Linux checks were unavailable. Generation checks, interval queries and end-to-end replay remain open.
+
+**Device isolation 2026-12-16 · 0.16.41** Validate each [observation](architecture/0004-platform-capture.md) against the retained metric, adapter and unique ID. Windows GPU tracking changes invalidate pending work and end the previous reading. Tests cover two adapters at the same timestamp, unknown slots, swapped metrics, stopped tracking, replacement captures, recycled offsets, measured idle and held readers. Windows Clang headless Debug, Release and MSVC headless Release passed 25/25 each. Linux checks and full replay remain open.
+
+**Completed 2026-12-16 · 0.16.42** [Five-minute replay](performance/windows.md#five-minute-contributor-replay) identified both workers, jobs and directions at every 100 ms and 500 ms process interval, verified independently timed GPU and VRAM observations and recovered the expected gaps in separate suspend runs. Full-range totals, selection, partial coverage, expiry, reopening after exit, forced overflow and delayed publications passed. Warm capture, publication and point queries allocated zero C++ buffers at fixed load. Clang Debug 36/36, Release 37/37 and Windows Clang headless Debug, Release and MSVC headless Release 26/26 each passed. Linux was unavailable. The synthetic timing and reader checks leave native source qualification and desktop costs with R-087, R-088 and R-090.
 
 ### R-086 · Attribute Windows disk activity by process every 100 ms
 

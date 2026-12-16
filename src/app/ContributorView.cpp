@@ -27,10 +27,10 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
             if (detailCharges_ && work.contains(selected_)) {
                 charges_.prepare(work, hardware, latest, rankedRange_->begin, rankedRange_->end, resource,
                                  primaryIoDevice, chargeScope);
-                const auto leader = charges_.busiestIoMember(selected_.slot);
+                const auto leader = charges_.busiestMember(selected_.slot);
                 ImGui::TextWrapped("%s · %.3f to %.3f s%s", network ? "All interfaces including loopback" : "All disks",
                                    charges_.begin().count() / 1000., charges_.end().count() / 1000.,
-                                   charges_.partialTransfers() ? " · partial" : "");
+                                   charges_.partial() ? " · partial" : "");
                 const auto describe = [&](const char* label, SubjectSlot slot) {
                     if (slot == noSubject)
                         return;
@@ -51,6 +51,17 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
                 const auto member = details_.member();
                 if (work.contains(member) && member.slot != leader)
                     describe("Selected worker", member.slot);
+            }
+            if (work.hasWindowsProcesses() && work.contains(selected_) &&
+                (resource == Resource::cpu || resource == Resource::memory)) {
+                ranking_.prepare(work, hardware, latest, rankedRange_->begin, rankedRange_->end, resource, device);
+                const auto leader = ranking_.busiestMember(selected_.slot);
+                if (leader != noSubject) {
+                    const auto& worker = work.metadata(leader);
+                    ImGui::TextWrapped("Busiest worker · %.*s PID %u%s", int(worker.name().size()),
+                                       worker.name().data(), worker.process.pid,
+                                       ranking_.partial() ? " · partial" : "");
+                }
             }
             return details_.draw(work, viewport, selection, cursor, hover, colors, peakLabels, hoverContributors,
                                  painter, retain);
@@ -106,10 +117,9 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
                            : resource == Resource::network ? "TCP/UDP received + sent"
                                                            : "Block submissions",
                            formatValue(total, unit).data());
-        if (ranking.partialTransfers())
-            ImGui::TextDisabled("Partial process coverage");
+
     } else if (resource == Resource::memory)
-        ImGui::TextWrapped("Mean sum of observed %s per job over the selection. Shared pages can count more than once.",
+        ImGui::TextWrapped("Mean sum of %s per job during observed time. Shared pages can count more than once.",
                            work.hasWindowsProcesses() ? "working sets" : "process RSS values");
     else {
         {
@@ -127,6 +137,8 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
         if (resource == Resource::disk)
             ImGui::TextDisabled("Selected-device reads and writes by service or scope.");
     }
+    if (ranking.partial())
+        ImGui::TextDisabled("Partial process coverage");
     if (rows.empty()) {
         ImGui::TextUnformatted("No positive contribution was observed in this selection.");
         return {};

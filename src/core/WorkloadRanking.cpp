@@ -83,7 +83,12 @@ const ContributorList& HoverContributors::prepare(const WorkloadHistory& work, c
         return list_;
     if (!scoped)
         totals_.assign(work.slots(), noReading);
-    const bool jobs = !scoped && (transfers || charges || scope.resource == Resource::cpu);
+    const bool windows = frame.coverage.source == WorkloadCounterSource::windows;
+    const bool jobs = !scoped && (transfers || charges || scope.resource == Resource::cpu ||
+                                  (windows && scope.resource == Resource::memory));
+    const bool processMetric = windows && (scope.resource == Resource::cpu || scope.resource == Resource::memory);
+    if (processMetric)
+        list_.partial = frame.coverage.missedProcesses || frame.coverage.omitted;
     if (jobs)
         leaders_.assign(work.slots(), {});
     const auto& coverage = frame.coverage.transfers;
@@ -104,8 +109,10 @@ const ContributorList& HoverContributors::prepare(const WorkloadHistory& work, c
         const auto subject = transfers ? frame.transfers[i].subject : frame.samples[i].subject;
         const auto& m = work.metadata(subject);
         const auto amount = amountAt(i);
-        if (!std::isfinite(amount))
+        if (!std::isfinite(amount)) {
+            list_.partial |= processMetric;
             continue;
+        }
         if (scoped) {
             if (m.kind != work.metadata(scope.lane.slot).kind ||
                 (m.kind == SubjectKind::process ? m.lane : work.owningUnit(subject)) != scope.lane.slot ||
@@ -249,10 +256,11 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
     const bool network = io == IoScope::allInterfaces;
     const bool point = from == to;
     if (io == IoScope::device && (resource == Resource::disk || resource == Resource::network)) {
-        for (std::size_t i = 0; i < work.frameCount(); ++i) {
+        for (auto i = work.firstEndingAfter(from); i < work.frameCount(); ++i) {
             const auto& frame = work.frame(i);
-            if (frame.end > from && (from == to ? frame.begin <= from : frame.begin < to) &&
-                frame.coverage.transfers.covers(resource, device)) {
+            if (point ? frame.begin > from : frame.begin >= to)
+                break;
+            if (frame.coverage.transfers.covers(resource, device)) {
                 transfers = true;
                 break;
             }
@@ -294,6 +302,7 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
     ranked_.clear();
     leaders_.clear();
     members_.clear();
+    workerTotals_.clear();
     if (rebuildOwners) {
         owners_.assign(work.slots(), noSubject);
         for (SubjectSlot slot = 0; slot < work.slots(); ++slot)
@@ -307,10 +316,14 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
          (resource == Resource::network ||
           (resource == Resource::disk && (device != primaryIoDevice || work.hasWindowsProcesses())))))
         return;
-    if (network || charges) {
+    const bool processMetric =
+        work.hasWindowsProcesses() && (resource == Resource::cpu || resource == Resource::memory);
+    if (network || charges || processMetric)
         leaders_.assign(work.slots(), noSubject);
+    if (network || charges)
         members_.assign(work.slots(), {});
-    }
+    if (processMetric)
+        workerTotals_.assign(work.slots(), 0);
     if (network) {
         for (auto part : work.network().intervals(from, to))
             for (const auto& frame : part) {
@@ -329,8 +342,10 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
             }
         partial_ |= observed_ < to - from;
     }
-    for (std::size_t i = 0; !network && i < work.frameCount(kind); ++i) {
+    for (auto i = work.firstEndingAfter(from, kind); !network && i < work.frameCount(kind); ++i) {
         const auto& f = work.frame(i, kind);
+        if (f.begin >= to)
+            break;
         const auto overlap = std::min(to, f.end) - std::max(from, f.begin);
         if (overlap.count() <= 0)
             continue;
@@ -352,38 +367,57 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
                 continue;
             observed_ += overlap;
             partial_ |= f.coverage.partialDiskCharges();
+        } else if (processMetric) {
+            if (!f.coverage.processScan)
+                continue;
+            partial_ |= f.coverage.missedProcesses || f.coverage.omitted;
         } else if ((resource == Resource::disk && f.coverage.groupScan) ||
                    (resource != Resource::disk && f.coverage.processScan))
             observed_ += overlap;
+        bool measured = false;
         const double weight = charges && point ? 1. : overlap.count() / 1000.;
         for (const auto& sample : f.samples) {
             const auto lane = owners_[sample.subject];
             if (lane == noSubject)
                 continue;
             const auto value = measurement(sample, resource);
-            if (charges && std::isfinite(value)) {
+            if (processMetric) {
+                if (std::isfinite(value)) {
+                    workerTotals_[sample.subject] += value * weight;
+                    measured = true;
+                } else
+                    partial_ = true;
+            } else if (charges && std::isfinite(value)) {
                 auto& member = members_[sample.subject];
                 member.input += sample.readRate * weight;
                 member.output += sample.writeRate * weight;
             } else if (std::isfinite(value))
                 totals_[lane] += value * weight;
         }
+        if (measured)
+            observed_ += overlap;
     }
-    for (SubjectSlot slot = 0; slot < members_.size(); ++slot) {
-        const auto value = members_[slot].total();
+    if (processMetric && observed_ < to - from)
+        partial_ = true;
+    const auto memberValue = [&](SubjectSlot slot) {
+        return processMetric ? workerTotals_[slot] : members_[slot].total();
+    };
+    for (SubjectSlot slot = 0; slot < leaders_.size(); ++slot) {
+        const auto value = memberValue(slot);
         const auto lane = owners_[slot];
         if (value <= 0 || lane == noSubject)
             continue;
         totals_[lane] += value;
         auto& leader = leaders_[lane];
         if (leader == noSubject ||
-            ranksBefore({work.metadata(slot).ref, value}, {work.metadata(leader).ref, members_[leader].total()}))
+            ranksBefore({work.metadata(slot).ref, value}, {work.metadata(leader).ref, memberValue(leader)}))
             leader = slot;
     }
     for (SubjectSlot slot = 0; slot < totals_.size(); ++slot) {
         if (totals_[slot] <= 0)
             continue;
-        const auto amount = resource == Resource::memory ? totals_[slot] * 1000. / (to - from).count() : totals_[slot];
+        const auto duration = processMetric ? observed_ : to - from;
+        const auto amount = resource == Resource::memory ? totals_[slot] * 1000. / duration.count() : totals_[slot];
         ranked_.push_back({work.metadata(slot).ref, amount});
         attributed_ += amount;
     }

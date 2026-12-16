@@ -177,7 +177,7 @@ std::uint64_t WorkloadHistory::frameRevision(SubjectKind kind) const {
 const WorkFrame& WorkloadHistory::frame(std::size_t chronological, SubjectKind kind) const {
     return series(kind).frame(chronological);
 }
-const WorkFrame* WorkloadHistory::at(Milliseconds time, SubjectKind kind) const {
+std::size_t WorkloadHistory::firstEndingAfter(Milliseconds time, SubjectKind kind) const {
     const auto& source = series(kind);
     std::size_t lo = 0, hi = source.count;
     while (lo < hi) {
@@ -187,6 +187,11 @@ const WorkFrame* WorkloadHistory::at(Milliseconds time, SubjectKind kind) const 
         else
             hi = mid;
     }
+    return lo;
+}
+const WorkFrame* WorkloadHistory::at(Milliseconds time, SubjectKind kind) const {
+    const auto& source = series(kind);
+    const auto lo = firstEndingAfter(time, kind);
     return lo < source.count && source.frame(lo).begin <= time ? &source.frame(lo) : nullptr;
 }
 SubjectSlot WorkloadHistory::owningUnit(SubjectSlot group) const {

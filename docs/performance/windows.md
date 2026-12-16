@@ -355,6 +355,19 @@ Windows Clang headless Release, 2026-12-16. The workload ranking test appended f
 
 The original 8,192-value buffer fit 431 complete observations. The new [history limits](../architecture/0001-history-and-presentation.md) raise the combined GPU and VRAM value storage per adapter and owner from 384 KiB to 2 MiB at 100 ms or 512 KiB at 500 ms when both streams have clients. The figures exclude frame headers. Each timing is one run including first allocation. This checks retention only. R-088 measures source freshness and R-090 covers resident costs.
 
+### Five-minute contributor replay
+
+Windows 11 x64 build 26200, 2026-12-16, 0.16.42. Run `capture.windows-attribution-replay` with CTest. The [fixture](../../tests/WindowsAttributionReplayTest.cpp) feeds two jobs and their workers through the portable capture and publication path. The alternating inputs have different CPU time, working sets, disk directions and network directions. The network clock trails process sampling by 3 ms. Dedicated memory snapshots arrive at the next scan. Synthetic engine measurements alternate once a second. They test interval handling only.
+
+| Target period | Scheduled process intervals | Correct CPU, RAM, disk and network winners per stream | Verified VRAM winners | Verified engine windows | Warm C++ allocations |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 100 ms | 3,000 | 3,000 | 3,000 | 300 | 0 |
+| 500 ms | 600 | 600 | 600 | 300 | 0 |
+
+A second pass at each cadence introduces a 50 ms difference between the awake and elapsed clocks halfway through recording. One interval is missing from each process stream. The next VRAM snapshot has no preceding continuous scan to establish a lifetime. Its client is unresolved. The affected engine window is unavailable. CPU totals and I/O bytes exclude the gap. Mean observed working sets use the covered duration. Reopening after all workers exit recovers every retained point. Advancing the producer beyond retention leaves the earlier publications unchanged.
+
+The counter covers ordinary C++ allocations in the single-threaded capture, publication and point queries after 20 intervals at fixed load. It excludes the separate held publication, native sources, process discovery, renderer and shell. These deterministic results do not establish native delivery latency or source freshness.
+
 ## WDDM process counters
 
 Windows Clang Release 0.16.5, 2026-12-15. An RTX 3080 Ti with NVIDIA 616.64 exposed both Windows counter sets. At discovery, [GDI adapter enumeration](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dkmthk/nf-d3dkmthk-d3dkmtenumadapters2) matched the adapter LUID to its NVML catalog slot by PCI bus, device and function. This implementation supports unambiguous single-node adapters on PCI domain zero. It rejects physical indices other than zero and does not infer a match from adapter order. Multiple boards, linked adapters and driver replacement were not tested natively.

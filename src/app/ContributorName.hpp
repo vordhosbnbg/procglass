@@ -9,8 +9,12 @@ struct ContributorName {
 
     [[nodiscard]] std::string_view format(const WorkloadHistory& work, const HoverContributors& ranking,
                                           SubjectSlot root) {
-        const auto first = work.metadata(root).name();
         const auto member = ranking.busiestMember(root);
+        // Windows client rankings identify a specific worker. Retain the job
+        // context in its label without summing concurrent GPU engines.
+        if (member == root && work.hasWindowsProcesses() && work.metadata(root).kind == SubjectKind::process)
+            root = work.metadata(root).lane;
+        const auto first = work.metadata(root).name();
         if (member == root || member == noSubject)
             return first;
 

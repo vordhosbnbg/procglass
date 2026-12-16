@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(ProcGlass VERSION 0.16.41 LANGUAGES C CXX)
+project(ProcGlass VERSION 0.16.42 LANGUAGES C CXX)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 option(PROCGLASS_BUILD_APP "Build the executable and its desktop dependencies" ON)
@@ -364,6 +364,11 @@ if(BUILD_TESTING)
     target_link_libraries(procglass_attribution_history_test PRIVATE procglass_capture)
     configureProcGlassTarget(procglass_attribution_history_test)
     add_test(NAME capture.attribution-history COMMAND procglass_attribution_history_test)
+
+    add_executable(procglass_windows_replay_test tests/WindowsAttributionReplayTest.cpp)
+    target_link_libraries(procglass_windows_replay_test PRIVATE procglass_capture)
+    configureProcGlassTarget(procglass_windows_replay_test)
+    add_test(NAME capture.windows-attribution-replay COMMAND procglass_windows_replay_test)
 
     add_executable(procglass_normalized_workload_test tests/NormalizedWorkloadTest.cpp)
     target_link_libraries(procglass_normalized_workload_test PRIVATE procglass_capture)
