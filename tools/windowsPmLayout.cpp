@@ -14,6 +14,8 @@ template <Word Groups> void print(const PhysicalLayout<Groups>& layout, [[maybe_
     std::putchar('{');
     if constexpr (Groups == adaGroups)
         std::printf("\"chip\":\"AD10%u\",", implementation);
+    else if (implementation != ga102Implementation)
+        std::printf("\"chip\":\"GA10%u\",", implementation);
     std::printf("\"gpc\":%u,\"tpc\":[", layout.gpcs);
     list(layout.tpcs);
     std::printf("],\"fbp\":%u,\"fbpa\":[", layout.fbps);
@@ -30,7 +32,7 @@ template <Word Groups> void print(const PhysicalLayout<Groups>& layout, [[maybe_
 struct Fixture {
     Word failAt{}, calls{};
     bool sparse{};
-    Word groups{maxGpcs};
+    Word groups{maxGpcs}, lanes{maxTpcs}, partitions{maxFbps};
     enum class Fault {
         none,
         driver,
@@ -63,7 +65,7 @@ struct Fixture {
             if (fault == Fault::driver)
                 q.fields[4] = 1;
             p[2] = groups;
-            p[4] = 6;
+            p[4] = lanes;
             p[6] = 2;
             return q.fields[3] == 528;
         case gpcMask:
@@ -76,7 +78,7 @@ struct Fixture {
         case tpcMask:
             if (sparse && p[4] == 3)
                 return false;
-            p[5] = groups == maxGpcs && p[4] < 2 ? 0x3b : 0x3f;
+            p[5] = groups == maxGpcs && p[4] < 2 ? 0x3b : (1u << lanes) - 1;
             return q.fields[3] == 24;
         case grLayout: {
             const Word count = groups - Word(sparse);
@@ -123,7 +125,7 @@ struct Fixture {
                 q.bytes -= 4;
             if (groups != maxGpcs) {
                 for (Word g = 0; g < groups - Word(sparse); ++g) {
-                    for (Word sm = 0; sm < 12; ++sm) {
+                    for (Word sm = 0; sm < 2 * lanes; ++sm) {
                         const auto i = p[1024]++;
                         p[2 * i] = (fault == Fault::badLogical && i < 2) ? groups - Word(sparse) : g;
                         p[2 * i + 1] = sm / 2;
@@ -142,11 +144,11 @@ struct Fixture {
                 p[3] = 1;
             return q.fields[3] == 4120;
         case fbInfo:
-            p[2] = p[6] = sparse ? 5 : 6;
-            p[4] = p[8] = sparse ? 61 : 63;
+            p[2] = p[6] = partitions - Word(sparse);
+            p[4] = p[8] = ((1u << partitions) - 1) & ~(Word(sparse) << 1);
             return q.fields[3] == 1028;
         case fbLayout:
-            if (p[0] != (sparse ? 10u : 12u) || q.fields[3] != 3848)
+            if (p[0] != 2 * (partitions - Word(sparse)) || q.fields[3] != 3848)
                 return false;
             for (Word i = 0; i < p[0]; ++i) {
                 auto* row = &p[2 + 8 * i];
@@ -242,7 +244,23 @@ bool selfTest() {
     for (auto fault : {driver, shortReply, duplicate, mismatch, oversize, partial, reordered})
         if (!rejected(Fixture{.fault = fault}))
             return false;
-    return adaTest();
+    for (auto [id, groups, lanes, fbps] :
+         {std::array{4u, 6u, 4u, 4u}, std::array{6u, 3u, 5u, 3u}, std::array{7u, 2u, 5u, 2u}}) {
+        Fixture device{.groups = groups, .lanes = lanes, .partitions = fbps, .fault = permuted};
+        Layout observed{};
+        if (!supportedChip(ampere, id) || !discover(device, observed, id) || observed.smCount != groups * lanes * 2 ||
+            observed.mapping[0][0] != 1 || observed.subpartitions[fbps - 1] != 3 || observed.subpartitions[fbps])
+            return false;
+        const auto saved = observed;
+        ++device.partitions;
+        if (discover(device, observed, id) || observed != saved)
+            return false;
+        --device.partitions;
+        ++device.groups;
+        if (discover(device, observed, id) || observed != saved)
+            return false;
+    }
+    return !supportedChip(ampere, 0) && !supportedChip(ampere, 3) && adaTest();
 }
 
 template <Word Groups> int scan(bool list, std::optional<Word> wanted) {
@@ -271,7 +289,7 @@ template <Word Groups> int scan(bool list, std::optional<Word> wanted) {
                         readChip(device, architecture, implementation) &&
                         (Groups == adaGroups ? adaChip(architecture, implementation)
                                              : supportedChip(architecture, implementation)) &&
-                        discover(device, layout);
+                        discover(device, layout, implementation);
         if (!device.close())
             return 1;
         if (list) {
@@ -289,7 +307,7 @@ template <Word Groups> int scan(bool list, std::optional<Word> wanted) {
     if (list)
         return 0;
     if (!selected) {
-        std::fprintf(stderr, "No compatible %s layout. Check --list.\n", Groups == adaGroups ? "Ada" : "GA102");
+        std::fprintf(stderr, "No compatible %s layout. Check --list.\n", Groups == adaGroups ? "Ada" : "GA10x");
         return 1;
     }
     print(*selected, chip);

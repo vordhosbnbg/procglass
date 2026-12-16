@@ -8,7 +8,7 @@ namespace procglass::windows::detail::direct {
 namespace {
 namespace fs = std::filesystem;
 
-struct Ga102Model {
+struct Ga10xModel {
     static constexpr Word groups = topology::maxGpcs;
     using Output = Profile;
     static constexpr auto& fixed = assembly::seed::fixed;
@@ -18,7 +18,7 @@ struct Ga102Model {
         return profile.wellFormed() && (layout != topology::expectedLayout || profile.matchesReference());
     }
 };
-using Assembler = assembly::Assembler<Ga102Model>;
+using Assembler = assembly::Assembler<Ga10xModel>;
 
 // Single-entry, per-user cache. Bind DPAPI to the precise supported identity
 // and layout, never to a transient LUID. The session checks both again on every open.
@@ -27,7 +27,7 @@ static_assert(std::has_unique_object_representations_v<Profile> && std::is_trivi
               sizeof(Profile) < cacheLimit - 4096 && std::has_unique_object_representations_v<topology::Layout>);
 
 std::string cacheKey(const Target& target) {
-    std::string key("ProcGlass/GA102/v3/");
+    std::string key("ProcGlass/GA10x/v4/");
     // Serialize the fields individually so that neither ABI padding nor a
     // transient OS identifier participates in the key.
     const auto add = [&](const auto& value) {
@@ -109,8 +109,8 @@ bool compatible(const Target& target) {
     return target.driver && target.device && target.uuid.back() == 0 &&
            std::string_view(target.uuid.data()).starts_with("GPU-") && target.bios.front() && target.bios.back() == 0 &&
            topology::supportedChip(target.architecture, target.implementation) && target.smMHz && target.memoryMHz &&
-           topology::valid(target.layout) && target.cores == target.layout.smCount * 128 &&
-           target.busWidth == 32 * partitions;
+           topology::valid(target.layout) && topology::fits(target.layout, target.implementation) &&
+           target.cores == target.layout.smCount * 128 && target.busWidth == 32 * partitions;
 }
 
 bool identify(Device& device, std::uint64_t luid, std::string_view adapterId, Target& target) {
@@ -130,7 +130,7 @@ bool identify(Device& device, std::uint64_t luid, std::string_view adapterId, Ta
         return false;
     if (!topology::readChip(device, candidate.architecture, candidate.implementation) ||
         !topology::supportedChip(candidate.architecture, candidate.implementation) ||
-        !topology::discover(device, candidate.layout) || !compatible(candidate))
+        !topology::discover(device, candidate.layout, candidate.implementation) || !compatible(candidate))
         return false;
     target = candidate;
     return true;

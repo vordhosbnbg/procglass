@@ -26,7 +26,7 @@ template <Word Groups> struct PhysicalLayout {
     bool operator==(const PhysicalLayout&) const = default;
 };
 
-// Keep the cached and live GA102 type at its original size. Wider
+// Keep the cached and live GA10x type at its original size. Wider
 // layouts are confined to offline diagnostics.
 using Layout = PhysicalLayout<maxGpcs>;
 
@@ -49,10 +49,34 @@ template <class Transport> bool read(Transport& device, Query& q) {
            q.fields == fields; // Also checks the RM result in fields[4].
 }
 
-// Only this implementation has a reviewed template and packet format.
+// These implementations share the GA102 HWPM target, including the
+// six-slot spacing of the two SM sweeps even on narrower GPCs.
 constexpr Word ampere = 0x170, ga102Implementation = 2;
-inline bool supportedChip(Word architecture, Word implementation) {
-    return architecture == ampere && implementation == ga102Implementation;
+struct Limits {
+    Word groups, tpcs, fbps;
+};
+constexpr Limits limits(Word implementation) {
+    switch (implementation) {
+    case ga102Implementation:
+        return {maxGpcs, maxTpcs, maxFbps};
+    case 4: // GA104
+        return {6, 4, 4};
+    case 6: // GA106
+        return {3, 5, 3};
+    case 7: // GA107
+        return {2, 6, 2};
+    default:
+        return {};
+    }
+}
+constexpr bool supportedChip(Word architecture, Word implementation) {
+    return architecture == ampere && limits(implementation).groups != 0;
+}
+
+inline bool fits(const Layout& layout, Word implementation) {
+    const auto chip = limits(implementation);
+    return chip.groups && layout.gpcs < (1u << chip.groups) && layout.fbps < (1u << chip.fbps) &&
+           std::ranges::all_of(layout.tpcs, [&](Word mask) { return std::popcount(mask) <= int(chip.tpcs); });
 }
 template <class Transport> bool readChip(Transport& device, Word& architecture, Word& implementation) {
     auto chip = query(0x20801701, 16); // NV2080_CTRL_CMD_MC_GET_ARCH_INFO
@@ -105,7 +129,8 @@ template <class Transport, size_t N> bool readGroupMap(Transport& device, Word a
     return !remaining;
 }
 
-template <class Transport, Word Groups> bool graphics(Transport& device, PhysicalLayout<Groups>& layout) {
+template <class Transport, Word Groups>
+bool graphics(Transport& device, PhysicalLayout<Groups>& layout, Word implementation = ga102Implementation) {
     auto gr = query(grInfo, 528);
     if (!info(device, gr, std::array{0x14u, 0x17u, 0x20u}) || gr.payload[6] != smsPerTpc)
         return false;
@@ -113,8 +138,10 @@ template <class Transport, Word Groups> bool graphics(Transport& device, Physica
     if (!groups || groups > Groups || !lanes || lanes > maxTpcs)
         return false;
     if constexpr (Groups == maxGpcs) {
-        // Live and cached profiles require the exact reviewed geometry.
-        if (groups != maxGpcs || lanes != maxTpcs)
+        // The driver describes the addressable slots. Fused-off TPCs can
+        // leave holes, so check the enabled population separately in fits().
+        const auto chip = limits(implementation);
+        if (groups != chip.groups || (implementation == ga102Implementation && lanes != maxTpcs))
             return false;
     }
     auto gpc = query(gpcMask, 24);
@@ -213,10 +240,14 @@ template <Word Groups> bool valid(const PhysicalLayout<Groups>& layout) {
     return true;
 }
 
-template <class Transport, Word Groups> bool discover(Transport& device, PhysicalLayout<Groups>& result) {
+template <class Transport, Word Groups>
+bool discover(Transport& device, PhysicalLayout<Groups>& result, Word implementation = ga102Implementation) {
     PhysicalLayout<Groups> layout{};
-    if (!graphics(device, layout) || !memory(device, layout) || !valid(layout))
+    if (!graphics(device, layout, implementation) || !memory(device, layout) || !valid(layout))
         return false;
+    if constexpr (Groups == maxGpcs)
+        if (!fits(layout, implementation))
+            return false;
     result = layout;
     return true;
 }

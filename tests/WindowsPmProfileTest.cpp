@@ -3,6 +3,7 @@
 #include "collect/windows/Recorder.hpp"
 #include "collect/windows/WddmClients.hpp"
 
+#include "WindowsPmReport.hpp"
 #include "collect/windows/NvidiaDirectProfile.hpp"
 
 #include <fstream>
@@ -110,6 +111,51 @@ bool alternatives(Target target, const Profile& reference, const fs::path& path)
     --target.cores;
     target.busWidth += 32;
     return resolveProfile(target, path, other) == ProfileSource::rejected;
+}
+
+// Exercise production validation, assembly, cache replacement and decoding.
+// Report the actual settings and batches by digest for an independent expansion.
+bool amperePrograms(const fs::path& path) {
+    struct Case {
+        Word implementation;
+        std::array<Word, 7> tpcs;
+        std::array<Word, 6> memory;
+    };
+    for (const auto& test : {Case{4, {15, 15, 15, 15, 15, 15}, {3, 3, 3, 3}},
+                             Case{4, {15, 7, 0, 15, 13, 15}, {3, 0, 3, 2}}, Case{6, {31, 31, 31}, {3, 3, 3}},
+                             Case{6, {31, 27, 31}, {3, 3}}, Case{7, {31, 31}, {3, 3}}, Case{7, {30, 29}, {1, 3}}}) {
+        Target target{1, 2, 3, 4, 5, 6, 0, {"GPU-test"}, {"bios"}, 0x170, test.implementation, 0, 1750, 7000};
+        auto& layout = target.layout;
+        layout.tpcs = test.tpcs;
+        layout.subpartitions = test.memory;
+        for (Word g = 0; g < test.tpcs.size(); ++g) {
+            if (test.tpcs[g])
+                layout.gpcs |= 1u << g;
+            for (int i = 0; i < 2 * std::popcount(test.tpcs[g]); ++i)
+                layout.mapping[layout.smCount++] = {g, static_cast<Word>(i / 2)};
+        }
+        for (Word g = 0; g < test.memory.size(); ++g) {
+            if (test.memory[g]) {
+                layout.fbps |= 1u << g;
+                layout.fbpas[g] = 1;
+            }
+            target.busWidth += 32 * std::popcount(test.memory[g]);
+        }
+        target.cores = 128 * layout.smCount;
+        Profile output;
+        if (resolveProfile(target, path, output) != ProfileSource::generated || !saveProfile(target, path, output) ||
+            resolveProfile(target, path, output) != ProfileSource::cached || !decodeLayout(target) || !report(output))
+            return false;
+        // A cached program cannot authorize a different chip or invalid clock.
+        target.implementation = 0;
+        if (resolveProfile(target, path, output) != ProfileSource::rejected)
+            return false;
+        target.implementation = test.implementation;
+        target.smMHz = 0;
+        if (resolveProfile(target, path, output) != ProfileSource::rejected)
+            return false;
+    }
+    return true;
 }
 
 bool offline(const fs::path& path) {
@@ -221,7 +267,10 @@ int main(int argc, char** argv) {
     if (!fs::create_directory(root))
         return 1;
     const auto path = root / "profile.bin";
-    const bool success = argc == 1 ? offline(path) : argc == 2 && std::string_view(argv[1]) == "--live" && live(path);
+    const bool success = argc == 1 ? offline(path)
+                         : argc == 2 && std::string_view(argv[1]) == "--ampere"
+                             ? amperePrograms(path)
+                             : argc == 2 && std::string_view(argv[1]) == "--live" && live(path);
     std::error_code error;
     fs::remove(path, error);
     return success && fs::remove(root, error) ? 0 : 1;

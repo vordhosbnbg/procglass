@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(ProcGlass VERSION 0.18.30 LANGUAGES C CXX)
+project(ProcGlass VERSION 0.18.31 LANGUAGES C CXX)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 option(PROCGLASS_BUILD_APP "Build the executable and its desktop dependencies" ON)
@@ -383,7 +383,7 @@ if(BUILD_TESTING)
 
             if(windowsGenerated)
                 add_executable(procglass_windows_pm_profile_test tests/WindowsPmProfileTest.cpp)
-                target_link_libraries(procglass_windows_pm_profile_test PRIVATE procglass_windows)
+                target_link_libraries(procglass_windows_pm_profile_test PRIVATE procglass_windows bcrypt)
                 target_include_directories(procglass_windows_pm_profile_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/direct")
                 target_compile_definitions(procglass_windows_pm_profile_test PRIVATE PROCGLASS_DIRECT_PROFILE=1)
                 configureProcGlassTarget(procglass_windows_pm_profile_test)
@@ -403,6 +403,8 @@ if(BUILD_TESTING)
                         configureProcGlassTarget(procglass_windows_ada_replay_test)
                         add_test(NAME windows.pm-ada-replay COMMAND procglass_windows_ada_replay_test)
                     endif()
+                    add_test(NAME windows.pm-ampere COMMAND Python3::Interpreter -I -B
+                        "${PROJECT_SOURCE_DIR}/tests/WindowsPmAmpereTest.py" $<TARGET_FILE:procglass_windows_pm_profile_test>)
                     add_test(NAME windows.pm-ga102 COMMAND Python3::Interpreter -I -B
                         "${PROJECT_SOURCE_DIR}/tests/WindowsPmScheduleTest.py")
                 endif()

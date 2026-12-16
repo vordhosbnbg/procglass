@@ -281,7 +281,8 @@ void SettingsDialog::draw(float size, Appearance& appearance, double now, Worklo
 #endif
 #ifdef PROCGLASS_WINDOWS_GENERATED
         ImGui::TextDisabled("Direct driver · Generated profile");
-        ImGui::SetItemTooltip("GA102 · Experimental on other boards and drivers. ProcGlass checks the layout and "
+        ImGui::SetItemTooltip("GA102, GA104, GA106 and GA107. Experimental outside the tested RTX 3080 Ti. ProcGlass "
+                              "validates the layout and "
                               "reuses an encrypted local profile after the first valid sample.");
 #elif defined(PROCGLASS_WINDOWS_DIRECT)
         ImGui::TextDisabled("Direct driver · RTX 3080 Ti · 616.64");

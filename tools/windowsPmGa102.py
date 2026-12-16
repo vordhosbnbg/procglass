@@ -154,7 +154,7 @@ def counterSeed(chip="GA102"):
     # Physical unit bases in 512-byte blocks. System lanes follow the
     # domain traversal, independent of the enabled graphics/memory masks.
     family = targets.get(chip)
-    if chip == "GA102":
+    if chip in ("GA102", "GA104", "GA106", "GA107"):
         lanes = (0, 1, 2, 13, 14, 17, 18, 20, 19, 15, 16)
     elif family == "ad102":
         # Domain 10 covers three lanes, domain 11 is absent, and the

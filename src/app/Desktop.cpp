@@ -79,6 +79,7 @@ std::optional<bool> askNvidiaProfile(SDL_Window* parent) {
         parent,
         "ProcGlass · NVIDIA performance counters",
         "Measure GPU execution and memory bandwidth every 100 ms on a compatible NVIDIA GPU?\n\n"
+        "Experimental outside the tested RTX 3080 Ti and driver 616.64. "
         "ProcGlass will generate and validate a profile, then save an encrypted copy on this PC for future runs.\n\n"
         "Select one compatible GPU chart. Counters require driver permission, reserve the profiler and increase idle "
         "power. "
