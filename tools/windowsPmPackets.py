@@ -11,10 +11,11 @@ from typing import NamedTuple
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from windowsPmCalibration import compare
+from windowsPmCalibration import compare, compareSamples, directStart
 from windowsPmWorkers import checkSamples, records
 
 archive = Path(__file__).resolve().parents[1] / "docs/performance/windows-nvidia-packets-0.18.1.zip"
+directArchive = archive.with_name("windows-nvidia-direct-0.18.3.zip")
 packet = struct.Struct("<8I")
 timeTag = 0x0E00FF
 smTags = {0x0A0100 + group * 32 + lane for group in range(7) for lane in range(2, 14)
@@ -114,13 +115,54 @@ def verify(data, clockLog, pm):
     return drift, errors
 
 
+def verifyDirect(data, clockLog, pm, worker):
+    """Compare raw WDDM packets with a separate clock reader and CUDA worker."""
+    luid, hz, origin = directStart(pm)
+    if (luid <= 0 or (luid, 1, hz, origin) != (worker["luid"], worker["mask"], worker["qpcHz"], worker["origin"])
+            or worker["hardware"]["pci"].lower() != "0000:03:00.0"):
+        raise ValueError("Different capture or device")
+    acquired, = records(pm, "acquired")
+    buffers, = records(pm, "ring_bytes")
+    size, = records(pm, "available")
+    released, = records(pm, "released")
+    stopped, = records(pm, "stopped")
+    if (acquired != dict(acquired="1", partial="0", credits="256")
+            or buffers != dict(ring_bytes="4194304", status_bytes="4096", channel="0")
+            or size != dict(available=str(len(data)), expected=str(len(data)))
+            or released != dict(released="1", closed="1")):
+        raise ValueError("Incomplete direct capture or teardown")
+    triggers = decode(data)
+    times = mapClocks(triggers, clockLog, dict(luid=str(luid), qpc_hz=hz))
+    count, warmStart, warmEnd = worker["warmup"]
+    stop = int(stopped["stopped"]) * 10**9 // hz
+    if (abs(times[0] - origin - periodNs) > 1_000_000 or not times[-1] <= stop < times[-1] + periodNs
+            or count <= 0 or not origin <= warmStart < warmEnd < times[9]):
+        raise ValueError("Unpaired start, stop or warm-up")
+    # Never use the first trigger's counts or the time that the buffer was read.
+    samples = []
+    for begin, end, trigger in zip(times[:-1], times[1:], triggers[1:], strict=True):
+        if abs(end - begin - periodNs) > 1_000_000:
+            raise ValueError("Discontinuous direct clock")
+        samples.append(dict(begin_ns=begin, end_ns=end, instructions=trigger.instructions, bytes=trigger.dramBytes))
+    print(f"direct_intervals={len(samples)} first_offset_ns={times[0] - origin - periodNs}")
+    return compareSamples(samples, worker)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("archive", nargs="?", type=Path, default=archive)
+    parser.add_argument("archive", nargs="?", type=Path)
+    parser.add_argument("--direct", action="store_true", help="replay the driver-only captures")
     options = parser.parse_args()
-    with ZipFile(options.archive) as logs:
-        for run in ("f", "g"):
+    with ZipFile(options.archive or (directArchive if options.direct else archive)) as logs:
+        runs = ("release", "debug") if options.direct else ("f", "g")
+        for run in runs:
             print(f"capture={run}")
             pm = logs.read(run + "-pm.txt").decode()
-            verify(logs.read(run + ".bin"), logs.read(run + "-d3d.log").decode(), pm)
-            compare(pm, json.loads(logs.read(run + "-worker.json")))
+            data = logs.read(run + ".bin")
+            clock = logs.read(run + "-d3d.log").decode()
+            worker = json.loads(logs.read(run + "-worker.json"))
+            if options.direct:
+                verifyDirect(data, clock, pm, worker)
+            else:
+                verify(data, clock, pm)
+                compare(pm, worker)

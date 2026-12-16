@@ -18,6 +18,8 @@ Can a Windows build with only the installed driver maintain the two 100 ms devic
 
 **2026-12-16 · 0.18.2.** [Direct profiling lease](performance/windows-nvidia-direct.md#direct-lease-experiment) verified on the same board and driver without CUDA, CUPTI or NVPerf. MSVC Release reproduced ordinary denial, partial cleanup, elevated binding, exclusion of a second process and successful reacquisition. MSVC headless Debug and Release passed 27/27 each. Buffer ownership, live counts, recovery, five-minute qualification and costs remain open.
 
+**2026-12-16 · 0.18.3.** [Direct sampling and replay](performance/windows-nvidia-direct.md#direct-six-second-captures) succeeded with a private board-specific profile prepared from the reference diagnostic. MSVC Release and Debug each acquired 60 GPU triggers independently of CUPTI and NVPerf at runtime. All 118 complete intervals measured 100 ms and all 80 worker commands fit. Headless MSVC Debug and Release passed 27/27 each, Windows Clang Debug and Release 26/26 each and Python 55/55. Five-minute delivery, overflow and sleep recovery, costs and desktop fallback remain open.
+
 **Implementation goal · Windows workload attribution and diagnostics (R-080 through R-084)**
 
 After a spike on Windows 11 x64, a user can select the recorded interval, identify the responsible jobs and workers where the evidence allows, and see which activity the recorder could not attribute. Implement R-080 through R-084 in priority order. Keep ordinary monitoring usable without elevation, tracing or a background service. Follow the [platform capture decision](architecture/0004-platform-capture.md) and keep [Event Tracing for Windows (ETW) optional](architecture/0005-windows-optional-tracing.md).

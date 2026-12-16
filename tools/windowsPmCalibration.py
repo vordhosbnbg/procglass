@@ -1,4 +1,4 @@
-"""Independent SM 8.6 arithmetic and streaming loads for the Windows CUPTI probe."""
+"""Independent SM 8.6 arithmetic and streaming loads for the Windows PM probes."""
 
 import argparse
 from contextlib import ExitStack
@@ -188,7 +188,19 @@ def commands(stack, binary, ordinal):
     return luid.value, mask.value, issue, hardware, status
 
 
-def trial(pm, worker, ordinal):
+def directStart(pm):
+    device, = records(pm, "device")
+    start, = records(pm, "started")
+    if (device["device"], device["subsystem"], device["driver"]) != ("2208", "39673842", "0020000000100680"):
+        raise ValueError("Unexpected direct PM adapter")
+    hz = int(start["qpc_hz"])
+    first, last = int(start["started"]), int(start["qpc_end"])
+    if hz <= 0 or first <= 0 or not 0 <= (last - first) * 1000 <= hz:
+        raise ValueError("Invalid direct start bracket")
+    return int(device["luid"], 16), hz, (first + last) * 10**9 // (2 * hz)
+
+
+def trial(pm, worker, ordinal, direct=False):
     if pm.exists():
         raise ValueError("Start the worker before sampling with fresh output paths")
     binary, sass = assemble()
@@ -199,15 +211,27 @@ def trial(pm, worker, ordinal):
         limit = time.monotonic() + 60
         while time.monotonic() < limit:
             header = pm.read_text(encoding="utf-8-sig") if pm.exists() else ""
-            if len(records(header, "clock")) >= 2:
+            if (direct and records(header, "started")) or (not direct and len(records(header, "clock")) >= 2):
                 break
             time.sleep(.025)
         else:
             raise TimeoutError("Missing sampler start")
-        device, = records(header, "luid")
-        if (luid, mask) != (int(device["luid"]), int(device["node_mask"])):
-            raise ValueError("Device mismatch")
-        origin = int(records(header, "clock")[1]["cupti_ns"])
+        extra = {}
+        if direct:
+            adapter, hz, origin = directStart(header)
+            if (luid, mask) != (adapter, 1) or hardware["pci"].lower() != "0000:03:00.0":
+                raise ValueError("Direct PM device mismatch")
+            warm = []
+            while time.perf_counter_ns() < origin + 750_000_000:
+                warm.append(issue("mixed"))
+            if not warm or warm[-1][1] >= origin + 1_000_000_000:
+                raise ValueError("Invalid warm-up window")
+            extra = dict(qpcHz=hz, warmup=[len(warm), warm[0][0], warm[-1][1]])
+        else:
+            device, = records(header, "luid")
+            if (luid, mask) != (int(device["luid"]), int(device["node_mask"])):
+                raise ValueError("Device mismatch")
+            origin = int(records(header, "clock")[1]["cupti_ns"])
         rows = []
         for i, action in enumerate(list(actions) * 10):
             target = origin + 1_010_000_000 + i * 100_000_000
@@ -216,7 +240,7 @@ def trial(pm, worker, ordinal):
                 raise ValueError("Missed worker deadline")
             rows.append([action, *issue(action), *status()])
         json.dump(dict(luid=luid, mask=mask, origin=origin, hardware=hardware, sass=sass, rows=rows,
-                       sha256=hashlib.sha256(binary).hexdigest()), file)
+                       sha256=hashlib.sha256(binary).hexdigest(), **extra), file)
 
 
 def compare(pm, worker):
@@ -229,7 +253,11 @@ def compare(pm, worker):
     if (adapter["pci"].lower() != hardware["pci"].lower() or "name=NVIDIA GeForce RTX 3080 Ti " not in pm
             or records(pm, "chip") != [{"chip": "GA102"}]):
         raise ValueError("Unexpected adapter")
-    peak = peaks(hardware)
+    return compareSamples(samples, worker)
+
+
+def compareSamples(samples, worker):
+    peak = peaks(worker["hardware"])
     counts = instructionCounts(worker["sass"])
     print("instructions/thread", counts)
     groups = {action: [] for action in actions}
@@ -268,9 +296,11 @@ if __name__ == "__main__":
     parser.add_argument("pm", type=Path)
     parser.add_argument("worker", type=Path)
     parser.add_argument("--device", type=int, default=0)
-    parser.add_argument("--replay", action="store_true")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--replay", action="store_true")
+    modes.add_argument("--direct", action="store_true", help="synchronize with the standalone WDDM probe")
     options = parser.parse_args()
     if options.replay:
         compare(options.pm.read_text(encoding="utf-8-sig"), json.loads(options.worker.read_text(encoding="utf-8")))
     else:
-        trial(options.pm, options.worker, options.device)
+        trial(options.pm, options.worker, options.device, options.direct)

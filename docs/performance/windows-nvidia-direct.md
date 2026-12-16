@@ -1,8 +1,8 @@
 # Direct NVIDIA counters on Windows
 
-2026-12-16 · R-095 · ProcGlass 0.18.1 · Windows 11 Pro x64 build 26200 · one GeForce RTX 3080 Ti (GA102) at PCI `0000:03:00.0` · WDDM driver 616.64
+2026-12-16 · R-095 · ProcGlass 0.18.1–0.18.3 · Windows 11 Pro x64 build 26200 · one GeForce RTX 3080 Ti (GA102) at PCI `0000:03:00.0` · WDDM driver 616.64
 
-**We can acquire a profiling lease, decode archived counters and place their timestamps on the Windows timeline without the NVIDIA profiler SDK.** The original paired captures used CUPTI for live sampling. The [optional Windows collector](windows.md#optional-windows-nvidia-recorder), packages, permissions and one-second process engine estimates are unchanged.
+**The standalone Windows probe can acquire both 100 ms device counters directly, without loading CUPTI or NVPerf.** The [live results](#direct-six-second-captures) require a private, version-pinned profile prepared once from the SDK reference on this board. The [optional Windows collector](windows.md#optional-windows-nvidia-recorder), packages, permissions and one-second process engine estimates are unchanged.
 
 ## What the installed driver exposes
 
@@ -82,9 +82,42 @@ The probe matches a single hardware adapter by vendor, device, subsystem, revisi
 
 The Release executable had 58 imports across 11 DLLs and no delay imports (PE evidence `ev_4fc93df2336f7752a6f41a3ae99f54a6de54c23296689878c43889b96a052e5e`). An independent module snapshot during the hold also showed no CUDA, CUPTI, NVPerf or NVML library. The simulated transport tests each failed acquisition and release step, reverse cleanup, repeated close and partial destruction. The native tests used MSVC Release. Debug and Release each passed 27/27 headless CTests.
 
+## Direct six-second captures
+
+2026-12-16 · 0.18.3 · **MSVC Release and Debug each captured 60 real GPU triggers through WDDM.** The first boundary has no trusted start. Each remaining pair was exactly 100,000,000 GPU ns apart. The probe stopped the counters, drained 178,560 bytes, checked for overflow, acknowledged the bytes, unbound the resources and released both mappings. It wrote the copied buffer after teardown. These batch runs do not measure live update latency.
+
+### Requirements and boundaries
+
+* This is a local hardware experiment. The ordinary build supports `--buffers` for a mapping and empty-stream check. Live sampling requires a separate build with the approved private profile, the matching physical GPU, PCI address, video BIOS and driver, and counter permission. NVML checks the board identity. The desktop and installer never use the profile.
+* To prepare the profile once, we observed our own reference diagnostic configuring the two selected device counters via CUPTI 13.4.58. Two independent captures of the PM configuration were byte-identical. We inspected driver results on a third run. Two optional, all-or-none batches received [insufficient permissions](https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/615.71.09/src/common/sdk/nvidia/inc/nvstatuscodes.h) even in the reference tool. A focused trace confirmed the reference still completed 60 triggers. We excluded both rejected batches entirely. Full debugger traces disturbed stop timing and were used only to inspect setup and cleanup.
+* The remaining 60 batches cover setup, credits, start, stop and reset. The build pins the local profile by SHA-256. It contains the original board identity and only the selected performance monitor settings. It is excluded from Git. The probe cannot accept new settings at runtime. NVIDIA's [PM interface](https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/615.71.09/src/common/sdk/nvidia/inc/ctrl/ctrlb0cc/ctrlb0ccprofiler.h) validates these operations against held reservations. A failed operation aborts the capture. No power controls or driver policy changes are required.
+* Windows owns the two backing allocations. The probe [creates](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dkmthk/nf-d3dkmthk-d3dkmtcreateallocation2), [makes resident](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dkmthk/nf-d3dkmthk-d3dkmtmakeresident) and [maps](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dkmthk/nf-d3dkmthk-d3dkmtlock2) them using a fresh device. It checks channel zero, the exact stream address, a 4 MiB ring and a 4 KiB status page before use. Detaching before explicit unbinding made the later unbind fail with resource manager status `3f`. Unbinding first gave clean teardown and repeated acquisition.
+* An ordinary run failed at profiler creation. The build without the local profile rejected capture before opening a device. CMake rejected a different profile. Release PE evidence `ev_a9c936986350bc05a17cb6c80d57314c713ccdab91522cf98041712e456092bb` contained 73 imports across 11 DLLs and no delay imports. During both live runs the sampler's module snapshots contained NVML and no CUDA, CUPTI or NVPerf DLLs. A separate CUDA process generated work.
+
+### Run and replay
+
+From an MSVC developer shell on the qualified host, use a separate build tree and a fresh output filename. The private file must already exist. The app does not load it.
+
+```powershell
+$profile = (Resolve-Path build/direct-nvidia/ga102-616.64-accepted.inc).Path
+cmake --preset windows-msvc-headless -B build/pm-direct "-DPROCGLASS_WINDOWS_PM_PROFILE:FILEPATH=$profile"
+cmake --build build/pm-direct --config Release --target procglass_windows_pm_direct
+& build/pm-direct/Release/procglass_windows_pm_direct.exe --capture build/pm-test.bin
+```
+
+The [paired results](windows-nvidia-direct-0.18.3.zip) contain the raw buffers, diagnostic logs, D3D12 clock pairs, module names and worker records. Run `python tools/windowsPmPackets.py --direct` or `python tests/WindowsPmPacketsTest.py` without any SDK or local profile. The [calibration worker](../../tools/windowsPmCalibration.py) accepts `--direct` to synchronize to the probe's QPC start bracket. The first mapped boundary was 9,915 ns (Release) and 6,529 ns (Debug) after the nominal first deadline. Each worker completed all 40 scheduled commands inside its assigned intervals. The independent [workload comparison](#workload-and-attribution-limits) yielded these median deviations after subtracting idle activity.
+
+| Workload | Release instructions | Release bytes | Debug instructions | Debug bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Arithmetic | +0.027% | +2.114% | +0.027% | +2.214% |
+| Streaming | +0.318% | +0.199% | −0.068% | +0.197% |
+| Mixed | +0.004% | +0.184% | +0.023% | +0.184% |
+
+Individual deviations reached +10.90% for streaming instructions and +10.41% for arithmetic bytes. This is a whole-device measurement. A worker that generated a burst cannot claim all activity in the interval.
+
 ## Next decision
 
-Establish a version-checked configuration, mapping ownership, stream drain, overflow detection, clock recovery after sleep and reliable teardown. Require five-minute live comparisons, ordinary fallback and R-005 costs before enabling a backend. Neither the tested driver nor the packet format establishes support for any other board or driver.
+Qualify continuous delivery, ring wrap, overflow detection, clock recovery after sleep, ordinary fallback and R-005 costs before enabling a backend. The tested board and driver are the entire supported scope of this experiment.
 
 ### Local evidence identifiers
 

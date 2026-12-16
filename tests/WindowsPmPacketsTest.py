@@ -13,7 +13,8 @@ from zipfile import ZipFile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 from windowsPmCalibration import compare
-from windowsPmPackets import archive, decode, dramTags, packet, smTags, timeTag, triggerBytes, verify
+from windowsPmPackets import (archive, decode, directArchive, dramTags, packet, smTags, timeTag, triggerBytes,
+                              verify, verifyDirect)
 
 
 class WindowsPmPacketsTest(unittest.TestCase):
@@ -44,6 +45,38 @@ class WindowsPmPacketsTest(unittest.TestCase):
         # The first trigger has no valid beginning. Its totals cannot enter the first interval.
         changed = self.changeWord(smTags, 2, 1, index=0)
         verify(changed, self.clocks, self.pm)
+
+    def testDirectCalibration(self):
+        expected = {"release": ((0.027, 2.114), (0.318, 0.199), (0.004, 0.184)),
+                    "debug": ((0.027, 2.214), (-0.068, 0.197), (0.023, 0.184))}
+        with ZipFile(directArchive) as logs:
+            for run, medians in expected.items():
+                with self.subTest(run=run):
+                    modules = logs.read(run + "-modules.log").decode("utf-8-sig").lower().splitlines()
+                    self.assertIn("procglass_windows_pm_direct.exe", modules)
+                    self.assertFalse(any(name.startswith(("cupti", "nvperf", "nvcuda")) for name in modules))
+                    result = verifyDirect(logs.read(run + ".bin"), logs.read(run + "-d3d.log").decode(),
+                                          logs.read(run + "-pm.txt").decode(),
+                                          json.loads(logs.read(run + "-worker.json")))
+                    # Check the archived measurements, never a live timing threshold.
+                    for pair, reference in zip(result.values(), medians, strict=True):
+                        self.assertEqual(tuple(round(measure[1], 3) for measure in pair), reference)
+
+    def testRejectIncompleteDirectCapture(self):
+        with ZipFile(directArchive) as logs:
+            raw = logs.read("release.bin")
+            clock = logs.read("release-d3d.log").decode()
+            pm = logs.read("release-pm.txt").decode()
+            worker = json.loads(logs.read("release-worker.json"))
+            for field in ("released", "closed", "acquired", "available", "stopped", "qpc_hz", "started"):
+                with self.subTest(field=field), self.assertRaises(ValueError):
+                    verifyDirect(raw, clock, pm.replace(field + "=", field + "=9", 1), worker)
+            with self.assertRaises(ValueError):
+                verifyDirect(raw, clock, pm, json.loads(logs.read("debug-worker.json")))
+            with self.assertRaises(ValueError):
+                verifyDirect(raw, logs.read("debug-d3d.log").decode(), pm, worker)
+            with self.assertRaises(ValueError):
+                verifyDirect(raw, clock, pm, dict(worker, warmup=[1, worker["origin"], worker["origin"] + 10**9]))
 
     def changeWord(self, tags, word, delta, index=1):
         changed = bytearray(self.raw)

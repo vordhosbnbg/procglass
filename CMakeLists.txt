@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(ProcGlass VERSION 0.18.2 LANGUAGES C CXX)
+project(ProcGlass VERSION 0.18.3 LANGUAGES C CXX)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 option(PROCGLASS_BUILD_APP "Build the executable and its desktop dependencies" ON)
@@ -330,6 +330,20 @@ if(BUILD_TESTING)
             target_link_libraries(procglass_windows_pm_direct PRIVATE dxgi gdi32)
             configureProcGlassTarget(procglass_windows_pm_direct)
             add_test(NAME windows.pm-lease COMMAND procglass_windows_pm_direct --self-test)
+            set(PROCGLASS_WINDOWS_PM_PROFILE "" CACHE FILEPATH "Optional local GA102 profile for the direct test only")
+            if(PROCGLASS_WINDOWS_PM_PROFILE)
+                set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROCGLASS_WINDOWS_PM_PROFILE}")
+                file(READ "${PROCGLASS_WINDOWS_PM_PROFILE}" directProfile LIMIT 150000)
+                string(SHA256 directDigest "${directProfile}")
+                if(NOT directDigest STREQUAL "92faa2112e60ea17c2b59ac79e7771b2d936fdb1db920fddba83dd92dd5bab0a")
+                    message(FATAL_ERROR "Unrecognized Windows NVIDIA counter profile")
+                endif()
+                file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/direct/WindowsCounterProfile.inc"
+                    CONTENT "${directProfile}" @ONLY)
+                unset(directProfile)
+                target_include_directories(procglass_windows_pm_direct PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/direct")
+                target_compile_definitions(procglass_windows_pm_direct PRIVATE PROCGLASS_DIRECT_PROFILE=1)
+            endif()
 
             # The opt-in permission check uses the host's CUDA and CUPTI SDKs.
             add_executable(procglass_windows_pm_support EXCLUDE_FROM_ALL tools/windowsPmSupport.cpp)
