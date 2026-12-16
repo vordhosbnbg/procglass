@@ -122,7 +122,7 @@ def main():
     parser.add_argument("probe", type=Path)
     parser.add_argument("root", type=Path)
     parser.add_argument("--quick", action="store_true")
-    parser.add_argument("--nvidia", action="store_true", help="require an active Windows CUPTI session in each probe")
+    parser.add_argument("--nvidia", action="store_true", help="require an active Windows NVIDIA session in each probe")
     parser.add_argument("--modes", nargs="+", choices=modes, default=modes)
     parser.add_argument("--reverse", action="store_true")
     args = parser.parse_args()

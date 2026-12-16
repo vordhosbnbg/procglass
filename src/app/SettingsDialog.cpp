@@ -251,17 +251,20 @@ void SettingsDialog::draw(float size, Appearance& appearance, double now, Worklo
             "Off uses 500 ms. Faster sampling captures shorter bursts and uses more CPU and memory. "
             "History stays available when switching. Restart at 500 ms to release the extra capacity.");
     }
-#if defined(__linux__) || defined(PROCGLASS_WINDOWS_CUPTI)
+#if defined(__linux__) || defined(PROCGLASS_WINDOWS_NVIDIA)
     if (capture.mode != WorkloadCaptureMode::replay) {
         if (checkbox("NVIDIA performance counters", preferences.nvidiaCounters))
             preferencesChanged_ = true;
-#ifdef PROCGLASS_WINDOWS_CUPTI
+#ifdef PROCGLASS_WINDOWS_NVIDIA
         ImGui::SetItemTooltip("Select one supported RTX 3080 Ti GPU chart. Device execution and DRAM bandwidth "
-                              "require local CUPTI and counter access. Reserves the profiler and increases idle power. "
+                              "require counter access on this build. Reserves the profiler and increases idle power. "
                               "Turn off to release it. Toggle off and on to retry.");
 #else
         ImGui::SetItemTooltip("Measure execution and memory bandwidth every 100 ms on a supported GPU. "
                               "Reserves the profiler and can increase idle power. Turn off to release it.");
+#endif
+#ifdef PROCGLASS_WINDOWS_DIRECT
+        ImGui::TextDisabled("Direct driver · RTX 3080 Ti · 616.64");
 #endif
         const char* status = !preferences.nvidiaCounters ? "Off · Standard GPU readings"
                              : nvidiaActive              ? "Active at 100 ms · Higher idle power"

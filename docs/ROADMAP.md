@@ -26,6 +26,8 @@ Can a Windows build with only the installed driver maintain the two 100 ms devic
 
 **2026-12-16 · 0.18.6.** [Clocked packet decoding](performance/windows-nvidia-direct.md#mapping-triggers-to-history) passed 3,000 synthetic intervals with byte splits, clock drift and zero C++ allocations. MSVC headless Debug and Release passed 27/27 each, Clang headless Debug and Release 26/26 each. Native desktop integration and shared Linux validation remain open.
 
+**2026-12-16 · 0.18.7.** [Local desktop integration](performance/windows-nvidia-direct.md#desktop-build) passed ordinary denial, contention, toggle, isolated Vulkan reopen, 3,096 updates without reader skips and S3 with retained pins and fresh counters. The direct MSVC desktop passed 37/37 in both Debug and Release, direct MSVC headless Debug 27/27 and the CUPTI Release desktop 37/37. Standard Windows Clang desktop Debug passed 36/36, Release 37/37, MSVC package Release 37/37. The profile stays private and opt-in. R-005 costs and shared Linux validation remain open.
+
 **Implementation goal · Windows workload attribution and diagnostics (R-080 through R-084)**
 
 After a spike on Windows 11 x64, a user can select the recorded interval, identify the responsible jobs and workers where the evidence allows, and see which activity the recorder could not attribute. Implement R-080 through R-084 in priority order. Keep ordinary monitoring usable without elevation, tracing or a background service. Follow the [platform capture decision](architecture/0004-platform-capture.md) and keep [Event Tracing for Windows (ETW) optional](architecture/0005-windows-optional-tracing.md).

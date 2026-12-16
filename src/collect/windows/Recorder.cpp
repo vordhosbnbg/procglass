@@ -11,7 +11,7 @@
 #include "collect/windows/ProcessScan.hpp"
 #include "collect/windows/WddmClients.hpp"
 
-#ifdef PROCGLASS_WINDOWS_CUPTI
+#ifdef PROCGLASS_WINDOWS_NVIDIA
 #include "collect/windows/NvidiaSession.hpp"
 #include <condition_variable>
 #include <powrprof.h>
@@ -112,7 +112,7 @@ struct Recorder::State {
     std::uint64_t timerWakes{}, gpuGeneration{};
     bool failed{};
     std::thread worker;
-#ifdef PROCGLASS_WINDOWS_CUPTI
+#ifdef PROCGLASS_WINDOWS_NVIDIA
     // Session creation and teardown can block in the driver. Only the
     // completed interval copy shares the recorder's publication lock.
     std::condition_variable profileChanged;
@@ -280,7 +280,7 @@ struct Recorder::State {
         const bool valid = remainedAwake(before, after);
         const auto at = valid ? midpoint(before, after) : after;
         std::lock_guard lock(mutex);
-#ifdef PROCGLASS_WINDOWS_CUPTI
+#ifdef PROCGLASS_WINDOWS_NVIDIA
         if (profileRequested && !suspended && lastProfileCheck && !remainedAwake(*lastProfileCheck, after))
             changeProfile(true);
         lastProfileCheck = after;
@@ -425,7 +425,7 @@ Recorder::~Recorder() {
     if (state_->worker.joinable()) {
         state_->step.store(0);
         SetEvent(state_->control.get());
-#ifdef PROCGLASS_WINDOWS_CUPTI
+#ifdef PROCGLASS_WINDOWS_NVIDIA
         if (state_->profiler.joinable()) {
             {
                 std::lock_guard lock(state_->mutex);
@@ -446,7 +446,7 @@ void* Recorder::notification() const {
 RecorderStatistics Recorder::statistics() const {
     std::lock_guard lock(state_->mutex);
     auto stats = state_->stats;
-#ifdef PROCGLASS_WINDOWS_CUPTI
+#ifdef PROCGLASS_WINDOWS_NVIDIA
     stats.nvidiaActive = state_->capture.snapshot().hardware.activeCounterSlot() < GpuPercentages::capacity;
 #endif
     return stats;
@@ -468,7 +468,7 @@ void Recorder::setFastWorkloads(bool fast) {
     if (state_->work && state_->fastWorkloads.exchange(fast) != fast)
         SetEvent(state_->control.get());
 }
-#ifdef PROCGLASS_WINDOWS_CUPTI
+#ifdef PROCGLASS_WINDOWS_NVIDIA
 void Recorder::setNvidiaCounters(bool enabled) {
     std::lock_guard lock(state_->mutex);
     if (enabled == state_->profileRequested)
@@ -497,7 +497,7 @@ void Recorder::setGraphLayout(const GraphLayout& layout) {
         if (state_->work)
             state_->work->capture.endClientGeneration(state_->clock.now().boot);
     }
-#ifdef PROCGLASS_WINDOWS_CUPTI
+#ifdef PROCGLASS_WINDOWS_NVIDIA
     if (state_->profileRequested && state_->requested.gpuBusy != sources.gpuBusy)
         state_->changeProfile();
 #endif

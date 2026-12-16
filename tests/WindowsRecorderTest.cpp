@@ -205,7 +205,7 @@ int checkCadence(bool fast, bool supported, bool requireInterface) {
     starting->reset();
     return GetTickCount64() - stop >= 5000;
 }
-#ifdef PROCGLASS_WINDOWS_CUPTI
+#ifdef PROCGLASS_WINDOWS_NVIDIA
 int checkProfiler(bool expectActive, bool full) {
     auto owner = windows::Recorder::start(true, {}, {}, true);
     if (!owner || (*owner)->devices().gpus.size() != 1)
@@ -290,7 +290,7 @@ int checkProfiler(bool expectActive, bool full) {
 
 int main(int argc, char** argv) {
     const std::string_view mode = argc > 1 ? argv[1] : "";
-#ifdef PROCGLASS_WINDOWS_CUPTI
+#ifdef PROCGLASS_WINDOWS_NVIDIA
     if (argc == 2 &&
         (mode == "--require-nvidia" || mode == "--require-nvidia-fallback" || mode == "--nvidia-five-minutes"))
         return checkProfiler(mode != "--require-nvidia-fallback", mode == "--nvidia-five-minutes");

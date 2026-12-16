@@ -162,7 +162,7 @@ bool SDLCALL observeWindow(void* context, SDL_Event* event) {
 } // namespace
 
 int main(int argc, char** argv) {
-#ifdef PROCGLASS_WINDOWS_CUPTI
+#ifdef PROCGLASS_WINDOWS_NVIDIA
     if (argc > 1 && std::string_view(argv[argc - 1]) == "--nvidia") {
         --argc;
         costs::requireNvidia = true;

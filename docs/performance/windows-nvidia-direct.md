@@ -1,8 +1,8 @@
 # Direct NVIDIA counters on Windows
 
-2026-12-16 · R-095 · ProcGlass 0.18.1–0.18.6 · Windows 11 Pro x64 build 26200 · one GeForce RTX 3080 Ti (GA102) at PCI `0000:03:00.0` · WDDM driver 616.64
+2026-12-16 · R-095 · ProcGlass 0.18.1–0.18.7 · Windows 11 Pro x64 build 26200 · one GeForce RTX 3080 Ti (GA102) at PCI `0000:03:00.0` · WDDM driver 616.64
 
-**The standalone Windows probe can acquire both 100 ms device counters directly, without loading CUPTI or NVPerf.** The [live results](#direct-six-second-captures) require a private, version-pinned profile prepared once from the SDK reference on this board. The [optional Windows collector](windows.md#optional-windows-nvidia-recorder), packages, permissions and one-second process engine estimates are unchanged.
+**The [local Windows desktop](#desktop-build) and standalone probe acquire both 100 ms device counters directly, without loading CUPTI or NVPerf.** The [live results](#direct-six-second-captures) require a private, version-pinned profile prepared once from the SDK reference on this board. The [CUPTI build](windows.md#optional-windows-nvidia-recorder) remains available separately. Packages, permissions and one-second process engine estimates are unchanged.
 
 ## What the installed driver exposes
 
@@ -88,7 +88,7 @@ The Release executable had 58 imports across 11 DLLs and no delay imports (PE ev
 
 ### Requirements and boundaries
 
-* This is a local hardware experiment. The ordinary build supports `--buffers` for a mapping and empty-stream check. Live sampling requires a separate build with the approved private profile, the matching physical GPU, PCI address, video BIOS and driver, and counter permission. NVML checks the board identity. The desktop and installer never use the profile.
+* This is a local hardware experiment. The ordinary build supports `--buffers` for a mapping and empty-stream check. Live sampling requires a separate build with the approved private profile, the matching physical GPU, PCI address, video BIOS and driver, and counter permission. NVML checks the board identity. The standard desktop and installer omit the profile.
 * To prepare the profile once, we observed our own reference diagnostic configuring the two selected device counters via CUPTI 13.4.58. Two independent captures of the PM configuration were byte-identical. We inspected driver results on a third run. Two optional, all-or-none batches received [insufficient permissions](https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/615.71.09/src/common/sdk/nvidia/inc/nvstatuscodes.h) even in the reference tool. A focused trace confirmed the reference still completed 60 triggers. We excluded both rejected batches entirely. Full debugger traces disturbed stop timing and were used only to inspect setup and cleanup.
 * The remaining 60 batches cover setup, credits, start, stop and reset. The build pins the local profile by SHA-256. It contains the original board identity and only the selected performance monitor settings. It is excluded from Git. The probe cannot accept new settings at runtime. NVIDIA's [PM interface](https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/615.71.09/src/common/sdk/nvidia/inc/ctrl/ctrlb0cc/ctrlb0ccprofiler.h) validates these operations against held reservations. A failed operation aborts the capture. No power controls or driver policy changes are required.
 * Windows owns the two backing allocations. The probe [creates](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dkmthk/nf-d3dkmthk-d3dkmtcreateallocation2), [makes resident](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dkmthk/nf-d3dkmthk-d3dkmtmakeresident) and [maps](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dkmthk/nf-d3dkmthk-d3dkmtlock2) them using a fresh device. It checks channel zero, the exact stream address, a 4 MiB ring and a 4 KiB status page before use. Detaching before explicit unbinding made the later unbind fail with resource manager status `3f`. Unbinding first gave clean teardown and repeated acquisition.
@@ -96,7 +96,7 @@ The Release executable had 58 imports across 11 DLLs and no delay imports (PE ev
 
 ### Run and replay
 
-From an MSVC developer shell on the qualified host, use a separate build tree and a fresh output filename. The private file must already exist. The app does not load it.
+From an MSVC developer shell on the qualified host, use a separate build tree and a fresh output filename. The private file must already exist. The compiler embeds it in this private build.
 
 ```powershell
 $profile = (Resolve-Path build/direct-nvidia/ga102-616.64-accepted.inc).Path
@@ -148,9 +148,35 @@ With counter access, `--overflow` left the 4,194,304-byte ring unread for 145 se
 
 The [fixture](../../tests/WindowsCountersTest.cpp) split 3,001 triggers at varying byte offsets, including 2,752 + 224, and delayed each tail by 50 ms. All 3,000 intervals shared their correct edges with zero first-party C++ allocations. Duplicate or unexpected packets, skipped triggers, time jumps, sleep and excessive bracket width invalidated the session.
 
+## Desktop build
+
+0.18.7 · The private desktop and the diagnostic share the same program and lease. The [session](../../src/collect/windows/NvidiaDirectSession.cpp) requires the recorder’s selected adapter LUID, a single hardware adapter and the exact identity checks above. A D3D12 queue on that adapter supplies clock pairs without submitting rendering commands. The [session decision](../architecture/0007-windows-nvidia-sessions.md) keeps the profiler off the UI and ordinary recorder threads.
+
+From an x64 MSVC developer shell, with the original profile already present and ordinary desktop build prerequisites installed, use a dedicated local directory.
+
+```powershell
+$profile = (Resolve-Path build/direct-nvidia/ga102-616.64-accepted.inc).Path
+cmake --preset windows-msvc-package -B build/windows-msvc-direct -DPROCGLASS_WINDOWS_PACKAGE=OFF "-DPROCGLASS_WINDOWS_PM_PROFILE:FILEPATH=$profile"
+cmake --build build/windows-msvc-direct --config Release
+cmake --build build/windows-msvc-direct --config Release --target procglass_windows_scrub_probe procglass_windows_sleep_probe
+ctest --test-dir build/windows-msvc-direct -C Release --output-on-failure
+.\build\windows-msvc-direct\Release\procglass.exe
+```
+
+This executable embeds the local profile. Keep it private. The package preset supplies the desktop dependencies and static runtime. The explicit override turns packaging off. CMake rejected packaging, simultaneous CUPTI selection and an unrecognized profile. Installation omits the private executable. Standard builds leave out both optional backends. The direct build needs no CUDA or CUPTI SDK.
+
+Exit any existing instance from the tray first. Select one supported GPU chart. In **Settings**, enable **NVIDIA performance counters** beside the **Direct driver** label. The build saves `NvidiaDirectCounters` independently of the CUPTI opt-in. The initial setting is off. The switch never requests elevation. This host required counter permission. Each session drains at 50 ms deadlines to bracket 100 ms triggers despite timer jitter. Each drain has 11,904 bytes of scratch space. Denial, contention, malformed packets, overflow or a lost clock bracket end the attempt. The standard busy chart remains usable, and switching off and on requests a new baseline. Execution and bandwidth share the GPU interval. WDDM process estimates retain their own one-second observation windows.
+
+### Native checks
+
+* In the direct MSVC Release build, the [recorder test](../../tests/WindowsRecorderTest.cpp) with `--require-nvidia-fallback` completed 46 scans in four seconds both under an ordinary token and as an elevated contender. No counter intervals appeared. With access, `--require-nvidia` produced 34 and 37 updates across two sessions. A live module snapshot of the active recorder contained D3D12 and NVML and no CUDA, CUPTI or NVPerf DLL.
+* `--nvidia-five-minutes` ran with 100 ms process scans. Over 310 seconds the reader observed 3,096 updates with no skips, 3,001 retained pairs and an unchanged one-interval tray copy. A second session added 36 updates after a toggle. Retention uses elapsed time, so the interval straddling the cutoff can be present.
+* The [private Vulkan probe](../../tools/windowsScrubProbe.cpp) simulates shell notifications without changing saved preferences. At 500 ms process cadence, `smoke --nvidia` restored the 754 ms pin with both counters measured. Busy time was still in its independent startup gap.
+* The [sleep observer](../../tools/windowsSleepProbe.cpp) ran with `--observe-nvidia` using the [temporary plan and wake timer](windows.md#sleep-and-automatic-resume). Windows reported S3 from 16:21:42.337 to 16:22:17.315 UTC on 2026-12-16, with zero hibernation reads and writes. The machine woke before the timer deadline. The source was unknown. The timer was cleared, the original plan restored and the temporary plan removed. The observer measured 29,658 ms suspended. After trimming the edges, both 27,766 ms gaps were empty, and both pre-sleep pins survived. The direct 100 ms recorder resumed all 14 sources and the ordinary 500 ms control all 12. The second session was active at 10 and 26 seconds after resume, with both old and fresh intervals readable.
+
 ## Next decision
 
-Qualify sleep recovery, ordinary fallback and R-005 costs before enabling a desktop backend. The tested board and driver are the entire supported scope of this experiment.
+Measure the opt-in desktop against R-005 with the same build and profiling off. The tested board and driver are the entire supported scope of this experiment.
 
 ### Local evidence identifiers
 

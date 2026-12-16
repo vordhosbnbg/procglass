@@ -107,14 +107,14 @@ class Desktop {
 #ifdef _WIN32
     int runProbe(bool expectReopen, WindowsDesktopProbe probe) {
         probe_ = probe;
-#ifdef PROCGLASS_WINDOWS_CUPTI
+#ifdef PROCGLASS_WINDOWS_NVIDIA
         savedPreferences_.nvidiaCounters = probe.nvidiaCounters;
 #endif
         const auto result =
             runSession(!probe.cold, tray_.claimInstance(L"ProcGlass.Probe." + std::to_wstring(GetCurrentProcessId())));
         if (probe.sample && !probe.inspect)
             return result;
-#ifdef PROCGLASS_WINDOWS_CUPTI
+#ifdef PROCGLASS_WINDOWS_NVIDIA
         if (probe.nvidiaCounters) {
             const auto slot = snapshot_.hardware.activeCounterSlot();
             const auto pinned = timeline_.view().selection();
@@ -684,7 +684,7 @@ class Desktop {
                     workloadReplay_->retainSources(replayTracking_);
                 }
             }
-#if defined(__linux__) || defined(PROCGLASS_WINDOWS_CUPTI)
+#if defined(__linux__) || defined(PROCGLASS_WINDOWS_NVIDIA)
             if (recorder_ && preferences.nvidiaCounters != savedPreferences_.nvidiaCounters)
                 recorder_->setNvidiaCounters(preferences.nvidiaCounters);
 #endif

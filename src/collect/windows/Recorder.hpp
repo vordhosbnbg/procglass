@@ -14,7 +14,7 @@ struct RecorderDeadlines {
     Milliseconds hardware{-1}, processes{-1};
 };
 struct RecorderStatistics {
-#ifdef PROCGLASS_WINDOWS_CUPTI
+#ifdef PROCGLASS_WINDOWS_NVIDIA
     bool nvidiaActive{};
     std::uint64_t nvidiaAttempts{}, nvidiaSuspends{}, nvidiaResumes{};
 #endif
@@ -47,7 +47,7 @@ class Recorder {
     [[nodiscard]] void* notification() const;
     void setSamplingInterval(SamplingInterval interval);
     void setFastWorkloads(bool fast);
-#ifdef PROCGLASS_WINDOWS_CUPTI
+#ifdef PROCGLASS_WINDOWS_NVIDIA
     void setNvidiaCounters(bool enabled);
 #endif
     void setGraphLayout(const GraphLayout& layout);

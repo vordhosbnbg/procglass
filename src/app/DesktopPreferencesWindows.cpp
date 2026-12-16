@@ -12,6 +12,11 @@
 namespace procglass {
 namespace fs = std::filesystem;
 namespace {
+#ifdef PROCGLASS_WINDOWS_DIRECT
+constexpr auto counterKey = "NvidiaDirectCounters";
+#elif defined(PROCGLASS_WINDOWS_NVIDIA)
+constexpr auto counterKey = "NvidiaCounters";
+#endif
 constexpr std::size_t fileLimit = 4 * 1024 * 1024;
 std::string_view trim(std::string_view text) {
     const auto begin = text.find_first_not_of(" \t\r");
@@ -135,8 +140,8 @@ DesktopPreferences loadPreferences(const fs::path& path) {
                 readBool(value, preferences.minimizeToTrayOnClose);
             else if (key == "StartMinimizedInTray")
                 readBool(value, preferences.startMinimizedInTray);
-#ifdef PROCGLASS_WINDOWS_CUPTI
-            else if (key == "NvidiaCounters")
+#ifdef PROCGLASS_WINDOWS_NVIDIA
+            else if (key == counterKey)
                 readBool(value, preferences.nvidiaCounters);
 #endif
             else if (key == "FastWorkloads")
@@ -171,8 +176,10 @@ bool savePreferences(const fs::path& path, const DesktopPreferences& preferences
     data += preferences.minimizeToTrayOnClose ? "true" : "false";
     data += "\nStartMinimizedInTray=";
     data += preferences.startMinimizedInTray ? "true" : "false";
-#ifdef PROCGLASS_WINDOWS_CUPTI
-    data += "\nNvidiaCounters=";
+#ifdef PROCGLASS_WINDOWS_NVIDIA
+    data += '\n';
+    data += counterKey;
+    data += '=';
     data += preferences.nvidiaCounters ? "true" : "false";
 #endif
     data += "\nFastWorkloads=";

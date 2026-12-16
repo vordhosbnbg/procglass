@@ -25,7 +25,7 @@ struct Publication {
             for (unsigned i = 0; i < metrics.size(); ++i)
                 if (std::isfinite(snapshot.hardware.valueAt(metrics[i], time, 0)))
                     seen |= 1u << i;
-#ifdef PROCGLASS_WINDOWS_CUPTI
+#ifdef PROCGLASS_WINDOWS_NVIDIA
             if (std::isfinite(snapshot.hardware.valueAt(Metric::gpuExecution, time, 0)))
                 seen |= 1u << 12;
             if (std::isfinite(snapshot.hardware.valueAt(Metric::gpuBandwidth, time, 0)))
@@ -97,7 +97,7 @@ int main(int argc, char** argv) {
         return 2;
     const auto mode = std::string_view(argv[1]);
     bool profile{};
-#ifdef PROCGLASS_WINDOWS_CUPTI
+#ifdef PROCGLASS_WINDOWS_NVIDIA
     profile = mode == "--observe-nvidia";
 #endif
     if (mode != "--observe" && mode != "--baseline" && !profile)
@@ -106,7 +106,7 @@ int main(int argc, char** argv) {
     auto normal = std::make_unique<Trial>(false);
     if (!fast->recorder || !normal->recorder)
         return 1;
-#ifdef PROCGLASS_WINDOWS_CUPTI
+#ifdef PROCGLASS_WINDOWS_NVIDIA
     if (profile)
         fast->recorder->setNvidiaCounters(true);
 #endif
@@ -134,7 +134,7 @@ int main(int argc, char** argv) {
         std::printf("elapsed_ms=%lld awake_ms=%lld suspended_ms=%lld\n", boot.count(), awake.count(),
                     (boot - awake).count());
         Sleep(10000);
-#ifdef PROCGLASS_WINDOWS_CUPTI
+#ifdef PROCGLASS_WINDOWS_NVIDIA
         if (profile) {
             const auto stats = fast->recorder->statistics();
             std::printf("at_10s attempts=%llu active=%d\n", stats.nvidiaAttempts, stats.nvidiaActive);
@@ -143,7 +143,7 @@ int main(int argc, char** argv) {
 #endif
         const bool a = fast->verify();
         const bool b = normal->verify();
-#ifdef PROCGLASS_WINDOWS_CUPTI
+#ifdef PROCGLASS_WINDOWS_NVIDIA
         if (profile) {
             const auto stats = fast->recorder->statistics();
             const auto before = fast->held.snapshot.end - 3s;

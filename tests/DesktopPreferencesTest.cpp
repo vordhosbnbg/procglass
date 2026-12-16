@@ -33,13 +33,20 @@ int main() {
         return 1;
     if (loadPreferences(path).nvidiaCounters)
         return 1;
-#ifdef PROCGLASS_WINDOWS_CUPTI
+#ifdef PROCGLASS_WINDOWS_NVIDIA
     custom.nvidiaCounters = true;
 #endif
     custom.fastWindowsWorkloads = true;
     if (!savePreferences(path, custom) || loadPreferences(path) != custom)
         return 1;
-    std::ofstream(path) << "[Desktop]\nFastWorkloads=invalid\nNvidiaCounters=invalid\n";
+    std::ofstream(path) << "[Desktop]\nFastWorkloads=invalid\nNvidiaCounters=invalid\nNvidiaDirectCounters=invalid\n";
+    if (loadPreferences(path).fastWindowsWorkloads || loadPreferences(path).nvidiaCounters)
+        return 1;
+#ifdef PROCGLASS_WINDOWS_DIRECT
+    std::ofstream(path) << "[Desktop]\nNvidiaCounters=true\n";
+#else
+    std::ofstream(path) << "[Desktop]\nNvidiaDirectCounters=true\n";
+#endif
     if (loadPreferences(path).fastWindowsWorkloads || loadPreferences(path).nvidiaCounters)
         return 1;
 #endif

@@ -42,7 +42,7 @@ inline bool sample(int command, windows::Recorder& recorder, std::uint64_t frame
     static Milliseconds previous{};
     const auto now = recorder.elapsed();
     const auto stats = recorder.statistics();
-#ifdef PROCGLASS_WINDOWS_CUPTI
+#ifdef PROCGLASS_WINDOWS_NVIDIA
     if (requireNvidia && !stats.nvidiaActive)
         return false;
 #endif
@@ -67,7 +67,7 @@ inline int sampler(bool fast) {
     auto recorder = windows::Recorder::start(true, {}, {}, fast);
     if (!recorder)
         return 1;
-#ifdef PROCGLASS_WINDOWS_CUPTI
+#ifdef PROCGLASS_WINDOWS_NVIDIA
     if (requireNvidia)
         (*recorder)->setNvidiaCounters(true);
 #endif

@@ -34,7 +34,7 @@ inline DesktopInstance claimDesktopInstance(DesktopTray& tray, bool replay) {
 inline auto startDesktopRecorder(bool workloads, const GraphLayout& graphs, WorkloadOptions options,
                                  [[maybe_unused]] bool counters) {
     auto result = DesktopRecorder::start(workloads, graphs, {}, options.fast);
-#ifdef PROCGLASS_WINDOWS_CUPTI
+#ifdef PROCGLASS_WINDOWS_NVIDIA
     if (result && counters)
         (*result)->setNvidiaCounters(true);
 #endif
