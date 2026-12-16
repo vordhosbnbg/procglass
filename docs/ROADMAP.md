@@ -216,6 +216,8 @@ Establish whether the installed Windows driver can maintain two 100 ms device co
 
 **2026-12-17 · 0.18.28 · [Simulated Ada desktop](performance/nvidia-profile-portability.md#simulated-ada-desktop).** The opt-in `--ada-replay` session displays 100 ms simulated execution and bandwidth with busy-time fallback. Windows 11 x64 build 26200, MSVC Release passed the replay and tray CTests plus an isolated Vulkan pin, hide and reopen check. The replay preserved gaps at both 100 ms and 500 ms hardware refresh. No live profiling, CI or sleep runs. Independent hardware evidence is still required for Ada.
 
+**2026-12-17 · 0.18.29 · [Logical and physical graphics groups](performance/nvidia-profile-portability.md#logical-and-physical-graphics-groups).** Discovery now translates logical SM groups through the driver’s chiplet map and rejects missing or inconsistent maps. Windows 11 x64 build 26200 passed three focused MSVC Release CTests. The read-only GA102 result matched the original 80-SM layout exactly. Windows Ada driver responses remain untested.
+
 **Completed group · Windows NVIDIA history (R-091 and R-092) · 2026-12-16 · 0.18.0**
 
 ### R-092 · Show precise Windows NVIDIA history with independent contributors

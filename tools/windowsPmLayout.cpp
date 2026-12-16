@@ -31,7 +31,26 @@ struct Fixture {
     Word failAt{}, calls{};
     bool sparse{};
     Word groups{maxGpcs};
-    enum class Fault { none, driver, shortReply, duplicate, mismatch, oversize, partial, reordered, highMask } fault{};
+    enum class Fault {
+        none,
+        driver,
+        shortReply,
+        duplicate,
+        mismatch,
+        oversize,
+        partial,
+        reordered,
+        highMask,
+        mapSize,
+        mapType,
+        mapError,
+        mapIndex,
+        mapDuplicate,
+        mapOutside,
+        mapInactive,
+        permuted,
+        badLogical
+    } fault{};
     bool submit(Query& q) {
         const auto cmd = q.fields[2];
         if (++calls == failAt || q.operation != control || q.fields[0] || q.fields[1] != subdevice ||
@@ -59,16 +78,54 @@ struct Fixture {
                 return false;
             p[5] = groups == maxGpcs && p[4] < 2 ? 0x3b : 0x3f;
             return q.fields[3] == 24;
+        case grLayout: {
+            const Word count = groups - Word(sparse);
+            if (q.fields[3] != 1928 || p[0] != count || p[1])
+                return false;
+            for (Word logical = 0; logical < count; ++logical) {
+                auto* row = &p[2 + logical * 5];
+                if (row[0] != 2 || row[1] || row[2] != logical || row[3] || row[4])
+                    return false;
+                row[3] = logical + Word(sparse && logical >= 3);
+            }
+            switch (fault) {
+            case Fault::mapSize:
+                --p[0];
+                break;
+            case Fault::mapType:
+                ++p[2];
+                break;
+            case Fault::mapError:
+                p[3] = 0x1b;
+                break;
+            case Fault::mapIndex:
+                ++p[4];
+                break;
+            case Fault::mapDuplicate:
+                p[5] = p[10];
+                break;
+            case Fault::mapOutside:
+                p[5] = UINT32_MAX;
+                break;
+            case Fault::mapInactive:
+                p[5] = 3;
+                break;
+            case Fault::permuted:
+                std::swap(p[5], p[10]);
+                break;
+            default:
+                break;
+            }
+            return true;
+        }
         case smMap:
             if (fault == Fault::shortReply)
                 q.bytes -= 4;
             if (groups != maxGpcs) {
-                for (Word g = 0; g < groups; ++g) {
-                    if (sparse && g == 3)
-                        continue;
+                for (Word g = 0; g < groups - Word(sparse); ++g) {
                     for (Word sm = 0; sm < 12; ++sm) {
                         const auto i = p[1024]++;
-                        p[2 * i] = g;
+                        p[2 * i] = (fault == Fault::badLogical && i < 2) ? groups - Word(sparse) : g;
                         p[2 * i + 1] = sm / 2;
                     }
                 }
@@ -76,8 +133,6 @@ struct Fixture {
             }
             for (Word i = 0; i < 80; ++i) {
                 p[2 * i] = i < 20 ? i / 10 : 2 + (i - 20) / 12;
-                if (sparse && p[2 * i] >= 3)
-                    ++p[2 * i];
                 p[2 * i + 1] = (i < 20 ? i % 10 : (i - 20) % 12) / 2;
             }
             p[1024] = fault == Fault::oversize ? 513 : sparse ? 68 : 80;
@@ -128,7 +183,16 @@ bool adaTest() {
     Fixture smaller{.groups = 5};
     if (!discover(smaller, layout) || layout.smCount != 60 || layout.tpcs[5])
         return false;
+    using enum Fixture::Fault;
+    Fixture swapped{.groups = 5, .fault = permuted};
+    if (!discover(swapped, layout) || layout.mapping[0][0] != 1 || layout.mapping[12][0] != 0)
+        return false;
     const auto previous = layout;
+    for (auto fault : {mapSize, mapType, mapError, mapIndex, mapDuplicate, mapOutside, mapInactive, badLogical}) {
+        Fixture bad{.sparse = true, .groups = 12, .fault = fault};
+        if (discover(bad, layout) || layout != previous)
+            return false;
+    }
     Fixture tooWide{.groups = 13}, badMask{.groups = 5, .fault = Fixture::Fault::highMask};
     if (discover(tooWide, layout) || discover(badMask, layout) || layout != previous)
         return false;
@@ -145,7 +209,7 @@ bool selfTest() {
         return false;
     Fixture good;
     Layout result{};
-    if (!discover(good, result) || good.calls != 12 || result.smCount != 80 || result.tpcs[1] != 0x3b ||
+    if (!discover(good, result) || good.calls != 13 || result.smCount != 80 || result.tpcs[1] != 0x3b ||
         result.mapping[79] != std::array{6u, 5u} || result.subpartitions[5] != 3)
         return false;
     auto accepts = [](const Layout& expected) {

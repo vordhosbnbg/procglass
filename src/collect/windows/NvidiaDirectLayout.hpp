@@ -5,9 +5,10 @@
 
 namespace procglass::windows::detail::direct::topology {
 // NV2080 GET controls and inline parameter sizes from ctrl2080mc.h,
-// ctrl2080gr.h and ctrl2080fb.h. The WDDM envelope must be compatible.
+// ctrl2080gr.h, ctrl2080grmgr.h and ctrl2080fb.h. The WDDM envelope must be compatible.
 constexpr Word subdevice = 0xff030000;
 constexpr Word grInfo = 0x20801228, gpcMask = 0x2080122a, tpcMask = 0x2080122b, smMap = 0x2080120f;
+constexpr Word grLayout = 0x20803801, chipletGpcMap = 2;
 constexpr Word fbInfo = 0x20801303, fbLayout = 0x20801346;
 constexpr Word fbpaQuery = 4, subpartitionQuery = 10;
 constexpr Word maxGpcs = 7, maxTpcs = 6, maxFbps = 6, smsPerTpc = 2;
@@ -20,6 +21,7 @@ template <Word Groups> struct PhysicalLayout {
     Word gpcs{}, fbps{}, smCount{};
     std::array<Word, Groups> tpcs{};
     std::array<Word, maxFbps> fbpas{}, subpartitions{};
+    // Indexed by SM ID. Store the physical GPC and the local logical TPC ordinal.
     std::array<std::array<Word, 2>, Groups * maxTpcs * smsPerTpc> mapping{};
     bool operator==(const PhysicalLayout&) const = default;
 };
@@ -73,6 +75,36 @@ template <class Transport, size_t N> bool info(Transport& device, Query& q, cons
     return true;
 }
 
+// GR_GET_TPC_MASK is addressed by physical GPC, but SM order carries
+// logical GPC IDs. Ask for the complete map even when the mask is dense.
+// A matching population cannot distinguish permutations of equal-size GPCs.
+template <class Transport, size_t N> bool readGroupMap(Transport& device, Word active, std::array<Word, N>& physical) {
+    constexpr Word header = 2, stride = 5, maxQueries = 96;
+    static_assert(N <= maxQueries);
+    auto fs = query(grLayout, (header + stride * maxQueries) * sizeof(Word));
+    const auto count = static_cast<Word>(std::popcount(active));
+    if (!count || count > N)
+        return false;
+    fs.payload[0] = count;
+    for (Word logical = 0; logical < count; ++logical) {
+        auto* row = &fs.payload[header + stride * logical];
+        row[0] = chipletGpcMap;
+        row[2] = logical;
+    }
+    if (!read(device, fs) || fs.payload[0] != count || fs.payload[1])
+        return false;
+    Word remaining = active;
+    for (Word logical = 0; logical < count; ++logical) {
+        const auto* row = &fs.payload[header + stride * logical];
+        const Word group = row[3];
+        if (row[0] != chipletGpcMap || row[1] || row[2] != logical || group >= N || !(remaining & (1u << group)))
+            return false;
+        remaining &= ~(1u << group);
+        physical[logical] = group;
+    }
+    return !remaining;
+}
+
 template <class Transport, Word Groups> bool graphics(Transport& device, PhysicalLayout<Groups>& layout) {
     auto gr = query(grInfo, 528);
     if (!info(device, gr, std::array{0x14u, 0x17u, 0x20u}) || gr.payload[6] != smsPerTpc)
@@ -100,12 +132,20 @@ template <class Transport, Word Groups> bool graphics(Transport& device, Physica
         layout.tpcs[i] = tpc.payload[5];
         count += static_cast<Word>(std::popcount(layout.tpcs[i])) * smsPerTpc;
     }
+    std::array<Word, Groups> physical{};
+    if (!readGroupMap(device, layout.gpcs, physical))
+        return false;
+    const auto logicalGroups = static_cast<Word>(std::popcount(layout.gpcs));
     auto map = query(smMap, 4120);
     if (!read(device, map) || map.payload[1024] != count)
         return false;
     layout.smCount = count;
-    for (Word i = 0; i < count; ++i)
-        layout.mapping[i] = {map.payload[2 * i], map.payload[2 * i + 1]};
+    for (Word i = 0; i < count; ++i) {
+        const auto logical = map.payload[2 * i];
+        if (logical >= logicalGroups)
+            return false;
+        layout.mapping[i] = {physical[logical], map.payload[2 * i + 1]};
+    }
     return true;
 }
 

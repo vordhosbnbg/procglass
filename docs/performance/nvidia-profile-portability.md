@@ -324,6 +324,14 @@ Windows 11 x64 build 26200, MSVC Release. The [desktop replay test](../../tests/
 
 **Live Ada remains disabled.** Next compare the generated program with an independent trace from the same chip and masks, including actual request order, credit grants, overflow reporting, raw packet identifiers and trigger clocks. Qualify the scale and 100 ms response under separate execution and memory workloads before connecting an Ada decoder to a live session. Synthetic replay cannot resolve these questions.
 
+### Logical and physical graphics groups
+
+0.18.29 · The [RTX 4070 probe](https://github.com/reindertpelsma/kayfabe/blob/921c39444faede8c36e69eef50f8aa5103328378/traces/real_ad104/README.md) records four logical graphics processing clusters (GPCs) mapped to physical groups 0, 2, 3 and 4. Directly indexing physical masks by the logical SM group would reject all routes through logical group 1. NVIDIA's [mapping control](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/580.159.04/src/nvidia/src/kernel/gpu/gr/kernel_graphics.c#L2843-L2848) copies the logical GPC and local TPC ordinal from global SM order.
+
+[Discovery](../../src/collect/windows/NvidiaDirectLayout.hpp) requests [CHIPLET_GPC_MAP](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/615.71.09/src/common/sdk/nvidia/inc/ctrl/ctrl2080/ctrl2080grmgr.h#L74-L85) for every logical group in one read-only call, including on densely populated chips. Each reply must identify the requested group, succeed and select a distinct enabled physical group. A missing or ambiguous map stops discovery. The stored and exported `sm` pairs remain in SM order. Each pair contains the physical GPC ID and the original local TPC ordinal. The assembler still walks enabled physical slots. No profile format changed.
+
+On Windows 11 x64 build 26200 the MSVC Release layout, profile and Ada CTests passed. The [layout probe](../../tools/windowsPmLayout.cpp) exercised a dense permutation, holes, malformed replies, invalid logical indices and failure without publishing a partial layout. An ordinary-token `--read` on the local RTX 3080 Ti preserved all 80 routes and every field of the [reference layout](windows-nvidia-layout-0.18.10.json). No Windows Ada device was available. A driver that rejects the new map query cannot use generated counters.
+
 ## What the Windows program contains
 
 0.18.8 · [Offline analysis](../../tools/windowsPmTopology.py) of the digest-pinned program. The UUID appears as a separate declaration. The PCI location and video BIOS are checked in [driver code](../../src/collect/windows/NvidiaDirectDriver.hpp). These checks describe what was qualified. Removing them would provide no evidence that the program fits another card.
