@@ -79,7 +79,10 @@ struct Workloads {
     std::uint64_t revision{}, activityRevision{};
     Workloads(bool fast, const GpuSampler& gpu)
         : capture(CpuSampler::ticksPerSecond, Recorder::processFrames(fast), ProcessGrouping::explicitBoundaries),
-          clients(gpu), previousPeriod(Recorder::processPeriod(fast)) {}
+          clients(gpu), previousPeriod(Recorder::processPeriod(fast)) {
+        if (std::ranges::any_of(clients.adapters(), [](auto luid) { return luid != 0; }))
+            capture.reserveClientValues();
+    }
 
     void poll(const CaptureClock& clock, Milliseconds due, const TrackingSources& sources, std::uint64_t generation) {
         revision = generation;

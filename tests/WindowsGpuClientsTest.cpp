@@ -1,3 +1,4 @@
+#include "AllocationCounter.hpp"
 #include "app/TrayReadings.hpp"
 #include "collect/AttributionCapture.hpp"
 #include "collect/windows/WddmClients.hpp"
@@ -73,6 +74,48 @@ bool engineDiscontinuities() {
         return false;
     adapters[0] = 3;
     return sample(1300, 160, false) && !client.available;
+}
+
+bool idleToActive() {
+    // All process and engine identities are known while most clients are idle.
+    // Publishing more positive deltas must not grow the two lists or the join buffer.
+    AdapterLuids adapters{2, 0, 9};
+    ClientReadings readings{adapters};
+    windows::detail::Engines engines;
+    AttributionCapture capture(100, 4);
+    capture.reserveClientValues();
+    WorkloadHistory reader;
+    auto& activity = readings.activity[0];
+    auto& memory = readings.memory[0];
+    const auto sample = [&](unsigned tick, bool loaded) {
+        engines.begin(tick > 1);
+        activity.reset();
+        memory.reset();
+        for (unsigned pid = 1; pid <= AdapterClients::limit + 1; ++pid) {
+            const auto running = pid == 1 ? tick : loaded ? 1u : 0u;
+            if (!engines.append({{2, {pid, 1}, 0}, running, tick * 100}))
+                return false;
+            memory.add(pid, running);
+        }
+        engines.finish(adapters, readings.activity);
+        capture.observeClients(Resource::gpu, 0, tick * 100ms, activity.values, activity.available, !activity.omitted,
+                               activity.omitted);
+        capture.history().publishTo(reader);
+        return true;
+    };
+    if (!sample(1, false) || !sample(2, false) || activity.values.size() != 1)
+        return false;
+    allocations = 0;
+    counting = true;
+    const auto full = sample(3, true);
+    counting = false;
+    if (allocations)
+        std::fprintf(stderr, "Waking known GPU clients allocated %u C++ buffers\n", allocations);
+    return full && !allocations && memory.values.size() == AdapterClients::limit &&
+           activity.values.size() == AdapterClients::limit && memory.omitted == 1 && activity.omitted == 1 &&
+           readings.activity[2].values.capacity() >= AdapterClients::limit &&
+           readings.memory[2].values.capacity() >= AdapterClients::limit && !readings.activity[1].values.capacity() &&
+           !readings.memory[1].values.capacity();
 }
 
 bool snapshots() {
@@ -163,7 +206,7 @@ bool independent() {
 }
 } // namespace
 int main() {
-    if (!names() || !rates() || !engineDiscontinuities() || !snapshots() || !independent()) {
+    if (!names() || !rates() || !engineDiscontinuities() || !idleToActive() || !snapshots() || !independent()) {
         std::fputs("WDDM identity, engine rates or independent GPU lists failed\n", stderr);
         return 1;
     }

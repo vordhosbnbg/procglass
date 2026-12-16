@@ -51,6 +51,7 @@ class Engines {
 } // namespace detail
 
 struct ClientReadings {
+    explicit ClientReadings(const AdapterLuids& adapters);
     std::array<detail::ClientList, GpuPercentages::capacity> activity, memory;
 };
 class WddmClients {

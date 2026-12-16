@@ -178,13 +178,23 @@ void detail::Engines::finish(const AdapterLuids& adapters, std::span<ClientList>
     current_.swap(previous_);
 }
 
+ClientReadings::ClientReadings(const AdapterLuids& adapters) {
+    // The set of nonzero clients can grow even with identical process and
+    // counter inventories. Only matched adapters need this scratch space.
+    for (std::size_t i = 0; i < adapters.size(); ++i)
+        if (adapters[i]) {
+            activity[i].values.reserve(AdapterClients::limit);
+            memory[i].values.reserve(AdapterClients::limit);
+        }
+}
+
 struct WddmClients::State {
     AdapterLuids adapters;
     detail::PerformanceQuery activityQuery, memoryQuery;
     detail::SnapshotClock memoryClock;
     detail::CounterArray activity, memory;
     detail::Engines engines;
-    ClientReadings readings;
+    ClientReadings readings{adapters};
     explicit State(const GpuSampler& gpu) : adapters(discover(gpu)) {
         if (std::ranges::any_of(adapters, [](auto luid) { return luid != 0; })) {
             activityQuery.add(L"\\GPU Engine(*)\\Utilization Percentage", activity.counter);

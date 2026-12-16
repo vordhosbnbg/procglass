@@ -230,6 +230,19 @@ The counter covers ordinary C++ `new` and `new[]` across all probe threads. OS a
 
 Across six pairs, two of 1,247 stable intervals at 100 ms and one of 235 at 500 ms allocated two buffers each. The first occurrence at 19,014 ms predates the call-site log. In the last pair, both probes allocated 32 and 64 bytes at 14,006 and 14,007 ms. Both stacks went through `Engines::finish` while appending active WDDM clients. Both had 254 live processes. The probes returned failure for those runs. A stable process set alone did not prevent growth of the active-client vectors.
 
+#### Reserving space for active clients
+
+Windows Clang headless Release 0.16.53 repeated three pairs with call-site logging. Across [all nine pairs](windows-allocations-0.16.53.csv), the first six precede the fix and the last three include it. The table counts only stable intervals. The other intervals still included process discovery and capacity changes, with 19,190 allocations at 100 ms and 4,061 at 500 ms over the three new runs.
+
+| Period | Stable intervals before | Allocations before | Stable intervals after | Allocations after |
+| --- | ---: | ---: | ---: | ---: |
+| 100 ms | 1,247 | 4 | 643 | 0 |
+| 500 ms | 235 | 2 | 126 | 0 |
+
+A regression test warms 2,049 known engine instances with only one active worker, then makes all workers active without changing their identities. Activity, dedicated memory, lifetime joining and publication allocated 33 ordinary C++ buffers before the change and zero afterward. Both client lists keep 2,048 workers and count the overflow. Each matched adapter reserves two 32 KiB buffers at startup, and all matched adapters share one 32 KiB lifetime join buffer. That is 96 KiB of reserved capacity on this machine. Unmatched slots reserve nothing. These buffers do not change the retained history limits.
+
+Separate display-free checks after 80 warm-up steps recorded zero ordinary C++ allocations on the test thread for 40 tray icon and tooltip updates and 40 hovered timeline redraws with all six charts changing. ImGui also allocated zero draw buffers over those redraws. The tests omit Explorer and Vulkan. They cannot establish zero allocations inside a driver or across a change in process or counter inventory.
+
 ## Device attribution
 
 R-082 source check on Windows 11 x64, 2026-12-15. The local `typeperf -q` inventory included Process V2 I/O byte rates, physical disk rates and network interface counters. None of those counters identifies both a process lifetime and a physical disk or interface. The live monitor leaves the contributor lists unavailable.

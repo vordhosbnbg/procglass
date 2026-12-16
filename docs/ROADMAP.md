@@ -78,6 +78,8 @@ Expose 100 ms attribution in Settings and retain the economical 500 ms option. K
 
 **Native allocation diagnosis 2026-12-16 · 0.16.52** Six [40-second probe pairs](performance/windows.md#native-allocation-checks) counted ordinary C++ allocations during sampling and full publication. Two of 1,247 stable intervals at 100 ms and one of 235 at 500 ms allocated two buffers each. Both traced cases grew WDDM activity lists with unchanged process lifetimes. Three probes failed the zero-allocation criterion. Windows Clang Debug 36/36, Release 37/37, MSVC desktop Release 36/36 and Clang headless Debug, Release and MSVC headless Release 26/26 each passed. All headless presets built the diagnostic. Linux was unavailable. The WDDM buffers need a fix and a repeat.
 
+**GPU scratch space 2026-12-16 · 0.16.53** Startup now reserves 64 KiB per matched adapter and 32 KiB once for lifetime matching. In the [2,049-client test and three native repeat pairs](performance/windows.md#reserving-space-for-active-clients), allocations for an idle-to-active transition fell from 33 to zero. Sampling and full publication allocated zero ordinary C++ buffers in 643 stable 100 ms and 126 stable 500 ms intervals. Churn still allocated. Windows Clang Debug 36/36, Release 37/37, MSVC desktop Release 36/36 and Clang headless Debug, Release and MSVC headless Release 26/26 each passed. Linux was unavailable. Short CPU selections, remote network qualification and 100 ms GPU activity remain open.
+
 ### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
 
 **Depends on** R-073. **Area** Windows GPU counter qualification.
