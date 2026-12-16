@@ -3,7 +3,6 @@
 import argparse
 from collections import defaultdict
 from copy import deepcopy
-import hashlib
 from pathlib import Path
 import re
 import struct
@@ -11,8 +10,9 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from windowsPmProgram import blockBytes, compare, encode, extract, generate, layoutHeader, readProfile, seedHeader
-from windowsPmTarget import Target, checkProgram, checkSweep
+from windowsPmGa102 import checkProgram, checkSweep, desktopInputs, packEvent
+from windowsPmProgram import blockBytes, compare, extract, generate, readProfile
+from windowsPmTarget import Target
 from windowsPmTopology import compareLayout, readLayout, verify
 
 
@@ -133,12 +133,6 @@ def packSelectors(words):
     return pack(1, 2), pack(0, 3)
 
 
-def packEvent(source, mode, count, high=0):
-    # The target packs four fields. Bits 12 through 18 remain clear.
-    require(0 <= source < 16 and 0 <= mode < 64 and 0 <= count < 4096 and 0 <= high < 8)
-    return (high << 29) | (source << 25) | (mode << 19) | count
-
-
 def decodePair(images):
     rows, (sm, other, dram) = images["pair"].metricFields([4, 25, 30], 2)
     require(sm == other, "Execution domains disagree")
@@ -185,31 +179,6 @@ def reconstruct(seed, rows, sm, dram, target=None, pair=None):
         for index, value in values.items():
             local, _, mask = seed[name][index]
             seed[name][index] = local, value, mask
-
-
-# These are private build inputs. Keep the assembler and layout byte-identical
-# to their existing pins, and leave the original static probe without a UUID.
-headerDigests = {
-    "WindowsCounterProfile.inc": "8b7bcc5e541123b5c031ef6517767180ea428f1f93997d9f1cd551633f6545f6",
-    "WindowsCounterSeed.inc": "5e1b7724e70a893a5389f853e580f9115aa1fc4c37f71392b2756b7e42e0a30f",
-    "WindowsCounterLayout.inc": "3ebf19ff5d8e3a39ea248fb89782ffeb02d17f923120078d4e5ba2216aa9cf2d",
-}
-
-
-def desktopInputs(directory, seed, program, layout):
-    checkProgram(program)
-    headers = {
-        "WindowsCounterProfile.inc": encode(('constexpr char expectedGpu[] = "";\n', *program[1:])),
-        "WindowsCounterSeed.inc": seedHeader(seed),
-        "WindowsCounterLayout.inc": layoutHeader(layout),
-    }
-    for name, data in headers.items():
-        require(hashlib.sha256(data).hexdigest() == headerDigests[name], f"Unrecognized SDK output {name}")
-    directory.mkdir()
-    for name, data in headers.items():
-        with (directory / name).open("xb") as file:
-            file.write(data)
-    print("verified_desktop_headers=3")
 
 
 def audit(profile, translation, target, pair, directory=None):

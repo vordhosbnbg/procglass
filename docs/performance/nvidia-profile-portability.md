@@ -2,7 +2,7 @@
 
 2026-12-16 · Follow-up to [R-095](../ROADMAP.md#r-095--investigate-direct-windows-nvidia-counters-without-cupti) · Windows 11 Pro x64 build 26200, RTX 3080 Ti (GA102), driver 616.64
 
-**We can [build the private Windows desktop](#building-the-desktop-without-a-captured-template) from the pinned SDK and recorded GA102 layout without a captured counter template. All 4,084 settings and 60 batches match the original. Portability to other boards remains unproven.** Neither a matching product name nor the right number of cores establishes which counter units are present. The [generated desktop](#profiles-for-variable-ga102-layouts) now discovers the target and adapts to other GA102 layouts. Historical results below identify the checks in each version. These experiments used the [qualified Windows program](windows-nvidia-direct.md#desktop-build) and did not program an unknown GPU.
+**We can [build the private Windows desktop](#building-ga102-counters-without-the-nvidia-sdk) from repository sources and fixtures without an NVIDIA SDK or captured counter template. All 4,084 settings and 60 batches match the original. Portability to other boards remains unproven.** Neither a matching product name nor the right number of cores establishes which counter units are present. The [generated desktop](#profiles-for-variable-ga102-layouts) now discovers the target and adapts to other GA102 layouts. Historical results below identify the checks in each version. These experiments used the [qualified Windows program](windows-nvidia-direct.md#desktop-build) and did not program an unknown GPU.
 
 ## What Linux already solved
 
@@ -173,6 +173,32 @@ Expect `template_used=0` and `verified_desktop_headers=3`. The exporter checks t
 
 On Windows 11 x64 build 26200 the MSVC Release desktop linked with both legacy input paths empty. Its import table contained no CUDA, CUPTI, NVPerf or Python DLLs. The three offline CTests above passed, including C++ regeneration and encrypted cache reuse against the reference. All 13 Python tests passed. Separate configure checks rejected each changed header, trailing data, mixed inputs and packaging. We did not run live profiling, CI or sleep tests for this build.
 
+## Building GA102 counters without the NVIDIA SDK
+
+0.18.21 · **The private Windows desktop can build its direct GA102 counters entirely from repository sources and test fixtures.** This includes the offline configuration step. No CUDA Toolkit, CUPTI, NVPerf, SDK diagnostic, captured profile or extracted template is required. The installed NVIDIA driver, NVML and permission to use performance counters are still required for live measurements.
+
+Use an x64 MSVC developer shell, the pinned submodules, CMake 3.28 or newer, Ninja, the [Windows desktop Vulkan tools](../BUILDING.md#headless-builds-and-checks) and Python 3.10 or later. Use a fresh build directory. The package preset supplies the desktop settings and static runtime. The explicit override turns off packaging. Keep the executable and generated files private.
+
+```powershell
+cmake --preset windows-msvc-package -B build/windows-msvc-ga102 -DPROCGLASS_WINDOWS_PACKAGE=OFF -DPROCGLASS_WINDOWS_PM_GA102=ON
+cmake --build build/windows-msvc-ga102 --config Release --target procglass procglass_windows_pm_profile_test procglass_windows_pm_direct procglass_windows_pm_layout
+ctest --test-dir build/windows-msvc-ga102 -C Release -R '^windows\.pm-(lease|layout|profile|ga102)$' --output-on-failure --no-tests=error
+```
+
+To check the generator alone, run `python -I -B tools/windowsPmGa102.py`. Expect `verified_settings=4084 verified_batches=60`. The command runs without opening a device or writing headers. CMake runs the same check and requests the headers in a new temporary directory.
+
+### What replaces the SDK
+
+The [GA102 generator](../../tools/windowsPmGa102.py) implements the fixed pair of predicated thread instructions and DRAM bytes. It packs a single execution selector and separate read and write selectors, constructs the event and source tag fields, and emits the two-channel setup and reset sequence with a 10,800,000-tick trigger. These rules come from the [previous target analysis](#inside-the-windows-nvperf-target). The original SDK tools remain available for independent comparisons.
+
+The [assembler](../../tools/windowsPmProgram.py) expands the rules over the [reference layout](windows-nvidia-layout-0.18.10.json) checked against both [SM pulse replays](windows-nvidia-topology-0.18.8.zip). The metric sweep, full program and three generated headers must match their existing digests. CMake checks the headers again. At runtime the [C++ generator](#native-generation-and-local-cache) still checks the selected adapter, discovers active units and validates cached profiles. The reference omits the original UUID, so the standalone static probe cannot capture with it.
+
+### Verification and limits
+
+On Windows 11 x64 build 26200, the fresh MSVC Release build had all three external input paths and the CUPTI DLL unset. All three staged headers matched the [0.18.20 SDK build](#building-the-desktop-without-a-captured-template) byte for byte. The executable imported no CUDA, CUPTI, NVPerf or Python DLL. All four focused CTests passed. The [15 Python checks](../../tests/WindowsPmScheduleTest.py) include a separate process with an empty `PATH`, only seven first-party scripts and the two fixtures. It produced all three pinned headers without the SDK analyzer or any private build inputs.
+
+CMake rejected the new option in combination with each older input, the CUPTI backend or packaging. The previous header directory still configured separately. Only this GA102 metric pair and 100 ms session have been reconstructed. Matching the reference does not qualify another architecture, driver or board. No new live profiling, CI or sleep runs were performed.
+
 ## What the Windows program contains
 
 0.18.8 · [Offline analysis](../../tools/windowsPmTopology.py) of the digest-pinned program. The UUID appears as a separate declaration. The PCI location and video BIOS are checked in [driver code](../../src/collect/windows/NvidiaDirectDriver.hpp). These checks describe what was qualified. Removing them would provide no evidence that the program fits another card.
@@ -330,7 +356,7 @@ For a live repeat, use the generated `.inc` from the [offline comparison](#repro
 
 ## Generated desktop build
 
-For a new build, the [SDK preparation route](#building-the-desktop-without-a-captured-template) removes the need to extract a template. The following instructions cover the original template option.
+For a new build, the [built-in GA102 generator](#building-ga102-counters-without-the-nvidia-sdk) removes the need for an SDK or an extracted template. The following instructions cover the original template option.
 
 0.18.12 · The [private Windows build](../../cmake/WindowsNvidia.cmake) accepts the 3,337-byte template directly. CMake runs the [offline generator](../../tools/windowsPmProgram.py) against the checked-in layout and both recorded SM pulse runs. It verifies separate SHA-256 digests for the resulting configuration and expected layout before compiling them. No GPU or counter access is needed to configure the build. After extraction, the full original profile is no longer a build input.
 

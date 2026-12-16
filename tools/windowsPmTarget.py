@@ -5,60 +5,12 @@ import hashlib
 import re
 import struct
 
+from windowsPmGa102 import triggerTicks
 from windowsPmProgram import blockBytes
 
 
 # All RVAs, instruction operands and layout assumptions below belong to this exact build.
 hostDigest = "afea6b6775b74078cc7f2d2ce862ba294987725c9fa21677d4f997f7532eacba"
-
-
-# Little-endian address, value and mask triples for reference settings [1263, 3842).
-# The comparison below needs only this digest, without a private profile or template.
-sweepDigest = "1b07534d01b6e7a1cea0b0363ab1f1400df6c6915f5263aba25ad44a334887aa"
-
-
-def checkSweep(seed, sms, dram):
-    digest = hashlib.sha256()
-    rows = seed["constants"]["beforeMetrics"]
-    for row in rows:
-        digest.update(struct.pack("<III", *row))
-    count = len(rows)
-    # The reference visits the first SM on every TPC before the second.
-    for name, units in (("sm", sorted(sms, key=lambda unit: (unit % 32 >= 8, unit))), ("dram", dram)):
-        for unit in units:
-            base = (seed[name + "Base"] + unit) * blockBytes
-            for index, (local, value, mask) in enumerate(seed[name]):
-                if index == 26:
-                    value |= unit
-                digest.update(struct.pack("<III", base + local, value, mask))
-                count += 1
-    if count != 2579 or digest.hexdigest() != sweepDigest:
-        raise ValueError("Reconstructed metric sweep differs from the GA102 reference")
-    return count
-
-
-# All accepted numeric operations followed by the request boundaries. The UUID
-# declaration in the historical private header is separate from the program.
-programDigest = "05eb2c90cf9205c1e3fd3674b5e692f93e103fd14d0ba9d5113abb2d5b8dc427"
-
-
-def checkProgram(program):
-    _, settings, batches = program
-    if len(settings) != 4084 or len(batches) != 60:
-        raise ValueError("Unexpected GA102 program dimensions")
-    digest = hashlib.sha256()
-    for row in settings:
-        digest.update(struct.pack("<III", *row))
-    for batch in batches:
-        digest.update(struct.pack("<II", *batch))
-    if digest.hexdigest() != programDigest:
-        raise ValueError("Reconstructed program differs from the GA102 reference")
-
-
-def triggerTicks(frequency, nanoseconds):
-    if nanoseconds != 1_000_000_000 or frequency <= 0 or frequency % 10:
-        raise ValueError("Unexpected GA102 time conversion")
-    return frequency // 10
 
 
 def metricOffsets(table, tail):

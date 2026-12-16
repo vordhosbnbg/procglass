@@ -1,17 +1,21 @@
-"""Synthetic LOPC checks. No SDK, board or profiling data required."""
+"""Offline GA102 generation and synthetic LOPC checks. No SDK or GPU required."""
 
 import hashlib
+import os
 from pathlib import Path
+import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-import windowsPmSchedule as schedule
-from windowsPmSchedule import Image, catalog, packEvent, packSelectors, reconstruct
-from windowsPmTarget import Target, checkProgram, checkSweep, metricOffsets, triggerTicks
+import windowsPmGa102 as ga102
+from windowsPmGa102 import checkProgram, checkSweep, packEvent, triggerTicks
+from windowsPmSchedule import Image, catalog, packSelectors, reconstruct
+from windowsPmTarget import Target, metricOffsets
 
 
 def sample(chip="GA102", identifier=7, marker=1):
@@ -79,7 +83,7 @@ class WindowsPmScheduleTest(unittest.TestCase):
         batches = [(i, 3) for i in range(60)]
         packed = b"".join(struct.pack("<III", *s) for s in settings)
         packed += b"".join(struct.pack("<II", *b) for b in batches)
-        with patch("windowsPmTarget.programDigest", hashlib.sha256(packed).hexdigest()):
+        with patch("windowsPmGa102.programDigest", hashlib.sha256(packed).hexdigest()):
             checkProgram(("", settings, batches))
             for i in (0, 1262, 3842, 4083):
                 changed = settings.copy()
@@ -91,30 +95,67 @@ class WindowsPmScheduleTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "dimensions"):
                 checkProgram(("", settings, batches[:-1]))
 
+    def testStandaloneBuildFromRepositoryInputs(self):
+        # Give isolated Python only the generator, its replay helpers and
+        # two public fixtures. No SDK analyzer, private build tree or probe.
+        source = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tools = root / "tools"
+            evidence = root / "docs/performance"
+            tools.mkdir()
+            evidence.mkdir(parents=True)
+            for part in ("PmGa102", "PmProgram", "PmTopology", "PmPackets", "PmCalibration", "PmWorkers", "Gpu"):
+                shutil.copyfile(source / "tools" / f"windows{part}.py", tools / f"windows{part}.py")
+            for name in ("windows-nvidia-layout-0.18.10.json", "windows-nvidia-topology-0.18.8.zip"):
+                shutil.copyfile(source / "docs/performance" / name, evidence / name)
+            output = root / "inputs"
+            process = subprocess.run([sys.executable, "-I", "-B", str(tools / "windowsPmGa102.py"),
+                                      "--desktop-inputs", str(output)], cwd=root, env=dict(os.environ, PATH=""),
+                                     capture_output=True, text=True, timeout=30)
+            self.assertEqual(process.returncode, 0, process.stderr)
+            self.assertIn("verified_settings=4084 verified_batches=60", process.stdout)
+            self.assertEqual({p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in output.iterdir()},
+                             ga102.headerDigests)
+
+    def testBuiltinSelectorsAndNegativeControl(self):
+        with self.assertRaises(ValueError):
+            ga102.metricUnit((ga102.dramWrite, ga102.dramRead), 0x600)
+        seed, program, layout = ga102.buildReference()
+        self.assertEqual(program[0], "")
+        # Drop the write input without changing the program dimensions.
+        address, value, mask = seed["dram"][0]
+        seed["dram"][0] = address, value & 255, mask
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "inputs"
+            with self.assertRaisesRegex(ValueError, "Unrecognized GA102 output WindowsCounterSeed"):
+                ga102.desktopInputs(output, seed, program, layout)
+            self.assertFalse(output.exists())
+
     def testDesktopExportChecksAllHeadersBeforeWriting(self):
         program = ("private board identity", [(4, 5, 6)], [(0, 1)])
-        profile = schedule.encode(('constexpr char expectedGpu[] = "";\n', *program[1:]))
+        profile = ga102.encode(('constexpr char expectedGpu[] = "";\n', *program[1:]))
         headers = {"WindowsCounterProfile.inc": profile, "WindowsCounterSeed.inc": b"seed",
                    "WindowsCounterLayout.inc": b"layout"}
         pins = {name: hashlib.sha256(data).hexdigest() for name, data in headers.items()}
-        with (tempfile.TemporaryDirectory() as tmp, patch.object(schedule, "checkProgram"),
-              patch.object(schedule, "seedHeader", return_value=b"seed"),
-              patch.object(schedule, "layoutHeader", return_value=b"layout"),
-              patch.object(schedule, "headerDigests", pins)):
+        with (tempfile.TemporaryDirectory() as tmp, patch.object(ga102, "checkProgram"),
+              patch.object(ga102, "seedHeader", return_value=b"seed"),
+              patch.object(ga102, "layoutHeader", return_value=b"layout"),
+              patch.object(ga102, "headerDigests", pins)):
             directory = Path(tmp) / "inputs"
             for name in headers:
                 with self.subTest(header=name), patch.dict(pins, {name: "invalid"}):
-                    with self.assertRaisesRegex(ValueError, "Unrecognized SDK output"):
-                        schedule.desktopInputs(directory, {}, program, {})
+                    with self.assertRaisesRegex(ValueError, "Unrecognized GA102 output"):
+                        ga102.desktopInputs(directory, {}, program, {})
                     self.assertFalse(directory.exists())
-            schedule.desktopInputs(directory, {}, program, {})
+            ga102.desktopInputs(directory, {}, program, {})
             self.assertEqual({p.name: p.read_bytes() for p in directory.iterdir()}, headers)
             with self.assertRaises(FileExistsError):
-                schedule.desktopInputs(directory, {}, program, {})
+                ga102.desktopInputs(directory, {}, program, {})
 
     def testDesktopPinsMatchBuild(self):
         cmake = (Path(__file__).resolve().parents[1] / "cmake/WindowsNvidia.cmake").read_text(encoding="utf-8")
-        for digest in schedule.headerDigests.values():
+        for digest in ga102.headerDigests.values():
             self.assertIn(digest, cmake)
 
     def testUnknownTargetRejectedBeforeDecoding(self):

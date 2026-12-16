@@ -200,6 +200,8 @@ Establish whether the installed Windows driver can maintain two 100 ms device co
 
 **2026-12-16 · 0.18.20 · [Desktop build without a captured template](performance/nvidia-profile-portability.md#building-the-desktop-without-a-captured-template).** Built the private MSVC Release desktop on Windows 11 x64 build 26200 from three verified SDK outputs with both legacy inputs empty. The pinned 13.4.58 SDK is needed only for offline preparation. The desktop keeps live device validation and the standalone static probe cannot capture with the anonymous profile. All 13 Python tests and three offline Windows CTests passed. CMake rejected altered inputs and packaging. No new hardware, driver, live sampling, CI or sleep checks.
 
+**2026-12-16 · 0.18.21 · [GA102 desktop without an NVIDIA SDK](performance/nvidia-profile-portability.md#building-ga102-counters-without-the-nvidia-sdk).** The opt-in private MSVC Release build on Windows 11 x64 build 26200 generated all 4,084 settings and 60 batches from repository sources and fixtures. All three staged headers matched the SDK build byte for byte. Four focused CTests passed, including 15 Python checks with an isolated generation test. Live sampling still requires driver permission. The optional SDK diagnostics remain separate. No additional device, driver, live, CI or sleep qualification.
+
 **Completed group · Windows NVIDIA history (R-091 and R-092) · 2026-12-16 · 0.18.0**
 
 ### R-092 · Show precise Windows NVIDIA history with independent contributors
