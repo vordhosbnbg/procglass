@@ -76,6 +76,8 @@ Expose 100 ms attribution in Settings and retain the economical 500 ms option. K
 
 **Worker ties 2026-12-16 · 0.16.51** The [tray and timeline](WINDOWS.md) now identify equal leading workers within a job. A stable display order still selects one member. Replay covers equal 15.625 ms readings, a later larger worker, reversed iteration, point and range queries for CPU, RAM, disk and network, and tooltip text. Windows Clang Debug 36/36, Release 37/37, MSVC desktop Release 36/36 and Clang headless Debug, Release and MSVC headless Release 26/26 each passed. Linux was unavailable. Equal readings cannot resolve the true worker, and the two earlier missed CPU selections remain unresolved.
 
+**Native allocation diagnosis 2026-12-16 · 0.16.52** Six [40-second probe pairs](performance/windows.md#native-allocation-checks) counted ordinary C++ allocations during sampling and full publication. Two of 1,247 stable intervals at 100 ms and one of 235 at 500 ms allocated two buffers each. Both traced cases grew WDDM activity lists with unchanged process lifetimes. Three probes failed the zero-allocation criterion. Windows Clang Debug 36/36, Release 37/37, MSVC desktop Release 36/36 and Clang headless Debug, Release and MSVC headless Release 26/26 each passed. All headless presets built the diagnostic. Linux was unavailable. The WDDM buffers need a fix and a repeat.
+
 ### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
 
 **Depends on** R-073. **Area** Windows GPU counter qualification.

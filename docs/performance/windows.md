@@ -222,6 +222,14 @@ Build `procglass_windows_scrub_probe` and `procglass_windows_history_probe` unde
 
 After 12 seconds of warm-up, measure eight idle seconds, a clean eight-way build of `procglass_windows` and `procglass_presentation` in a dedicated Windows Clang headless Release tree, then eight seconds of mixed work after two seconds of warm-up. The mixed workload alternates 40 active bursts with idle intervals, one step every 100 ms. Each active burst combines a 32 ms CPU task, 48 MiB of touched memory, a 256 KiB direct transfer, a 128 KiB IPv4 loopback TCP transfer and a 64 MiB D3D11 allocation. Desktop observations end at the next recorder notification. Configuration and job startup are outside the timed windows. The absent case uses the same workload without a ProcGlass instance.
 
+### Native allocation checks
+
+Windows Clang headless Release 0.16.52, 2026-12-16 on build 26200. Build the opt-in `procglass_sampler_probe` target. Run `procglass_sampler_probe.exe --steady 100` and `procglass_sampler_probe.exe --steady 500` together for 40 seconds without builds. The recorder samples hardware every 100 ms and publishes both hardware and contributor history into a retained reader. After ten seconds of warm-up the probe counts intervals preceded by at least two seconds with the same ordered set of process lifetimes, continuous scans, no exit rows, no missed processes and no omissions. A stable process set can still change its use of GPU engines.
+
+The counter covers ordinary C++ `new` and `new[]` across all probe threads. OS and driver allocations, direct C heap calls and over-aligned allocations are outside the counter. This is separate from cost measurement. The first two pairs counted allocations. The next four also used [CaptureStackBackTrace](https://learn.microsoft.com/en-us/windows/win32/debug/capturestackbacktrace) with a 32,768-entry log of six return addresses per allocation. Counting continues if the log fills. Resolve the first eight reported failures with `llvm-symbolizer --relative-address -e PATH_TO_EXE RVA` from the exact same build.
+
+Across six pairs, two of 1,247 stable intervals at 100 ms and one of 235 at 500 ms allocated two buffers each. The first occurrence at 19,014 ms predates the call-site log. In the last pair, both probes allocated 32 and 64 bytes at 14,006 and 14,007 ms. Both stacks went through `Engines::finish` while appending active WDDM clients. Both had 254 live processes. The probes returned failure for those runs. A stable process set alone did not prevent growth of the active-client vectors.
+
 ## Device attribution
 
 R-082 source check on Windows 11 x64, 2026-12-15. The local `typeperf -q` inventory included Process V2 I/O byte rates, physical disk rates and network interface counters. None of those counters identifies both a process lifetime and a physical disk or interface. The live monitor leaves the contributor lists unavailable.

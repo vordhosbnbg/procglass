@@ -18,6 +18,15 @@
 namespace {
 std::atomic<std::uint64_t> allocations{};
 std::atomic<bool> instrument{};
+// Only the native steady-state experiment records allocation call sites. The
+// fixed log never wraps and is inspected after all recorder threads join.
+struct Allocation {
+    std::size_t size{};
+    void* callers[6]{};
+    unsigned depth{};
+};
+constexpr unsigned siteLimit = 32768;
+std::unique_ptr<Allocation[]> sites;
 struct Diagnostics {
     struct Bracket {
         std::uint64_t begin, end;
@@ -45,8 +54,14 @@ void inspectScan(const procglass::windows::ProcessCoverage& scan) {
 }
 } // namespace
 void* operator new(std::size_t size) {
-    if (instrument.load(std::memory_order_relaxed))
-        allocations.fetch_add(1, std::memory_order_relaxed);
+    if (instrument.load(std::memory_order_relaxed)) {
+        const auto i = allocations.fetch_add(1, std::memory_order_relaxed);
+        if (sites && i < siteLimit) {
+            auto& site = sites[i];
+            site.size = size;
+            site.depth = CaptureStackBackTrace(1, 6, site.callers, nullptr);
+        }
+    }
     if (auto* memory = std::malloc(size ? size : 1))
         return memory;
     throw std::bad_alloc();
@@ -81,6 +96,95 @@ double privateMiB() {
         return -1;
     return memory.PrivateUsage / 1048576.;
 }
+// Count ordinary C++ allocations on every thread, including a complete
+// publication into a retained reader. Do not mix instrumentation with timings.
+int steady(bool fast) {
+    using namespace procglass;
+    using namespace std::chrono_literals;
+    CpuSnapshot snapshot;
+    WorkloadHistory work(windows::Recorder::processFrames(fast));
+    sites = std::make_unique<Allocation[]>(siteLimit);
+    std::array<std::uint64_t, 8> failures{};
+    std::size_t failed{};
+    std::array<SubjectRef, WorkloadHistory::samplesPerFrame> previous{};
+    auto recorder = windows::Recorder::start(true, {}, {}, fast);
+    if (!recorder)
+        return 1;
+    auto& source = **recorder;
+    Milliseconds last{-1}, unchangedSince{};
+    unsigned stable{}, changed{}, churn{}, longest{}, consecutive{}, allocating{};
+    std::size_t count{};
+    std::uint64_t prior{}, stableAllocs{}, otherAllocs{};
+    const auto period = windows::Recorder::processPeriod(fast);
+    instrument = true;
+    while (last < 40s) {
+        if (WaitForSingleObject(source.notification(), 3000) != WAIT_OBJECT_0 ||
+            !source.readLatest(snapshot, true, &work))
+            return 1;
+        if (!work.frameCount())
+            continue;
+        const auto& frame = work.frame(work.frameCount() - 1);
+        if (frame.end == last)
+            continue;
+        const auto live = frame.liveSamples();
+        if (live.size() > previous.size())
+            return 1;
+        bool same = last == frame.begin && live.size() == count && live.size() == frame.samples.size() &&
+                    frame.coverage.processScan && !frame.coverage.missedProcesses && !frame.coverage.omitted;
+        count = live.size();
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto ref = work.metadata(live[i].subject).ref;
+            same &= previous[i] == ref;
+            previous[i] = ref;
+        }
+        last = frame.end;
+        const auto now = allocations.load(std::memory_order_relaxed);
+        if (!same) {
+            unchangedSince = last;
+            ++churn;
+        }
+        if (frame.begin >= 10s) {
+            if (frame.begin - unchangedSince >= 2s) {
+                ++stable;
+                stableAllocs += now - prior;
+                if (now != prior) {
+                    ++allocating;
+                    for (auto i = prior; i < now && failed < failures.size(); ++i)
+                        failures[failed++] = i;
+                    if (allocating <= 5)
+                        std::printf("stable_end_ms=%lld allocations=%llu live=%zu\n", last.count(), now - prior, count);
+                }
+                longest = std::max(longest, ++consecutive);
+            } else {
+                ++changed;
+                consecutive = 0;
+                otherAllocs += now - prior;
+            }
+        }
+        prior = now;
+    }
+    instrument = false;
+    const auto stats = source.statistics();
+    recorder->reset();
+    const auto base = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
+    for (auto i : std::span(failures).first(failed)) {
+        if (i >= siteLimit) {
+            std::puts("allocation site log full");
+            break;
+        }
+        const auto& site = sites[i];
+        std::printf("allocation_bytes=%zu rva=", site.size);
+        for (auto* pc : std::span(site.callers).first(site.depth))
+            std::printf(" 0x%llx", static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(pc) - base));
+        std::putchar('\n');
+    }
+    std::printf("period_ms=%lld elapsed_ms=%lld scans=%llu snapshots=%llu changes=%u stable=%u longest=%u "
+                "stable_allocs=%llu allocating_intervals=%u other=%u other_allocs=%llu live=%zu\n",
+                period.count(), last.count(), stats.scans, stats.snapshots, churn, stable, longest, stableAllocs,
+                allocating, changed, otherAllocs, count);
+    return stable && stats.scans == stats.snapshots && !stableAllocs ? 0 : 1;
+}
+
 struct Observed {
     double cpu{};
     unsigned scans{}, deltas{}, exits{};
@@ -105,6 +209,8 @@ int main(int argc, char** argv) {
         }
         return 0;
     }
+    if (prefix == "--steady" && argc == 3 && (mode == "100" || mode == "500"))
+        return steady(mode == "100");
     const bool diagnose = argc == 4 && std::string_view(argv[3]) == "--diagnose";
     if ((argc > 3 && !diagnose) || (mode != "100" && mode != "500"))
         return 2;
