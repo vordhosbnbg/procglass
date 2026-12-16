@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(ProcGlass VERSION 0.18.26 LANGUAGES C CXX)
+project(ProcGlass VERSION 0.18.27 LANGUAGES C CXX)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 option(PROCGLASS_BUILD_APP "Build the executable and its desktop dependencies" ON)
@@ -383,7 +383,7 @@ if(BUILD_TESTING)
                     add_executable(procglass_windows_pm_ada_test tests/WindowsPmAdaTest.cpp)
                     target_include_directories(procglass_windows_pm_ada_test PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/direct")
                     target_compile_definitions(procglass_windows_pm_ada_test PRIVATE PROCGLASS_DIRECT_PROFILE=1)
-                    target_link_libraries(procglass_windows_pm_ada_test PRIVATE bcrypt)
+                    target_link_libraries(procglass_windows_pm_ada_test PRIVATE bcrypt procglass_windows)
                     configureProcGlassTarget(procglass_windows_pm_ada_test)
                     add_test(NAME windows.pm-ada COMMAND Python3::Interpreter -I -B
                         "${PROJECT_SOURCE_DIR}/tests/WindowsPmAdaTest.py" $<TARGET_FILE:procglass_windows_pm_ada_test>)

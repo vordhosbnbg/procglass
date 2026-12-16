@@ -1,5 +1,6 @@
 // Offline comparison only. No driver transport or live profile.
-#include "collect/windows/NvidiaAdaProfile.hpp"
+#include "AllocationCounter.hpp"
+#include "collect/windows/NvidiaAdaRecords.hpp"
 #include <bcrypt.h>
 #include <charconv>
 
@@ -113,17 +114,154 @@ bool checkCache(const Layout& layout) {
     return !generate(key, scratch) && !restore(key, bytes, scratch);
 }
 
+using procglass::Milliseconds;
+using procglass::windows::detail::Calibration;
+using namespace std::chrono_literals;
+
+std::span<const unsigned char> packetBytes(std::span<const Fixture::Packet> record) {
+    return {reinterpret_cast<const unsigned char*>(record.data()), record.size_bytes()};
+}
+
+bool checkPackets(const Layout& layout, const Output& program) {
+    auto fixture = Fixture::prepare(layout, program, requiredCredits);
+    if (!fixture || Fixture::prepare(layout, program, requiredCredits - 1) ||
+        Fixture::prepare(layout, program, UINT16_MAX + 1u))
+        return false;
+    const auto& expected = fixture->expected;
+    const auto record = fixture->trigger(7, 9'000'000'000, 42, 91);
+    const auto partitions = expected.packets - layout.smCount - 1;
+    const procglass::ga102::Reading wanted{7, 9'000'000'000, layout.smCount * 42ull * 128, partitions * 91ull * 128};
+    if (FixtureFormat::decode(record, expected) != wanted)
+        return false;
+    std::ranges::reverse(record);
+    if (FixtureFormat::decode(record, expected) != wanted || FixtureFormat::decode(record.subspan(1), expected))
+        return false;
+    auto bad = [&](Word& field, Word value) {
+        const auto old = std::exchange(field, value);
+        const bool rejected = !FixtureFormat::decode(record, expected);
+        field = old;
+        return rejected;
+    };
+    auto& sm = record.back();
+    auto& memory = record[1];
+    if (!bad(sm.magic, 0) || !bad(sm.source, 0) || !bad(sm.source, UINT32_MAX) || !bad(sm.high, 1) ||
+        !bad(sm.sequence, 8) || !bad(sm.source, record[record.size() - 2].source) || !bad(memory.source, 0x601) ||
+        !bad(record[0].sequence, 0))
+        return false;
+    // The full layout includes group 8 and group 0 at the same lane.
+    for (auto& packet : record)
+        if (packet.source >= 0x500 && packet.source < 0x600 && !bad(packet.source, packet.source - 0x100))
+            return false;
+    auto starved = expected;
+    starved.smCredits[(sm.source - 0x400) / 32] = 0;
+    if (FixtureFormat::decode(record, starved))
+        return false;
+    starved = expected;
+    starved.memoryCredits[(memory.source - 0x600) / 32] = 0;
+    if (FixtureFormat::decode(record, starved))
+        return false;
+    memory.low = memory.high = UINT32_MAX;
+    auto wide = FixtureFormat::decode(record, expected);
+    if (!wide || wide->dramBytes != (2ull * UINT32_MAX + (partitions - 1) * 91ull) * 128)
+        return false;
+    return true;
+}
+
+constexpr Calibration anchor{10'000'000'000, 3'000'000'000};
+constexpr std::uint64_t period = 100'000'000;
+
+bool checkLoss(Fixture fixture) {
+    ReplayDecoder fresh({}, anchor, fixture);
+    const Calibration first{anchor.gpuNs + period, anchor.qpcNs + period};
+    const auto bytes = packetBytes(fixture.trigger(1, first.gpuNs, 75, 35));
+    const auto initial = fresh.drain({100ms, 100ms}, first, bytes);
+    if (!initial || !initial->empty() || !fresh.complete())
+        return false;
+    const Calibration next{first.gpuNs + period, first.qpcNs + period};
+    const procglass::windows::ClockReading now{200ms, 200ms};
+    auto fails = [&](Word sequence, std::uint64_t end, Word load, bool overflow = false) {
+        auto copy = fresh;
+        const auto data = packetBytes(fixture.trigger(sequence, end, load, 0));
+        return !copy.drain(now, next, data, overflow) && !copy.complete() &&
+               !copy.drain(now, next, packetBytes(fixture.trigger(2, next.gpuNs, 1, 1)));
+    };
+    if (!fails(1, next.gpuNs, 1) || !fails(3, next.gpuNs, 1) || !fails(2, next.gpuNs - 1, 1) ||
+        !fails(2, next.gpuNs, 101) || !fails(2, next.gpuNs, 1, true))
+        return false;
+    auto copy = fresh;
+    const auto data = packetBytes(fixture.trigger(2, next.gpuNs, 85, 15));
+    auto partial = copy.drain(now, next, data.first(data.size() - 1));
+    if (!partial || !partial->empty() || copy.complete())
+        return false;
+    copy = fresh;
+    if (copy.drain({200ms, 120ms}, next, data))
+        return false;
+    copy = fresh;
+    for (Word i = 2; i <= 5; ++i) {
+        const auto elapsed = Milliseconds{100 * i};
+        const Calibration stamp{anchor.gpuNs + i * period, anchor.qpcNs + i * period};
+        const auto idle = copy.drain({elapsed, elapsed}, stamp, {});
+        if (i < 5 ? (!idle || !idle->empty()) : bool(idle))
+            return false;
+    }
+    copy = fresh;
+    std::array<unsigned char, 4 * sizeof(fixture.packets) + 1> oversized{};
+    if (copy.drain(now, next, oversized))
+        return false;
+    // Even a valid first row in a drain must not escape after a later error.
+    std::memcpy(oversized.data(), data.data(), data.size());
+    std::memcpy(oversized.data() + data.size(), data.data(), data.size());
+    return !fresh.drain(now, next, std::span(oversized).first(data.size() * 2));
+}
+
+bool checkStream(const Layout& layout, const Output& program) {
+    auto fixture = Fixture::prepare(layout, program, requiredCredits);
+    if (!fixture || !checkLoss(*fixture))
+        return false;
+    ReplayDecoder decoder({}, anchor, *fixture);
+    const Word triggers = layout.smCount == 144 ? 3001 : 8;
+    allocations = 0;
+    counting = true;
+    bool ok = true;
+    for (Word i = 1; i <= triggers && ok; ++i) {
+        const auto execution = i % 2 ? 80u : 20u;
+        const auto elapsed = Milliseconds{100 * i};
+        const Calibration stamp{anchor.gpuNs + i * period, anchor.qpcNs + i * period};
+        auto record = fixture->trigger(i, stamp.gpuNs, execution, 100 - execution);
+        if (i % 2)
+            std::ranges::reverse(record);
+        const auto bytes = packetBytes(record);
+        const auto split = (i * 43) % bytes.size();
+        const auto start = decoder.drain({elapsed, elapsed}, stamp, bytes.first(split));
+        if (!start || !start->empty()) {
+            ok = false;
+            break;
+        }
+        const auto rows = decoder.drain({elapsed + 50ms, elapsed + 50ms},
+                                        {stamp.gpuNs + period / 2, stamp.qpcNs + period / 2}, bytes.subspan(split));
+        ok = rows && decoder.complete() && rows->size() == (i == 1 ? 0u : 1u);
+        if (ok && i > 1) {
+            const auto& row = rows->front();
+            ok = row.begin == elapsed - 100ms && row.end == elapsed &&
+                 std::abs(row.execution - execution / 100.) < 1e-10 &&
+                 std::abs(row.bandwidth - (100 - execution) / 100.) < 1e-10;
+        }
+    }
+    counting = false;
+    return ok && !allocations;
+}
+
 bool report(const Output& output) {
     // Match Python's little-endian triples followed by batch pairs. Include
     // only used entries, never padding, credit arrays or scratch capacity.
     static_assert(std::endian::native == std::endian::little && sizeof(Setting) == 12 && sizeof(Batch) == 8);
     const auto& plan = output.plan;
-    const auto settings = plan.used * sizeof(Setting), requests = plan.count * sizeof(Batch);
+    const auto settingBytes = plan.used * sizeof(Setting), requests = plan.count * sizeof(Batch);
     std::array<BYTE, maxSettings * sizeof(Setting) + maxBatches * sizeof(Batch)> bytes;
-    std::memcpy(bytes.data(), output.operations.data(), settings);
-    std::memcpy(bytes.data() + settings, plan.requests.data(), requests);
+    std::memcpy(bytes.data(), output.operations.data(), settingBytes);
+    std::memcpy(bytes.data() + settingBytes, plan.requests.data(), requests);
     std::array<BYTE, 32> digest{};
-    if (BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, bytes.data(), static_cast<ULONG>(settings + requests),
+    if (BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, bytes.data(), static_cast<ULONG>(settingBytes + requests),
                    digest.data(), static_cast<ULONG>(digest.size())) < 0)
         return false;
     for (auto byte : digest)
@@ -143,5 +281,8 @@ int main(int argc, char** argv) {
     if (argc != static_cast<int>(1 + maxGroups + topology::maxFbps) || !readLayout(argv + 1, layout))
         return 2;
     Output output;
-    return check(layout, output) && checkCache(layout) && report(output) ? 0 : 1;
+    return check(layout, output) && checkCache(layout) && checkPackets(layout, output) && checkStream(layout, output) &&
+                   report(output)
+               ? 0
+               : 1;
 }

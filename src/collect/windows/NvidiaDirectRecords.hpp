@@ -14,21 +14,25 @@ struct Calibration {
 
 // One decoder per profiling lease. A bad packet, lost sequence, stalled
 // stream or unbracketed clock ends the lease. Never guess a time from the poll.
-class DirectDecoder {
+template <class Format> class CounterStream {
   public:
-    using Record = std::array<ga102::Packet, 93>;
-    static constexpr size_t maxPackets = 84 + 12 + 1;
+    using Packet = typename Format::Packet;
+    using Sources = typename Format::Sources;
+    static constexpr size_t maxPackets = Format::maxPackets;
     static constexpr std::uint64_t period = 100'000'000;
-    DirectDecoder(ClockReading origin, Calibration first, NvidiaPm::Rates rates = NvidiaPm::reference,
-                  ga102::Sources sources = ga102::referenceSources)
+    CounterStream(ClockReading origin, Calibration first, NvidiaPm::Rates rates, const Sources& sources)
         : mapper_(origin, first.qpcNs, rates), sources_(sources), clocks_{first}, lastQpc_(first.qpcNs) {}
+
+    [[nodiscard]] bool atBoundary() const {
+        return used_ == 0;
+    }
 
     // The returned view borrows the batch until the next call.
     using Batch = std::span<const GpuCounterInterval>;
     [[nodiscard]] std::optional<Batch> drain(ClockReading now, Calibration next, std::span<const unsigned char> bytes) {
         if (sources_.packets < 4 || sources_.packets > maxPackets)
             return {};
-        const size_t triggerSize = sources_.packets * sizeof(ga102::Packet);
+        const size_t triggerSize = sources_.packets * sizeof(Packet);
         const auto prev = clocks_[0];
         if (!prev.gpuNs || !prev.qpcNs || next.gpuNs <= prev.gpuNs || next.qpcNs <= prev.qpcNs ||
             next.gpuNs - prev.gpuNs > period || next.qpcNs - prev.qpcNs > period + 1'000'000)
@@ -44,7 +48,7 @@ class DirectDecoder {
             if (used_ != triggerSize)
                 break;
             used_ = 0;
-            const auto trigger = ga102::decode(std::span(partial_).first(sources_.packets), sources_);
+            const auto trigger = Format::decode(std::span(partial_).first(sources_.packets), sources_);
             if (!trigger || trigger->sequence != sequence_ + 1 ||
                 (sequence_ && (trigger->endNs <= lastGpu_ || trigger->endNs - lastGpu_ != period)))
                 return {};
@@ -85,12 +89,28 @@ class DirectDecoder {
         return 0;
     }
     NvidiaPm mapper_;
-    ga102::Sources sources_;
+    Sources sources_;
     std::array<Calibration, 8> clocks_;
     std::uint64_t lastQpc_, lastGpu_{};
     std::uint32_t sequence_{};
-    std::array<ga102::Packet, maxPackets> partial_{};
+    std::array<Packet, maxPackets> partial_{};
     size_t used_{};
     std::array<GpuCounterInterval, 4> rows_{};
+};
+
+struct Ga102Format {
+    using Packet = ga102::Packet;
+    using Sources = ga102::Sources;
+    static constexpr size_t maxPackets = 84 + 12 + 1;
+    static auto decode(std::span<const Packet> packets, const Sources& sources) {
+        return ga102::decode(packets, sources);
+    }
+};
+class DirectDecoder : public CounterStream<Ga102Format> {
+  public:
+    using Record = std::array<ga102::Packet, 93>;
+    DirectDecoder(ClockReading origin, Calibration first, NvidiaPm::Rates rates = NvidiaPm::reference,
+                  ga102::Sources sources = ga102::referenceSources)
+        : CounterStream(origin, first, rates, sources) {}
 };
 } // namespace procglass::windows::detail

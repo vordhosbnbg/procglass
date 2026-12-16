@@ -296,6 +296,14 @@ All five focused MSVC Release CTests passed on Windows 11 x64 build 26200. No li
 
 All five focused MSVC Release CTests passed on Windows 11 x64 build 26200. The [native test](../../tests/WindowsPmAdaTest.cpp) round-tripped the ten layouts under each of five synthetic chip identities. It rejected truncation, trailing bytes, bad headers, stale keys and routes, corrupted operations and requests, an excessive count and redistributed credits with the original total. These are storage tests. A chip label on a synthetic topology says nothing about the possible configurations of that chip. The GA102 desktop retains its original 64 KiB encrypted file limit.
 
+### Synthetic Ada packet replay
+
+0.18.27 · The [fixture](../../src/collect/windows/NvidiaAdaRecords.hpp) reads source IDs from the assembled settings and independently derives expected masks from the physical layout. It uses a ProcGlass-only `SIM1` header, full program IDs, a sequence number and two 32-bit words. Source zero carries a timestamp. Each enabled SM and memory partition contributes one packet. The 128-count units, reference rates and one credit per data packet per trigger are simulation inputs. We have no Ada wire recording or measurements of its credit consumption.
+
+The [stream reader](../../src/collect/windows/NvidiaDirectRecords.hpp) shares clock calibration, partial record assembly and interval checks with GA102. The GA102 packet parser and 97-packet limit are unchanged. Replay allows 157 synthetic packets per trigger, four triggers' worth of input per drain and four output rows. Overflow, loss, clock or format errors invalidate the whole drain and end replay until a fresh session starts. An unfinished packet at end of input leaves the stream incomplete.
+
+Windows 11 x64 build 26200, MSVC Release. Four focused CTests passed for hardware counters, profiles, GA102 and Ada. The [Ada test](../../tests/WindowsPmAdaTest.cpp) checked all ten populations. A full synthetic layout delivered 3,000 consecutive simulated 100 ms intervals after a boundary trigger, with alternating 20% and 80% execution, complementary bandwidth, varying packet order and split reads. The fixture and decoder made zero counted C++ allocations in this loop. Negative cases included a high group alias, missing and duplicate sources, sequence loss, an incorrect edge, a stalled clock stream, oversized input, credit exhaustion, overflow and a discontinuity in simulated awake time. This test runs in memory and makes no measurement of driver performance, accuracy or delivery latency.
+
 ## What the Windows program contains
 
 0.18.8 · [Offline analysis](../../tools/windowsPmTopology.py) of the digest-pinned program. The UUID appears as a separate declaration. The PCI location and video BIOS are checked in [driver code](../../src/collect/windows/NvidiaDirectDriver.hpp). These checks describe what was qualified. Removing them would provide no evidence that the program fits another card.

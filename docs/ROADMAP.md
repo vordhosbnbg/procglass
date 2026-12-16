@@ -212,6 +212,8 @@ Establish whether the installed Windows driver can maintain two 100 ms device co
 
 **2026-12-17 · 0.18.26 · [Offline Ada cache validation](performance/nvidia-profile-portability.md#offline-ada-cache-validation).** All five focused MSVC Release CTests passed on Windows 11 x64 build 26200. A separate 80 KiB in-memory cache rejected stale synthetic identities, malformed programs and altered credit distributions across ten layouts. Live cache reuse and driver acceptance on Ada remain untested.
 
+**2026-12-17 · 0.18.27 · [Synthetic Ada packet replay](performance/nvidia-profile-portability.md#synthetic-ada-packet-replay).** Four focused MSVC Release CTests passed on Windows 11 x64 build 26200. All 3,000 simulated intervals matched, with zero counted allocations in the full-layout replay loop. The decoder rejected source aliasing, credit exhaustion, stream loss and timing faults. The packet format, rates and credit use are synthetic. Live Ada sampling remains disabled.
+
 **Completed group · Windows NVIDIA history (R-091 and R-092) · 2026-12-16 · 0.18.0**
 
 ### R-092 · Show precise Windows NVIDIA history with independent contributors
