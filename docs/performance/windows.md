@@ -431,6 +431,23 @@ The controlled jobs and workers ranked correctly in all 3,000 and 600 cycle, wor
 
 Both held handles matched the recorder’s CPU time and cycles on every process interval. At 100 ms, CPU time alone selected 2,960 unique expected job and worker pairs, with 33 job ties and seven worker ties. At 500 ms, it selected 539, with 45 job ties and 16 leads for the other job. No job tie became a false lead. At 285,500 ms the pulse logs favored A by 15.625 ms while whole-process times favored B by 15.625 ms. Worker time outside a pulse contributes to the latter. The cycle comparison includes the entire process interval.
 
+### GPU coverage across 3,000 scheduled intervals
+
+The [0.16.65 report](../../tools/windowsHistoryReport.py) checks each 100 ms interval from 10,000 through 310,000 ms in the [0.16.63 recordings](#five-minutes-with-independent-wddm-polling). These are the latest windows visible in each publication. Identical windows count once. Clip at both boundaries, including a final observation returned during the drain. Reject overlapping source windows. Sum durations only. Never split the activity value into 100 ms estimates.
+
+A full interval is **timely** if all windows needed to cover it reached the reader before the next 100 ms deadline, otherwise **late**. **Partial** means 1–99 ms of time coverage, and **empty** means none. Those four columns partition the 3,000 intervals. **Wide** counts intervals touching a source window longer than 100 ms. **Omissions** counts intervals touching an incomplete process list. Both overlap the first four columns. Delivery p50 / p95 / p99 measures milliseconds from a fully covered interval’s end until the reader had all its evidence.
+
+| Stream | Process period | Timely | Late | Partial | Empty | Wide | Omissions | Delivery ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Device busy | 100 ms | 147 | 2,835 | 12 | 6 | 2,994 | — | 117 / 215 / 219 |
+| Device busy | 500 ms | 92 | 2,894 | 11 | 3 | 2,997 | — | 115 / 214 / 218 |
+| Process engines | 100 ms | 0 | 3,000 | 0 | 0 | 3,000 | 3,000 | 520 / 1,009 / 1,016 |
+| Process engines | 500 ms | 0 | 3,000 | 0 | 0 | 3,000 | 3,000 | 923 / 1,411 / 1,418 |
+
+Each engine series contained 301 intersecting windows including the one crossing the left boundary. All 300,000 ms had time coverage, but every interval had unresolved clients. Device busy covered 299,146 ms at 100 ms and 299,594 ms at 500 ms. The latter includes 177 ms from the last window crossing the right boundary that the earlier end-time count excluded. Two converted device timestamps in the 500 ms run ended 1 ms ahead of the recorder clock at publication, at 76,302 and 78,902 ms. The report flags the skew without shifting the intervals. Every nonempty interval in both streams depended on a wider reading. Neither source resolves adjacent 100 ms bursts.
+
+Run `python -B tests/WindowsHistoryReportTest.py` for repeated, clipped, delayed, overlapping, unavailable and incomplete windows and the five-minute grid. The four tests passed on Windows. A separate per-millisecond count matched the coverage and timing categories across both streams in all 13 archived mixed recordings.
+
 ### Reopening with independent WDDM polling
 
 The [desktop trial](#following-an-exited-worker-through-tray-reopen) used 32 ms pulses in two separate 310-second Clang Release runs on 0.16.63. Each used a private desktop, real Vulkan and a simulated tray callback. The [worker logs and selection checks](windows-reopen-0.16.63.csv.gz) cover one pulse per visible process scan. Every burst with a following trigger finished before it. The workers exited while the timeline was hidden. Both recordings retained 300,000 ms of CPU coverage. At 100 and 500 ms, respectively, the renderer submitted 2,815 and 2,793 frames before hiding, then 79 each after reopening.

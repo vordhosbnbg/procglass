@@ -22,6 +22,47 @@ def rows(path):
                    for name, value in line.items()}
 
 
+def gpuCoverage(records, stream, first, last):
+    """Intersect the actual GPU windows with the requested 100 ms grid.
+
+    The log contains the latest window at each publication. A repeated row
+    supplies no new evidence. Report duration and delivery separately from
+    native resolution and the completeness of the contributor list.
+    """
+    if last <= first or (last - first) % 100:
+        raise ValueError("Expected whole 100 ms intervals")
+    count = (last - first) // 100
+    covered = [0] * count
+    ready = [0] * count
+    coarse = [False] * count
+    omitted = [False] * count
+    previous = None
+    windows = ahead = 0
+    for row in records:
+        begin, end = row[stream + "_begin"], row[stream + "_end"]
+        if end <= first or begin >= last or not row.get(stream + "_ok", True):
+            continue
+        if previous == (begin, end):
+            continue
+        if begin < 0 or end <= begin or (previous and begin < previous[1]):
+            raise ValueError(f"Invalid or overlapping {stream} windows {previous}, {(begin, end)}")
+        previous = (begin, end)
+        windows += 1
+        ahead += end > row["ready"]
+        left, right = max(first, begin) - first, min(last, end) - first
+        for i in range(left // 100, (right + 99) // 100):
+            covered[i] += min(right, (i + 1) * 100) - max(left, i * 100)
+            ready[i] = max(ready[i], row["ready"])
+            coarse[i] |= end - begin > 100
+            omitted[i] |= bool(row.get(stream + "_omitted", 0))
+    delay = [ready[i] - (first + (i + 1) * 100) for i in range(count) if covered[i] == 100]
+    late = sum(d >= 100 for d in delay)
+    return dict(scheduled=count, windows=windows, timely=len(delay) - late, late=late,
+                partial=sum(0 < ms < 100 for ms in covered), empty=covered.count(0),
+                covered_ms=sum(covered), wider_than_100ms=sum(coarse), omissions=sum(omitted),
+                end_ahead_of_reader=ahead, delivery_ms=quantiles(delay))
+
+
 def report(path, period, seconds):
     first = 10000
     last = first + seconds * 1000
@@ -82,6 +123,9 @@ def report(path, period, seconds):
     busy = {(r["busy_begin"], r["busy_end"]) for d, r in hardware.items() if first < r["busy_end"] <= last}
     print(f"busy windows={len(busy)} duration_ms={quantiles(b-a for a, b in busy)} "
           f"covered_ms={sum(b-max(first, a) for a,b in busy):.0f}")
+    for stream in ("busy", "engine"):
+        result = gpuCoverage(hardware.values(), stream, first, last)
+        print(f"{stream} 100ms grid", *(f"{key}={value}" for key, value in result.items()))
     print("network denied per observation", quantiles(r["denied"] for d, r in process.items() if d in schedule))
 
     # Process memory is held from the left endpoint. VRAM is joined on the
