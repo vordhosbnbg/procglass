@@ -96,6 +96,8 @@ Expose 100 ms attribution in Settings and retain the economical 500 ms option. K
 
 **Missing lifetimes 2026-12-16 · 0.16.59** The recorder checks all lifetimes present at either scan endpoint. Missing final CPU readings now leave partial coverage even when there is no row for the departed worker. [Observed workloads](WINDOWS.md) and the probe distinguish CPU time, cycles, working sets and disk charges. Replay verifies the four combinations of final time and cycle availability. Windows Clang Debug 36/36, Release 37/37, MSVC package 36/36 and all three Windows headless suites 26/26 each passed. All six built the native history probe. Linux was unavailable.
 
+**Reopen and coverage 2026-12-16 · 0.16.59** The [full-duration checks](performance/windows.md#coverage-after-worker-exit) retained five minutes and matched all six contributor checks at both restored pins and their four neighbors using real Vulkan and a simulated shell. Both 3,000-burst trials matched every controlled cycle, working-set, disk, TCP and VRAM comparison. CPU time differed from the pulse logs twice at 500 ms and tied in 36 comparisons overall. Cycle rankings had 16 and 13 partial intervals. Native checks counted zero work-buffer allocations in 192 stable sampling and publication intervals. R-087 remote traffic, R-088 timing and shared Linux validation remain open.
+
 ### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
 
 **Depends on** R-073. **Area** Windows GPU counter qualification.

@@ -294,6 +294,46 @@ At 100 and 500 ms respectively, every scheduled process scan arrived before the 
 
 Each run retained 300,000 ms. After exit, a second publication matched all 2,996 and 598 overlapping process scans, including the raw cycle count of each retained worker, both job totals over the surviving span and their busiest members. There were 2,996 and 597 comparable VRAM observations. All controlled working set, disk, TCP and VRAM comparisons matched at both cadences. VRAM still arrived one scan late. The 1,487 and 1,483 device busy windows covered 297,135 and 296,469 ms. The 300 one-second engine observations per run all had partial coverage. Neither GPU stream met the 100 ms goal.
 
+### Coverage after worker exit
+
+Windows 11 Pro x64 build 26200, Windows Clang headless Release 0.16.59. The [100 ms](windows-mixed-100ms-0.16.59.csv.gz) and [500 ms](windows-mixed-500ms-0.16.59.csv.gz) repeats use the same [mixed jobs](#cpu-cycles-under-mixed-load). Count a missing endpoint even when the lifetime has no final row. The logs add missing CPU-time and cycle counts and omitted process records. Each process interval covers the union of lifetimes seen in the two scans. A worker born and gone between scans can escape both.
+
+All 3,000 hardware publications bracketed their respective bursts in each recording. The hardware row applies separately to machine CPU, physical memory, disk, interface and total VRAM. All scheduled samples in the table arrived, with no missed deadlines. The VRAM snapshots became queryable one process interval later. Partial coverage is independent of lateness. Offsets in milliseconds are p50 / p95 / p99 relative to the deadline.
+
+| Process target | Stream | On time | Late | Partial | Observation offset | Delivery offset |
+| --- | --- | ---: | ---: | ---: | --- | --- |
+| 100 ms | Hardware | 3,000 | 0 | 0 | 6 / 14 / 15 | 10 / 18 / 20 |
+| 100 ms | CPU time and cycles, each | 3,000 | 0 | 16 | 8 / 16 / 18 | 10 / 18 / 20 |
+| 100 ms | Working set and disk, each | 3,000 | 0 | 97 | 8 / 16 / 18 | 10 / 18 / 20 |
+| 100 ms | All-interface network | 3,000 | 0 | 3,000 | 9 / 18 / 19 | 10 / 18 / 20 |
+| 100 ms | Dedicated memory | 0 | 3,000 | 0 | 10 / 18 / 20 | 110 / 118 / 120 |
+| 100 ms | One-second engines | 300 | 0 | 300 | 12 / 20 / 21 | 109 / 117 / 119 |
+| 500 ms | Hardware | 3,000 | 0 | 0 | 6 / 14 / 15 | 7 / 16 / 20 |
+| 500 ms | CPU time and cycles, each | 600 | 0 | 13 | 10 / 18 / 20 | 12 / 20 / 22 |
+| 500 ms | Working set and disk, each | 600 | 0 | 43 | 10 / 18 / 20 | 12 / 20 / 22 |
+| 500 ms | All-interface network | 600 | 0 | 600 | 11 / 20 / 22 | 12 / 20 / 22 |
+| 500 ms | Dedicated memory | 0 | 600 | 0 | 11 / 20 / 22 | 512 / 520 / 522 |
+| 500 ms | One-second engines | 300 | 0 | 300 | 11 / 19 / 22 | 512 / 520 / 522 |
+
+The two runs each retained 300,000 ms of process history. All 2,996 and 598 surviving frames matched after exit. The final VRAM rings held 3,000 and 600 snapshots spanning 299,905 and 299,502 ms between first and last points. No extra VRAM or engine records expired through client capacity. Busy time had 1,488 and 1,487 distinct windows, typically 200 ms, covering 297,387 and 297,268 ms. The GPU activity target remains open.
+
+| Stream | Controlled matches at 100 / 500 ms | Absolute error p50 / p95 / p99 at 100 ms | At 500 ms | Completion to delivery ms at 100 ms | At 500 ms |
+| --- | --- | --- | --- | --- | --- |
+| CPU time vs timed pulses | 2,999 / 563 | 0 / 15.625 / 31.250 ms | 15.625 / 46.875 / 62.500 ms | 67.7 / 77.2 / 80.3 | 273.5 / 469.2 / 476.3 |
+| Cycles vs whole-process references | 3,000 / 600 | 0 / 0 / 0 cycles | 0 / 0 / 0 cycles | 67.7 / 77.2 / 80.3 | 273.5 / 469.2 / 476.3 |
+| Working set | 3,000 / 600 | 0 / .004 / .004 MiB | .004 / .004 / .016 MiB | 167.7 / 176.7 / 180.0 | 573.4 / 582.0 / 587.8 |
+| Disk read and write | 3,000 / 600 | 0 / 0 / 0 B | 0 / 0 / 0 B | 67.7 / 77.2 / 80.3 | 273.5 / 469.2 / 476.3 |
+| TCP hub receive and send | 3,000 / 600 | 0 / 0 / 0 B | 0 / 0 / 0 B | 99.4 / 108.8 / 111.9 | 305.1 / 500.9 / 507.8 |
+| Dedicated memory | 3,000 / 600 | 0 / 0 / 0 MiB | 0 / 0 / 0 MiB | 187.7 / 199.1 / 202.6 | 597.2 / 606.1 / 611.8 |
+
+The cycle readings matched both held handles exactly. The correct controlled job and worker led every cycle comparison in hover, point and range queries. They also led the machine in 2,791 and 526 intervals. Background processes led working-set rankings throughout. Network queries encountered 99–102 denied lifetimes per scan. Additional missing network lifetimes affected 93 and 37 scans.
+
+At 112,200 ms in the fast run both workers recorded 15.625 ms of CPU time. The active worker used 103,502,520 cycles versus 7,867,200 for its peer. The 500 ms comparison had ten pulse-log ties, 25 additional recorder ties and two reversed pairs. At 27,000 ms, timed pulses totaled 62.5 and 93.75 ms, whereas process scans yielded 109.375 and 93.75 ms. At 161,500 ms the respective pairs were 78.125 and 62.5 ms versus 78.125 and 93.75 ms. The timed log excludes work between pulses. These measurements alone cannot identify the cause of the differences.
+
+The [310-second desktop trials](windows-reopen-0.16.59.csv.gz) repeated the [private desktop procedure](#following-an-exited-worker-through-tray-reopen) using 32 ms pulses in Windows Clang Release. At 100 and 500 ms respectively, the app issued 261 and 53 triggers. Every burst with a following trigger finished before it. The simulated shell reopened the real Vulkan windows with 300,000 ms of CPU coverage and restored pins at 21,757 and 21,761 ms. Both pinned workers recorded 31.25 ms of CPU time. The closest peer at 500 ms had 15.625 ms. All six CPU-time, cycle, working-set, disk, TCP and dedicated-memory checks passed at each pin and both neighbors. The test verifies the retained lifetime and desktop queries, without automating Explorer.
+
+A [40-second stable-load check](#native-allocation-checks) on this revision counted zero ordinary C++ allocations during 163 qualifying 100 ms and 29 qualifying 500 ms intervals, including publication. The 137 and 31 other post-warm-up intervals counted 6,253 and 1,750 allocations respectively. Process churn remains outside the stable-load claim. The separate tray test includes transitions from positive to zero reported CPU time with a positive cycle count.
+
 ## Device attribution
 
 R-082 source check on Windows 11 x64, 2026-12-15. The local `typeperf -q` inventory included Process V2 I/O byte rates, physical disk rates and network interface counters. None of those counters identifies both a process lifetime and a physical disk or interface. The live monitor leaves the contributor lists unavailable.
