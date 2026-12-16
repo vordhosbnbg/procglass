@@ -98,6 +98,8 @@ Expose 100 ms attribution in Settings and retain the economical 500 ms option. K
 
 **Reopen and coverage 2026-12-16 · 0.16.59** The [full-duration checks](performance/windows.md#coverage-after-worker-exit) retained five minutes and matched all six contributor checks at both restored pins and their four neighbors using real Vulkan and a simulated shell. Both 3,000-burst trials matched every controlled cycle, working-set, disk, TCP and VRAM comparison. CPU time differed from the pulse logs twice at 500 ms and tied in 36 comparisons overall. Cycle rankings had 16 and 13 partial intervals. Native checks counted zero work-buffer allocations in 192 stable sampling and publication intervals. R-087 remote traffic, R-088 timing and shared Linux validation remain open.
 
+**Cost repeat 2026-12-16 · 0.16.59** The [reverse-order R-005 pass](performance/windows.md#cost-with-process-cycle-history) on Windows Clang Release measured 43.8/76.9 MiB and 30.9/65.6 CPU ms/s in the idle tray at 500/100 ms. Full sampler publication used 52.6/118.3 MiB. Keep 500 ms as the default. The probe counts recorder timer wakes only. The six passing Windows suites above cover this code. Linux is unavailable.
+
 ### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
 
 **Depends on** R-073. **Area** Windows GPU counter qualification.

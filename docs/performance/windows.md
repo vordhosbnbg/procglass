@@ -334,6 +334,25 @@ The [310-second desktop trials](windows-reopen-0.16.59.csv.gz) repeated the [pri
 
 A [40-second stable-load check](#native-allocation-checks) on this revision counted zero ordinary C++ allocations during 163 qualifying 100 ms and 29 qualifying 500 ms intervals, including publication. The 137 and 31 other post-warm-up intervals counted 6,253 and 1,750 allocations respectively. Process churn remains outside the stable-load claim. The separate tray test includes transitions from positive to zero reported CPU time with a positive cycle count.
 
+### Cost with process cycle history
+
+Windows Clang Release 0.16.59 on the same host. A [reverse-order pass](windows-costs-0.16.59.csv) repeated the [R-005 workload](#windows-monitoring-costs-at-both-process-cadences) with hardware set to 100 ms and no competing probes. The clean parallel build took 12.126 seconds with ProcGlass absent. Triples show idle / build / mixed observations. Timer wakes cover only the recorder timer. Other scheduler wakeups were unavailable. GPU percentages use ProcGlass’s busiest WDDM engine over the available one-second observations. A dash means there was no engine observation.
+
+| Mode | Process ms | CPU ms/s | Private MiB | Timer wakes/s | GPU % | Build seconds |
+| --- | ---: | --- | --- | --- | --- | ---: |
+| Sampler | 500 | 13.7 / 7.8 / 5.9 | 41.0 / 41.5 / 41.5 | 10.2 / 9.9 / 10.1 | — | 11.967 |
+| Sampler | 100 | 23.4 / 38.7 / 46.9 | 74.0 / 74.5 / 74.5 | 10.1 / 10.1 / 10.7 | — | 12.124 |
+| Tray before opening | 500 | 30.9 / 31.3 / 27.0 | 43.8 / 44.3 / 44.3 | 12.0 / 10.8 / 14.1 | — | 11.972 |
+| Tray before opening | 100 | 65.6 / 63.5 / 66.4 | 76.9 / 77.5 / 77.5 | 11.7 / 11.1 / 11.4 | — | 12.272 |
+| Tray after hiding | 500 | 9.6 / 20.7 / 15.4 | 93.5 / 94.0 / 94.1 | 13.0 / 11.6 / 12.0 | — | 12.029 |
+| Tray after hiding | 100 | 42.4 / 64.8 / 48.2 | 162.7 / 162.6 / 162.6 | 13.6 / 11.1 / 13.5 | — | 12.251 |
+| Visible | 500 | 106.1 / 76.4 / 59.8 | 204.7 / 205.6 / 205.7 | 12.1 / 11.5 / 12.7 | 5.7 / 5.6 / 7.8 | 13.000 |
+| Visible | 100 | 117.2 / 101.8 / 75.2 | 269.9 / 270.6 / 270.6 | 11.9 / 11.1 / 13.2 | 6.1 / 6.1 / 8.4 | 12.894 |
+| Scrubbing | 500 | 106.1 / 55.4 / 70.3 | 204.7 / 205.2 / 205.2 | 12.6 / 11.6 / 12.8 | 5.8 / 5.7 / 7.0 | 12.661 |
+| Scrubbing | 100 | 134.8 / 110.1 / 127.3 | 270.2 / 270.9 / 270.9 | 10.9 / 11.4 / 11.5 | 6.8 / 6.7 / 12.1 | 13.189 |
+
+After first publication the sampler used 52.61 MiB at 500 ms and 118.31 MiB at 100 ms, compared with [52.43 and 118.1 MiB on 0.16.53](#desktop-cost-after-reserving-wddm-buffers). Unopened idle tray private memory rose from 43.77 to 76.94 MiB when switching from 500 to 100 ms in separate launches. Idle CPU cost was 30.9 versus 65.6 ms/s. All visible trials submitted about 120 frames/s. The range of build times and run-to-run CPU variation limit any claim about the incremental cost of cycle accounting. Keep 500 ms as the default for resident monitoring and offer 100 ms for resolving adjacent bursts.
+
 ## Device attribution
 
 R-082 source check on Windows 11 x64, 2026-12-15. The local `typeperf -q` inventory included Process V2 I/O byte rates, physical disk rates and network interface counters. None of those counters identifies both a process lifetime and a physical disk or interface. The live monitor leaves the contributor lists unavailable.
