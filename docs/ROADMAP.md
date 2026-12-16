@@ -46,6 +46,16 @@ Retain source, scope, lifetime, time bounds and coverage for each stream. Store 
 
 **Storage 2026-12-16 · 0.16.34** The [19-client retention check](performance/windows.md#windows-client-history-capacity) recovered all 57,000 VRAM readings at 100 ms and 11,400 at 500 ms, up from 8,189 at either cadence. The new limit is 1 MiB per active metric, adapter and owner at 100 ms. Forced value wrap evicted whole observations and delayed readers retained their original values and lifetimes. Windows Clang headless Debug, Release and MSVC headless Release each passed 25/25. Shared Linux checks were unavailable. Generation checks, interval queries and end-to-end replay remain open.
 
+### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
+
+**Depends on** R-073. **Area** Windows GPU counter qualification.
+
+Use the [Linux NVIDIA metrics](USER-GUIDE.md#nvidia-performance-counters) in R-012 as the reference. Evaluate the [NVIDIA GPU Periodic Sampler](https://developer.nvidia.com/nsight-perf-sdk) for device-wide collection across independent applications without modifying them. Start with the RTX 3080 Ti. Require simultaneous thread-instruction and DRAM byte counts with GPU timestamps. Map consecutive complete intervals to capture time and leave gaps across missing records. Divide each measured rate by its validated per-adapter peak. Record the raw counts, elapsed time and reference rates for reproducibility.
+
+**Accept when** arithmetic, streaming, idle and overlapping workloads distinguish Execution from DRAM bandwidth and ordinary busy time. Compare known instruction counts and transferred bytes over repeated 100 ms bursts, account for cache effects and background work, and report timing and magnitude errors against an independent reference. Verify wrap, missing triggers, clock changes, profiler contention and permission denial. Record supported hardware, drivers, distribution constraints, CPU cost and idle board power. If the required scope or precision is unavailable, document the blocker and keep precise capture open.
+
+**Open 2026-12-16 · 0.16.37** The [RTX 3080 Ti trials](performance/windows.md#nvidia-device-and-process-sampling-limits) found GPM unsupported, NVML busy samples about 200 ms apart and only one of two alternating workers in either process trace. The NVIDIA graphics SDK is absent and its download requires sign-in. Device-wide simultaneous raw counts, precision, permissions, distribution terms and profiler costs are unverified. Keep precise metrics disabled. Windows Clang headless Release ran both trials. Clang headless Debug, Release and MSVC headless Release passed 25/25 each. This work does not block R-090.
+
 **Implementation goal · Windows workload attribution and diagnostics (R-080 through R-084)**
 
 After a spike on Windows 11 x64, a user can select the recorded interval, identify the responsible jobs and workers where the evidence allows, and see which activity the recorder could not attribute. Implement R-080 through R-084 in priority order. Keep ordinary monitoring usable without elevation, tracing or a background service. Follow the [platform capture decision](architecture/0004-platform-capture.md) and keep [Event Tracing for Windows (ETW) optional](architecture/0005-windows-optional-tracing.md).
@@ -186,15 +196,7 @@ Expose 100 ms attribution in Settings and retain the economical 500 ms option. K
 
 **Group verification** Repeat the [Windows baseline](performance/windows.md) at both cadences across R-005 modes with idle, parallel builds and mixed I/O and GPU work. Measure CPU, wakeups, private memory including publication, GPU cost and build duration. Require zero warmed first-party work-buffer allocations at stable load. Use results to choose the default. Run Windows Clang Debug and Release, affected MSVC and shared Linux Clang tests. Document supported builds, source limits and measured costs in the [Windows guide](WINDOWS.md) before closing R-085 through R-090.
 
-**Optional goal · Precise NVIDIA utilization on Windows (R-091 and R-092)**
-
-### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
-
-**Depends on** R-073. **Area** Windows GPU counter qualification.
-
-Use the [Linux NVIDIA metrics](USER-GUIDE.md#nvidia-performance-counters) in R-012 as the reference. Evaluate the [NVIDIA GPU Periodic Sampler](https://developer.nvidia.com/nsight-perf-sdk) for device-wide collection across independent applications without modifying them. Start with the RTX 3080 Ti. Require simultaneous thread-instruction and DRAM byte counts with GPU timestamps. Map consecutive complete intervals to capture time and leave gaps across missing records. Divide each measured rate by its validated per-adapter peak. Record the raw counts, elapsed time and reference rates for reproducibility.
-
-**Accept when** arithmetic, streaming, idle and overlapping workloads distinguish Execution from DRAM bandwidth and ordinary busy time. Compare known instruction counts and transferred bytes over repeated 100 ms bursts, account for cache effects and background work, and report timing and magnitude errors against an independent reference. Verify wrap, missing triggers, clock changes, profiler contention and permission denial. Record supported hardware, drivers, distribution constraints, CPU cost and idle board power. If the required scope or precision is unavailable, document the blocker and keep precise capture open.
+**Optional goal · Precise NVIDIA utilization on Windows after R-091**
 
 ### R-092 · Show precise Windows NVIDIA history with independent contributors
 
@@ -203,6 +205,8 @@ Use the [Linux NVIDIA metrics](USER-GUIDE.md#nvidia-performance-counters) in R-0
 Reuse the portable execution and bandwidth history, peaks, tray and inspector. Bind the optional session to the selected adapter. Preserve busy time as an independent fallback. Qualify timestamped per-process SM and memory activity separately. Where only WDDM engine activity is available, label it accordingly. Never apportion device instructions or DRAM bytes using engine percentages or VRAM holdings.
 
 **Accept when** live and replayed bursts agree with the qualified counter intervals in the tray, timeline and inspector. Check distinct activity rankings where supported, missing clients, adapter changes, suspend, toggle, restart and release of a contended session. Verify five-minute retention and ordinary monitoring with profiling disabled, denied or absent from an offline build. Compare R-005 costs and board power with profiling on and off.
+
+**Blocked by R-091 · 2026-12-16** [Native samples](performance/windows.md#nvidia-device-and-process-sampling-limits) do not qualify for execution, DRAM bandwidth or separate SM and memory rankings. Retain the independent busy series and WDDM labels. Session integration and verification await qualified counters.
 
 ## Done
 
