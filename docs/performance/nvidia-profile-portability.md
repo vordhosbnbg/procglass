@@ -2,7 +2,7 @@
 
 2026-12-16 · Follow-up to [R-095](../ROADMAP.md#r-095--investigate-direct-windows-nvidia-counters-without-cupti) · Windows 11 Pro x64 build 26200, RTX 3080 Ti (GA102), driver 616.64
 
-**A common decoder and repeated settings are practical. A portable direct driver program is still unproven.** Neither a matching product name nor the right number of cores establishes which counter units are present. The desktop keeps its original checks. These experiments used the [qualified Windows program](windows-nvidia-direct.md#desktop-build) and did not program an unknown GPU.
+**We can regenerate the approved Windows configuration byte for byte from the measured layout and a compact private template. Portability to other boards remains unproven.** Neither a matching product name nor the right number of cores establishes which counter units are present. The desktop keeps its original checks. These experiments used the [qualified Windows program](windows-nvidia-direct.md#desktop-build) and did not program an unknown GPU.
 
 ## What Linux already solved
 
@@ -52,7 +52,7 @@ Grouping offsets into 512-byte blocks while preserving the original order within
 
 For all 92 measured units, the low byte of one value in the block agreed with the low byte of the block index and the packet unit ID. The two sets of IDs matched the SM and DRAM packets independently. Normalizing just that byte left identical ordered operations within each class. SM group sizes were 10, 10, 12, 12, 12, 12, 12. The two short groups lacked slots 2 and 8. The memory packets formed six pairs.
 
-This accounts for 3,962 of 4,084 settings on **one** device. It establishes repetition within that program. It does not establish that any individual setting is portable. The analysis does not reproduce the global order, batch boundaries, credit distribution or resource lifecycle. It emits no program data.
+This accounts for 3,962 of 4,084 settings on **one** device. It establishes repetition within that program. It does not establish that any individual setting is portable. This initial analysis left the global order and batch boundaries unresolved. The [offline reconstruction](#regenerating-the-windows-configuration-offline) below checks both. Credit distribution and resource management remain separate.
 
 ## Mapping CUDA SMs to recorded packets
 
@@ -112,6 +112,45 @@ python -B tools/windowsPmTopology.py --layout $path
 ```
 
 MSVC Debug and Release produced the same JSON in 25/25 fresh processes each under a medium-integrity token. Replay used the two 100-interval recordings above. The offline checks reject swapped SM pairs even when every packet ID remains present, a substituted TPC mask with the same population and a missing DRAM subpartition. The CTest fixture injects failure at every request, partial driver replies and invalid mappings without touching a GPU.
+
+## Regenerating the Windows configuration offline
+
+0.18.11 · The [generator](../../tools/windowsPmProgram.py) reproduced the approved 115,056-byte header exactly on the RTX 3080 Ti with driver 616.64. This is a reconstruction from the [discovered topology](windows-nvidia-layout-0.18.10.json) **and a private template**. The layout determines where repeated operations go. The template supplies their meaning, the fixed operations and the original board identity.
+
+The extraction step reads only the approved profile. Its 3,337-byte output holds 132 example or fixed settings, block bases, eleven fixed block IDs and the identity declaration. It contains neither an active SM list nor the batch table. A separate generation process used this template, the layout and the two recorded pulse runs for validation without opening the reference header.
+
+| Phase | Expansion | Settings |
+| --- | --- | ---: |
+| Shared setup and reset | Five setup operations and one reset for each of 231 blocks | 1,386 |
+| Metric selection | 28 operations for each of 80 SMs and 12 DRAM units | 2,576 |
+| Group operations | Four sweeps over one system, six memory and seven graphics groups | 56 |
+| Fixed operations | Preserve the remaining driver operations in their observed phases | 66 |
+| **Total** | | **4,084** |
+
+SMs are visited in two passes, first the lower slot of each enabled pair and then the upper slot. The generator also places one auxiliary block per enabled TPC. The 231 setup blocks and reset blocks use the same order. For the long phases, splitting at 1,024 operations and then at 124 per request reproduced every short batch as well. The three zero-length descriptors mark credit operations. The [driver](../../src/collect/windows/NvidiaDirectDriver.hpp) still owns the credit amounts and session lifecycle outside the header.
+
+### Verification and limits
+
+* The generated file matched the original SHA-256 and every byte, including identity and formatting. A second generation with `--compare` checked every ordered offset, value, mask and batch start and length. An independent MSVC check compiled both headers in separate namespaces, traversed all 60 batches and consumed each of the 4,084 settings once. The three credit markers occurred at zero-based indices 1, 26 and 29.
+* CMake accepted the generated profile under its existing digest check. Both original and regenerated headers produced identical staged copies with Windows line endings. The private MSVC headless build passed 28/28 tests in Debug and Release. These checks submitted no live counter commands.
+* [Synthetic tests](../../tests/WindowsPmProgramTest.py) moved a TPC into the adjacent hole. Exactly 74 operations moved, covering two 34-operation SM blocks and one six-operation auxiliary block. Only two values changed. Tests also reject reordered operations, a shifted batch boundary, altered fields and unapproved output. The CLI refused a changed layout, an invalid template, an unapproved comparison file and overwriting a file.
+* The batch rules and auxiliary block placement reproduce one board. Their portability remains unverified. The tool checks the original profile, template and regenerated bytes against pinned digests. It never writes a different program, changes the current desktop profile or authorizes another device. No live sampling or additional hardware qualification was attempted.
+
+### Reproduce the offline comparison
+
+Use Python 3.10 or later. Keep the template and generated header private. Both include the board identity and hardware configuration. The following commands create new files in the ignored local build directory. Omit `--compare $ref` to regenerate without reading the full reference after extraction. The output digest check still applies.
+
+```powershell
+$ref = 'build/direct-nvidia/ga102-616.64-accepted.inc'
+$layout = 'docs/performance/windows-nvidia-layout-0.18.10.json'
+$base = Join-Path build/direct-nvidia ([guid]::NewGuid().ToString())
+python -B tools/windowsPmProgram.py extract $ref "$base.json"
+if ($LASTEXITCODE) { throw 'Template extraction failed' }
+python -B tools/windowsPmProgram.py generate "$base.json" $layout "$base.inc" --compare $ref
+if ($LASTEXITCODE) { throw 'Profile comparison failed' }
+```
+
+Without a private profile, run `python -B tests/WindowsPmProgramTest.py` for the synthetic checks.
 
 ## Next qualification
 

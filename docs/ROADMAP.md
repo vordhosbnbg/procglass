@@ -178,6 +178,8 @@ Establish whether the installed Windows driver can maintain two 100 ms device co
 
 **2026-12-16 · 0.18.10 · [Read-only topology discovery](performance/nvidia-profile-portability.md#read-only-discovery-before-sampling).** On Windows 11 build 26200, RTX 3080 Ti and 616.64, a standalone WDDM diagnostic reproduced all 80 SM routes and 12 DRAM packet IDs before counter setup. Ordinary MSVC Debug and Release runs matched 25/25 each. MSVC headless passed 28/28 and the private desktop 38/38 in both configurations, Windows Clang headless 26/26 each and Python 61/61. Physical memory routing, alternate layouts, other boards and driver versions remain unverified. Desktop compatibility checks and permissions are unchanged.
 
+**2026-12-16 · 0.18.11 · [Offline configuration generation](performance/nvidia-profile-portability.md#regenerating-the-windows-configuration-offline).** On Windows 11 build 26200 the discovered GA102 layout and a 3,337-byte private template reproduced all 4,084 ordered settings, 60 batch descriptors and all 115,056 bytes of the approved 616.64 profile. MSVC headless Debug and Release passed 28/28 each with the generated profile and in ordinary builds. Windows Clang headless passed 26/26 each and Python 65/65. No live sampling, alternate hardware or other driver versions were tested. Desktop checks remain unchanged.
+
 **Completed group · Windows NVIDIA history (R-091 and R-092) · 2026-12-16 · 0.18.0**
 
 ### R-092 · Show precise Windows NVIDIA history with independent contributors

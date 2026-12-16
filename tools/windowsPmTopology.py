@@ -71,6 +71,14 @@ def replay(raw, pm, clock, worker, reverse):
     return identify(phases, reverse)
 
 
+def readLayout(path):
+    with path.open("rb") as file:
+        data = file.read(4097)
+    if len(data) > 4096:
+        raise ValueError("Oversized layout")
+    return json.loads(data)
+
+
 def compareLayout(layout, measured):
     """Test the GA102 slot hypothesis against independently replayed packets."""
     def masks(key, count, limit):
@@ -106,6 +114,7 @@ def compareLayout(layout, measured):
     if dram != dramTags:
         raise ValueError("Memory subpartitions disagree with DRAM packets")
     print(f"sm_routes={len(predicted)} dram_tags={len(dram)}")
+    return sorted(predicted), sorted(tag & 255 for tag in dram)
 
 
 def audit(settings, mapping):
@@ -139,14 +148,26 @@ def audit(settings, mapping):
     return 34 * sum(map(len, expected)), 6 * sum(common.values())
 
 
-def auditProfile(path, mapping):
+profileDigest = "92faa2112e60ea17c2b59ac79e7771b2d936fdb1db920fddba83dd92dd5bab0a"
+
+
+def readProfile(path):
     with path.open("rb") as file:
         data = file.read(150001)
-    if hashlib.sha256(data).hexdigest() != "92faa2112e60ea17c2b59ac79e7771b2d936fdb1db920fddba83dd92dd5bab0a":
+    if hashlib.sha256(data).hexdigest() != profileDigest:
         raise ValueError("Expected the pinned Windows 616.64 profile")
-    table = data.split(b"constexpr Setting settings[]")[1].split(b"constexpr Batch batches[]")[0]
+    identity, rest = data.split(b"constexpr Setting settings[]")
+    table, descriptors = rest.split(b"constexpr Batch batches[]")
     settings = [tuple(int(field, 16) for field in row)
                 for row in re.findall(rb"\{(0x\w+),(0x\w+),(0x\w+)\}", table)]
+    batches = [(int(first), int(count)) for first, count in re.findall(rb"\{(\d+),(\d+)\}", descriptors)]
+    if len(settings) != 4084 or len(batches) != 60:
+        raise ValueError("Unexpected profile dimensions")
+    return identity.decode("ascii"), settings, batches
+
+
+def auditProfile(path, mapping):
+    _, settings, _ = readProfile(path)
     units, common = audit(settings, mapping)
     print(f"unit_settings={units} repeated_settings={common} other_settings={len(settings)-units-common}")
 
@@ -172,10 +193,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
     measured = verify()
     if args.layout:
-        with args.layout.open("rb") as file:
-            data = file.read(4097)
-        if len(data) > 4096:
-            raise ValueError("Oversized layout")
-        compareLayout(json.loads(data), measured)
+        compareLayout(readLayout(args.layout), measured)
     if args.profile:
         auditProfile(args.profile, measured)
