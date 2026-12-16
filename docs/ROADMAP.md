@@ -154,6 +154,8 @@ Expose 100 ms attribution in Settings and retain the economical 500 ms option. K
 
 **Tray recording 2026-12-16 · 0.16.79** Two [five-minute Windows Clang Release trials](performance/windows.md#bursts-while-the-timeline-is-hidden) on build 26200 issued 3,000 and 600 commands at 100 and 500 ms. The reopened timeline identified the job and worker in all 2,975 and 595 comparable intervals, including every one of the 2,828 and 565 bursts recorded with the window hidden. Twenty-eight intervals expired and two lacked a preceding memory command. CPU time alone resolved 2,940 and 587. Both sessions used real Vulkan and a simulated shell and retained 300,000 ms of CPU coverage after worker exit. Windows Clang Debug 36/36, Release 37/37, MSVC package 36/36, all three headless presets 26/26 each and 33 Windows Python tests passed. The changes are Windows-only. R-087 remote traffic, packet loss, dual physical links and native older builds, R-088 engine resolution, reset and replacement, and physical suspension remain open.
 
+**Sleep and automatic resume 2026-12-16 · 0.16.81** [Windows 11 x64 build 26200](performance/windows.md#sleep-and-automatic-resume) entered S3 once and woke by timer. Two concurrent ordinary Clang headless Release recorders measured 64,449 ms asleep. At 100 and 500 ms all twelve observed sources left the tested 62,556 ms interior empty, resumed and preserved pre-sleep frames. Clang headless Debug, Release and MSVC headless Release passed the awake baseline and 26/26 CTests each. R-087 remote networks and older Windows 11 and R-088 engine resolution, reset and replacement remain open.
+
 ### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
 
 **Depends on** R-073. **Area** Windows GPU counter qualification.

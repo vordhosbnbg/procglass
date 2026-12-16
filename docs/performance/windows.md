@@ -562,6 +562,25 @@ Cycles, RAM, disk and TCP direction and bytes, and VRAM identified the expected 
 
 Short continuous runs on Windows Clang Debug and Release at 100 ms and MSVC package at both periods identified all 252 comparable intervals. The original 500 ms Clang Release fixture identified all 15 comparable intervals. In both archived trials, separately substituting a worker PID at a pin and omitting one retained interval caused the replay check to fail.
 
+### Sleep and automatic resume
+
+Windows 11 Pro x64 build 26200, 2026-12-16, Clang headless Release 0.16.81, one S3 transition. Build `procglass_windows_sleep_probe` with the [headless preset](../BUILDING.md#headless-builds-and-checks). The [standalone observer](../../tools/windowsSleepProbe.cpp) starts ordinary 100 and 500 ms process recorders with 100 ms hardware deadlines. Run it with `--baseline` for the awake control or `--observe` to hold both readers. After `ready`, put the system to sleep separately for at least five seconds and wake it. The observer never initiates sleep or changes a system setting.
+
+This test used a temporary copy of the active plan with hybrid sleep off, an absolute [wake timer](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-setwaitabletimer) due in 40 seconds and a separate [sleep request](https://learn.microsoft.com/en-us/windows/win32/api/powrprof/nf-powrprof-setsuspendstate). The Power Troubleshooter event recorded 10:17:30.933 to 10:18:41.337 UTC, target and effective state 4, zero hibernation reads and writes and the timer owner. The request took about 70 seconds to return. The timer deadline alone does not measure time asleep. The original plan was restored, the temporary copy removed and no wake timer remained.
+
+The poll spanning sleep advanced 64,556 ms on the boot clock and 107 ms on the awake clock. Excluding one second at each uncertain edge left 62,556 ms for inspection. Each bit in the masks below indicates at least one observation in the window. From bit 0 through 11 these are CPU, RAM, disk read and write, interface receive and transmit, GPU busy, VRAM, process scan, process network, engine clients and dedicated memory clients. GPU checks use adapter slot zero. The recovery window starts two seconds after the poll and ends at the next publication read about eight seconds later.
+
+```text
+period_ms=100 baseline=fff pin_ms=11956
+period_ms=500 baseline=fff pin_ms=11756
+ready
+elapsed_ms=64556 awake_ms=107 suspended_ms=64449
+period_ms=100 gap_ms=[19180,81736) during=000 cpu_covered_ms=0 resumed=fff retained=1
+period_ms=500 gap_ms=[19172,81728) during=000 cpu_covered_ms=0 resumed=fff retained=1
+```
+
+The held and reopened process frames matched in identity, endpoints and sample count. Both hardware histories still covered the original points. This verifies recorder publication and gap handling on this machine. It does not measure first-sample latency after wake or test the shell or driver replacement.
+
 ### Cost with independent WDDM polling
 
 Windows Clang Release 0.16.63, build 26200. Repeat the [R-005 workload](#windows-monitoring-costs-at-both-process-cadences) in forward order. The [raw observations](windows-costs-0.16.63.csv) include frame submissions and two new background request rates. A GPU request can read both dedicated memory and engines. A path request can read up to 128 executable paths. Timer wakes count recorder timer expirations. The request counts describe work handed to each thread. Total scheduler wakeups remain unmeasured.
