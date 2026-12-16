@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <realtimeapiset.h>
 
 int runGpuWorker();
 
@@ -90,6 +91,11 @@ int pulse() {
 
 struct Job {
     SubjectRef root, pulse, hub, gpu;
+    windows::detail::NativeHandle reference;
+    long long cycles() const {
+        ULONG64 value{};
+        return QueryProcessCycleTime(reference.get(), &value) ? static_cast<long long>(value) : -1;
+    }
     bool resolve(const WorkloadHistory& work, const WorkFrame& frame, char** args) {
         const auto find = [&](unsigned pid) {
             for (const auto& row : frame.liveSamples()) {
@@ -106,7 +112,11 @@ struct Job {
         for (auto ref : {root, pulse, hub, gpu})
             if (!work.contains(ref) || work.metadata(ref.slot).lane != root.slot)
                 return false;
-        return true;
+        const auto key = work.metadata(pulse.slot).process;
+        reference = windows::detail::ownHandle(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, key.pid));
+        FILETIME created{}, exited{}, kernel{}, user{};
+        return reference && GetProcessTimes(reference.get(), &created, &exited, &kernel, &user) &&
+               ((std::uint64_t{created.dwHighDateTime} << 32) | created.dwLowDateTime) == key.started;
     }
 };
 struct Inspection {
@@ -114,6 +124,20 @@ struct Inspection {
     WorkloadHistory work;
     windows::RecorderDeadlines due;
     HoverContributors hover;
+    WorkloadRanking point, range;
+    void selectCycles(const WorkFrame& scan, Milliseconds begin) {
+        const auto rank = [&](WorkloadRanking& ranking, Milliseconds end) {
+            ranking.prepare(work, snapshot.hardware, snapshot.end, begin, end, Resource::cpu, primaryIoDevice,
+                            IoScope::device, CpuMetric::cycles);
+        };
+        rank(point, begin);
+        rank(range, scan.end);
+    }
+    static double amountFor(const WorkloadRanking& ranking, SubjectRef root) {
+        const auto rows = ranking.rows();
+        const auto row = std::ranges::find(rows, root, &Contribution::subject);
+        return row == rows.end() ? 0. : row->amount;
+    }
     const WorkFrame& frame() const {
         return work.frame(work.frameCount() - 1);
     }
@@ -162,6 +186,7 @@ struct Inspection {
                             return client.amount;
             return -1.;
         };
+        selectCycles(scan, scan.begin);
         for (const auto& job : jobs) {
             const auto pulse = std::ranges::find(scan.liveSamples(), job.pulse.slot, &WorkSample::subject);
             const auto measured = pulse != scan.liveSamples().end() && work.contains(job.pulse);
@@ -188,11 +213,23 @@ struct Inspection {
                 leaders |= 4;
             if (net && winner(hover.prepareNetwork(work, *net), job.hub))
                 leaders |= 8;
-            std::printf(" %.0f %.0f %.0f %.0f %.0f %.0f %.0f %.5f %u",
+            const auto& cycles = hover.prepare(work, scan, {.resource = Resource::cpu, .cpu = CpuMetric::cycles});
+            const auto leader = [&](const WorkloadRanking& ranking) {
+                return ranking.busiestMember(job.root.slot) == job.pulse.slot && !ranking.tiedForBusiest(job.root.slot);
+            };
+            if (winner(cycles, job.pulse) && !hover.tiedForBusiest(job.root.slot))
+                leaders |= 16;
+            if (cycles.measured && hover.busiestMember(job.root.slot) == job.pulse.slot &&
+                !hover.tiedForBusiest(job.root.slot) && leader(point) && leader(range) &&
+                amountFor(point, job.root) == amountFor(range, job.root))
+                leaders |= 32;
+            const auto delta = measured ? pulse->cpuCycles() : std::nullopt;
+            std::printf(" %.0f %.0f %.0f %.0f %.0f %.0f %.0f %.5f %u %lld %lld %.0f %u",
                         measured ? pulse->cpuCores * seconds * 10000000 : -1., measured ? pulse->residentBytes : -1.,
                         measured ? pulse->readRate * seconds : -1., measured ? pulse->writeRate * seconds : -1.,
                         received, sent, amount(Resource::vram, vram, job.gpu), amount(Resource::gpu, gpu, job.gpu),
-                        leaders);
+                        leaders, delta ? static_cast<long long>(*delta) : -1LL, job.cycles(),
+                        amountFor(point, job.root), cycles.partial);
         }
         std::putchar('\n');
         std::fflush(stdout);
@@ -229,6 +266,8 @@ bool record(unsigned period, unsigned seconds, char** pids) {
         if (due >= warmup + seconds * 1s + Milliseconds{period})
             break;
     }
+    for (auto& job : jobs)
+        job.reference.reset();
     // Hold this reader while the jobs exit, then compare every surviving frame
     // against a fresh publication. Never use live process handles for the join.
     if (std::getchar() == EOF)
@@ -269,6 +308,24 @@ bool record(unsigned period, unsigned seconds, char** pids) {
             if (!same(view.hover.prepare(view.work, old, scope),
                       reopened.hover.prepare(reopened.work, *current, scope)))
                 return mismatch("process ranking", old.end);
+        // The first retained scan can be clipped differently in the two readers.
+        // Compare both on the surviving range, then compare the unscaled raw observations.
+        view.selectCycles(old, current->begin);
+        reopened.selectCycles(*current, current->begin);
+        for (const auto& job : jobs) {
+            const auto& a = view.range;
+            const auto& b = reopened.range;
+            if (Inspection::amountFor(a, job.root) != Inspection::amountFor(b, job.root) ||
+                Inspection::amountFor(b, job.root) != Inspection::amountFor(reopened.point, job.root) ||
+                a.busiestMember(job.root.slot) != b.busiestMember(job.root.slot) ||
+                b.busiestMember(job.root.slot) != reopened.point.busiestMember(job.root.slot) ||
+                a.tiedForBusiest(job.root.slot) != b.tiedForBusiest(job.root.slot) || a.partial() != b.partial())
+                return mismatch("cycle ranking", old.end);
+        }
+        for (std::size_t j = 0; j < old.samples.size(); ++j)
+            if (old.samples[j].subject != current->samples[j].subject ||
+                old.samples[j].cpuCycles() != current->samples[j].cpuCycles())
+                return mismatch("worker cycles", old.end);
         const auto at = old.end - 1ms;
         if (const auto* net = view.work.network().at(at)) {
             const auto* after = reopened.work.network().at(at);

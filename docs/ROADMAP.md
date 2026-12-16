@@ -88,6 +88,8 @@ Expose 100 ms attribution in Settings and retain the economical 500 ms option. K
 
 **Cycle ranking 2026-12-16 · 0.16.56** Hover, point and range queries rank cycles independently of core-seconds. Partial intervals use their fraction of the original scan and flag the estimate. Replay verifies both worker rankings on every 100 and 500 ms interval, including ties, missing counters, clipping, zero CPU time, source changes and held readers. Windows Clang headless Debug, Release and MSVC headless Release passed 26/26 each. Linux was unavailable. Desktop integration and mixed-workload measurements remain open.
 
+**Mixed cycle probe 2026-12-16 · 0.16.57** [The scheduled workload](performance/windows.md#scheduled-bursts-over-five-minutes) now checks cycle totals against both independent worker handles and job rankings across hover, point and range. A six-second Windows Clang headless Release check on build 26200 produced 60/60 exact pairs, 60/60 correct controlled winners and 161 unchanged frames after exit. Windows Clang headless Debug, Release and MSVC headless Release each built the probe and passed 26/26. Full recordings and desktop integration follow.
+
 ### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
 
 **Depends on** R-073. **Area** Windows GPU counter qualification.

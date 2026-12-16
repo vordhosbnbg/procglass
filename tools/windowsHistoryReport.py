@@ -58,6 +58,11 @@ def report(path, period, seconds):
         coverage("hw_" + name, hw, hardware, 100, "hw_end",
                  lambda d, r: int(r["hw_mask"]) & (1 << bit) and r["hw_begin"] < r["hw_end"],
                  lambda r: False)
+    cycles = "cyclesA" in next(iter(hardware.values()))
+    if cycles:
+        coverage("cycles", schedule, process, period, "end",
+                 lambda d,r: r["end"] > r["begin"] and min(r["cyclesA"], r["cyclesB"]) >= 0,
+                 lambda r: r["cycles_partialA"])
     for name in ("cpu", "ram", "disk"):
         coverage(name, schedule, process, period, "end",
                  lambda d, r: r["end"] > r["begin"] and all(
@@ -82,6 +87,9 @@ def report(path, period, seconds):
     # next scan. Both describe the state established by the last burst.
     hits = dict.fromkeys(("cpu", "ram", "disk", "network", "vram"), 0)
     leaders = dict.fromkeys(("cpu", "ram", "disk", "network"), 0)
+    if cycles:
+        hits["cycles"] = leaders["cycles"] = 0
+        exact = checked = job_winners = latest_job_wins = resolved_ties = cycle_ties = 0
     error = {key: [] for key in hits}
     latency = {key: [] for key in hits}
     burst_count = brackets = cpu_ties = measured_ties = wrong = 0
@@ -114,6 +122,31 @@ def report(path, period, seconds):
         else:
             wrong += 1
         error["cpu"].append(sum(abs(row["cpu" + k] - cpu[k]) for k in "AB") / 10000)
+        if cycles and due - period in process:
+            prior = process[due - period]
+            valid = all(row["cycles" + k] >= 0 and row["reference" + k] >= prior["reference" + k] >= 0
+                        for k in "AB")
+            if valid:
+                reference = {k: row["reference" + k] - prior["reference" + k] for k in "AB"}
+                difference = sum(abs(row["cycles" + k] - reference[k]) for k in "AB")
+                checked += 1
+                exact += difference == 0
+                error["cycles"].append(difference)
+                best = max(reference, key=reference.get)
+                second = "B" if best == "A" else "A"
+                if reference[best] == reference[second]:
+                    cycle_ties += 1
+                else:
+                    # At 500 ms use the aggregate independent counter winner across five pulses.
+                    correct = row["cycles" + best] > row["cycles" + second]
+                    hits["cycles"] += correct
+                    leaders["cycles"] += bool(row["leaders" + best] & 16)
+                    selected = (row["job_cycles" + best] > row["job_cycles" + second] and
+                                bool(row["leaders" + best] & 32))
+                    job_winners += selected
+                    latest_job_wins += selected and best == job
+                    resolved_ties += selected and (cpu["A"] == cpu["B"] or row["cpuA"] == row["cpuB"])
+                latency["cycles"].extend((row["qpc"] - e["cpu_end"]) * 1000 / e["qpc_hz"] for e in group)
         for name, target in (("ram",48),("vram",64)):
             delta = (later[name + job] - later[name + other]) / (1024*1024)
             hits[name] += delta > 0
@@ -133,6 +166,10 @@ def report(path, period, seconds):
                                  if name not in ("ram","vram") or e is last_burst)
     print(f"bursts={burst_count} bracketed_by_publications={brackets} scheduled={len(hw)}")
     print(f"CPU worker-clock ties={cpu_ties} recorder ties={measured_ties} reversed={wrong}")
+    if cycles:
+        print(f"cycle reference pairs={checked} ties={cycle_ties} exact={exact} "
+              f"controlled_job_and_worker_hover_point_range={job_winners}/{len(schedule)} "
+              f"latest_active_job={latest_job_wins} unique_on_cpu_ties={resolved_ties}")
     for key in hits:
         finite = [v for v in error[key] if isfinite(v)]
         print(f"{key:10s} correct={hits[key]}/{len(schedule)} global_job_and_worker={leaders.get(key,'-')} "
