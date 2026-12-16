@@ -82,13 +82,13 @@ def capture(worker, pm, output, full):
         json.dump(dict(luid=luid, hz=hz, pids=[a, b], origin=origin, rows=rows), file)
 
 
-def compare(pm, log, full=False):
+def checkSamples(pm):
     device, = records(pm, "luid")
     before, start, stop = records(pm, "clock")
     hz = int(device["qpc_hz"])
-    if (hz <= 0 or int(device["node_mask"]) != 1 or (log["hz"], log["luid"]) != (hz, int(device["luid"]))
-            or log["origin"] != int(start["qpc_end"]) or len(log["pids"]) != 2 or len(set(log["pids"])) != 2):
-        raise ValueError("Different capture or device")
+    mask = int(device["node_mask"])
+    if hz <= 0 or int(device["luid"]) <= 0 or mask <= 0 or mask & (mask - 1):
+        raise ValueError("Invalid clock or device")
     for marker, name in zip((before, start, stop), ("before", "started", "stopped")):
         ns = int(marker["cupti_ns"])
         if marker["clock"] != name or not (int(marker["qpc_begin"]) * 10**9 <= ns * hz
@@ -99,23 +99,73 @@ def compare(pm, log, full=False):
         status, = records(pm, key)
         if int(status[key]) != 0:
             raise ValueError(f"{key} failed")
+    config, = records(pm, "config_bytes")
+    metrics = [(row["metric"], row["scope"]) for row in records(pm, "metric")]
+    if (config["passes"] != "1" or config["device_scope"] != "1" or metrics != [
+            ("sm__thread_inst_executed_pred_on_realtime.sum", "device"), ("dram__bytes.sum", "device")]):
+        raise ValueError("Expected both device counters in one pass")
+    stream = records(pm, "stream_seconds")
     baseline, = records(pm, "baseline_begin_ns")
     last = int(baseline["baseline_end_ns"])
     samples = records(pm, "sample")
     counts, = records(pm, "populated")
-    if (len(samples) != 59 or int(counts["completed"]) != 60 or int(counts["populated"]) != 60
-            or not int(start["cupti_ns"]) < last < int(stop["cupti_ns"])):
+    expected = 60
+    if stream:
+        params, = stream
+        expected = int(params["stream_seconds"]) * 10
+        capacity = int(params["capacity"])
+        if not 60 <= expected <= 3200 or capacity != 128 or not 0 < int(params["counter_bytes"]) <= 32 * 1024**2:
+            raise ValueError("Invalid stream limits")
+        resets = records(pm, "reset")
+        prior = 0
+        for number, reset in enumerate(resets, 1):
+            at = int(reset["completed"])
+            if int(reset["reset"]) != number or not 96 <= at - prior <= capacity or at >= expected:
+                raise ValueError("Unexpected counter image reset")
+            prior = at
+        if int(counts["resets"]) != len(resets) or expected - prior > capacity:
+            raise ValueError("Missing counter image reset")
+    begin, end = int(start["cupti_ns"]), int(stop["cupti_ns"])
+    if (len(samples) != expected - 1 or int(counts["completed"]) != expected or int(counts["populated"]) != expected
+            or int(before["cupti_ns"]) > begin or not begin < last < end or last - begin > 101_000_000):
         raise ValueError("Missing data or invalid baseline")
-    periods = []
+    periods, offsets, delays = [], [], []
+    delivery = begin
     for number, row in enumerate(samples, 1):
         a, b = int(row["begin_ns"]), int(row["end_ns"])
         values = [float(row[k]) for k in ("instructions", "bytes")]
-        if (int(row["sample"]) != number or a != last or not a < b <= int(stop["cupti_ns"])
+        if (int(row["sample"]) != number or abs(a - last) > (10_000 if stream else 0)
+                or not 99_000_000 <= b - a <= 101_000_000 or b > end
                 or not all(math.isfinite(x) and x >= 0 for x in values)):
             raise ValueError("Invalid sample or discontinuity")
+        if stream:
+            observed = int(row["delivered_ns"])
+            if (observed < max(b, delivery) or not int(row["qpc_first"]) * 10**9 <= observed * hz
+                    <= int(row["qpc_last"]) * 10**9):
+                raise ValueError("Invalid delivery clock")
+            delays.append(observed - b)
+            delivery = observed
+        offsets.append(a - last)
         periods.append(b - a)
         last = b
+    if end - last > 101_000_000:
+        raise ValueError("Missing final trigger")
     print(f"intervals={len(periods)} min_ns={min(periods)} max_ns={max(periods)}")
+    if stream:
+        delays.sort()
+        latency = [delays[math.ceil(p * len(delays)) - 1] / 1e6 for p in (.5, .95, .99, 1)]
+        print(f"p50/p95/p99/max_ms={latency} over_100ms={sum(d > 100_000_000 for d in delays)} "
+              f"gaps={sum(s > 0 for s in offsets)} overlaps={sum(s < 0 for s in offsets)} "
+              f"min/max_ns={min(offsets)}/{max(offsets)} cpu_ms_s={int(counts['cpu_100ns']) * 1e5 / (end - begin):.3f}")
+    return device, start, samples
+
+
+def compare(pm, log, full=False):
+    device, start, samples = checkSamples(pm)
+    hz = int(device["qpc_hz"])
+    if (int(device["node_mask"]) != 1 or (log["hz"], log["luid"]) != (hz, int(device["luid"]))
+            or log["origin"] != int(start["qpc_end"]) or len(log["pids"]) != 2 or len(set(log["pids"])) != 2):
+        raise ValueError("Different capture or device")
     used = set()
     grouped = {}
     for index, (pair, row) in enumerate(zip(plan(full), log["rows"], strict=True)):
@@ -146,13 +196,17 @@ def compare(pm, log, full=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pm", type=Path)
-    parser.add_argument("workers", type=Path)
+    parser.add_argument("workers", type=Path, nargs="?")
     parser.add_argument("--replay", action="store_true")
     parser.add_argument("--full", action="store_true", help="use 180 dispatches and 350 copies for overrun controls")
     parser.add_argument("--worker", type=Path,
                         default=Path("build/windows-msvc-headless/Release/procglass_windows_gpu_probe.exe"))
     options = parser.parse_args()
-    if options.replay:
+    if options.workers is None:
+        if not options.replay:
+            parser.error("Provide a worker log to capture or --replay to verify the PM stream")
+        checkSamples(options.pm.read_text(encoding="utf-8-sig"))
+    elif options.replay:
         compare(options.pm.read_text(encoding="utf-8-sig"), json.loads(options.workers.read_text(encoding="utf-8")),
                 options.full)
     else:

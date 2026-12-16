@@ -11,7 +11,7 @@ from zipfile import ZipFile
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / "tools"))
 
-from windowsPmWorkers import compare
+from windowsPmWorkers import checkSamples, compare, records
 
 archive = root / "docs/performance/windows-nvidia-pm-0.16.82.zip"
 
@@ -76,6 +76,48 @@ class WindowsPmWorkersTest(unittest.TestCase):
                 compare(changed, self.workers())
         with self.assertRaisesRegex(ValueError, "discontinuity"):
             compare(text.replace("sample=2 ", "sample=1 "), self.workers())
+
+
+class WindowsPmStreamTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with ZipFile(root / "docs/performance/windows-nvidia-stream-0.17.1.zip") as logs:
+            cls.stream = logs.read("steady.log").decode()
+
+    def replay(self, pm):
+        with redirect_stdout(StringIO()):
+            return checkSamples(pm)[2]
+
+    def testContinuous(self):
+        samples = self.replay(self.stream)
+        self.assertEqual(len(samples), 3049)
+        self.assertEqual(len(records(self.stream, "reset")), 31)
+        self.assertEqual([int(row["sample"]) for row in samples[40:3040]], list(range(41, 3041)))
+        self.assertTrue(any(a["end_ns"] != b["begin_ns"] for a, b in zip(samples, samples[1:])))
+
+    def testRejectBrokenStream(self):
+        samples = records(self.stream, "sample")
+        # A dropped row, a lost trigger, a revised clock outside tolerance,
+        # missing buffer rotation and a counter read preceding its own endpoint.
+        record = samples[95]
+        begin = int(record["begin_ns"])
+        for old, new in [
+            ("sample=96 ", "sample=95 "),
+            ("begin_ns=" + str(begin), "begin_ns=" + str(begin - 100_000_000)),
+            ("begin_ns=" + str(begin), "begin_ns=" + str(begin + 50_000)),
+            ("reset=2 ", "reset=4 "),
+            ("delivered_ns=" + record["delivered_ns"], "delivered_ns=" + str(begin)),
+            ("qpc_last=" + record["qpc_last"], "qpc_last=1"),
+            ("overflow=0", "overflow=1"),
+            ("scope=device", "scope=context"),
+            ("passes=1 ", "passes=2 "),
+            ("stream_seconds=305", "stream_seconds=306"),
+            ("completed=3050", "completed=3049"),
+        ]:
+            with self.subTest(field=old), self.assertRaises(ValueError):
+                self.replay(self.stream.replace(old, new))
+        with self.assertRaises(ValueError):
+            self.replay("\n".join(line for line in self.stream.splitlines() if not line.startswith("sample=97 ")))
 
 
 if __name__ == "__main__":

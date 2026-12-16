@@ -1,4 +1,4 @@
-// Standalone Windows SDK diagnostic. Only --sample reserves device counters.
+// Standalone Windows SDK diagnostic. Only --sample and --stream reserve device counters.
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <cuda.h>
@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -20,6 +21,7 @@
 #include <memory>
 #include <new>
 #include <string_view>
+#include <thread>
 
 namespace {
 bool report(const char* operation, CUptiResult code) {
@@ -46,8 +48,127 @@ bool anchor(const char* label, std::uint64_t& time) {
 }
 
 using Names = std::array<const char*, 2>;
+struct Sampling {
+    bool enabled{};
+    int streamSeconds{};
+};
+
+std::uint64_t cpuTime() {
+    FILETIME creation{}, exit{}, kernel{}, user{};
+    if (!GetProcessTimes(GetCurrentProcess(), &creation, &exit, &kernel, &user))
+        return 0;
+    const auto units = [](FILETIME t) { return (std::uint64_t(t.dwHighDateTime) << 32) | t.dwLowDateTime; };
+    return units(kernel) + units(user);
+}
+
+struct Decoder {
+    CUpti_Profiler_Host_Object* host;
+    Names names;
+    CUpti_PmSampling_CounterDataImage_Initialize_Params& image;
+    std::size_t capacity;
+    std::uint64_t started;
+    std::size_t cursor{}, total{}, resets{};
+    std::uint64_t previous{};
+
+    bool drain(std::uint64_t stopped) {
+        CUpti_PmSampling_DecodeData_Params decode{};
+        decode.structSize = CUpti_PmSampling_DecodeData_Params_STRUCT_SIZE;
+        decode.pPmSamplingObject = image.pPmSamplingObject;
+        decode.pCounterDataImage = image.pCounterData;
+        decode.counterDataImageSize = image.counterDataSize;
+        const auto status = cuptiPmSamplingDecodeData(&decode);
+        if (status != CUPTI_SUCCESS || decode.overflow ||
+            decode.decodeStopReason != CUPTI_PM_SAMPLING_DECODE_STOP_REASON_END_OF_RECORDS) {
+            report("decode", status);
+            std::printf("overflow=%u reason=%d\n", unsigned(decode.overflow), int(decode.decodeStopReason));
+            return false;
+        }
+        CUpti_PmSampling_GetCounterDataInfo_Params info{};
+        info.structSize = CUpti_PmSampling_GetCounterDataInfo_Params_STRUCT_SIZE;
+        info.pCounterDataImage = image.pCounterData;
+        info.counterDataImageSize = image.counterDataSize;
+        const auto counted = cuptiPmSamplingGetCounterDataInfo(&info);
+        if (counted != CUPTI_SUCCESS)
+            return report("counter_info", counted);
+        if (info.numCompletedSamples < cursor || info.numCompletedSamples > info.numPopulatedSamples ||
+            info.numPopulatedSamples > capacity || (stopped && info.numCompletedSamples != info.numPopulatedSamples))
+            return false;
+        for (; cursor < info.numCompletedSamples; ++cursor, ++total) {
+            if (!emit(stopped))
+                return false;
+        }
+        // Leave headroom for a delayed poll. Never erase an incomplete record.
+        if (!stopped && cursor >= capacity * 3 / 4 && cursor == info.numPopulatedSamples) {
+            const auto reset = cuptiPmSamplingCounterDataImageInitialize(&image);
+            if (reset != CUPTI_SUCCESS)
+                return report("counter_reset", reset);
+            ++resets;
+            cursor = 0;
+            std::printf("reset=%zu completed=%zu\n", resets, total);
+        }
+        std::fflush(stdout);
+        return true;
+    }
+
+    bool emit(std::uint64_t stopped) {
+        CUpti_PmSampling_CounterData_GetSampleInfo_Params sample{};
+        sample.structSize = CUpti_PmSampling_CounterData_GetSampleInfo_Params_STRUCT_SIZE;
+        sample.pPmSamplingObject = image.pPmSamplingObject;
+        sample.pCounterDataImage = image.pCounterData;
+        sample.counterDataImageSize = image.counterDataSize;
+        sample.sampleIndex = cursor;
+        const auto status = cuptiPmSamplingCounterDataGetSampleInfo(&sample);
+        if (status != CUPTI_SUCCESS)
+            return report("sample_info", status);
+        const auto start = sample.startTimestamp;
+        const auto end = sample.endTimestamp;
+        if (total == 0) {
+            // CUPTI's first record can have an uninitialized start time.
+            std::printf("baseline_begin_ns=%llu baseline_end_ns=%llu\n", start, end);
+            previous = end;
+            std::uint64_t now{};
+            return cuptiGetTimestamp(&now) == CUPTI_SUCCESS && end > started && end - started <= 101'000'000 &&
+                   end <= now && (!stopped || end <= stopped);
+        }
+        // CUPTI can revise its time conversion between drains. Retain both
+        // raw endpoints for replay, including small gaps and overlaps.
+        const auto skew = std::max(start, previous) - std::min(start, previous);
+        if (skew > 10'000 || end <= start || (stopped && end > stopped) || end - start < 99'000'000 ||
+            end - start > 101'000'000) {
+            std::printf("invalid_time=%zu begin_ns=%llu end_ns=%llu\n", total, start, end);
+            return false;
+        }
+        double values[2]{};
+        CUpti_Profiler_Host_EvaluateToGpuValues_Params read{};
+        read.structSize = CUpti_Profiler_Host_EvaluateToGpuValues_Params_STRUCT_SIZE;
+        read.pHostObject = host;
+        read.pCounterDataImage = image.pCounterData;
+        read.counterDataImageSize = image.counterDataSize;
+        read.rangeIndex = cursor;
+        read.ppMetricNames = names.data();
+        read.numMetrics = names.size();
+        read.pMetricValues = values;
+        const auto evaluated = cuptiProfilerHostEvaluateToGpuValues(&read);
+        if (evaluated != CUPTI_SUCCESS)
+            return report("evaluate", evaluated);
+        for (auto value : values)
+            if (!std::isfinite(value) || value < 0)
+                return false;
+        std::uint64_t now{};
+        const auto first = ticks();
+        if (cuptiGetTimestamp(&now) != CUPTI_SUCCESS || now < end)
+            return false;
+        const auto last = ticks();
+        std::printf("sample=%zu begin_ns=%llu end_ns=%llu instructions=%.17g bytes=%.17g "
+                    "qpc_first=%lld delivered_ns=%llu qpc_last=%lld\n",
+                    total, start, end, values[0], values[1], first, now, last);
+        previous = end;
+        return true;
+    }
+};
+
 bool collect(CUpti_Profiler_Host_Object* host, CUpti_PmSampling_Object* session, Names names,
-             const CUpti_Profiler_Host_GetConfigImage_Params& image) {
+             const CUpti_Profiler_Host_GetConfigImage_Params& image, int streamSeconds) {
     CUpti_PmSampling_SetConfig_Params config{};
     config.structSize = CUpti_PmSampling_SetConfig_Params_STRUCT_SIZE;
     config.pPmSamplingObject = session;
@@ -85,99 +206,56 @@ bool collect(CUpti_Profiler_Host_Object* host, CUpti_PmSampling_Object* session,
     start.pPmSamplingObject = session;
     if (!report("start", cuptiPmSamplingStart(&start)))
         return false;
-    const bool anchored = anchor("started", started);
-    Sleep(6000);
+    const auto cpu = cpuTime();
+    bool ok = anchor("started", started) && started >= before;
+    Decoder decoder{host, names, init, size.maxSamples, started};
+    const auto seconds = streamSeconds ? streamSeconds : 6;
+    if (streamSeconds) {
+        std::printf("stream_seconds=%d counter_bytes=%zu capacity=%u\n", seconds, size.counterDataSize,
+                    size.maxSamples);
+        using namespace std::chrono;
+        // Poll behind the GPU trigger. One drain covers any skipped polls.
+        const auto origin = steady_clock::now() + 15ms;
+        const auto end = origin + std::chrono::seconds(seconds);
+        auto next = origin + 100ms;
+        while (ok && next < end) {
+            std::this_thread::sleep_until(next);
+            ok = decoder.drain(0);
+            next += (1 + (steady_clock::now() - next) / 100ms) * 100ms;
+        }
+        if (ok)
+            std::this_thread::sleep_until(end);
+    } else if (ok) {
+        Sleep(6000);
+    }
     CUpti_PmSampling_Stop_Params stop{};
     stop.structSize = CUpti_PmSampling_Stop_Params_STRUCT_SIZE;
     stop.pPmSamplingObject = session;
-    if (!report("stop", cuptiPmSamplingStop(&stop)) || !anchored || !anchor("stopped", stopped) || started < before ||
-        stopped <= started)
+    if (!report("stop", cuptiPmSamplingStop(&stop)) || !ok || !anchor("stopped", stopped) || stopped <= started ||
+        !decoder.drain(stopped))
         return false;
-
-    CUpti_PmSampling_DecodeData_Params decode{};
-    decode.structSize = CUpti_PmSampling_DecodeData_Params_STRUCT_SIZE;
-    decode.pPmSamplingObject = session;
-    decode.pCounterDataImage = buffer.get();
-    decode.counterDataImageSize = size.counterDataSize;
-    if (!report("decode", cuptiPmSamplingDecodeData(&decode)))
-        return false;
-    std::printf("overflow=%u reason=%d\n", unsigned(decode.overflow), int(decode.decodeStopReason));
-    if (decode.overflow || decode.decodeStopReason != CUPTI_PM_SAMPLING_DECODE_STOP_REASON_END_OF_RECORDS)
-        return false;
-    CUpti_PmSampling_GetCounterDataInfo_Params info{};
-    info.structSize = CUpti_PmSampling_GetCounterDataInfo_Params_STRUCT_SIZE;
-    info.pCounterDataImage = buffer.get();
-    info.counterDataImageSize = size.counterDataSize;
-    if (!report("counter_info", cuptiPmSamplingGetCounterDataInfo(&info)))
-        return false;
-    std::printf("populated=%zu completed=%zu\n", info.numPopulatedSamples, info.numCompletedSamples);
-    if (info.numCompletedSamples < 2 || info.numCompletedSamples > size.maxSamples ||
-        info.numCompletedSamples > info.numPopulatedSamples)
-        return false;
-    std::uint64_t previous{};
-    bool valid = true;
-    for (std::size_t i = 0; i < info.numCompletedSamples; ++i) {
-        CUpti_PmSampling_CounterData_GetSampleInfo_Params sample{};
-        sample.structSize = CUpti_PmSampling_CounterData_GetSampleInfo_Params_STRUCT_SIZE;
-        sample.pPmSamplingObject = session;
-        sample.pCounterDataImage = buffer.get();
-        sample.counterDataImageSize = size.counterDataSize;
-        sample.sampleIndex = i;
-        const auto status = cuptiPmSamplingCounterDataGetSampleInfo(&sample);
-        if (status != CUPTI_SUCCESS)
-            return report("sample_info", status);
-        // The first completed record can have an uninitialized start time.
-        // Its end is only a baseline, never a measured interval.
-        if (i == 0) {
-            std::printf("baseline_begin_ns=%llu baseline_end_ns=%llu\n", sample.startTimestamp, sample.endTimestamp);
-            if (sample.endTimestamp <= started || sample.endTimestamp > stopped)
-                return false;
-            previous = sample.endTimestamp;
-            continue;
-        }
-        if (sample.startTimestamp != previous || sample.startTimestamp >= sample.endTimestamp ||
-            sample.endTimestamp > stopped) {
-            std::printf("invalid_time=%zu begin_ns=%llu end_ns=%llu\n", i, sample.startTimestamp, sample.endTimestamp);
-            valid = false;
-        }
-        previous = std::max(previous, sample.endTimestamp);
-        double values[2]{};
-        CUpti_Profiler_Host_EvaluateToGpuValues_Params read{};
-        read.structSize = CUpti_Profiler_Host_EvaluateToGpuValues_Params_STRUCT_SIZE;
-        read.pHostObject = host;
-        read.pCounterDataImage = buffer.get();
-        read.counterDataImageSize = size.counterDataSize;
-        read.rangeIndex = i;
-        read.ppMetricNames = names.data();
-        read.numMetrics = names.size();
-        read.pMetricValues = values;
-        const auto evaluated = cuptiProfilerHostEvaluateToGpuValues(&read);
-        if (evaluated != CUPTI_SUCCESS)
-            return report("evaluate", evaluated);
-        for (auto value : values)
-            if (!std::isfinite(value) || value < 0)
-                valid = false;
-        std::printf("sample=%zu begin_ns=%llu end_ns=%llu instructions=%.17g bytes=%.17g\n", i, sample.startTimestamp,
-                    sample.endTimestamp, values[0], values[1]);
-    }
-    return valid;
+    const auto finalCpu = cpuTime();
+    std::printf("decode=0\noverflow=0\npopulated=%zu completed=%zu resets=%zu cpu_100ns=%llu\n", decoder.total,
+                decoder.total, decoder.resets, finalCpu >= cpu ? finalCpu - cpu : 0);
+    return decoder.total == static_cast<std::size_t>(seconds) * 10 && decoder.previous <= stopped &&
+           stopped - decoder.previous <= 101'000'000;
 }
 
 bool sampleDevice(std::size_t ordinal, CUpti_Profiler_Host_Object* host, Names names,
-                  const CUpti_Profiler_Host_GetConfigImage_Params& image) {
+                  const CUpti_Profiler_Host_GetConfigImage_Params& image, int streamSeconds) {
     CUpti_PmSampling_Enable_Params enable{};
     enable.structSize = CUpti_PmSampling_Enable_Params_STRUCT_SIZE;
     enable.deviceIndex = ordinal;
     if (!report("enable", cuptiPmSamplingEnable(&enable)))
         return false;
-    const auto ok = collect(host, enable.pPmSamplingObject, names, image);
+    const auto ok = collect(host, enable.pPmSamplingObject, names, image, streamSeconds);
     CUpti_PmSampling_Disable_Params disable{};
     disable.structSize = CUpti_PmSampling_Disable_Params_STRUCT_SIZE;
     disable.pPmSamplingObject = enable.pPmSamplingObject;
     return report("disable", cuptiPmSamplingDisable(&disable)) && ok;
 }
 
-bool buildConfig(CUpti_Profiler_Host_Object* host, std::size_t ordinal, bool live) {
+bool buildConfig(CUpti_Profiler_Host_Object* host, std::size_t ordinal, Sampling live) {
     Names names{"sm__thread_inst_executed_pred_on_realtime.sum", "dram__bytes.sum"};
     bool deviceWide = true;
     for (const auto* name : names) {
@@ -225,10 +303,11 @@ bool buildConfig(CUpti_Profiler_Host_Object* host, std::size_t ordinal, bool liv
     if (!report("passes", cuptiProfilerHostGetNumOfPasses(&passes)))
         return false;
     std::printf("config_bytes=%zu passes=%zu device_scope=%d\n", size.configImageSize, passes.numOfPasses, deviceWide);
-    return deviceWide && passes.numOfPasses == 1 && (!live || sampleDevice(ordinal, host, names, image));
+    return deviceWide && passes.numOfPasses == 1 &&
+           (!live.enabled || sampleDevice(ordinal, host, names, image, live.streamSeconds));
 }
 
-bool checkMetrics(std::size_t ordinal, const std::uint8_t* availability, bool live) {
+bool checkMetrics(std::size_t ordinal, const std::uint8_t* availability, Sampling live) {
     CUpti_Device_GetChipName_Params chip{};
     chip.structSize = CUpti_Device_GetChipName_Params_STRUCT_SIZE;
     chip.deviceIndex = ordinal;
@@ -249,7 +328,7 @@ bool checkMetrics(std::size_t ordinal, const std::uint8_t* availability, bool li
     return report("host_deinitialize", cuptiProfilerHostDeinitialize(&done)) && ok;
 }
 
-bool query(CUdevice device, std::size_t ordinal, bool metrics, bool live) {
+bool query(CUdevice device, std::size_t ordinal, bool metrics, Sampling live) {
     CUpti_Profiler_DeviceSupported_Params support{};
     support.structSize = CUpti_Profiler_DeviceSupported_Params_STRUCT_SIZE;
     support.cuDevice = device;
@@ -281,7 +360,16 @@ bool query(CUdevice device, std::size_t ordinal, bool metrics, bool live) {
 
 int main(int argc, char** argv) {
     const bool metrics = argc == 2 && std::string_view(argv[1]) == "--metrics";
-    const bool live = argc == 3 && std::string_view(argv[1]) == "--sample";
+    const bool streaming = argc == 4 && std::string_view(argv[1]) == "--stream";
+    const bool live = streaming || (argc == 3 && std::string_view(argv[1]) == "--sample");
+    Sampling sampling{live};
+    if (streaming) {
+        const std::string_view duration(argv[3]);
+        const auto end = duration.data() + duration.size();
+        const auto result = std::from_chars(duration.data(), end, sampling.streamSeconds);
+        if (result.ec != std::errc{} || result.ptr != end || sampling.streamSeconds < 6 || sampling.streamSeconds > 320)
+            return 2;
+    }
     if (argc != 1 && !metrics && !live)
         return 2;
     int selected{};
@@ -325,7 +413,7 @@ int main(int argc, char** argv) {
             }
             std::printf("luid=%llu node_mask=%u qpc_hz=%lld\n", luid, mask, hz.QuadPart);
         }
-        available &= query(device, static_cast<std::size_t>(i), metrics || live, live);
+        available &= query(device, static_cast<std::size_t>(i), metrics || live, sampling);
     }
     CUpti_Profiler_DeInitialize_Params done{};
     done.structSize = CUpti_Profiler_DeInitialize_Params_STRUCT_SIZE;
