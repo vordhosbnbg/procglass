@@ -147,6 +147,9 @@ const ContributorList& HoverContributors::prepareNetwork(const WorkloadHistory& 
     leaders_.clear();
     if (lane.serial && !work.contains(lane))
         return list_;
+    const auto* stored = work.network().at(frame.begin);
+    if (!stored || *stored != frame)
+        return list_;
     list_.measured = !lane.serial && frame.measured;
     list_.partial = frame.partial();
     list_.omitted = frame.omitted;
@@ -189,6 +192,8 @@ const NetworkCharge* HoverContributors::networkLeader(const WorkloadHistory& wor
         return nullptr;
     const auto parts = work.charges(frame);
     const auto index = leaders_[root].sample;
+    if (index >= parts[0].size() + parts[1].size())
+        return nullptr;
     return index < parts[0].size() ? &parts[0][index] : &parts[1][index - parts[0].size()];
 }
 
@@ -205,6 +210,9 @@ const ContributorList& HoverContributors::prepareDevice(const WorkloadHistory& w
     scope_ = scope;
     list_ = {};
     leaders_.clear();
+    memoryActivity_ = {};
+    if (!work.contains(scope.resource, scope.device, frame))
+        return result;
     list_.measured = frame.available && frame.complete && !frame.count;
     list_.partial = frame.available && !frame.complete;
     list_.omitted = frame.omitted;

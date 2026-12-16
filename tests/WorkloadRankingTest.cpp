@@ -84,6 +84,50 @@ bool delayedClientPublication() {
     return !writer.contains(ref) && reader.contains(ref) && !writer.deviceAt(Resource::gpu, 0, 129s, 131s);
 }
 
+bool deviceGenerations() {
+    WorkloadHistory writer, saved;
+    writer.beginFrame(0ms, 1s);
+    writer.coverage().source = WorkloadCounterSource::windows;
+    const auto task = writer.create(SubjectKind::process, noSubject, LaneBoundary::root);
+    writer.record(WorkSample{task});
+    std::array first{DeviceClientValue{10, task, 32}};
+    std::array second{DeviceClientValue{10, task, 64}};
+    if (!writer.recordClients(Resource::vram, 0, 400ms, first, true, true) ||
+        !writer.recordClients(Resource::vram, 1, 400ms, second, true, true) ||
+        !writer.recordClients(Resource::gpu, 0, 400ms, {}, true, true))
+        return false;
+    writer.publishTo(saved);
+    const auto* memory = saved.deviceAt(Resource::vram, 0, 400ms, 401ms);
+    const auto* idle = saved.deviceAt(Resource::gpu, 0, 400ms, 401ms);
+    if (!memory || !idle)
+        return false;
+    HoverContributors hover;
+    const ContributorScope a{.resource = Resource::vram, .device = 0};
+    const ContributorScope b{.resource = Resource::vram, .device = 1};
+    if (hover.prepareDevice(writer, *memory, a).ranked[0].amount != 32 ||
+        hover.prepareDevice(writer, *memory, b).measured || hover.prepareDevice(writer, *idle, a).measured ||
+        !writer.clients(Resource::vram, 1, *memory)[0].empty() ||
+        !writer.clients(Resource::gpu, GpuPercentages::capacity, *memory)[0].empty())
+        return false;
+    writer.endClientGeneration(1s);
+    if (!writer.recordClients(Resource::vram, 0, 1100ms, second, true, true))
+        return false;
+    const auto* before = writer.deviceObservation(Resource::vram, 0, 999ms).reading;
+    const auto* gap = writer.deviceObservation(Resource::vram, 0, 1s).reading;
+    const auto* after = writer.deviceObservation(Resource::vram, 0, 1100ms).reading;
+    if (!before || !gap || !after || *before != *memory || gap->available ||
+        hover.prepareDevice(writer, *after, a).ranked[0].amount != 64)
+        return false;
+    // A replacement session may reuse times and offsets. Only a reader of
+    // the original generation can still rank the previously retained frame.
+    WorkloadHistory replacement;
+    if (!replacement.recordClients(Resource::vram, 0, 400ms, second, true, true))
+        return false;
+    replacement.publishTo(writer);
+    return !writer.contains(Resource::vram, 0, *memory) && !hover.prepareDevice(writer, *memory, a).measured &&
+           hover.prepareDevice(saved, *memory, a).ranked[0].amount == 32;
+}
+
 bool windowsClientBudget(Milliseconds period) {
     const auto intervals = static_cast<unsigned>(WorkloadHistory::retention / period);
     WorkloadHistory writer(intervals + 1), held, reader;
@@ -142,6 +186,9 @@ bool windowsClientBudget(Milliseconds period) {
         !held.deviceAt(Resource::vram, 0, period, period + 1ms))
         return false;
     writer.publishTo(reader);
+    const auto* stale = held.deviceAt(Resource::vram, 0, period, period + 1ms);
+    if (!stale || reader.contains(Resource::vram, 0, *stale) || !reader.clients(Resource::vram, 0, *stale)[0].empty())
+        return false;
     const auto* latest = reader.deviceAt(Resource::vram, 0, 300033ms, 300034ms);
     if (!latest || latest->count != burst.size() || reader.clients(Resource::vram, 0, *latest)[0][0].amount != 10000033)
         return false;
@@ -219,7 +266,7 @@ bool incrementalTracks() {
 int main() {
     const bool fast = windowsClientBudget(100ms);
     const bool normal = windowsClientBudget(500ms);
-    if (!fast || !normal)
+    if (!fast || !normal || !deviceGenerations())
         return 1;
     if (!incrementalTracks() || !delayedPublication() || !delayedClientPublication())
         return 1;

@@ -114,10 +114,10 @@ struct Workloads {
     void publishClients(ClockReading now, bool usable, std::uint64_t generation, std::size_t count) {
         const auto publish = [&](Resource resource, const Poll& sample, const auto& enabled, const auto& lists,
                                  Milliseconds period) {
-            if (enabled.none())
+            if (enabled.none() || generation != revision)
                 return;
-            const bool joined = usable && sample.valid && generation == revision && remainedAwake(sample.time, now) &&
-                                capture.history().at(sample.time.boot);
+            const bool joined =
+                usable && sample.valid && remainedAwake(sample.time, now) && capture.history().at(sample.time.boot);
             for (std::size_t slot = 0; slot < count; ++slot) {
                 if (!enabled[slot])
                     continue;
@@ -389,8 +389,11 @@ void Recorder::setGraphLayout(const GraphLayout& layout) {
     state_->capture.retainSources(sources);
     if (state_->inFlight)
         state_->inFlight->intersect(sources);
-    if (sources.gpuBusy != state_->requested.gpuBusy || sources.vram != state_->requested.vram)
+    if (sources.gpuBusy != state_->requested.gpuBusy || sources.vram != state_->requested.vram) {
         ++state_->gpuGeneration;
+        if (state_->work)
+            state_->work->capture.endClientGeneration(state_->clock.now().boot);
+    }
     state_->requested = sources;
 }
 bool Recorder::readLatest(CpuSnapshot& destination, bool includeHardware, WorkloadHistory* workloads,

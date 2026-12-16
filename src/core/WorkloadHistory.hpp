@@ -78,6 +78,7 @@ struct DeviceWorkFrame {
     bool available{}, complete{};
     bool interval{};       // Engine deltas cover [begin, end). Memory snapshots remain points.
     Milliseconds period{}; // Requested cadence, independent of the actual observation time.
+    bool operator==(const DeviceWorkFrame&) const = default;
 };
 struct DeviceWorkObservation {
     const DeviceWorkFrame* reading{};
@@ -96,6 +97,7 @@ struct NetworkFrame {
     Milliseconds begin{}, end{};
     std::uint64_t id{}, firstSample{};
     unsigned count{}, measured{}, denied{}, missing{}, omitted{};
+    bool operator==(const NetworkFrame&) const = default;
     [[nodiscard]] bool partial() const {
         return denied || missing || omitted;
     }
@@ -183,6 +185,9 @@ class WorkloadHistory {
                                      std::span<const DeviceClientValue> values, bool available, bool complete,
                                      unsigned omitted = 0, Milliseconds period = {},
                                      std::optional<Microseconds> intervalBegin = {});
+    // End the previous Windows source generation without discarding its history.
+    void endClientGeneration(Microseconds time);
+    [[nodiscard]] bool contains(Resource resource, std::size_t device, const DeviceWorkFrame& frame) const;
     [[nodiscard]] const DeviceWorkFrame* deviceAt(Resource resource, std::size_t device, Microseconds begin,
                                                   Microseconds end) const;
     [[nodiscard]] DeviceWorkObservation deviceObservation(Resource resource, std::size_t device,

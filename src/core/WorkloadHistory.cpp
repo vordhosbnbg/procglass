@@ -343,6 +343,9 @@ bool WorkloadHistory::recordNetwork(NetworkFrame frame, std::span<const NetworkC
     return true;
 }
 std::array<std::span<const NetworkCharge>, 2> WorkloadHistory::charges(const NetworkFrame& frame) const {
+    const auto* stored = network_.frames.at(frame.begin);
+    if (!stored || *stored != frame)
+        return {};
     return ringValues(std::span(network_.values), frame.firstSample, frame.count);
 }
 bool WorkloadHistory::recordClients(Resource resource, std::size_t device, Microseconds time,
@@ -406,6 +409,22 @@ bool WorkloadHistory::recordClients(Resource resource, std::size_t device, Micro
     publicationId_ = id;
     return true;
 }
+void WorkloadHistory::endClientGeneration(Microseconds time) {
+    for (const auto resource : {Resource::gpu, Resource::vram})
+        for (std::size_t slot = 0; slot < GpuPercentages::capacity; ++slot) {
+            const auto* prior = deviceObservation(resource, slot, time).reading;
+            if (prior && prior->available)
+                (void)recordClients(resource, slot, std::max(time, prior->end), {}, false, false);
+        }
+}
+bool WorkloadHistory::contains(Resource resource, std::size_t device, const DeviceWorkFrame& frame) const {
+    // An offset alone aliases other adapters, captures and recycled entries. A
+    // publication preserves the unique ID, including across reader-owned copies.
+    if (!hasClientObservations(resource, device))
+        return false;
+    const auto* stored = deviceClients_[deviceIndex(resource, device)].frames.at(frame.begin);
+    return stored && *stored == frame;
+}
 const DeviceWorkFrame* WorkloadHistory::deviceAt(Resource resource, std::size_t device, Microseconds begin,
                                                  Microseconds end) const {
     if (!usesGpuAdapter(resource) || device >= GpuPercentages::capacity || end <= begin)
@@ -437,6 +456,8 @@ bool WorkloadHistory::hasClientObservations(Resource resource, std::size_t devic
 }
 std::array<std::span<const DeviceClientValue>, 2> WorkloadHistory::clients(Resource resource, std::size_t device,
                                                                            const DeviceWorkFrame& frame) const {
+    if (!contains(resource, device, frame))
+        return {};
     return ringValues(std::span(deviceClients_[deviceIndex(resource, device)].values), frame.firstSample, frame.count);
 }
 WorkCoverage& WorkloadHistory::coverage() {

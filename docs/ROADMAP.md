@@ -52,6 +52,8 @@ Retain source, scope, lifetime, time bounds and coverage for each stream. Store 
 
 **Storage 2026-12-16 · 0.16.34** The [19-client retention check](performance/windows.md#windows-client-history-capacity) recovered all 57,000 VRAM readings at 100 ms and 11,400 at 500 ms, up from 8,189 at either cadence. The new limit is 1 MiB per active metric, adapter and owner at 100 ms. Forced value wrap evicted whole observations and delayed readers retained their original values and lifetimes. Windows Clang headless Debug, Release and MSVC headless Release each passed 25/25. Shared Linux checks were unavailable. Generation checks, interval queries and end-to-end replay remain open.
 
+**Device isolation 2026-12-16 · 0.16.41** Validate each [observation](architecture/0004-platform-capture.md) against the retained metric, adapter and unique ID. Windows GPU tracking changes invalidate pending work and end the previous reading. Tests cover two adapters at the same timestamp, unknown slots, swapped metrics, stopped tracking, replacement captures, recycled offsets, measured idle and held readers. Windows Clang headless Debug, Release and MSVC headless Release passed 25/25 each. Linux checks and full replay remain open.
+
 ### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
 
 **Depends on** R-073. **Area** Windows GPU counter qualification.
