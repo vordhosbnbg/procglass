@@ -168,6 +168,8 @@ class WorkloadHistory {
     }
     // Prepare numeric storage once at a process-count high-water mark.
     void reserveProcessSamples(std::size_t count);
+    // Keep the high-water capacity until restart so slowing down never drops fast history.
+    void ensureProcessFrames(unsigned count);
     void advance(Milliseconds time);
     void beginFrame(Milliseconds begin, Milliseconds end, SubjectKind kind = SubjectKind::process);
     // A created subject must receive an observation in the current frame.

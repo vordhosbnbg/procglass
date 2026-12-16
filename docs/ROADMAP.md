@@ -4,9 +4,15 @@ Updated 2026-12-16. The Linux and Windows desktops record synchronized CPU, RAM,
 
 Stable IDs survive reordering. **Pending** items describe the implementation path. **Exploration** items preserve a question, its prerequisites, and the evidence needed to adopt a solution. Move an item to **In progress** when work begins and to **Done** after its acceptance checks pass. Record the date, preset, checks run, and outstanding platform limits. Keep long results in a linked report when needed. Run `python3 tools/checkRoadmap.py` after moving or adding items.
 
-**Next on Windows** [100 ms network attribution](#r-087--attribute-windows-network-traffic-by-process-every-100-ms), [the remaining monitoring work](#pending) and [precise NVIDIA execution and memory bandwidth](#r-091--qualify-100-ms-nvidia-execution-and-dram-counters-on-windows) (R-091 and R-092).
+**Next on Windows** [100 ms network attribution](#r-087--attribute-windows-network-traffic-by-process-every-100-ms), [continuous monitoring](#r-090--deliver-and-benchmark-continuous-100-ms-windows-monitoring) and [precise NVIDIA execution and memory bandwidth](#r-091--qualify-100-ms-nvidia-execution-and-dram-counters-on-windows) (R-091 and R-092).
 
 ## In progress
+
+**Implementation goal · Five minutes of Windows attribution at 100 ms (R-085 through R-090)**
+
+Record a burst in the tray, open the timeline minutes later and identify which job and worker were active in that tenth of a second. Target 10 Hz for hardware and contributors across CPU, RAM, disk, network, GPU and VRAM on Windows 11 x64. Keep ordinary collection usable without elevation, a service or [an armed trace](architecture/0005-windows-optional-tracing.md). R-082 adds device-specific I/O evidence. The optional NVIDIA work can proceed alongside this group.
+
+**What counts as 100 ms** Measure the source's observation window, deadline error and delay until the reading is queryable. Use actual elapsed time for rates. A buffered batch can qualify if it preserves distinct timestamped intervals. Repeated polls of a one-second average cannot. Keep slower sources at their measured resolution, show missing coverage and leave the corresponding 100 ms target open.
 
 ### R-087 · Attribute Windows network traffic by process every 100 ms
 
@@ -41,6 +47,18 @@ Replace the [one-second activity and two-second memory schedule](performance/win
 **Device busy 2026-12-16 · 0.16.39** The recorder drains bounded NVML batches, leaves six seconds of unstable startup timestamps uncovered and preserves windows independently of hardware polling. [Two native comparisons](performance/windows.md#timestamped-device-busy-windows) matched 49/49 and 46/46 percentages at 100 and 500 ms polling, with median 200 ms source windows. Both failed the 4 ms duration tolerance across clients. The largest error was 11.197 ms. Windows Clang Debug 35/35, Release 36/36 and Clang headless Debug, Release and MSVC headless Release 25/25 each passed, including synthetic invalid, repeated, missing, suspended and shifted timestamps and allocation checks. Linux was unavailable. Driver timing, 100 ms engine activity, native reset and multiple adapters remain open.
 
 **Engine windows 2026-12-16 · 0.16.40** [Hover and pin](WINDOWS.md) now use the interval between consecutive WDDM query midpoints. A Clang Debug run with two D3D11 workers on build 26200 returned seven active windows of 990–1,010 ms and 34 dedicated memory rows. Windows Clang Debug 35/35, Release 36/36 and Clang headless Debug, Release and MSVC headless Release 25/25 each passed, including adjacent windows, stale timestamps, engine disappearance, selection and tray expiry. Linux was unavailable. This preserves one-second evidence. The delayed 100 ms engine charges and native reset and replacement checks remain open.
+
+### R-090 · Deliver and benchmark continuous 100 ms Windows monitoring
+
+**Depends on** R-005, R-085 through R-089. **Area** Recorder, Settings, tray and timeline.
+
+Expose 100 ms attribution in Settings and retain the economical 500 ms option. Keep the hardware interval independently adjustable. Share coincident deadlines, isolate slow queries and skip missed deadlines without inventing samples. Show each source's effective resolution. Let users follow a tray or timeline spike from job to busiest worker, including after the worker exits.
+
+**Accept when** a five-minute recording at 100 ms accounts for all 3,000 scheduled intervals per stream after warm-up. On each supported source, alternate two known jobs in adjacent 100 ms windows. Require the correct worker and direction where applicable in each controlled burst, including after tray reopen, hover, pin and range selection. Check against timestamped workload logs. Report fresh, late, partial and missed intervals, p50/p95/p99 latency, attribution error and retained duration. Test suspend, source changes and a stalled reader. Deterministic replay must recover every expected winner and gap.
+
+**Group verification** Repeat the [Windows baseline](performance/windows.md) at both cadences across R-005 modes with idle, parallel builds and mixed I/O and GPU work. Measure CPU, wakeups, private memory including publication, GPU cost and build duration. Require zero warmed first-party work-buffer allocations at stable load. Use results to choose the default. Run Windows Clang Debug and Release, affected MSVC and shared Linux Clang tests. Document supported builds, source limits and measured costs in the [Windows guide](WINDOWS.md) before closing R-085 through R-090.
+
+**History growth 2026-12-16 · 0.16.43** [Bounded history](architecture/0001-history-and-presentation.md) can grow from normal to fast capacity without discarding earlier samples. Tests cover wrapped process and client storage, reader publication, member tracks and expiry. Windows Clang headless Debug, Release and MSVC headless Release each passed 26/26. Linux was unavailable. The live control and native measurements follow separately.
 
 ### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
 
@@ -175,22 +193,6 @@ R-064 covers the native Arch package. R-065 establishes the hosted Release build
 **Decision evidence** A fresh recursive Git clone configures and builds offline once its submodules are present, and a release installation opens the app through desktop integration. Core queries and replay fixtures remain usable independently of Linux, SDL, and Vulkan. Revisit additional operating systems when there is a concrete port target. The initial monitoring scope is read-only.
 
 ## Pending
-
-**Implementation goal · Five minutes of Windows attribution at 100 ms (R-085 through R-090)**
-
-Record a burst in the tray, open the timeline minutes later and identify which job and worker were active in that tenth of a second. Target 10 Hz for hardware and contributors across CPU, RAM, disk, network, GPU and VRAM on Windows 11 x64. Keep ordinary collection usable without elevation, a service or [an armed trace](architecture/0005-windows-optional-tracing.md). R-082 adds device-specific I/O evidence. The optional NVIDIA work can proceed alongside this group.
-
-**What counts as 100 ms** Measure the source's observation window, deadline error and delay until the reading is queryable. Use actual elapsed time for rates. A buffered batch can qualify if it preserves distinct timestamped intervals. Repeated polls of a one-second average cannot. Keep slower sources at their measured resolution, show missing coverage and leave the corresponding 100 ms target open.
-
-### R-090 · Deliver and benchmark continuous 100 ms Windows monitoring
-
-**Depends on** R-005, R-085 through R-089. **Area** Recorder, Settings, tray and timeline.
-
-Expose 100 ms attribution in Settings and retain the economical 500 ms option. Keep the hardware interval independently adjustable. Share coincident deadlines, isolate slow queries and skip missed deadlines without inventing samples. Show each source's effective resolution. Let users follow a tray or timeline spike from job to busiest worker, including after the worker exits.
-
-**Accept when** a five-minute recording at 100 ms accounts for all 3,000 scheduled intervals per stream after warm-up. On each supported source, alternate two known jobs in adjacent 100 ms windows. Require the correct worker and direction where applicable in each controlled burst, including after tray reopen, hover, pin and range selection. Check against timestamped workload logs. Report fresh, late, partial and missed intervals, p50/p95/p99 latency, attribution error and retained duration. Test suspend, source changes and a stalled reader. Deterministic replay must recover every expected winner and gap.
-
-**Group verification** Repeat the [Windows baseline](performance/windows.md) at both cadences across R-005 modes with idle, parallel builds and mixed I/O and GPU work. Measure CPU, wakeups, private memory including publication, GPU cost and build duration. Require zero warmed first-party work-buffer allocations at stable load. Use results to choose the default. Run Windows Clang Debug and Release, affected MSVC and shared Linux Clang tests. Document supported builds, source limits and measured costs in the [Windows guide](WINDOWS.md) before closing R-085 through R-090.
 
 **Optional goal · Precise NVIDIA utilization on Windows after R-091**
 

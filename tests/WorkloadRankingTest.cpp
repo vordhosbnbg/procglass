@@ -198,6 +198,64 @@ bool windowsClientBudget(Milliseconds period) {
            held.clients(Resource::vram, 0, *first)[0][0].amount == 100;
 }
 
+bool expandProcessHistory() {
+    WorkloadHistory writer(4), reader, held;
+    WorkloadTracks tracks;
+    writer.reserveProcessSamples(3);
+    SubjectSlot task{};
+    std::array<DeviceClientValue, 1800> memory;
+    const auto append = [&](unsigned i) {
+        writer.beginFrame(i * 500ms, (i + 1) * 500ms);
+        writer.coverage().source = WorkloadCounterSource::windows;
+        if (!i)
+            task = writer.create(SubjectKind::process, noSubject, LaneBoundary::root);
+        writer.record({task, double(i)});
+        if (i >= 7)
+            return true;
+        memory.fill({20, task, double(i)});
+        return writer.recordClients(Resource::vram, 0, (i + 1) * 500ms, memory, true, true);
+    };
+    for (unsigned i = 0; i < 7; ++i)
+        if (!append(i))
+            return false;
+    writer.publishTo(reader);
+    writer.publishTo(held);
+    const auto ref = held.metadata(task).ref;
+    tracks.prepare(reader, ref);
+    // Both the process slots and the 8,192-value VRAM store have wrapped.
+    writer.ensureProcessFrames(WorkloadHistory::fastFrameLimit + 1);
+    const auto id = writer.publicationId();
+    writer.ensureProcessFrames(601);
+    if (writer.publicationId() != id || id == held.publicationId() ||
+        writer.frameCapacity() != WorkloadHistory::fastFrameLimit)
+        return false;
+    for (unsigned i = 7; i < 12; ++i)
+        if (!append(i))
+            return false;
+    writer.publishTo(reader);
+    tracks.prepare(reader, ref);
+    if (held.frameCount() != 4 || held.frameCapacity() != 4 || held.at(4s) || reader.frameCount() != 9 ||
+        reader.frame(0).begin != 1500ms || !reader.contains(ref) || !tracks.at(1500ms) || !tracks.at(5900ms))
+        return false;
+    for (unsigned i = 3; i < 12; ++i) {
+        const auto& frame = reader.frame(i - 3);
+        if (frame.samples.front().cpuCores != i || frame.samples.capacity() < 3)
+            return false;
+        if (i >= 7)
+            continue;
+        const auto at = (i + 1) * 500ms;
+        const auto* clients = reader.deviceAt(Resource::vram, 0, at, at + 1ms);
+        if (!clients || clients->count != memory.size())
+            return false;
+        for (auto part : reader.clients(Resource::vram, 0, *clients))
+            for (const auto& client : part)
+                if (client.amount != i || client.subject != task)
+                    return false;
+    }
+    writer.advance(307s);
+    return !writer.contains(ref) && held.contains(ref) && reader.contains(ref);
+}
+
 bool incrementalTracks() {
     WorkloadHistory producer, published;
     WorkloadTracks live;
@@ -266,7 +324,7 @@ bool incrementalTracks() {
 int main() {
     const bool fast = windowsClientBudget(100ms);
     const bool normal = windowsClientBudget(500ms);
-    if (!fast || !normal || !deviceGenerations())
+    if (!fast || !normal || !deviceGenerations() || !expandProcessHistory())
         return 1;
     if (!incrementalTracks() || !delayedPublication() || !delayedClientPublication())
         return 1;

@@ -17,6 +17,13 @@ std::uint64_t nextPublication() {
     static std::atomic_uint64_t next{1};
     return next.fetch_add(1, std::memory_order_relaxed);
 }
+unsigned windowsClientCapacity(unsigned frames) {
+    // Budget for 20 clients per deadline. Evict whole observations above the byte cap.
+    constexpr unsigned clientsPerScan = 20;
+    static_assert(std::bit_ceil(WorkloadHistory::fastFrameLimit * clientsPerScan) * sizeof(DeviceClientValue) <=
+                  1024 * 1024);
+    return std::bit_ceil(frames * clientsPerScan);
+}
 std::size_t deviceIndex(Resource resource, std::size_t slot) {
     return slot + (resource == Resource::vram ? GpuPercentages::capacity : 0);
 }
@@ -122,6 +129,36 @@ void WorkloadHistory::FrameSeries::reserveTransfers(std::size_t count) {
         std::min<std::size_t>(transfersPerFrame, std::max({std::size_t{4}, count, 2 * transferCapacity}));
     for (auto& frame : frames)
         frame.transfers.reserve(transferCapacity);
+}
+void WorkloadHistory::ensureProcessFrames(unsigned count) {
+    count = std::min(count, fastFrameLimit);
+    auto& series = processes_;
+    if (count <= series.frames.size())
+        return;
+    std::rotate(series.frames.begin(), series.frames.begin() + series.first, series.frames.end());
+    series.first = 0;
+    series.current = series.count ? series.count - 1 : 0;
+    const auto oldSize = series.frames.size();
+    series.frames.resize(count);
+    for (auto& frame : std::span(series.frames).subspan(oldSize)) {
+        frame.samples.reserve(series.sampleCapacity);
+        frame.transfers.reserve(series.transferCapacity);
+    }
+    const auto capacity = windowsClientCapacity(count);
+    for (auto& device : deviceClients_) {
+        auto& values = device.values;
+        if (values.empty() || values.size() >= capacity)
+            continue;
+        // A retained frame stores absolute sequence numbers. Re-map just
+        // its live values to the new modulus, including a wrapped suffix.
+        std::vector<DeviceClientValue> larger(capacity);
+        const auto frames = device.frames.intervals()[0];
+        if (!frames.empty())
+            for (auto i = frames.front().firstSample; i < device.nextValue; ++i)
+                larger[i % capacity] = values[i % values.size()];
+        values.swap(larger);
+    }
+    publicationId_ = nextPublication();
 }
 void WorkloadHistory::reserveProcessSamples(std::size_t count) {
     processes_.reserveSamples(std::min<std::size_t>(count, samplesPerFrame));
@@ -372,13 +409,9 @@ bool WorkloadHistory::recordClients(Resource resource, std::size_t device, Micro
     if (!series.frames.capacity())
         series.frames.ensureCapacity(fastFrameLimit);
     if (series.values.empty() && !values.empty()) {
-        // The Windows qualification machine has 19 active VRAM clients. Budget
-        // for 20 per deadline and evict whole observations above the byte cap.
-        constexpr unsigned clientsPerScan = 20;
-        static_assert(std::bit_ceil(fastFrameLimit * clientsPerScan) * sizeof(DeviceClientValue) <= 1024 * 1024);
         auto capacity = resource == Resource::gpu ? 16384u : 8192u;
         if (hasWindowsProcesses())
-            capacity = std::max(capacity, std::bit_ceil(static_cast<unsigned>(frameCapacity()) * clientsPerScan));
+            capacity = std::max(capacity, windowsClientCapacity(static_cast<unsigned>(frameCapacity())));
         series.values.resize(capacity);
     }
     const auto count = std::min(values.size(), series.values.size());

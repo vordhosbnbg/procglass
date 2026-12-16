@@ -93,12 +93,11 @@ unsigned WorkloadTracks::prepare(const WorkloadHistory& work, SubjectRef lane, S
         spans_.clear();
         return 0;
     }
+    spans_.ensureCapacity(work.frameCapacity(kind));
     if (next)
         spans_.discardBefore(work.frame(0, kind).begin);
-    else {
+    else
         spans_.clear();
-        spans_.ensureCapacity(work.frameCapacity(kind));
-    }
     valid_ = true;
     unsigned visited = 0;
     const bool processes = kind == SubjectKind::process;
