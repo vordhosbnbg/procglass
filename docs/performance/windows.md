@@ -1066,6 +1066,12 @@ cmake --build --preset windows-msvc-headless-release --target procglass_windows_
 
 Exit 0 requires an availability image for every enumerated CUDA device. Exit 1 indicates an unavailable device or failed counter query, including the observed permission denial. Exit 2 indicates setup or cleanup failure. No SDK files ship with ProcGlass. The [toolkit license](https://docs.nvidia.com/cuda/eula/index.html) lists CUPTI among its components. Redistribution of the exact versioned binaries and any companion libraries would require separate review.
 
+### Elevated NVIDIA counter configuration
+
+2026-12-16, 0.16.80, Windows 11 Pro x64 build 26200, RTX 3080 Ti, NVIDIA 616.64, CUPTI 13.4.58. Use the [standalone target and SDK paths](#permission-to-read-nvidia-performance-counters) above. Add `--metrics` to build a host configuration from the actual availability image and check both collection scopes and the pass count. This diagnostic never reserves the device or starts sampling. It returns 1 for an unsupported or multi-pass configuration and 2 for invalid arguments.
+
+The ordinary MSVC headless Release probe reproduced error 35. The elevated probe read all 9,232 bytes in both Debug and Release. On GA102, CUPTI reported device scope for `sm__thread_inst_executed_pred_on_realtime.sum` and `dram__bytes.sum`, the same two metrics used in the [Linux reference](nvidia-context-counters.md#instruction-isolation). Both builds generated a 1,896-byte configuration in one pass. Neither driver permissions nor the ordinary desktop changed. Actual inclusion of unrelated graphics applications, sample boundaries and magnitude still require controlled measurements.
+
 ### Timestamped device busy windows
 
 The previous Windows collector called `nvmlDeviceGetUtilizationRates` every hardware deadline and stored the reading on the hardware interval. On this system two or three 100 ms calls could refer to one driver sample. Windows now drains [buffered utilization samples](https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html) on the hardware clock. Only consecutive usable driver timestamps bound a busy interval. A 500 ms poll can deliver several separate observations. The driver reports a percentage of time busy, with no instruction counts.
