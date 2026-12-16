@@ -42,6 +42,8 @@ Probe `ProcessNetworkIoCounters` through [per-process queries](https://learn.mic
 
 **Overlapping jobs 2026-12-16 · 0.16.75** The [two-link fixture](performance/windows.md#overlapping-windows-network-jobs) verified 432/432 transfers across 360 measured 100 ms intervals on Windows 11 build 26200. All 144 concurrent pairs overlapped. These were IPv4 and IPv6 loopback controls. The single physical Ethernet interface counted separate background traffic. Windows Clang headless Debug, Release and MSVC headless Release each passed 26/26 and four trials. Eight replay tests passed and the Clang Release TCP retransmission control passed 8/8. Two physical interfaces with controlled remote peers, packet loss and native older builds remain open.
 
+**Native legacy fallback 2026-12-16 · 0.16.79** [Windows Server 2022 CI](https://github.com/vordhosbnbg/procglass/actions/runs/49771263318/job/153330345390) passed the network self-test and recorder check on `b2e7c82` in MSVC headless Release. Both process cadences retained interface readings on a build below 26100 with process network counters unavailable. A pre-24H2 Windows 11 client, remote packet loss and two simultaneous physical links remain unverified.
+
 ### R-088 · Measure GPU engine activity and dedicated memory at 100 ms
 
 **Depends on** R-083. **Area** Windows GPU collection.
