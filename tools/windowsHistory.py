@@ -74,26 +74,59 @@ def desktopCompletion(publication, active, idle):
     return max(data[i + 1] for data, i in windows)
 
 
-def desktop_trial(exe, period, output, desktop, quick, pulse_ms):
-    """Send one pulse after each visible process publication until the tray hides the window."""
+def trayIntervals(windows, completed, period, quick, hz):
+    """Check all command deadlines, including the final observation before worker shutdown."""
+    start, stop = (2000, 10000) if quick else (10000, 310000)
+    if len(windows) != len(completed) + 1 or len(completed) * period != stop - start:
+        raise RuntimeError("Missing tray intervals")
+    hidden = 0
+    for i, (scan, network, published, due, ready, tray) in enumerate(windows):
+        if due != start + i * period or not due <= min(scan, network) <= max(scan, network) <= ready:
+            raise RuntimeError(f"Bad tray publication {i}")
+        if tray not in (0, 1) or (hidden and not tray):
+            raise RuntimeError("Unexpected tray visibility")
+        if i == len(completed):
+            break
+        hidden += tray
+        begin, finish = completed[i]
+        # ready was read after the QPC stamp. Allow for whole-ms truncation
+        # and require both jobs to finish before the following scan.
+        if (begin != published or finish < begin or
+                (finish - begin) * 1000 >= (min(windows[i + 1][:2]) - ready - 1) * hz):
+            raise RuntimeError(f"Tray command {i} crossed the next observation")
+    if hidden == 0 or hidden == len(completed):
+        raise RuntimeError("Missing visible or hidden commands")
+    return hidden
+
+
+def desktop_trial(exe, period, output, desktop, quick, pulse_ms, continuous):
+    """Send one pulse per process publication, optionally continuing in the tray."""
     mode = ("smoke" if quick else "reopen") + ("-fast" if period == 100 else "")
     hz = ctypes.c_longlong()
     if not ctypes.windll.kernel32.QueryPerformanceFrequency(ctypes.byref(hz)):
         raise ctypes.WinError()
     with output.open("x", newline="") as log, ExitStack() as capture:
         writer = csv.writer(log, lineterminator="\n")
+        extra = ["due", "ready", "hidden"] if continuous else []
         writer.writerow(["trigger", "scan", "network", "qpc", "qpc_hz", "pulse_ms", "root", "pulse", "hub", "gpu", *events,
-                         "idle_cpu_start", "idle_cpu_end", "idle_gpu_start", "idle_gpu_finish"])
+                         "idle_cpu_start", "idle_cpu_end", "idle_gpu_start", "idle_gpu_finish", *extra])
         with ExitStack() as workers:
             jobs, roles, pids = controllers(exe, workers)
-            app = launch(capture, [desktop.resolve(), "--inspect", mode, *pids])
+            flag = "--tray-bursts" if continuous else "--inspect"
+            app = launch(capture, [desktop.resolve(), flag, mode, *pids])
+            windows = []
             triggers = 0
             completed = []
             while True:
                 row = app.stdout.readline().split()
                 if row == ["exit"]:
                     break
-                if len(row) != 5 or row[0] != "burst" or int(row[1]) != triggers:
+                if continuous and len(row) == 8 and int(row[1]) == triggers:
+                    windows.append(tuple(map(int, row[2:])))
+                    if row[0] == "exit":
+                        print("terminal", *row[1:], flush=True)
+                        break
+                if len(row) != 5 + len(extra) or row[0] != "burst" or int(row[1]) != triggers:
                     raise RuntimeError(f"Bad desktop publication {row}")
                 active = triggers % 2
                 action = "write" if triggers % 4 < 2 else "read"
@@ -103,8 +136,8 @@ def desktop_trial(exe, period, output, desktop, quick, pulse_ms):
                 idle = read(jobs[1-active])
                 published = int(row[4])
                 completed.append((published, desktopCompletion(published, result, idle)))
-                writer.writerow([*row[1:], hz.value, pulse_ms, *roles[active][:4], active, action, *result,
-                                 idle[0], idle[1], idle[6], idle[7]])
+                writer.writerow([*row[1:5], hz.value, pulse_ms, *roles[active][:4], active, action, *result,
+                                 idle[0], idle[1], idle[6], idle[7], *row[5:]])
                 log.flush()
                 triggers += 1
         if any(child.returncode for child in jobs):
@@ -114,6 +147,9 @@ def desktop_trial(exe, period, output, desktop, quick, pulse_ms):
         for line in app.stdout:
             print(line.strip(), flush=True)
         status = app.wait(timeout=10)
+        if continuous:
+            hidden = trayIntervals(windows, completed, period, quick, hz.value)
+            print(f"commands={triggers} visible={triggers - hidden} hidden={hidden}", flush=True)
         if bracketed != triggers - 1:
             raise RuntimeError("Desktop worker overlapped a later publication")
         if status:
@@ -184,6 +220,7 @@ if __name__ == "__main__":
         parser.add_argument("--seconds", type=int, default=300)
         parser.add_argument("--desktop", type=Path, help="scrub probe executable for the tray reopen test")
         parser.add_argument("--quick", action="store_true", help="use the 15-second desktop fixture")
+        parser.add_argument("--tray-bursts", action="store_true", help="keep sending bursts while hidden")
         parser.add_argument("--pulse-ms", type=int, choices=(32, 64), default=32, help="desktop pulse duration")
         args = parser.parse_args()
         if not 1 <= args.seconds <= 300:
@@ -191,8 +228,9 @@ if __name__ == "__main__":
         if args.desktop:
             if args.seconds != 300:
                 parser.error("--desktop uses a fixed duration")
-            desktop_trial(args.exe.resolve(), args.period, args.output, args.desktop, args.quick, args.pulse_ms)
+            desktop_trial(args.exe.resolve(), args.period, args.output, args.desktop, args.quick,
+                          args.pulse_ms, args.tray_bursts)
         else:
-            if args.quick or args.pulse_ms != 32:
-                parser.error("--quick and --pulse-ms require --desktop")
+            if args.quick or args.pulse_ms != 32 or args.tray_bursts:
+                parser.error("--quick, --pulse-ms and --tray-bursts require --desktop")
             trial(args.exe.resolve(), args.period, args.seconds, args.output)

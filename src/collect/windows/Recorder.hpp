@@ -48,7 +48,9 @@ class Recorder {
                                   WorkloadHistory* workloads = nullptr, bool includeTrayHardware = false,
                                   RecorderDeadlines* deadlines = nullptr);
     // The callback sees a borrowed view for the duration of this synchronous call.
-    void inspectWorkloads(void* context, void (*inspect)(void*, const WorkloadHistory&));
+    // Optional deadlines describe that same view. Inspection leaves notification() signaled if it was set.
+    void inspectWorkloads(void* context, void (*inspect)(void*, const WorkloadHistory&),
+                          RecorderDeadlines* deadlines = nullptr);
 
   private:
     struct State;

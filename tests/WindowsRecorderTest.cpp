@@ -157,10 +157,26 @@ int checkCadence(bool fast, bool supported, bool requireInterface) {
         return 1;
     recorder.setSamplingInterval(SamplingInterval{2});
     Sleep(720);
+    // A tray observer can copy one endpoint and its deadline without
+    // acknowledging the event or borrowing storage after the callback.
+    windows::RecorderDeadlines inspected, published;
+    Milliseconds observed{-1};
+    recorder.inspectWorkloads(
+        &observed,
+        [](void* data, const WorkloadHistory& history) {
+            if (history.frameCount())
+                *static_cast<Milliseconds*>(data) = history.frame(history.frameCount() - 1).end;
+        },
+        &inspected);
+    if (inspected.processes <= due.processes || inspected.processes % windows::Recorder::processPeriod(fast) != 0ms ||
+        observed < inspected.processes)
+        return 1;
     CpuSnapshot latest;
     WorkloadHistory latestWork;
     if (WaitForSingleObject(recorder.notification(), 0) != WAIT_OBJECT_0 ||
-        !recorder.readLatest(latest, true, &latestWork) || latest.end <= oldEnd + 200ms ||
+        !recorder.readLatest(latest, true, &latestWork, false, &published) || latest.end <= oldEnd + 200ms ||
+        published.processes < inspected.processes || !latestWork.frameCount() ||
+        (published.processes == inspected.processes && latestWork.frame(latestWork.frameCount() - 1).end != observed) ||
         latestWork.publicationId() == oldId || held.end != oldEnd || heldWork.publicationId() != oldId)
         return 1;
     const auto stats = recorder.statistics();

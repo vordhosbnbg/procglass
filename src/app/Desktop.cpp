@@ -109,7 +109,7 @@ class Desktop {
         probe_ = probe;
         const auto result =
             runSession(!probe.cold, tray_.claimInstance(L"ProcGlass.Probe." + std::to_wstring(GetCurrentProcessId())));
-        if (probe.sample)
+        if (probe.sample && !probe.inspect)
             return result;
         const auto selected = timeline_.view().selection();
         const auto at = selected ? selected->begin : Milliseconds{-1};

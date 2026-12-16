@@ -372,8 +372,11 @@ bool Recorder::readLatest(CpuSnapshot& destination, bool includeHardware, Worklo
         state_->work->capture.history().publishTo(*workloads);
     return !state_->failed;
 }
-void Recorder::inspectWorkloads(void* context, void (*inspect)(void*, const WorkloadHistory&)) {
+void Recorder::inspectWorkloads(void* context, void (*inspect)(void*, const WorkloadHistory&),
+                                RecorderDeadlines* deadlines) {
     std::lock_guard lock(state_->mutex);
+    if (deadlines)
+        *deadlines = state_->deadlines;
     if (state_->work)
         inspect(context, state_->work->capture.history());
 }

@@ -48,12 +48,22 @@ bool notify(DWORD command, NOTIFYICONDATAW& data) {
     return true;
 }
 struct Probe {
-    bool scrub{}, reopen{}, quick{}, costs{}, inspect{};
+    bool scrub{}, reopen{}, quick{}, costs{}, inspect{}, continuous{};
     unsigned shown{}, hidden{}, phase{};
     SDL_WindowID window{};
     int width{}, height{};
     Uint64 start{};
     std::atomic<unsigned> events{};
+
+    Uint64 durationSeconds() const {
+        if (costs)
+            return 300;
+        if (!reopen)
+            return 90;
+        if (quick)
+            return 11;
+        return continuous ? 320 : 310;
+    }
 };
 constexpr Uint64 period = SDL_NS_PER_SECOND / 30;
 constexpr Uint64 second = SDL_NS_PER_SECOND;
@@ -61,10 +71,11 @@ constexpr Uint64 second = SDL_NS_PER_SECOND;
 Uint64 advanceReopen(Probe& probe, Uint64 elapsed) {
     // All events are routed to this process. Select a point close to the right edge, then
     // release and recreate the renderer through the tray icon's native notification.
+    const Uint64 reopenAt = probe.quick ? (probe.continuous ? 8 : 7) : (probe.continuous ? 312 : 302);
     const Uint64 due[] = {probe.quick ? 3 * second : 24 * second, probe.quick ? 5 * second : 27 * second,
-                          probe.quick ? 7 * second : 302 * second};
+                          reopenAt * second};
     if (probe.phase >= 3)
-        return (probe.quick ? 11 : 310) * second - elapsed;
+        return probe.durationSeconds() * second - elapsed;
     if (elapsed < due[probe.phase])
         return due[probe.phase] - elapsed;
     if (probe.phase++ == 0) {
@@ -100,7 +111,7 @@ Uint64 SDLCALL advance(void* context, SDL_TimerID, Uint64) {
         elapsed -= 4 * second;
     }
     SDL_Event event{};
-    const auto duration = (probe.costs ? 300 : probe.reopen ? (probe.quick ? 11 : 310) : 90) * second;
+    const auto duration = probe.durationSeconds() * second;
     if (elapsed >= duration) {
         event.type = SDL_EVENT_QUIT;
         SDL_PushEvent(&event);
@@ -178,7 +189,8 @@ int main(int argc, char** argv) {
         };
         return procglass::runWindowsDesktopProbe(notify, false, {fast, mode == "cold", measure});
     }
-    const bool inspect = argc == 11 && std::string_view(argv[1]) == "--inspect";
+    const bool continuous = argc == 11 && std::string_view(argv[1]) == "--tray-bursts";
+    const bool inspect = continuous || (argc == 11 && std::string_view(argv[1]) == "--inspect");
     const std::string_view mode = inspect ? argv[2] : argc == 2 ? argv[1] : "";
     const bool quick = mode == "smoke" || mode == "smoke-fast";
     const bool fast = mode == "smoke-fast" || mode == "reopen-fast";
@@ -197,14 +209,21 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "Could not create private desktop (%lu)\n", GetLastError());
         return 1;
     }
-    Probe probe{
-        .scrub = mode == "scrub" || mode == "isolated-scrub", .reopen = reopen, .quick = quick, .inspect = inspect};
+    Probe probe{.scrub = mode == "scrub" || mode == "isolated-scrub",
+                .reopen = reopen,
+                .quick = quick,
+                .inspect = inspect,
+                .continuous = continuous};
+    if (continuous)
+        inspection::startTrayTrial(quick, fast);
     if (!SDL_Init(SDL_INIT_EVENTS) || !SDL_AddEventWatch(observeWindow, &probe))
         return 1;
-    const int result =
-        isolated ? procglass::runWindowsDesktopProbe(notify, reopen,
-                                                     {.fast = fast, .inspect = inspect ? inspection::observe : nullptr})
-                 : procglass::runDesktop(procglass::DesktopSource::workloads, {}, true);
+    const int result = isolated
+                           ? procglass::runWindowsDesktopProbe(notify, reopen,
+                                                               {.fast = fast,
+                                                                .sample = continuous ? inspection::issue : nullptr,
+                                                                .inspect = inspect ? inspection::observe : nullptr})
+                           : procglass::runDesktop(procglass::DesktopSource::workloads, {}, true);
     std::printf("width=%d height=%d events=%u shown=%u hidden=%u\n", probe.width, probe.height, probe.events.load(),
                 probe.shown, probe.hidden);
     if (inspect && !inspection::passed)

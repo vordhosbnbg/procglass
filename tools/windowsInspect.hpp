@@ -1,6 +1,7 @@
 #pragma once
 #include "app/ContributorTooltip.hpp"
 #include "collect/CpuCapture.hpp"
+#include "collect/windows/Recorder.hpp"
 #include <charconv>
 #include <cmath>
 #include <cstdio>
@@ -43,9 +44,66 @@ inline bool setJobs(char** args) {
 struct Trigger {
     Milliseconds scan, network;
 };
-inline std::array<Trigger, 320> triggers;
+// One baseline and up to five minutes at 100 ms. Never overwrite an
+// earlier trigger if the desktop misses a notification.
+inline std::array<Trigger, 3001> triggers;
 inline int count{};
-inline bool hidden{}, checked{}, passed{};
+inline bool hidden{}, checked{}, passed{}, continuous{}, stopped{};
+inline Milliseconds firstDue{}, lastDue{}, step{};
+
+inline void startTrayTrial(bool quick, bool fast) {
+    continuous = true;
+    firstDue = quick ? 2s : 10s;
+    lastDue = quick ? 10s : 310s;
+    step = windows::Recorder::processPeriod(fast);
+}
+
+// The desktop intentionally skips workload copies in the tray. Borrow just
+// the two latest endpoints, then release the recorder lock before pipe I/O.
+inline bool issue(windows::Recorder& recorder, std::uint64_t, bool visible, bool renderer) {
+    if (stopped)
+        return true;
+    windows::RecorderDeadlines deadlines;
+    Trigger t{};
+    recorder.inspectWorkloads(
+        &t,
+        [](void* context, const WorkloadHistory& work) {
+            if (!work.frameCount())
+                return;
+            const auto& latest = work.frame(work.frameCount() - 1);
+            if (!count)
+                for (auto& job : jobs)
+                    if (!job.resolve(work, latest))
+                        return;
+            const auto parts = work.network().intervals();
+            const auto tail = parts[1].empty() ? parts[0] : parts[1];
+            if (!tail.empty())
+                *static_cast<Trigger*>(context) = {latest.end, tail.back().end};
+        },
+        &deadlines);
+    const auto due = deadlines.processes;
+    if (due < firstDue + count * step)
+        return true;
+    const auto fail = [&] {
+        std::fprintf(stderr, "Missing desktop observation at %lld ms, received %lld ms\n",
+                     (firstDue + count * step).count(), due.count());
+        std::puts("exit");
+        std::fflush(stdout);
+        return false;
+    };
+    if (due != firstDue + count * step || count >= static_cast<int>(triggers.size()) || t.scan < due ||
+        t.network < due || (!visible && renderer))
+        return fail();
+    triggers[count] = t;
+    stopped = due == lastDue;
+    LARGE_INTEGER qpc{};
+    QueryPerformanceCounter(&qpc);
+    const auto ready = recorder.elapsed();
+    std::printf("%s %d %lld %lld %lld %lld %lld %d\n", stopped ? "exit" : "burst", count++, t.scan.count(),
+                t.network.count(), qpc.QuadPart, due.count(), ready.count(), !visible);
+    std::fflush(stdout);
+    return true;
+}
 
 inline int index(Milliseconds at, bool network = false) {
     for (int i = 0; i < count; ++i)
@@ -197,8 +255,8 @@ struct Inspector {
     }
 
     bool retained(const CpuSnapshot& snapshot, const WorkloadHistory& work) {
-        // The first trigger has no preceding memory action. The last has
-        // no following publication to bound its work before worker exit.
+        // The first trigger has no preceding memory action. In a continuous
+        // trial the last publication only bounds the final command.
         const auto oldest = std::max(snapshot.end, work.frame(work.frameCount() - 1).end) - CpuSnapshot::retention;
         int expired{}, intervals{}, matched{}, exact{};
         for (int n = 1; n + 1 < count; ++n) {
@@ -228,15 +286,17 @@ struct Inspector {
                         r.hasCycles ? static_cast<int>(r.cycles) : -1, r.ram, r.disk, r.network, r.vramTrigger,
                         r.vramLead, identified);
         }
-        std::printf("reopened=%d expired=%d unpaired=2 inspected=%d identified=%d exact=%d oldest_ms=%lld\n", count,
-                    expired, intervals, matched, exact, oldest.count());
+        std::printf("reopened=%d expired=%d unpaired=%d inspected=%d identified=%d exact=%d oldest_ms=%lld\n",
+                    count - int(continuous), expired, 2 - int(continuous), intervals, matched, exact, oldest.count());
         return intervals > 0 && matched == intervals;
     }
 };
 
 inline void observe(const CpuSnapshot& snapshot, const WorkloadHistory& work, const TimelineView& view, bool visible) {
     if (!visible) {
-        if (!hidden) {
+        if (continuous) {
+            hidden = true;
+        } else if (!hidden) {
             hidden = true;
             std::puts("exit");
             std::fflush(stdout);
@@ -248,7 +308,7 @@ inline void observe(const CpuSnapshot& snapshot, const WorkloadHistory& work, co
     const auto& latest = work.frame(work.frameCount() - 1);
     if (hidden) {
         // Allow the desktop's first new process publication after opening.
-        if (!count || latest.end <= triggers[count - 1].scan)
+        if (!count || (continuous && !stopped) || latest.end <= triggers[count - 1].scan)
             return;
         checked = true;
         const auto pin = view.selection();
@@ -273,7 +333,7 @@ inline void observe(const CpuSnapshot& snapshot, const WorkloadHistory& work, co
         passed &= inspector.retained(snapshot, work);
         return;
     }
-    if (count == static_cast<int>(triggers.size()) || (count && triggers[count - 1].scan == latest.end))
+    if (continuous || count == static_cast<int>(triggers.size()) || (count && triggers[count - 1].scan == latest.end))
         return;
     if (!count)
         for (auto& job : jobs)

@@ -536,6 +536,32 @@ Both recordings retained 300,000 ms of CPU coverage. The shortest time from the 
 
 Short `--quick` controls ran at both cadences with Clang Debug, Release and MSVC package. All 282 comparable intervals identified the expected worker. Four had CPU-time ties. In each trial the first two VRAM differences exceeded 64 MiB by 80 and 44 KiB, respectively. All other differences were exact. The tests exercise the desktop's queries and restored selection on a private desktop. Explorer and final screen pixels remain outside this check.
 
+### Bursts while the timeline is hidden
+
+Windows 11 Pro x64 build 26200, RTX 3080 Ti driver 616.64, Windows Clang Release 0.16.79. Use the same two independent jobs and [private desktop](#retained-selections-after-worker-exit) as the previous trial. Build the `procglass_windows_scrub_probe` and `procglass_windows_history_probe` targets. From the repository root run the following separately at 100 and 500 ms. Add `--quick` for eight seconds of commands in a 15-second session.
+
+```powershell
+$bin = "build/windows-clang-release"
+foreach ($period in 100,500) {
+    python tools/windowsHistory.py "$bin/procglass_windows_history_probe.exe" $period "$period.csv" --desktop "$bin/procglass_windows_scrub_probe.exe" --tray-bursts > "$period.log"
+}
+```
+
+After ten seconds of warm-up, each process deadline starts a command for one job and cleanup for its peer. The controller alternates jobs and switches disk and TCP direction every two commands. The probe pins a visible point at about 24 seconds, hides the window at 27 seconds and continues issuing commands with the Vulkan renderer closed. It reads only the two latest endpoints and their scheduled deadline under the recorder lock. The pipe write and all worker calls occur after it releases the lock. The tray uses its normal path without copying a five-minute history on each wake.
+
+The final observation at 310 seconds bounds the last command. Both jobs exit before the simulated shell reopens the timeline at 312 seconds. A skipped deadline or a worker crossing the next observation fails the trial. The controller checks both jobs’ QPC times against the next process and network observations with a millisecond allowed for truncation. Trigger latency runs from the scheduled process deadline to the controller notification in the desktop. It excludes time spent waiting for the worker. As in the previous trial, the first command lacks a preceding memory action. Each remaining pair that still fits in the five-minute publication must match at hover, point and range. The run ends at 320 seconds.
+
+| Process period | Visible / hidden commands | Expired / unpaired | Identified after reopening | CPU time alone | Hidden trigger p50 / p95 / p99, ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 100 ms | 172 / 2,828 | 24 / 1 | 2,975/2,975 | 2,940 | 5 / 8 / 9 |
+| 500 ms | 35 / 565 | 4 / 1 | 595/595 | 587 | 8 / 9 / 9 |
+
+The [two command logs and inspection reports](windows-tray-bursts-0.16.79.zip) contain every deadline, both workers’ timestamps and all retained checks. Run `python tests/WindowsHistoryReportTest.py` to check the schedules, pin IDs, comparison windows and results. All 3,600 commands fit their intervals, including all 3,393 issued while hidden. Both recordings kept 300,000 ms of CPU coverage. At 500 ms this desktop trial issued one command per process deadline. The [separate 3,000-burst trial](#full-batch-coverage-and-a-late-gpu-worker) checks five commands per 500 ms interval.
+
+Cycles, RAM, disk and TCP direction and bytes, and VRAM identified the expected worker throughout the comparable intervals. Each VRAM lead was 64 MiB. CPU time failed to identify the expected job and worker 35 times at 100 ms, including 21 tied jobs, 11 tied workers with one overlap and one lead for the idle job. At 500 ms three job ties and five worker ties accounted for all eight misses. All 36 checks at the restored pins and neighboring points passed. The driver, shell simulation and single-adapter limits of the preceding desktop test still apply.
+
+Short continuous runs on Windows Clang Debug and Release at 100 ms and MSVC package at both periods identified all 252 comparable intervals. The original 500 ms Clang Release fixture identified all 15 comparable intervals. In both archived trials, separately substituting a worker PID at a pin and omitting one retained interval caused the replay check to fail.
+
 ### Cost with independent WDDM polling
 
 Windows Clang Release 0.16.63, build 26200. Repeat the [R-005 workload](#windows-monitoring-costs-at-both-process-cadences) in forward order. The [raw observations](windows-costs-0.16.63.csv) include frame submissions and two new background request rates. A GPU request can read both dedicated memory and engines. A path request can read up to 128 executable paths. Timer wakes count recorder timer expirations. The request counts describe work handed to each thread. Total scheduler wakeups remain unmeasured.

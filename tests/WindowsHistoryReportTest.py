@@ -1,13 +1,15 @@
 """Check the 100 ms audit independently of native counter availability."""
 from contextlib import redirect_stdout
+import csv
 from io import StringIO
 from pathlib import Path
 import sys
 import unittest
+from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
-from windowsHistory import canStartPulse, desktopCompletion
+from windowsHistory import canStartPulse, desktopCompletion, trayIntervals
 from windowsHistoryReport import controlWindows, gpuCoverage, report
 
 
@@ -16,6 +18,90 @@ class WindowsHistoryReportTest(unittest.TestCase):
     def pulse(due, begin, end):
         return dict(hardware_due=due, qpc=due, action="write", cpu_start=begin, cpu_end=end,
                     net_start=begin, net_finish=end, gpu_start=begin, gpu_finish=end)
+
+    def testHiddenTrayCommands(self):
+        for period in (100, 500):
+            windows = [(due + 3, due + 6, due + 10, due, due + 10, int(due >= 9000))
+                       for due in range(2000, 10001, period)]
+            completed = [(w[2], w[2] + 32) for w in windows[:-1]]
+            self.assertEqual(trayIntervals(windows, completed, period, True, 1000), 1000 // period)
+            # Even the last command needs an observation after both jobs finish.
+            with self.assertRaises(RuntimeError):
+                trayIntervals(windows[:-1], completed, period, True, 1000)
+            completed[-1] = (completed[-1][0], windows[-1][0])
+            with self.assertRaises(RuntimeError):
+                trayIntervals(windows, completed, period, True, 1000)
+
+    def testTrayRequiresAnUnbrokenScheduleAndHiddenWindow(self):
+        windows = [[t, t + 2, t + 5, t, t + 5, int(t >= 9000)] for t in range(2000, 10001, 500)]
+        completed = [(w[2], w[2] + 32) for w in windows[:-1]]
+        for index, field, value in ((1, 3, 3000), (3, 1, 3420), (5, 4, 4501), (-2, 5, 0), (1, 2, 2506)):
+            bad = [row.copy() for row in windows]
+            bad[index][field] = value
+            with self.subTest(field=field), self.assertRaises(RuntimeError):
+                trayIntervals(bad, completed, 500, True, 1000)
+        for row in windows:
+            row[5] = 0
+        with self.assertRaises(RuntimeError):
+            trayIntervals(windows, completed, 500, True, 1000)
+
+    def testReopenedTrayBursts(self):
+        archive = Path(__file__).resolve().parents[1] / "docs/performance/windows-tray-bursts-0.16.79.zip"
+        with ZipFile(archive) as evidence:
+            for period in (100, 500):
+                with self.subTest(period=period):
+                    commands = evidence.read(f"{period}.csv").decode("utf-8")
+                    lines = evidence.read(f"{period}.log").decode("utf-8").splitlines()
+                    self.checkTrayLog(list(csv.DictReader(StringIO(commands))), lines, period)
+
+    def checkTrayLog(self, commands, lines, period):
+        def fields(row, names):
+            return tuple(int(row[n]) for n in names.split())
+
+        def results(prefix):
+            return [dict(item.split("=") for item in line.split()) for line in lines if line.startswith(prefix)]
+
+        windows = []
+        completed = []
+        for i, row in enumerate(commands):
+            self.assertEqual(fields(row, "trigger job"), (i, i % 2))
+            self.assertEqual(row["action"], "write" if i % 4 < 2 else "read")
+            windows.append(fields(row, "scan network qpc due ready hidden"))
+            start = int(row["qpc"])
+            idle = [*fields(row, "idle_cpu_start idle_cpu_end"), 0, 0, 0, 0,
+                    *fields(row, "idle_gpu_start idle_gpu_finish"), 0, 0, 0]
+            finish = desktopCompletion(start, fields(row, "cpu_start cpu_end cpu_ticks net_start net_finish payload "
+                                                         "gpu_start gpu_finish gpu_a gpu_b gpu_hz"), idle)
+            completed.append((start, finish))
+        end, = [tuple(map(int, line.split()[1:])) for line in lines if line.startswith("terminal ")]
+        self.assertEqual(end[0], len(commands))
+        windows.append(end[1:])
+        hidden = trayIntervals(windows, completed, period, False, int(commands[0]["qpc_hz"]))
+        summary, = results("reopened=")
+        oldest = int(summary["oldest_ms"])
+        comparable = [i for i in range(1, len(commands)) if min(windows[i][:2]) >= oldest]
+        checked = results("retained=")
+        self.assertEqual([int(r["retained"]) for r in checked], comparable)
+        self.assertEqual(sum(windows[i][-1] for i in comparable), hidden)
+        for i, row in zip(comparable, checked, strict=True):
+            self.assertTrue(max(windows[i][:2]) <= int(row["at_ms"]) < min(windows[i + 1][:2]))
+            self.assertEqual(int(row["vram_trigger"]), i - 1)
+            self.assertGreater(int(row["vram_lead"]), 0)
+            self.assertEqual(fields(row, "aligned cycles ram disk tcp identified"), (1,) * 6)
+        pins = results("pin=")
+        self.assertEqual(len(pins), 18)
+        self.assertEqual(len({(p["pin"], p["stream"]) for p in pins}), 18)
+        self.assertEqual({p["stream"] for p in pins}, {"CPU", "cycles", "TCP", "disk", "RAM", "VRAM"})
+        self.assertEqual(len({p["pin"] for p in pins}), 3)
+        for pin in pins:
+            command = commands[int(pin["trigger"])]
+            role = {"TCP": "hub", "VRAM": "gpu"}.get(pin["stream"], "pulse")
+            self.assertEqual(pin["worker"], command[role])
+            if role == "gpu":
+                self.assertEqual(int(pin["delta"]), 64 * 1024 * 1024)
+            else:
+                self.assertEqual(pin["job"], command["root"])
+                self.assertEqual(pin["point_hover_range"], "1")
 
     def testDesktopCompletionIncludesIdleCleanup(self):
         active = [101, 133, 1, 103, 105, 131072, 102, 110, 0, 0, 1]
