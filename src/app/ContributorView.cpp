@@ -18,6 +18,11 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
     const bool network = resource == Resource::network;
     const bool point = rankedRange_->begin == rankedRange_->end;
     const auto chargeScope = network ? IoScope::allInterfaces : IoScope::allDisks;
+    const bool windowsCpu = resource == Resource::cpu && work.hasWindowsProcesses();
+    const auto prepareRanking = [&] {
+        ranking_.prepare(work, hardware, latest, rankedRange_->begin, rankedRange_->end, resource, device,
+                         IoScope::device, windowsCpu && rankByCycles_ ? CpuMetric::cycles : CpuMetric::time);
+    };
     if (detailOpen_) {
         if (ImGui::SmallButton("Back to contributors") ||
             (!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) && ImGui::Shortcut(ImGuiKey_Backspace))) {
@@ -54,21 +59,29 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
             }
             if (work.hasWindowsProcesses() && work.contains(selected_) &&
                 (resource == Resource::cpu || resource == Resource::memory)) {
-                ranking_.prepare(work, hardware, latest, rankedRange_->begin, rankedRange_->end, resource, device);
+                prepareRanking();
                 const auto leader = ranking_.busiestMember(selected_.slot);
                 if (leader != noSubject) {
                     const auto& worker = work.metadata(leader);
-                    ImGui::TextWrapped("Busiest worker%s · %.*s PID %u%s",
-                                       ranking_.tiedForBusiest(selected_.slot) ? " (tie)" : "",
-                                       int(worker.name().size()), worker.name().data(), worker.process.pid,
-                                       ranking_.partial() ? " · partial" : "");
-                }
+                    ImGui::TextWrapped(
+                        "%s%s · %.*s PID %u%s%s", windowsCpu && rankByCycles_ ? "Most CPU cycles" : "Busiest worker",
+                        ranking_.tiedForBusiest(selected_.slot) ? " (tie)" : "", int(worker.name().size()),
+                        worker.name().data(), worker.process.pid, ranking_.partial() ? " · partial" : "",
+                        ranking_.estimatedCycles() ? " · estimated" : "");
+                } else if (windowsCpu && rankByCycles_)
+                    ImGui::TextDisabled("No positive cycle count for this job.");
+                if (windowsCpu && rankByCycles_)
+                    ImGui::TextDisabled("The CPU track shows time in cores.");
             }
             return details_.draw(work, viewport, selection, cursor, hover, colors, peakLabels, hoverContributors,
                                  painter, retain);
         }
     }
-    ranking_.prepare(work, hardware, latest, rankedRange_->begin, rankedRange_->end, resource, device);
+    prepareRanking();
+    if (windowsCpu && (ranking_.hasCpuCycles() || rankByCycles_) &&
+        ImGui::Checkbox("Rank by CPU cycles", &rankByCycles_))
+        prepareRanking();
+    const bool cycles = windowsCpu && rankByCycles_;
     bool allDevices = false;
     if (work.hasWindowsProcesses() && (network || resource == Resource::disk)) {
         charges_.prepare(work, hardware, latest, rankedRange_->begin, rankedRange_->end, resource, primaryIoDevice,
@@ -99,9 +112,10 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
         ImGui::TextWrapped("Per-process activity is unavailable for this device and interval.");
         return {};
     }
-    const auto unit = resource == Resource::cpu ? Unit::coreSeconds
-                      : allDevices && point     ? Unit::bytesPerSecond
-                                                : Unit::bytes;
+    const auto unit = cycles                      ? Unit::cycles
+                      : resource == Resource::cpu ? Unit::coreSeconds
+                      : allDevices && point       ? Unit::bytesPerSecond
+                                                  : Unit::bytes;
     const auto rows = ranking.rows();
     const auto total = ranking.attributed();
     {
@@ -119,6 +133,15 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
                                                            : "Block submissions",
                            formatValue(total, unit).data());
 
+    } else if (cycles) {
+        if (ranking.hasCpuCycles()) {
+            ImGui::TextWrapped("Attributed %s · independent of CPU time", formatValue(total, unit).data());
+            if (ranking.estimatedCycles())
+                ImGui::TextDisabled("Estimates include a fraction of each partially selected scan.");
+        } else {
+            ImGui::TextDisabled("CPU cycles unavailable for this selection.");
+            return {};
+        }
     } else if (resource == Resource::memory)
         ImGui::TextWrapped("Mean sum of %s per job during observed time. Shared pages can count more than once.",
                            work.hasWindowsProcesses() ? "working sets" : "process RSS values");

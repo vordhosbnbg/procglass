@@ -67,7 +67,8 @@ inline bool verify(const CpuSnapshot& snapshot, const WorkloadHistory& work, Mil
     HoverContributors hover;
     WorkloadRanking ranking;
     bool ok = true;
-    for (const auto resource : {Resource::cpu, Resource::memory, Resource::disk, Resource::network}) {
+    const auto check = [&](Resource resource, CpuMetric cpu = CpuMetric::time) {
+        const auto cycles = cpu == CpuMetric::cycles;
         const bool network = resource == Resource::network, disk = resource == Resource::disk;
         const auto trigger = network ? k : resource == Resource::memory ? n - 1 : n;
         const auto& job = jobs[trigger % 2];
@@ -75,14 +76,14 @@ inline bool verify(const CpuSnapshot& snapshot, const WorkloadHistory& work, Mil
         const auto member = job.refs[network ? Job::hub : Job::pulse];
         const auto io = network ? IoScope::allInterfaces : disk ? IoScope::allDisks : IoScope::device;
         const auto begin = network ? net->begin : scan->begin, end = network ? net->end : scan->end;
-        const auto obs = hoveredContributors(&work, {.resource = resource}, time, range, true, hover);
+        const auto obs = hoveredContributors(&work, {.resource = resource, .cpu = cpu}, time, range, true, hover);
         if (!obs.highlight || (network ? obs.network != net : obs.scan != scan) || obs.allDisks != disk)
             return false;
-        const auto& list =
-            network ? hover.prepareNetwork(work, *net) : hover.prepare(work, *scan, {.resource = resource, .io = io});
+        const auto& list = network ? hover.prepareNetwork(work, *net)
+                                   : hover.prepare(work, *scan, {.resource = resource, .io = io, .cpu = cpu});
         const auto hovered = hover.busiestMember(root.slot);
-        bool match = list.measured && hovered == member.slot;
-        if (resource == Resource::cpu) {
+        bool match = list.measured && hovered == member.slot && !hover.tiedForBusiest(root.slot);
+        if (resource == Resource::cpu && !cycles) {
             double pulse{}, peer{};
             unsigned peerPid{};
             for (const auto& row : scan->samples) {
@@ -104,7 +105,7 @@ inline bool verify(const CpuSnapshot& snapshot, const WorkloadHistory& work, Mil
         // these two known jobs and verify each winner's actual worker.
         for (bool point : {true, false}) {
             ranking.prepare(work, snapshot.hardware, snapshot.end, point ? time : begin, point ? time : end, resource,
-                            primaryIoDevice, io);
+                            primaryIoDevice, io, cpu);
             const auto rows = ranking.rows();
             const auto amount = [&](SubjectRef subject) {
                 const auto row = std::ranges::find(rows, subject, &Contribution::subject);
@@ -113,7 +114,8 @@ inline bool verify(const CpuSnapshot& snapshot, const WorkloadHistory& work, Mil
             const auto active = amount(root);
             const auto idle = amount(jobs[1 - trigger % 2].refs[Job::root]);
             const auto leader = ranking.busiestMember(root.slot);
-            match &= active > idle && leader == member.slot && ranking.observed() == end - begin;
+            match &= active > idle && leader == member.slot && ranking.observed() == end - begin &&
+                     !ranking.tiedForBusiest(root.slot);
             if (point && (resource == Resource::cpu || !match)) {
                 const auto pid = [&](SubjectSlot slot) {
                     return slot == noSubject ? 0u : work.metadata(slot).process.pid;
@@ -133,11 +135,16 @@ inline bool verify(const CpuSnapshot& snapshot, const WorkloadHistory& work, Mil
         std::printf("pin=%lld stream=%s trigger=%d job=%u worker=%u point_hover_range=%d\n", time.count(),
                     network                     ? "TCP"
                     : disk                      ? "disk"
+                    : cycles                    ? "cycles"
                     : resource == Resource::cpu ? "CPU"
                                                 : "RAM",
                     trigger, job.pids[Job::root], job.pids[network ? Job::hub : Job::pulse], match);
-        ok &= match;
-    }
+        return match;
+    };
+    for (const auto resource : {Resource::cpu, Resource::memory, Resource::disk, Resource::network})
+        ok &= check(resource);
+    if (std::ranges::any_of(scan->samples, [](const auto& sample) { return sample.cpuCycles().has_value(); }))
+        ok &= check(Resource::cpu, CpuMetric::cycles);
     const ContributorScope scope{.resource = Resource::vram, .device = 0};
     const auto* client = selectedClients(work, scope, snapshot.hardware, {time, time});
     if (!client || !client->available || hoveredContributors(&work, scope, time, range, true, hover).device != client)

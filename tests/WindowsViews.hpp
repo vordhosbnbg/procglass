@@ -19,7 +19,7 @@ struct WindowsViews {
         hardware.setPrimaryIoDevices(0, 0);
         work.reserveProcessSamples(2);
     }
-    bool advance() {
+    bool advance(bool zeroTime = false) {
         using namespace std::chrono_literals;
         const auto begin = end;
         end += 100ms;
@@ -49,8 +49,11 @@ struct WindowsViews {
             work.metadata(worker).command = "worker.exe";
             work.metadata(worker).process = {101, 1};
         }
-        work.record({job, 0., 0., 0., 1000});
-        work.record({worker, busy, 1024., 2048., 2000});
+        WorkSample root{job, 0., 0., 0., 1000}, member{worker, zeroTime ? 0. : busy, 1024., 2048., 2000};
+        root.setCpuCycles(0);
+        member.setCpuCycles(end % 200ms == 0ms ? 79000000 : 17000000);
+        work.record(root);
+        work.record(member);
         const std::array traffic{NetworkCharge{worker, 1024, 2048}};
         const std::array vram{DeviceClientValue{101, worker, 1024}};
         const std::array gpu{DeviceClientValue{101, worker, .25}};

@@ -86,14 +86,23 @@ struct Shell {
     }
 };
 bool warmedTray() {
-    WindowsTray tray([](void*, TrayAction) {}, nullptr, [](DWORD, NOTIFYICONDATAW&) { return true; });
+    static bool cycleTip{};
+    cycleTip = false;
+    WindowsTray tray([](void*, TrayAction) {}, nullptr,
+                     [](DWORD command, NOTIFYICONDATAW& data) {
+                         if (command == NIM_MODIFY) {
+                             const std::wstring_view tip{data.szTip};
+                             cycleTip |= tip.contains(L"By cycles") && tip.contains(L"worker.exe");
+                         }
+                         return true;
+                     });
     test::WindowsViews samples;
     tray.configure({}, samples.devices, 0);
     if (!tray.start() || !tray.needsHardware())
         return false;
     allocations = 0;
     for (unsigned i = 0; i < 120; ++i) {
-        if (!samples.advance())
+        if (!samples.advance(i >= 80 && i % 2 == 0))
             return false;
         counting = i >= 80;
         tray.refreshTooltips(samples.cpu, samples.hardware, samples.end, &samples.work, 3);
@@ -102,7 +111,7 @@ bool warmedTray() {
     }
     if (allocations)
         std::fprintf(stderr, "40 warmed tray updates allocated %u C++ buffers\n", allocations);
-    return !allocations;
+    return !allocations && cycleTip;
 }
 
 bool checkRecovery() {

@@ -977,12 +977,56 @@ std::string contributorTooltip(const procglass::WorkloadHistory& work, procglass
     ImGui::Begin("Contributor hover fixture");
     ImGui::LogToBuffer();
     TooltipText text;
-    writeContributors(text, &work, scope, ranking, 1, true, nullptr, observation);
+    HoverContributors cycleRanking;
+    writeContributors(text, &work, scope, ranking, 1, true, nullptr, observation, &cycleRanking);
     std::string result{ImGui::GetCurrentContext()->LogBuffer.c_str()};
     ImGui::LogFinish();
     ImGui::End();
     ImGui::Render();
     return result;
+}
+
+bool windowsCycleSelection() {
+    using namespace procglass;
+    using namespace std::chrono_literals;
+    test::WindowsViews samples;
+    if (!samples.advance() || !samples.advance())
+        return false;
+    ContributorView view;
+    std::optional<Milliseconds> hover;
+    const auto show = [&](TimeRange selection) {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowSize({714, 420});
+        ImGui::Begin("Cycle selection");
+        ImGui::LogToBuffer();
+        (void)view.draw(samples.work, samples.hardware, samples.end, selection, {0ms, 200ms}, 150ms, Resource::cpu,
+                        false, hover, {}, 0, 1);
+        std::string result{ImGui::GetCurrentContext()->LogBuffer.c_str()};
+        ImGui::LogFinish();
+        ImGui::End();
+        ImGui::Render();
+        return result;
+    };
+    const TimeRange point{150ms, 150ms};
+    show(point);
+    const auto time = show(point);
+    auto* window = ImGui::FindWindowByName("Cycle selection");
+    ImGui::ActivateItemByID(window->GetID("Rank by CPU cycles"));
+    show(point);
+    const auto cycles = show(point);
+    const auto section = show({50ms, 150ms});
+    const auto full = show({0ms, 200ms});
+    ImGui::ActivateItemByID(window->GetID("Rank by CPU cycles"));
+    show(point);
+    const auto again = show(point);
+    const auto ok = time.contains("0.075 core-s") && again.contains("0.075 core-s") &&
+                    cycles.contains("79.0M cycles") && !cycles.contains("Machine") &&
+                    section.contains("48.0M cycles") && section.contains("Estimates") &&
+                    full.contains("96.0M cycles") && !full.contains("Estimates");
+    if (!ok)
+        std::fprintf(stderr, "Unexpected CPU views %s / %s / %s / %s / %s\n", time.c_str(), cycles.c_str(),
+                     section.c_str(), full.c_str(), again.c_str());
+    return ok;
 }
 
 bool cpuJobContributors() {
@@ -1131,10 +1175,31 @@ bool transferContributors() {
     work.beginFrame(400ms, 500ms);
     work.coverage().source = WorkloadCounterSource::windows;
     work.coverage().processScan = true;
-    work.record({net, .15625});
-    work.record({disk, .15625});
+    WorkSample sender{net, .15625}, loader{disk, .15625};
+    sender.setCpuCycles(54000000);
+    loader.setCpuCycles(1000000);
+    work.record(sender);
+    work.record(loader);
     const auto tied = contributorTooltip(work, ranking, {Resource::cpu}, 450ms);
-    if (!tied.contains("tied workers") || ranking.busiestMember(job) != disk)
+    if (!tied.contains("tied workers") || ranking.busiestMember(job) != disk || !tied.contains("Jobs by CPU cycles") ||
+        !tied.contains("bash → sender  PID 188   55.0M cycles"))
+        return false;
+    const ContributorScope byCycles{.resource = Resource::cpu, .cpu = CpuMetric::cycles};
+    const auto* leader = trayContributors(ranking, work, byCycles, 500ms);
+    if (!leader || leader->count != 1 || ranking.busiestMember(job) != net ||
+        trayContributors(ranking, work, byCycles, 1600ms))
+        return false;
+    work.beginFrame(500ms, 600ms);
+    work.coverage().source = WorkloadCounterSource::windows;
+    work.coverage().processScan = true;
+    sender.cpuCores = 0;
+    sender.setCpuCycles(13);
+    work.record(sender);
+    work.record({disk, 0});
+    const auto shortBurst = contributorTooltip(work, ranking, {Resource::cpu}, 550ms);
+    if (!shortBurst.contains("No positive contribution") || !shortBurst.contains("Jobs by CPU cycles · partial") ||
+        !shortBurst.contains("13 cycles") ||
+        contributorTooltip(work, ranking, {Resource::cpu}, 350ms).contains("cycles"))
         return false;
     return charges.contains("No process attribution for this physical disk") && charges.contains("all disks") &&
            charges.contains("bash → loader") && charges.contains("3.0 KiB/s") &&
@@ -2414,7 +2479,7 @@ int main() {
     const bool peaksMatch = cachedChartGlyphs() && cachedPeakLabels();
     const bool retained = retainedOverview(history) && liveObservationCrossing();
     const bool hoverMatches = retainedHover();
-    const bool cpuJobs = cpuJobContributors();
+    const bool cpuJobs = cpuJobContributors() && windowsCycleSelection();
     const bool hoverBands = transferContributors() && windowsGpuLabels() && gpuContributorLists() &&
                             timedContributorHover() && ramAndDiskHoverIntervals() &&
                             cpuHoverBand(procglass::WorkloadCounterSource::bpf) &&

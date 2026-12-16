@@ -342,7 +342,7 @@ bool HardwareTimeline::updateTooltip(ChartLayer& layer, TimeRange range, const D
             writeCpuStack(out, span, *stacks, input.core, appearance_.palette(), 1.f, time);
         if (count)
             writeContributors(out, workloads, input.scope, hoverRanking_, count, input.reading,
-                              unavailableAttribution(input.scope.resource), observation);
+                              unavailableAttribution(input.scope.resource), observation, &cycleRanking_);
     };
     const auto previousSize = hover.size;
     if (hover.tooltip != input) {
@@ -1124,7 +1124,7 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
             }
             if (inspectContributors)
                 drawContributorTooltip(workloads, scope, hoverRanking_, count, hasReading,
-                                       unavailableAttribution(scope.resource), contributors);
+                                       unavailableAttribution(scope.resource), contributors, &cycleRanking_);
             if (i == area.changing) {
                 // Fade the complete clipped row, including custom Vulkan strokes and the tray pin.
                 draw->AddRectFilled({start.x, top}, {start.x + available, top + area.opening},

@@ -387,6 +387,9 @@ void WindowsTray::refreshTooltips(const CpuHistory& cpu, const HardwareHistory& 
                         appendTooltip(text, stamp.data());
                     }
                 }
+                const bool compareCycles =
+                    item.row.resource == Resource::cpu &&
+                    (!ranked->count || item.ranking.tiedForBusiest(ranked->ranked[0].subject.slot));
                 for (const auto& contributor : ranked->rows(count)) {
                     ContributorName label;
                     const auto name = label.format(*workloads, item.ranking, contributor.subject.slot);
@@ -399,6 +402,19 @@ void WindowsTray::refreshTooltips(const CpuHistory& cpu, const HardwareHistory& 
                             appendTooltip(text, " ");
                             appendTooltip(text, formatValue(contributor.amount, reading.unit).data());
                         }
+                    }
+                }
+                if (compareCycles) {
+                    // Time labels are complete. Reuse the same warmed vectors even on the first tie.
+                    const auto* cycles = trayContributors(item.ranking, *workloads,
+                                                          {.resource = Resource::cpu, .cpu = CpuMetric::cycles}, end);
+                    if (cycles && cycles->count) {
+                        const auto job = cycles->ranked[0].subject.slot;
+                        ContributorName label;
+                        appendTooltip(text, cycles->partial ? "\nBy cycles (partial) " : "\nBy cycles ");
+                        appendTooltip(text, label.format(*workloads, item.ranking, job));
+                        if (item.ranking.tiedForBusiest(job))
+                            appendTooltip(text, " (tie)");
                     }
                 }
             }

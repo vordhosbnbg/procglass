@@ -92,6 +92,8 @@ Expose 100 ms attribution in Settings and retain the economical 500 ms option. K
 
 **Mixed recordings 2026-12-16 · 0.16.57** [Two five-minute trials](performance/windows.md#cpu-cycles-under-mixed-load) on build 26200 with Windows Clang headless Release matched both held worker counters on all 3,000 fast and 600 grouped intervals. Cycle rankings identified the controlled job and worker on every comparison, including 43 CPU-time ties. All 2,996 and 598 surviving frames matched after exit. Partial flags omit some exits without final counters. Desktop, coverage and cost checks continue.
 
+**Desktop cycles 2026-12-16 · 0.16.58** The [Windows guide](WINDOWS.md) covers the separate CPU cycle rows, the ranking switch and the tray fallback for tied or zero CPU time. Windows Clang Debug 36/36, Release 37/37 and MSVC package 36/36 passed. The tray and hovered timeline used zero warmed work-buffer allocations. Short Clang Release Vulkan reopen checks at both cadences recovered each of six cycle leaders after exit on build 26200. The shell callback was simulated. Full-duration reopen, more precise partial counts and costs follow. Linux remains unavailable.
+
 ### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
 
 **Depends on** R-073. **Area** Windows GPU counter qualification.

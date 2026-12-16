@@ -94,7 +94,7 @@ inline const DeviceWorkFrame* selectedClients(const WorkloadHistory& work, Contr
 }
 inline void writeContributors(TooltipText& out, const WorkloadHistory* work, ContributorScope scope,
                               HoverContributors& ranking, unsigned count, bool hasReading, const char* unavailable,
-                              const ContributorObservation& observation) {
+                              const ContributorObservation& observation, HoverContributors* cycleRanking = nullptr) {
     out.technical = false;
     out.line(out.normal, "Contributors");
     const auto* frame = observation.scan;
@@ -215,17 +215,36 @@ inline void writeContributors(TooltipText& out, const WorkloadHistory* work, Con
                 else if (scope.resource == Resource::memory && work->hasWindowsProcesses())
                     out.line(out.muted, "Job working sets · shared pages may repeat");
                 writeRows(primary);
+                if (cycleRanking && frame && scope.resource == Resource::cpu && !scope.lane.serial &&
+                    frame->coverage.source == WorkloadCounterSource::windows) {
+                    scope.cpu = CpuMetric::cycles;
+                    const auto& cycles = cycleRanking->prepare(*work, *frame, scope);
+                    if (cycles.count) {
+                        out.line(out.muted, "Jobs by CPU cycles%s%s", cycles.partial ? " · partial" : "",
+                                 frame->observedPeriod != frame->end - frame->begin ? " · estimated" : "");
+                        ContributorName label;
+                        for (const auto& entry : cycles.rows(count)) {
+                            const auto job = entry.subject.slot;
+                            const auto name = label.format(*work, *cycleRanking, job);
+                            const auto& member = work->metadata(cycleRanking->busiestMember(job));
+                            out.line(out.normal, "%.*s  PID %u   %s%s", int(name.size()), name.data(),
+                                     member.process.pid, formatValue(entry.amount, Unit::cycles).data(),
+                                     cycleRanking->tiedForBusiest(job) ? " · tied workers" : "");
+                        }
+                    }
+                }
             }
         }
     }
 }
 inline void drawContributorTooltip(const WorkloadHistory* work, ContributorScope scope, HoverContributors& ranking,
                                    unsigned count, bool hasReading, const char* unavailable,
-                                   const ContributorObservation& observation) {
+                                   const ContributorObservation& observation,
+                                   HoverContributors* cycleRanking = nullptr) {
     if (!count || !ImGui::BeginTooltip())
         return;
     TooltipText out;
-    writeContributors(out, work, scope, ranking, count, hasReading, unavailable, observation);
+    writeContributors(out, work, scope, ranking, count, hasReading, unavailable, observation, cycleRanking);
     ImGui::EndTooltip();
 }
 } // namespace procglass
