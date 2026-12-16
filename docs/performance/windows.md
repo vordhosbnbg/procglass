@@ -1142,6 +1142,26 @@ Sampler process CPU including log writes was 2,062.5 ms over 305 seconds (6.76 m
 
 The [CUDA 13.4.1 component list](https://docs.nvidia.com/cuda/archive/13.4.1/eula/index.html) names `cupti.dll`. The test archive supplies a versioned CUPTI DLL and companion libraries. ProcGlass distributes none of them. The diagnostic uses a local SDK outside the normal offline build and package. Review the exact files and applicable terms before considering bundled delivery.
 
+### Independent NVIDIA counter calibration
+
+0.17.2, Windows 11 Pro x64 build 26200, RTX 3080 Ti, NVIDIA 616.64. The [ordinary CUDA worker](../../tools/windowsPmCalibration.py) uses two straight-line SM 8.6 kernels. NVIDIA's `ptxas` 13.4.59 assembled the code. `nvdisasm` 13.4.49 provided independent instruction counts through EXIT, including address calculations and stores. The disassembly and binary SHA-256 are in the [raw logs](windows-nvidia-calibration-0.17.2.zip). The two trials produced identical binaries. No instruction count comes from the profiler under test.
+
+Each launch uses 8,388,608 threads. Arithmetic executes 267 instructions per thread including 256 fused multiply-adds and stores one float. Streaming executes 11 instructions per thread, reading and writing 16 bytes each. A seeded pseudorandom 128 MiB source and separate destination exceed the 6 MiB L2 cache. The worker verifies every copied byte after warm-up. Ten cycles alternate idle, twelve arithmetic launches, sixteen streaming launches and both in sequence. The [separate D3D11 trials](#timed-nvidia-counters-across-d3d11-workers) cover overlapping clients.
+
+The probe and worker matched full LUID, physical node and PCI address. NVML reported 10,240 cores, maximum SM clock 2,100 MHz, memory clock 9,501 MHz and 384 memory bus bits. CUDA independently reported 80 SMs, 9,501,000 kHz memory and the same bus width. These yield the [Linux reference](../../src/collect/linux/NvidiaRecords.hpp) rates of 21,504,000,000,000 thread instructions/s and 912,096,000,000 bytes/s (two transfers per clock). These are fixed normalization references. The worker polled 1,800 and 9,251 MHz during both tests. Each ratio uses the actual interval duration. No other board has been qualified.
+
+| Action | Expected thread instructions | Requested bytes | Median instruction error, Release / Debug | Median byte error, Release / Debug |
+| --- | ---: | ---: | ---: | ---: |
+| Arithmetic | 26,877,100,032 | 402,653,184 | −0.030% / −0.018% | +2.161% / +2.229% |
+| Streaming | 1,476,395,008 | 4,294,967,296 | −0.126% / −0.319% | +0.212% / +0.221% |
+| Combined | 28,353,495,040 | 4,697,620,480 | −0.026% / −0.019% | +0.200% / +0.210% |
+
+All 80 submit-to-synchronize windows fit inside the scheduled PM samples. Starts were 10.09–10.64 ms after the scheduled boundary and all completed by 18.05 ms. The longest command took 7.88 ms. Replay subtracts each run’s idle median from raw counts **only for calibration**. Background work varied. The largest single deviations were +5.82% on streaming instructions and +10.21% on arithmetic traffic. Requested bytes exclude incidental traffic and cache effects. These errors include differences between requested transfers and physical DRAM traffic.
+
+In Release, median raw execution / DRAM percentages were 0.001 / 1.295 at idle, 1.251 / 1.746 during arithmetic, 0.070 / 6.014 during streaming and 1.319 / 6.455 for both. Ordinary busy polls returned the same four distinct values for arithmetic and streaming in each trial. The [wider busy windows](#timestamped-device-busy-windows) cannot substitute for either counter. Do not assign device counts to individual workers.
+
+**Reproduction.** Use the [standalone setup](#permission-to-read-nvidia-performance-counters) and place the matching `ptxas` and `nvdisasm` tools on the ordinary worker’s path. The trials used the SHA-256 checked `cuda_nvcc` and `cuda_nvdisasm` archives from the same manifest. Run `python tools/windowsPmCalibration.py build/cal.log build/cal.json` with fresh paths. After `ready`, run the separate sampler with `--stream 0 6` into `build/cal.log`. Repeat the Python command with `--replay` to verify timing, disassembly, references and magnitude without device access.
+
 ### Timestamped device busy windows
 
 The previous Windows collector called `nvmlDeviceGetUtilizationRates` every hardware deadline and stored the reading on the hardware interval. On this system two or three 100 ms calls could refer to one driver sample. Windows now drains [buffered utilization samples](https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html) on the hardware clock. Only consecutive usable driver timestamps bound a busy interval. A 500 ms poll can deliver several separate observations. The driver reports a percentage of time busy, with no instruction counts.
