@@ -46,6 +46,19 @@ cmake --preset windows-clang-headless-release -B build/cadence-work -DBUILD_TEST
 python tools/windowsCadence.py $probe build/cadence-work
 ```
 
+### R-085 process reader baseline
+
+On 2026-12-16, two repetitions of the paired worker trials above used the existing per-PID reader at `c0d865a` (0.16.23). Windows 11 Pro x64 build 26200, Core i7-5820K, Clang 23.1.4, `windows-clang-headless-release`. Each repetition ran the 20 workers alone and then with a fresh six-way build. The two recorders shared the same workers and sampled hardware every 100 ms. Each cell lists both runs in order.
+
+| Workload | Process interval | Found / 20 | Usable deltas / 20 | Worker CPU recovered | Scan p50 / p95 (ms) | Recorder CPU (ms/s) |
+| --- | ---: | --- | --- | --- | --- | --- |
+| Workers | 500 ms | 11, 12 | 8, 8 | 43.5%, 43.4% | 6 / 6, 6 / 9 | 29.5, 30.7 |
+| Workers | 100 ms | 20, 20 | 15, 16 | 79.8%, 81.2% | 2 / 7, 1 / 7 | 48.6, 26.3 |
+| Workers and build | 500 ms | 12, 12 | 8, 8 | 43.1%, 43.3% | 8 / 11, 8 / 12 | 30.8, 21.5 |
+| Workers and build | 100 ms | 16, 16 | 12, 12 | 77.4%, 79.4% | 2 / 11, 2 / 13 | 45.1, 71.2 |
+
+During builds the original worker handles recorded 9,140.6 and 8,953.1 ms of CPU. The 100 ms recorder recovered 7,078.1 and 7,109.4 ms. Across all processes, access denial accounted for 30,486 of 30,492 missed rows at 100 ms and 6,315 of 6,317 at 500 ms. These counts include repeated attempts on the same process. The probe cannot determine how many undiscovered workers ran entirely between scans. Recorder CPU uses the reported capture endpoint as the elapsed time estimate.
+
 ### Windows process snapshots
 
 On 2026-12-16, the 0.16.25 recorder used the same paired 20-worker trial and six-way fresh builds as the per-PID reader, on Windows 11 Pro x64 build 26200 with `windows-clang-headless-release`. These repetitions used different workers from the earlier baseline. Each pair shared the same original worker handles. The probes recorded their own CPU and private commit, including a separate owned publication at the end. CPU per second uses the capture endpoint as the duration estimate.
