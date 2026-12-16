@@ -253,8 +253,12 @@ void SettingsDialog::draw(float size, Appearance& appearance, double now, Worklo
     }
 #if defined(__linux__) || defined(PROCGLASS_WINDOWS_NVIDIA)
     if (capture.mode != WorkloadCaptureMode::replay) {
-        if (checkbox("NVIDIA performance counters", preferences.nvidiaCounters))
+        if (checkbox("NVIDIA performance counters", preferences.nvidiaCounters)) {
+#ifdef PROCGLASS_WINDOWS_GENERATED
+            preferences.nvidiaProfilePrompted = true;
+#endif
             preferencesChanged_ = true;
+        }
 #ifdef PROCGLASS_WINDOWS_NVIDIA
         ImGui::SetItemTooltip("Select one supported RTX 3080 Ti GPU chart. Device execution and DRAM bandwidth "
                               "require counter access on this build. Reserves the profiler and increases idle power. "
@@ -265,7 +269,8 @@ void SettingsDialog::draw(float size, Appearance& appearance, double now, Worklo
 #endif
 #ifdef PROCGLASS_WINDOWS_GENERATED
         ImGui::TextDisabled("Direct driver · Generated profile");
-        ImGui::SetItemTooltip("RTX 3080 Ti · 616.64. ProcGlass checks the GPU layout before each session.");
+        ImGui::SetItemTooltip("RTX 3080 Ti · 616.64. ProcGlass verifies the GPU layout each time and "
+                              "reuses an encrypted local profile after the first valid sample.");
 #elif defined(PROCGLASS_WINDOWS_DIRECT)
         ImGui::TextDisabled("Direct driver · RTX 3080 Ti · 616.64");
 #endif

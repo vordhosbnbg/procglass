@@ -229,6 +229,12 @@ On Windows 11 Pro x64 build 26200, RTX 3080 Ti and driver 616.64 the generated M
 
 The [focused test](../../tests/WindowsPmProfileTest.cpp) in the private MSVC Release build passed generation, all 4,084 settings and 60 requests, encrypted reuse, route mismatch, changed operations and batches, corruption, replacement, truncation and the file size limit. Its opt-in `--live` mode also passed on the original RTX 3080 Ti with driver 616.64. Two short independent recorders delivered readings, the first created a verified temporary cache and the second left its write time unchanged. These checks cover correctness on one device. They do not measure startup performance or qualify another GPU.
 
+## First launch
+
+0.18.14 · On the first live launch of this build, ordinary recording starts before the [desktop](../../src/app/Desktop.cpp) checks the board identity and offers a choice. The identity check does not reserve the profiler, access the cache or submit counter settings. Normal tray launches ask immediately. When Windows requests a hidden or minimized start, the choice waits for the first timeline open so a hidden dialog cannot block tray startup. Replay and isolated desktop probes skip setup.
+
+The [preference test](../../tests/DesktopPreferencesTest.cpp) in MSVC Release passed accept, decline, missing or invalid markers, no answer, reload and later changes. A short local check on the qualified Windows host found that an explicit hidden launch also hid the initial dialog. After deferring that case, the Release desktop produced a visible NVIDIA performance counters dialog alongside the live timeline when launched hidden with `--show-window`. The process was stopped without answering. The saved settings file retained its original hash. The two answers were exercised with injected choices in temporary preferences.
+
 ## Next qualification
 
 * **Separate identity from compatibility.** Bind the selected adapter by its current identifier and resolve its PCI location at discovery. Keep the current board restrictions for live programming until independently validated. NVML reported 10,240 cores, maximum SM and memory clocks of 2,100 and 9,501 MHz and a 384-bit bus under an ordinary token. These reproduce the [reference rates](windows.md#independent-nvidia-counter-calibration) for this board. They cannot establish its active unit IDs.

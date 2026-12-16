@@ -66,6 +66,32 @@ bool keysRequireLayout(const ImGuiIO& io, bool panning, bool zooming) {
     }
     return false;
 }
+#ifdef PROCGLASS_WINDOWS_GENERATED
+std::optional<bool> askNvidiaProfile(SDL_Window* parent) {
+    if (!DesktopRecorder::canOfferNvidiaProfile())
+        return {};
+    constexpr SDL_MessageBoxButtonData buttons[] = {
+        {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT | SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Use standard readings"},
+        {0, 1, "Enable counters"}};
+    const SDL_MessageBoxData dialog{
+        SDL_MESSAGEBOX_INFORMATION | SDL_MESSAGEBOX_BUTTONS_LEFT_TO_RIGHT,
+        parent,
+        "ProcGlass · NVIDIA performance counters",
+        "Measure GPU execution and memory bandwidth every 100 ms on this RTX 3080 Ti?\n\n"
+        "ProcGlass will generate and validate a profile, then save an encrypted copy on this PC for future runs.\n\n"
+        "This requires NVIDIA counter access, reserves the GPU profiler and increases idle power. "
+        "If access is unavailable, standard readings continue.\n\n"
+        "You can change this later in Settings under NVIDIA performance counters.",
+        2,
+        buttons,
+        nullptr};
+    int choice{};
+    if (!SDL_ShowMessageBox(&dialog, &choice))
+        return {};
+    return choice == 1;
+}
+#endif
+
 class Desktop {
   public:
     template <class... TrayOptions>
@@ -188,6 +214,21 @@ class Desktop {
             }
             recorder_ = std::move(*result);
             loop_.watchRecorder(recorderNotification(*recorder_));
+#ifdef PROCGLASS_WINDOWS_GENERATED
+            // Windows can hide the first dialog of a process launched hidden.
+            // Keep the tray responsive and ask on first open in that case.
+            // Isolated probes have no settings path. Replay has no recorder.
+            if (!settingsPath_.empty() && !savedPreferences_.nvidiaProfilePrompted) {
+                STARTUPINFOW startup{};
+                GetStartupInfoW(&startup);
+                const auto mode = startup.wShowWindow;
+                deferProfilePrompt_ =
+                    (startup.dwFlags & STARTF_USESHOWWINDOW) &&
+                    (mode == SW_HIDE || mode == SW_SHOWMINIMIZED || mode == SW_MINIMIZE || mode == SW_SHOWMINNOACTIVE);
+                if (!deferProfilePrompt_)
+                    offerProfile();
+            }
+#endif
         } else {
             replay_ = std::make_unique<CpuCapture>(replayDevices(), ReplayCpuReading::ticksPerSecond);
             replayTracking_ = resolveGraphs(savedPreferences_.graphs, replay_->snapshot().devices).tracking;
@@ -209,6 +250,19 @@ class Desktop {
             return 1;
         return loop_.run() && !failed_ ? 0 : 1;
     }
+
+#ifdef PROCGLASS_WINDOWS_GENERATED
+    void offerProfile() {
+        if (!savedPreferences_.offerNvidiaProfile([&] { return askNvidiaProfile(window_); }))
+            return;
+        timeline_.setPreferences(savedPreferences_);
+        recorder_->setNvidiaCounters(savedPreferences_.nvidiaCounters);
+        if (!saveSessionPreferences())
+            SDL_ShowSimpleMessageBox(
+                SDL_MESSAGEBOX_WARNING, "ProcGlass",
+                "Your counter choice applies to this session. ProcGlass could not save it for next time.", window_);
+    }
+#endif
 
     void collectorReady() {
         const auto previousEnd = snapshot_.end;
@@ -351,6 +405,10 @@ class Desktop {
         if (!SDL_ShowWindow(window_) || !SDL_RaiseWindow(window_))
             return reportSdlFailure();
         releaseRenderer_ = false;
+#ifdef PROCGLASS_WINDOWS_GENERATED
+        if (std::exchange(deferProfilePrompt_, false))
+            offerProfile();
+#endif
         pumpEvents(windowChange);
         return !failed_;
     }
@@ -774,6 +832,9 @@ class Desktop {
     DesktopPreferences savedPreferences_;
 #ifdef _WIN32
     bool fastOverride_{};
+#ifdef PROCGLASS_WINDOWS_GENERATED
+    bool deferProfilePrompt_{};
+#endif
     WindowsDesktopProbe probe_;
 #endif
     DesktopSource source_;

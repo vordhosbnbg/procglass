@@ -18,6 +18,21 @@ struct DesktopPreferences {
     bool nvidiaCounters{true};
 #endif
     bool fastWindowsWorkloads{};
+#ifdef PROCGLASS_WINDOWS_GENERATED
+    bool nvidiaProfilePrompted{};
+    // Only an explicit answer completes first-run setup. An unavailable
+    // adapter or a failed dialog leaves the choice open for another launch.
+    bool offerNvidiaProfile(auto ask) {
+        if (nvidiaProfilePrompted)
+            return false;
+        const auto choice = ask();
+        if (!choice)
+            return false;
+        nvidiaCounters = *choice;
+        nvidiaProfilePrompted = true;
+        return true;
+    }
+#endif
     [[nodiscard]] bool trayEnabled(Resource resource, std::string_view device) const {
         return std::ranges::none_of(hiddenTrayGraphs, [&](const GraphSpec& spec) {
             return spec.resource == resource && spec.device == device;

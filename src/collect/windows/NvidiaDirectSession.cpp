@@ -1,6 +1,9 @@
 #include "collect/windows/NvidiaDirectRecords.hpp"
 #include "collect/windows/NvidiaSession.hpp"
 
+#ifdef PROCGLASS_WINDOWS_GENERATED
+#include "collect/windows/Recorder.hpp"
+#endif
 #include "collect/windows/NvidiaDirectDriver.hpp"
 #ifdef PROCGLASS_WINDOWS_GENERATED
 #include "collect/windows/NvidiaDirectProfile.hpp"
@@ -8,6 +11,15 @@
 #include <chrono>
 #include <d3d12.h>
 #include <thread>
+
+#ifdef PROCGLASS_WINDOWS_GENERATED
+namespace procglass::windows {
+bool Recorder::canOfferNvidiaProfile() {
+    detail::direct::Device device;
+    return detail::direct::matchesCard() && device.open();
+}
+} // namespace procglass::windows
+#endif
 
 namespace procglass::windows::detail {
 namespace {

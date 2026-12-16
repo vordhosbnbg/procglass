@@ -33,6 +33,30 @@ int main() {
         return 1;
     if (loadPreferences(path).nvidiaCounters)
         return 1;
+#ifdef PROCGLASS_WINDOWS_GENERATED
+    // An old direct switch alone must never consent to profile caching.
+    std::ofstream(path) << "[Desktop]\nNvidiaDirectCounters=true\nNvidiaProfilePrompted=invalid\n";
+    auto first = loadPreferences(path);
+    if (first.nvidiaCounters || first.offerNvidiaProfile([] { return std::optional<bool>{}; }) ||
+        first.nvidiaProfilePrompted)
+        return 1;
+    for (bool enable : {false, true}) {
+        auto choice = first;
+        const auto accept = +[] { return std::optional{true}; };
+        const auto decline = +[] { return std::optional{false}; };
+        if (!choice.offerNvidiaProfile(enable ? accept : decline) || choice.nvidiaCounters != enable ||
+            !savePreferences(path, choice))
+            return 1;
+        auto next = loadPreferences(path);
+        if (next != choice || next.offerNvidiaProfile(enable ? decline : accept) || next.nvidiaCounters != enable)
+            return 1;
+        // Switching later in Settings must leave the first-run question answered.
+        next.nvidiaCounters = !enable;
+        if (!savePreferences(path, next) || loadPreferences(path) != next || !next.nvidiaProfilePrompted)
+            return 1;
+    }
+    custom.nvidiaProfilePrompted = true;
+#endif
 #ifdef PROCGLASS_WINDOWS_NVIDIA
     custom.nvidiaCounters = true;
 #endif

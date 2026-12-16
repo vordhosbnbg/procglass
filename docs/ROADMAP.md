@@ -186,6 +186,8 @@ Establish whether the installed Windows driver can maintain two 100 ms device co
 
 **2026-12-16 · 0.18.13 · [Native profile generation and cache](performance/nvidia-profile-portability.md#native-generation-and-local-cache).** The generated desktop validates C++ output and encrypted cache hits against the approved program on every session. Private MSVC Release built on Windows 11 x64 build 26200. The focused profile CTest and five offline generator tests passed. Two short elevated recorder sessions on the original RTX 3080 Ti and 616.64 verified creation and reuse in a temporary directory. No other hardware, driver, long run, sleep or CI checks in this increment.
 
+**2026-12-16 · 0.18.14 · [First-launch choice](performance/nvidia-profile-portability.md#first-launch).** The private generated desktop offers encrypted profile reuse and remembers either answer. Windows MSVC Release passed the focused preferences CTest. On the qualified Windows 11 RTX 3080 Ti system, opening the timeline after a hidden start showed the prompt without changing real preferences. The two choices were tested with temporary settings. CI, long runs and sleep were intentionally omitted.
+
 **Completed group · Windows NVIDIA history (R-091 and R-092) · 2026-12-16 · 0.18.0**
 
 ### R-092 · Show precise Windows NVIDIA history with independent contributors
