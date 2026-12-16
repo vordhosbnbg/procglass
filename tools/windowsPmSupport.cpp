@@ -20,11 +20,13 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <expected>
 #include <iterator>
 #include <memory>
 #include <new>
 #include <string_view>
 #include <thread>
+#include <utility>
 
 namespace {
 bool report(const char* operation, CUptiResult code) {
@@ -316,7 +318,19 @@ bool sampleDevice(std::size_t ordinal, CUpti_Profiler_Host_Object* host, Names n
     return report("disable", cuptiPmSamplingDisable(&disable)) && ok;
 }
 
-bool buildConfig(CUpti_Profiler_Host_Object* host, std::size_t ordinal, Sampling live) {
+// Compare host schedules in memory. An equal schedule leaves the direct
+// driver program and its topology requirements unverified.
+struct Schedule {
+    std::unique_ptr<std::uint8_t[]> bytes;
+    std::size_t size{};
+    bool operator==(const Schedule& other) const {
+        return size == other.size && (!size || std::equal(bytes.get(), bytes.get() + size, other.bytes.get()));
+    }
+};
+enum class ConfigError { unsupported, failure };
+using ConfigResult = std::expected<Schedule, ConfigError>;
+
+ConfigResult buildConfig(CUpti_Profiler_Host_Object* host, std::size_t ordinal, Sampling live) {
     Names names{"sm__thread_inst_executed_pred_on_realtime.sum", "dram__bytes.sum"};
     bool deviceWide = true;
     for (const auto* name : names) {
@@ -325,8 +339,13 @@ bool buildConfig(CUpti_Profiler_Host_Object* host, std::size_t ordinal, Sampling
         property.pHostObject = host;
         property.pMetricName = name;
         property.metricCollectionScope = CUPTI_METRIC_COLLECTION_SCOPE_INVALID;
-        if (!report("properties", cuptiProfilerHostGetMetricProperties(&property)))
-            return false;
+        const auto status = cuptiProfilerHostGetMetricProperties(&property);
+        if (status == CUPTI_ERROR_INVALID_METRIC_NAME) {
+            std::printf("missing_metric=%s\n", name);
+            return std::unexpected(ConfigError::unsupported);
+        }
+        if (!report("properties", status))
+            return std::unexpected(ConfigError::failure);
         const auto scope = property.metricCollectionScope;
         std::printf("metric=%s scope=%s\n", name,
                     scope == CUPTI_METRIC_COLLECTION_SCOPE_DEVICE    ? "device"
@@ -340,55 +359,117 @@ bool buildConfig(CUpti_Profiler_Host_Object* host, std::size_t ordinal, Sampling
     metrics.ppMetricNames = names.data();
     metrics.numMetrics = std::size(names);
     if (!report("add_metrics", cuptiProfilerHostConfigAddMetrics(&metrics)))
-        return false;
+        return std::unexpected(ConfigError::failure);
     CUpti_Profiler_Host_GetConfigImageSize_Params size{};
     size.structSize = CUpti_Profiler_Host_GetConfigImageSize_Params_STRUCT_SIZE;
     size.pHostObject = host;
     if (!report("config_size", cuptiProfilerHostGetConfigImageSize(&size)) || !size.configImageSize ||
         size.configImageSize > 16 * 1024 * 1024)
-        return false;
-    const std::unique_ptr<std::uint8_t[]> buffer{new (std::nothrow) std::uint8_t[size.configImageSize]};
+        return std::unexpected(ConfigError::failure);
+    std::unique_ptr<std::uint8_t[]> buffer{new (std::nothrow) std::uint8_t[size.configImageSize]};
     if (!buffer)
-        return false;
+        return std::unexpected(ConfigError::failure);
     CUpti_Profiler_Host_GetConfigImage_Params image{};
     image.structSize = CUpti_Profiler_Host_GetConfigImage_Params_STRUCT_SIZE;
     image.pHostObject = host;
     image.configImageSize = size.configImageSize;
     image.pConfigImage = buffer.get();
     if (!report("config_read", cuptiProfilerHostGetConfigImage(&image)))
-        return false;
+        return std::unexpected(ConfigError::failure);
     CUpti_Profiler_Host_GetNumOfPasses_Params passes{};
     passes.structSize = CUpti_Profiler_Host_GetNumOfPasses_Params_STRUCT_SIZE;
     passes.configImageSize = size.configImageSize;
     passes.pConfigImage = buffer.get();
     if (!report("passes", cuptiProfilerHostGetNumOfPasses(&passes)))
-        return false;
+        return std::unexpected(ConfigError::failure);
     std::printf("config_bytes=%zu passes=%zu device_scope=%d\n", size.configImageSize, passes.numOfPasses, deviceWide);
-    return deviceWide && passes.numOfPasses == 1 && (!live.enabled || sampleDevice(ordinal, host, names, image, live));
+    if (!deviceWide || passes.numOfPasses != 1)
+        return std::unexpected(ConfigError::unsupported);
+    if (live.enabled && !sampleDevice(ordinal, host, names, image, live))
+        return std::unexpected(ConfigError::failure);
+    return Schedule{std::move(buffer), size.configImageSize};
 }
 
-bool checkMetrics(std::size_t ordinal, const std::uint8_t* availability, Sampling live) {
+ConfigResult configure(const char* chip, const std::uint8_t* availability, std::size_t ordinal, Sampling live) {
+    CUpti_Profiler_Host_Initialize_Params init{};
+    init.structSize = CUpti_Profiler_Host_Initialize_Params_STRUCT_SIZE;
+    init.profilerType = CUPTI_PROFILER_TYPE_PM_SAMPLING;
+    init.pChipName = chip;
+    init.pCounterAvailabilityImage = availability;
+    if (!report("host_initialize", cuptiProfilerHostInitialize(&init)))
+        return std::unexpected(ConfigError::failure);
+    auto result = buildConfig(init.pHostObject, ordinal, live);
+    CUpti_Profiler_Host_Deinitialize_Params done{};
+    done.structSize = CUpti_Profiler_Host_Deinitialize_Params_STRUCT_SIZE;
+    done.pHostObject = init.pHostObject;
+    if (!report("host_deinitialize", cuptiProfilerHostDeinitialize(&done)))
+        return std::unexpected(ConfigError::failure);
+    return result;
+}
+
+// Offline inventory only. A single-pass schedule establishes neither
+// hardware support for the timer nor compatibility with direct sampling.
+bool catalog() {
+    CUpti_Profiler_Host_GetSupportedChips_Params list{};
+    list.structSize = CUpti_Profiler_Host_GetSupportedChips_Params_STRUCT_SIZE;
+    std::array<Schedule, 128> seen{};
+    if (!report("list", cuptiProfilerHostGetSupportedChips(&list)) || !list.ppChipNames || !list.numChips ||
+        list.numChips > seen.size())
+        return false;
+    std::size_t accepted{}, distinct{}, remaining = 16 * 1024 * 1024;
+    for (std::size_t i = 0; i < list.numChips; ++i) {
+        const auto* name = list.ppChipNames[i];
+        if (!name)
+            return false;
+        std::printf("testing=%s\n", name);
+        auto first = configure(name, nullptr, 0, {});
+        if (!first) {
+            if (first.error() != ConfigError::unsupported)
+                return false;
+            std::printf("offline=%s single_pass=0\n", name);
+            continue;
+        }
+        const auto second = configure(name, nullptr, 0, {});
+        if (!second || *first != *second)
+            return false;
+        ++accepted;
+        const auto match = std::find(seen.begin(), seen.begin() + i, *first);
+        const auto index = static_cast<std::size_t>(match - seen.begin());
+        std::printf("offline=%s bytes=%zu repeat=1 first_match=%s\n", name, first->size, list.ppChipNames[index]);
+        if (index == i) {
+            if (first->size > remaining)
+                return false;
+            ++distinct;
+            remaining -= first->size;
+            seen[i] = std::move(*first);
+        }
+    }
+    std::printf("chips=%zu single_pass=%zu distinct=%zu\n", list.numChips, accepted, distinct);
+    return true;
+}
+
+enum class Check { availability, metrics, compare };
+
+bool checkMetrics(std::size_t ordinal, const std::uint8_t* availability, Sampling live, Check check) {
     CUpti_Device_GetChipName_Params chip{};
     chip.structSize = CUpti_Device_GetChipName_Params_STRUCT_SIZE;
     chip.deviceIndex = ordinal;
     if (!report("chip_name", cuptiDeviceGetChipName(&chip)) || !chip.pChipName)
         return false;
     std::printf("chip=%s\n", chip.pChipName);
-    CUpti_Profiler_Host_Initialize_Params init{};
-    init.structSize = CUpti_Profiler_Host_Initialize_Params_STRUCT_SIZE;
-    init.profilerType = CUPTI_PROFILER_TYPE_PM_SAMPLING;
-    init.pChipName = chip.pChipName;
-    init.pCounterAvailabilityImage = availability;
-    if (!report("host_initialize", cuptiProfilerHostInitialize(&init)))
+    const auto actual = configure(chip.pChipName, availability, ordinal, live);
+    if (!actual || check != Check::compare)
+        return actual.has_value();
+    const auto offline = configure(chip.pChipName, nullptr, ordinal, {});
+    if (!offline)
         return false;
-    const bool ok = buildConfig(init.pHostObject, ordinal, live);
-    CUpti_Profiler_Host_Deinitialize_Params done{};
-    done.structSize = CUpti_Profiler_Host_Deinitialize_Params_STRUCT_SIZE;
-    done.pHostObject = init.pHostObject;
-    return report("host_deinitialize", cuptiProfilerHostDeinitialize(&done)) && ok;
+    const bool same = *actual == *offline;
+    std::printf("chip=%s device_bytes=%zu offline_bytes=%zu identical=%d\n", chip.pChipName, actual->size,
+                offline->size, same);
+    return same;
 }
 
-bool query(CUdevice device, std::size_t ordinal, bool metrics, Sampling live) {
+bool query(CUdevice device, std::size_t ordinal, Check check, Sampling live) {
     CUpti_Profiler_DeviceSupported_Params support{};
     support.structSize = CUpti_Profiler_DeviceSupported_Params_STRUCT_SIZE;
     support.cuDevice = device;
@@ -414,11 +495,15 @@ bool query(CUdevice device, std::size_t ordinal, bool metrics, Sampling live) {
         return false;
     request.pCounterAvailabilityImage = image.get();
     return report("availability_read", cuptiPmSamplingGetCounterAvailability(&request)) &&
-           request.counterAvailabilityImageSize == size && (!metrics || checkMetrics(ordinal, image.get(), live));
+           request.counterAvailabilityImageSize == size &&
+           (check == Check::availability || checkMetrics(ordinal, image.get(), live, check));
 }
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "--catalog")
+        return catalog() ? 0 : 1;
+    const bool compare = argc == 2 && std::string_view(argv[1]) == "--compare-config";
     const bool metrics = argc == 2 && std::string_view(argv[1]) == "--metrics";
     const bool history = argc == 4 && std::string_view(argv[1]) == "--history";
     const bool streaming = history || (argc == 4 && std::string_view(argv[1]) == "--stream");
@@ -434,8 +519,9 @@ int main(int argc, char** argv) {
         if (result.ec != std::errc{} || result.ptr != end || sampling.streamSeconds < 6 || sampling.streamSeconds > 320)
             return 2;
     }
-    if (argc != 1 && !metrics && !live)
+    if (argc != 1 && !metrics && !compare && !live)
         return 2;
+    const auto mode = compare ? Check::compare : (metrics || live ? Check::metrics : Check::availability);
     int selected{};
     if (live) {
         const std::string_view arg(argv[2]);
@@ -481,7 +567,7 @@ int main(int argc, char** argv) {
             }
             std::printf("luid=%llu node_mask=%u qpc_hz=%lld\n", luid, mask, hz.QuadPart);
         }
-        available &= query(device, static_cast<std::size_t>(i), metrics || live, sampling);
+        available &= query(device, static_cast<std::size_t>(i), mode, sampling);
     }
     CUpti_Profiler_DeInitialize_Params done{};
     done.structSize = CUpti_Profiler_DeInitialize_Params_STRUCT_SIZE;

@@ -174,6 +174,8 @@ Establish whether the installed Windows driver can maintain two 100 ms device co
 
 **2026-12-16 · 0.18.8 · [Profile portability investigation](performance/nvidia-profile-portability.md).** Two independently timed Windows runs mapped all 80 logical SMs to the same packet IDs. Repeated structures accounted for 3,962 of the 4,084 settings on this board. A same-count substitution failed offline validation. MSVC headless Debug and Release passed 27/27 each, Clang headless Debug and Release 26/26 each, Python 60/60. Other boards and driver versions remain unqualified. The shipped monitoring paths are unchanged.
 
+**2026-12-16 · 0.18.9 · [Host configuration check](performance/nvidia-profile-portability.md#chip-schedules-and-device-programs).** The optional CUPTI 13.4.58 diagnostic found 27 distinct single-pass schedules across 31 chip names. Six lack the requested time trigger. The GA102 schedule built from the chip name alone matched all 1,896 bytes of the device-informed schedule. MSVC Debug and Release reproduced the comparison with permission and denied ordinary reads. Release sampled 60/60. Windows headless CTest passed 27/27 per MSVC configuration and 26/26 per Clang configuration in Debug and Release. Direct driver compatibility remains unverified on other hardware and drivers.
+
 **Completed group · Windows NVIDIA history (R-091 and R-092) · 2026-12-16 · 0.18.0**
 
 ### R-092 · Show precise Windows NVIDIA history with independent contributors
