@@ -1,56 +1,11 @@
-// Offline comparison only. No driver transport, cache or loadable profile.
-#include "collect/windows/NvidiaDirectAssembler.hpp"
+// Offline comparison only. No driver transport or live profile.
+#include "collect/windows/NvidiaAdaProfile.hpp"
 #include <bcrypt.h>
 #include <charconv>
-#include <type_traits>
 
 using namespace procglass::windows::detail::direct;
+using namespace procglass::windows::detail::direct::ada;
 namespace {
-constexpr Word maxGroups = 12, maxSettings = 6598, maxBatches = 81;
-using Layout = topology::PhysicalLayout<maxGroups>;
-
-// Separate storage prevents the comparison from reaching the live GA102 API.
-template <Word Settings, Word Batches> struct Candidate {
-    static constexpr Word capacity = Settings;
-    std::array<Setting, Settings> operations{};
-    struct Plan {
-        std::array<Batch, Batches> requests{};
-        std::array<Word, maxGroups> graphics{};
-        std::array<Word, topology::maxFbps> memory{};
-        Word count{}, used{}, start{}, install{};
-        bool operator==(const Plan&) const = default;
-    } plan{};
-};
-
-template <Word Settings = maxSettings, Word Batches = maxBatches> struct Ada {
-    using Output = Candidate<Settings, Batches>;
-    static constexpr Word groups = maxGroups;
-    // The pinned GA102 seed shares the two routes, memory source and unit
-    // controls with the Ada hypothesis. Replace the system lanes and SM tag.
-    static constexpr auto fixed = [] {
-        std::array<Word, 12> lanes{0, 1, 2, 3, 14, 15, 18, 19, 21, 20, 16, 17};
-        for (auto& lane : lanes)
-            lane += assembly::seed::fixed[0];
-        return lanes;
-    }();
-    static constexpr auto sm = [] {
-        auto rows = std::to_array(assembly::seed::sm);
-        static_assert(assembly::seed::sm[26].value == 0x500);
-        rows[26].value = 0x400;
-        return rows;
-    }();
-
-    static bool accepts(const Layout&, const Output& output) {
-        const auto& plan = output.plan;
-        return plan.used <= Settings && plan.count <= Batches && plan.install < plan.start && plan.start < plan.count &&
-               plan.count - plan.start >= 6;
-    }
-};
-
-using Output = Ada<>::Output;
-using Builder = assembly::Assembler<Ada<>>;
-static_assert(!std::is_convertible_v<Output*, Profile*>);
-
 bool readMask(const char* arg, Word limit, Word& mask) {
     const auto end = arg + std::strlen(arg);
     const auto result = std::from_chars(arg, end, mask);
@@ -111,6 +66,53 @@ bool check(const Layout& layout, Output& output) {
     return true;
 }
 
+bool checkCache(const Layout& layout) {
+    Key key{0x190, 2, 1, 42, layout};
+    Image image, scratch;
+    const auto bytes = std::as_bytes(std::span{&image, 1});
+    for (Word id : {2u, 3u, 4u, 6u, 7u}) {
+        key.implementation = id;
+        if (!generate(key, image) || !restore(key, bytes, scratch) || std::memcmp(&image, &scratch, sizeof(Image)))
+            return false;
+    }
+    auto miss = [&](Word& field) {
+        field ^= 1;
+        const bool rejected = !restore(key, bytes, scratch);
+        field ^= 1;
+        return rejected;
+    };
+    auto& program = image.program;
+    auto& plan = program.plan;
+    if (restore(key, bytes.first(bytes.size() - 1), scratch) || !miss(image.format) || !miss(image.revision) ||
+        !miss(key.board) || !miss(key.driver) || !miss(key.implementation) || !miss(key.architecture) ||
+        !miss(image.key.layout.mapping[0][1]) || !miss(plan.count) || !miss(plan.used) || !miss(plan.install) ||
+        !miss(plan.start) || !miss(plan.requests[plan.start].first) || !miss(plan.requests[plan.install].count) ||
+        !miss(plan.memory.back()) || !miss(plan.graphics.front()) || !miss(program.operations.back().mask) ||
+        !miss(program.operations[plan.used - 1].value))
+        return false;
+    std::array<std::byte, sizeof(Image) + 1> oversized{};
+    std::memcpy(oversized.data(), &image, sizeof(Image));
+    if (restore(key, oversized, scratch))
+        return false;
+    if (layout.smCount > 2) {
+        std::reverse(key.layout.mapping.begin(), key.layout.mapping.begin() + layout.smCount);
+        if (!key.valid() || restore(key, bytes, scratch))
+            return false;
+        key.layout = layout;
+    }
+    // A plausible total with the wrong distribution must still miss.
+    auto& share = *std::ranges::max_element(plan.graphics);
+    --share;
+    ++plan.memory.front();
+    if (restore(key, bytes, scratch))
+        return false;
+    plan.count = UINT32_MAX;
+    if (restore(key, bytes, scratch))
+        return false;
+    key.layout = {};
+    return !generate(key, scratch) && !restore(key, bytes, scratch);
+}
+
 bool report(const Output& output) {
     // Match Python's little-endian triples followed by batch pairs. Include
     // only used entries, never padding, credit arrays or scratch capacity.
@@ -141,5 +143,5 @@ int main(int argc, char** argv) {
     if (argc != static_cast<int>(1 + maxGroups + topology::maxFbps) || !readLayout(argv + 1, layout))
         return 2;
     Output output;
-    return check(layout, output) && report(output) ? 0 : 1;
+    return check(layout, output) && checkCache(layout) && report(output) ? 0 : 1;
 }

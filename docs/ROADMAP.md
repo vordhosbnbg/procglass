@@ -210,6 +210,8 @@ Establish whether the installed Windows driver can maintain two 100 ms device co
 
 **2026-12-17 · 0.18.25 · [Native Ada checks without a GPU](performance/nvidia-profile-portability.md#native-ada-checks-without-a-gpu).** The desktop C++ assembler and Python model agreed on ten synthetic layouts, including request splits and provisional credit allocations. Both undersized buffers failed safely. A full numeric candidate exceeds the GA102 cache limit. All five focused MSVC Release CTests passed on Windows 11 x64 build 26200. Ada remains test-only pending independent hardware evidence. No live profiling, CI or sleep runs.
 
+**2026-12-17 · 0.18.26 · [Offline Ada cache validation](performance/nvidia-profile-portability.md#offline-ada-cache-validation).** All five focused MSVC Release CTests passed on Windows 11 x64 build 26200. A separate 80 KiB in-memory cache rejected stale synthetic identities, malformed programs and altered credit distributions across ten layouts. Live cache reuse and driver acceptance on Ada remain untested.
+
 **Completed group · Windows NVIDIA history (R-091 and R-092) · 2026-12-16 · 0.18.0**
 
 ### R-092 · Show precise Windows NVIDIA history with independent contributors

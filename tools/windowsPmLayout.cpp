@@ -6,14 +6,6 @@
 using namespace procglass::windows::detail::direct;
 using namespace procglass::windows::detail::direct::topology;
 namespace {
-// Only this probe can select the wider type. Implementation IDs follow
-// NV2080_CTRL_MC_ARCH_INFO for AD102, AD103, AD104, AD106 and AD107.
-constexpr Word adaGroups = 12;
-constexpr bool adaChip(Word architecture, Word implementation) {
-    return architecture == 0x190 && (implementation == 2 || implementation == 3 || implementation == 4 ||
-                                     implementation == 6 || implementation == 7);
-}
-
 template <Word Groups> void print(const PhysicalLayout<Groups>& layout, [[maybe_unused]] Word implementation) {
     const auto list = [](std::span<const Word> masks) {
         for (size_t i = 0; i < masks.size(); ++i)

@@ -290,6 +290,12 @@ ctest --test-dir build/windows-msvc-ga102 -C Release -R '^windows\.pm-ada$' --ou
 
 All five focused MSVC Release CTests passed on Windows 11 x64 build 26200. No live profiling, CI or sleep runs were performed. Independent Ada evidence is still required for actual requests, credit behavior, packet membership, 100 ms timing and counter accuracy.
 
+### Offline Ada cache validation
+
+0.18.26 · The [Ada model](../../src/collect/windows/NvidiaAdaProfile.hpp) uses one versioned, fixed-size image under an 80 KiB limit. It includes a simulated board and driver key, chip identity, every physical mask and ordered SM route, settings, requests and credits. A caller supplies scratch space for one candidate. A lookup checks the exact length and key before regenerating the program against the expected topology. The validator checks request boundaries, the three credit markers, the 256-credit total, the distribution, all operations and unused storage. It never uses a cached request to index a setting. The image stays in memory. There is no Ada file in the user's profile.
+
+All five focused MSVC Release CTests passed on Windows 11 x64 build 26200. The [native test](../../tests/WindowsPmAdaTest.cpp) round-tripped the ten layouts under each of five synthetic chip identities. It rejected truncation, trailing bytes, bad headers, stale keys and routes, corrupted operations and requests, an excessive count and redistributed credits with the original total. These are storage tests. A chip label on a synthetic topology says nothing about the possible configurations of that chip. The GA102 desktop retains its original 64 KiB encrypted file limit.
+
 ## What the Windows program contains
 
 0.18.8 · [Offline analysis](../../tools/windowsPmTopology.py) of the digest-pinned program. The UUID appears as a separate declaration. The PCI location and video BIOS are checked in [driver code](../../src/collect/windows/NvidiaDirectDriver.hpp). These checks describe what was qualified. Removing them would provide no evidence that the program fits another card.

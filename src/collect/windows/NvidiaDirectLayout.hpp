@@ -25,8 +25,16 @@ template <Word Groups> struct PhysicalLayout {
 };
 
 // Keep the cached and live GA102 type at its original size. Wider
-// layouts are confined to the read-only topology diagnostic.
+// layouts are confined to offline diagnostics.
 using Layout = PhysicalLayout<maxGpcs>;
+
+// Offline Ada candidates and read-only discovery only. Implementation IDs follow
+// NV2080_CTRL_MC_ARCH_INFO for AD102, AD103, AD104, AD106 and AD107.
+constexpr Word adaGroups = 12;
+constexpr bool adaChip(Word architecture, Word implementation) {
+    return architecture == 0x190 && (implementation == 2 || implementation == 3 || implementation == 4 ||
+                                     implementation == 6 || implementation == 7);
+}
 
 inline Query query(Word command, Word bytes) {
     return {.bytes = 68 + bytes, .operation = control, .fields = {0, subdevice, command, bytes}};
