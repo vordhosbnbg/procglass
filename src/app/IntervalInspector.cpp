@@ -149,8 +149,10 @@ void IntervalInspector::draw(const HardwareHistory& history, TimeRange selection
                         formatValue(history.valueAt(Metric::gpuBandwidth, selection.begin, gpuSlot), Unit::percent)
                             .data());
             }
-            if (resource == Resource::gpu && observed)
-                ImGui::Text("GPU busy  %s", formatValue(observed->gpu.fraction(gpuSlot), Unit::percent).data());
+            if (resource == Resource::gpu)
+                ImGui::Text(
+                    "GPU busy  %s",
+                    formatValue(history.valueAt(Metric::gpuBusy, selection.begin, gpuSlot), Unit::percent).data());
             if (resource == Resource::vram && observed)
                 ImGui::Text(
                     "Used VRAM  %s    Capacity  %s",

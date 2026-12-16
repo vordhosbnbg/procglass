@@ -5,7 +5,34 @@
 using namespace procglass;
 using namespace std::chrono_literals;
 
+bool timedBusy() {
+    HardwareHistory writer(3), reader(1);
+    HardwareInterval stale{0ms, 1s, {}};
+    stale.gpu.percent[0] = 100;
+    stale.gpu.percent[1] = 25;
+    if (!writer.append(stale))
+        return false;
+    const std::array first{GaugeInterval{100ms, 308ms, 0, 0}, GaugeInterval{308ms, 515ms, 1, 1},
+                           GaugeInterval{720ms, 925ms, .5f, .5f}};
+    writer.observeBusy(0, first);
+    const auto summary = summarizeHardware(writer, Metric::gpuBusy, 0ms, 1s, 0);
+    if (summary.covered != 620ms || summary.peak != 1 || writer.valueAt(Metric::gpuBusy, 307ms, 0) != 0 ||
+        writer.valueAt(Metric::gpuBusy, 308ms, 0) != 1 || std::isfinite(writer.valueAt(Metric::gpuBusy, 515ms, 0)) ||
+        writer.valueAt(Metric::gpuBusy, 515ms, 1) != .25 || writer.liveBusy(0, 1129ms) != .5 ||
+        std::isfinite(writer.liveBusy(0, 1130ms)) || std::isfinite(writer.liveBusy(0, 600ms)))
+        return false;
+    writer.publishTrayTo(reader);
+    writer.observeBusy(0, std::array{GaugeInterval{925ms, 1128ms, .25f, .25f}});
+    if (std::isfinite(writer.valueAt(Metric::gpuBusy, 250ms, 0)) || reader.valueAt(Metric::gpuBusy, 250ms, 0) != 0)
+        return false;
+    writer.discardBefore(1300ms);
+    return writer.timedBusy(0) && !writer.latestBusy(0) && !std::isfinite(writer.valueAt(Metric::gpuBusy, 600ms, 0)) &&
+           reader.latestBusy(0) && reader.latestBusy(0)->end == 925ms;
+}
+
 int main() {
+    if (!timedBusy())
+        return 1;
     HardwareHistory history(4);
     auto add = [&](Milliseconds first, Milliseconds past, double rate, double cores, double resident, double final) {
         HardwareInterval i{first, past, {}};

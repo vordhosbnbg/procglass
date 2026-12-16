@@ -98,6 +98,8 @@ std::array<double, 4> rowReadings(const HardwareHistory& history, const Hardware
     const auto value = [&](Metric metric) {
         if (metric == absent)
             return noReading;
+        if (metric == Metric::gpuBusy && history.timedBusy(graph.slot))
+            return live ? history.liveBusy(graph.slot, time) : history.valueAt(metric, time, graph.slot);
         if (isGpuCounter(metric))
             return live ? history.liveCounter(metric, graph.slot, time) : history.valueAt(metric, time, graph.slot);
         if (isTemperature(metric) && live)

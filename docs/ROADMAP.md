@@ -36,6 +36,8 @@ Replace the [one-second activity and two-second memory schedule](performance/win
 
 **Dedicated memory 2026-12-16 · 0.16.36** [Resident D3D11 trials](performance/windows.md#resident-dedicated-memory-snapshots) recovered every 64 MiB change in published history at 100 ms (40/40) and 500 ms (10/10) with hardware fixed at 500 ms. A second reader verified the lifetimes and values after exit. Median time from worker completion through the next two scans was 195 and 992 ms. VRAM expires after two process periods in the tray, hover and pin views. Engine queries remain independent at one second. Windows Clang Debug 35/35, Release 36/36 and Clang headless Debug, Release and MSVC headless Release 25/25 each passed. WSL is unavailable. Engine timing and native reset and replacement remain open.
 
+**Busy history 2026-12-16 · 0.16.38** [Independent adapter intervals](architecture/0001-history-and-presentation.md) now feed the tray, timeline and inspector. The bounded ring retains 3,001 windows per active adapter and owner. Tests cover a delayed peak crossing a tray column boundary, 0% and 100%, stale live labels, gaps, wrap, held readers and a second adapter on the original gauge. Windows Clang Debug 35/35 and Release 36/36 passed. The two focused Clang headless Release tests passed. Linux checks are unavailable. Native NVML timestamp ingestion follows separately.
+
 ### R-089 · Retain and query five minutes of 100 ms contributors
 
 **Depends on** R-050, R-080. **Area** Portable history, replay and inspection.

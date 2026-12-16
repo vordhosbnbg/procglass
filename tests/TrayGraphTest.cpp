@@ -216,6 +216,17 @@ bool hardwareSources() {
     if (!gpu.advance(published, {Resource::gpu, 0}, 2s) || !reaches(gpu, 29, 23) ||
         latestReading(cpu, published, {Resource::gpu, 0}, 1s).value != .25)
         return false;
+    producer.observeBusy(0, std::array{GaugeInterval{700ms, 900ms, 0, 0}});
+    producer.publishTrayTo(published);
+    if (!gpu.advance(published, {Resource::gpu, 0}, 1s) ||
+        latestReading(cpu, published, {Resource::gpu, 0}, 1s).value != 0)
+        return false;
+    // The sample covering the first column boundary arrived after the hardware clock crossed it.
+    producer.observeBusy(0, std::array{GaugeInterval{900ms, 1100ms, 1, 1}});
+    producer.publishTrayTo(published);
+    if (!gpu.advance(published, {Resource::gpu, 0}, 1200ms) || !reaches(gpu, 30, 1) ||
+        std::isfinite(latestReading(cpu, published, {Resource::gpu, 0}, 1301ms).value))
+        return false;
     gpu.reset();
     return gpu.advance(published, {Resource::gpu, 1}, 2100ms) && reaches(gpu, 29, 8) &&
            pixel(gpu, 30, 30) == pixel(gpu, 0, 0);

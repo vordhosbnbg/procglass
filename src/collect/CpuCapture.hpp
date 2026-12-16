@@ -29,6 +29,9 @@ class CpuCapture {
     void observeGpuCounters(std::size_t slot, std::span<const GpuCounterInterval> intervals) {
         snapshot_.hardware.observeGpuCounters(slot, intervals);
     }
+    void observeBusy(std::size_t slot, std::span<const GaugeInterval> intervals) {
+        snapshot_.hardware.observeBusy(slot, intervals);
+    }
     [[nodiscard]] const CpuSnapshot& snapshot() const {
         return snapshot_;
     }

@@ -126,10 +126,16 @@ bool TrayGraph::advance(const HardwareHistory& history, GraphRow row, Millisecon
         {Metric::vramUsed, Metric::vramTotal},
     }};
     const bool execution = row.resource == Resource::gpu && history.usingGpuCounters(row.slot);
-    if (execution != execution_) {
+    const bool timed = row.resource == Resource::gpu && !execution && history.timedBusy(row.slot);
+    if (execution != execution_ || timed != timedBusy_) {
         execution_ = execution;
+        timedBusy_ = timed;
         reset();
     }
+    // Do not finalize a column before the driver can return its last peak.
+    if (timed)
+        if (const auto* last = history.latestBusy(row.slot); last && end - last->end <= last->end - last->begin)
+            end = std::min(end, last->end);
     const auto [first, second, throughput] =
         execution ? Series{Metric::gpuExecution, Metric::count} : series[static_cast<unsigned>(row.resource)];
     bool advanced = false, hasHistory = false;

@@ -198,6 +198,34 @@ struct IoInterval {
 class HardwareHistory : public IntervalRing<HardwareInterval> {
   public:
     explicit HardwareHistory(std::size_t capacity) : IntervalRing(capacity), capacity_(capacity) {}
+    // A buffered driver can supply several completed busy windows at once.
+    // Once selected, gaps in that stream cannot fall back to a polled gauge.
+    void observeBusy(std::size_t slot, std::span<const GaugeInterval> readings) {
+        if (slot >= busy_.size() || readings.empty())
+            return;
+        auto& ring = busy_[slot];
+        if (!ring)
+            ring.emplace(capacity_);
+        for (const auto& reading : readings)
+            if (reading.first >= 0 && reading.first <= 1 && reading.first == reading.last)
+                (void)ring->append(reading);
+    }
+    [[nodiscard]] bool timedBusy(std::size_t slot) const {
+        return slot < busy_.size() && busy_[slot].has_value();
+    }
+    [[nodiscard]] const GaugeInterval* latestBusy(std::size_t slot) const {
+        if (!timedBusy(slot))
+            return nullptr;
+        const auto parts = busy_[slot]->intervals();
+        const auto tail = parts[1].empty() ? parts[0] : parts[1];
+        return tail.empty() ? nullptr : &tail.back();
+    }
+    [[nodiscard]] double liveBusy(std::size_t slot, Milliseconds time) const {
+        const auto* last = latestBusy(slot);
+        if (!last || time - last->end >= last->end - last->begin)
+            return noReading;
+        return time < last->begin ? valueAt(Metric::gpuBusy, time, slot) : last->first;
+    }
     void observeVram(std::size_t slot, Milliseconds begin, Milliseconds end, VramReading first, VramReading last) {
         if (slot >= vram_.size())
             return;
@@ -248,6 +276,7 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
         static_cast<IntervalRing&>(destination) = *this;
         destination.setPrimaryIoDevices(diskSlot_, networkSlot_);
         destination.io_ = io_;
+        destination.busy_ = busy_;
         destination.vram_ = vram_;
         destination.counterSlot_ = counterSlot_;
         destination.activeCounterSlot_ = activeCounterSlot_;
@@ -336,6 +365,10 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
                     visit(*ring);
             return;
         }
+        if (metric == Metric::gpuBusy && timedBusy(slot)) {
+            visit(*busy_[slot]);
+            return;
+        }
         if (isGpuCounter(metric)) {
             if (slot == counterSlot_ && counters_)
                 visit(*counters_);
@@ -392,6 +425,9 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
     template <class Visit> void visitDeviceRings(Visit visit) {
         if (counters_)
             visit(*counters_);
+        for (auto& ring : busy_)
+            if (ring)
+                visit(*ring);
         for (auto& ring : vram_)
             if (ring)
                 visit(*ring);
@@ -404,6 +440,7 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
     std::size_t counterSlot_{GpuPercentages::capacity}, activeCounterSlot_{GpuPercentages::capacity};
     std::optional<IntervalRing<GpuCounterInterval>> counters_;
     std::size_t capacity_;
+    std::array<std::optional<IntervalRing<GaugeInterval>>, GpuPercentages::capacity> busy_;
     std::array<std::optional<IntervalRing<VramInterval>>, GpuPercentages::capacity> vram_;
     std::optional<IntervalRing<GaugeInterval>> ready_;
     std::array<TemperatureTrack, 1 + GpuPercentages::capacity + DeviceNames::maxIoDevices> temperatures_;
