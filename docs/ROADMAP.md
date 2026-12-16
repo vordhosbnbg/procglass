@@ -134,6 +134,8 @@ Expose 100 ms attribution in Settings and retain the economical 500 ms option. K
 
 **Native and shared verification 2026-12-16 · 0.16.70** [Linux CI](https://github.com/vordhosbnbg/procglass/actions/runs/49743213542/job/153236572465) on `04986fd` passed 32/32 each in `linux-clang-debug` and `linux-clang-release` with Clang 23.1.5, including shared attribution. The [Windows trials](performance/windows.md#full-batch-coverage-and-a-late-gpu-worker) retained 300,000 ms at both cadences. GPU busy covered 299,984 and 299,990 ms with no future timestamps. At 100 ms an 844 ms worker command left 14 bursts outside their planned intervals. At 500 ms all 3,000 bursts met their windows. The Windows suites above apply. Remote and multi-adapter traffic, retransmission, older builds, native suspension, GPU timing, reset and replacement remain open.
 
+**Overdue commands 2026-12-16 · 0.16.71** The [workload controller](performance/windows.md#late-and-skipped-workload-commands) skips old commands and separates invalid comparisons from source coverage. A deliberate stale trigger left one skip in 60 scheduled bursts. On the preceding stalled recording, 2,985/3,000 comparisons were isolated. All 2,985 matched cycles, working set, disk, TCP and VRAM. Windows Clang Debug 36/36, Release 37/37, MSVC package 36/36 and the three headless presets 26/26 each passed. Nine Python tests passed. Shared code is unchanged from the Linux verification above.
+
 ### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
 
 **Depends on** R-073. **Area** Windows GPU counter qualification.

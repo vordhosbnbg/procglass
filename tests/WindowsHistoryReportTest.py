@@ -1,14 +1,50 @@
 """Check the 100 ms audit independently of native counter availability."""
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
-from windowsHistoryReport import gpuCoverage
+from windowsHistory import canStartPulse
+from windowsHistoryReport import controlWindows, gpuCoverage, report
 
 
 class WindowsHistoryReportTest(unittest.TestCase):
+    @staticmethod
+    def pulse(due, begin, end):
+        return dict(hardware_due=due, qpc=due, action="write", cpu_start=begin, cpu_end=end,
+                    net_start=begin, net_finish=end, gpu_start=begin, gpu_finish=end)
+
+    def testControllerOverrun(self):
+        rows = {0: dict(qpc=1), 100: self.pulse(100, 2, 34), 200: self.pulse(200, 101, 133),
+                300: self.pulse(300, 234, 266), 400: self.pulse(400, 310, 342)}
+        rows[200]["gpu_finish"] = 233
+        # The next event itself fits but shares its window with late work.
+        self.assertEqual(controlWindows(rows, 0, 400), ({100, 400}, 4, 3, 0))
+        rows[300] = dict(qpc=300, action="skipped")
+        self.assertEqual(controlWindows(rows, 0, 400), ({100, 400}, 3, 2, 1))
+        del rows[300]
+        self.assertEqual(controlWindows(rows, 0, 400), ({100}, 3, 1, 0))
+
+    def testLateWorkerRecording(self):
+        path = Path(__file__).resolve().parents[1] / "docs/performance/windows-mixed-100ms-0.16.70.csv.gz"
+        text = StringIO()
+        with redirect_stdout(text):
+            report(path, 100, 300)
+        output = text.getvalue()
+        self.assertIn("bursts=3000 bracketed_by_publications=2986 scheduled=3000 skipped=0 isolated=2985", output)
+        self.assertIn("controlled process intervals=2985/3000 excluded=15", output)
+        self.assertIn("controlled_job_and_worker_hover_point_range=2985/2985", output)
+        self.assertIn("busy 100ms grid scheduled=3000 windows=1501", output)
+
+    def testSkipStalePublication(self):
+        self.assertTrue(canStartPulse(1000, 0, 100, 109, 58))
+        self.assertFalse(canStartPulse(1000, 0, 100, 109, 59))
+        self.assertFalse(canStartPulse(10000000, 50, 100, 101, 8440050))
+        self.assertTrue(canStartPulse(10000000, 50, 100, 101, 51))
+
     def testClippingAndRepeatedWindows(self):
         rows = [dict(busy_begin=80, busy_end=280, ready=295),
                 dict(busy_begin=80, busy_end=280, ready=405),

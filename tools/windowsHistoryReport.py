@@ -87,6 +87,29 @@ def gpuCoverage(records, stream, first, last):
                 end_ahead_of_reader=ahead, delivery_ms=quantiles(delay))
 
 
+def controlWindows(hardware, first, last):
+    """Exclude missed commands and any later window touched by their outstanding work."""
+    valid = set()
+    sent = bracketed = skipped = 0
+    outstanding = 0
+    for due in range(first + 100, last + 1, 100):
+        event, prior = hardware.get(due), hardware.get(due - 100)
+        if not event:
+            continue
+        if event["action"] == "skipped":
+            skipped += 1
+            continue
+        sent += 1
+        ranges = [(event[a], event[b]) for a, b in
+                  (("cpu_start", "cpu_end"), ("net_start", "net_finish"), ("gpu_start", "gpu_finish"))]
+        if prior and all(prior["qpc"] < a < b < event["qpc"] for a, b in ranges):
+            bracketed += 1
+            if outstanding < prior["qpc"]:
+                valid.add(due)
+        outstanding = max(outstanding, *(end for _, end in ranges))
+    return valid, sent, bracketed, skipped
+
+
 def report(path, period, seconds):
     first = 10000
     last = first + seconds * 1000
@@ -168,19 +191,15 @@ def report(path, period, seconds):
         exact = checked = job_winners = latest_job_wins = resolved_ties = cycle_ties = 0
     error = {key: [] for key in hits}
     latency = {key: [] for key in hits}
-    burst_count = brackets = cpu_ties = measured_ties = wrong = 0
+    isolated, burst_count, brackets, skipped = controlWindows(hardware, first, last)
+    compared = cpu_ties = measured_ties = wrong = 0
     for due in schedule:
-        group = [hardware[d] for d in range(due - period + 100, due + 1, 100) if d in hardware]
-        burst_count += len(group)
-        for event in group:
-            prior = hardware.get(int(event["hardware_due"]) - 100)
-            if prior and all(prior["qpc"] < event[a] < event[b] < event["qpc"]
-                             for a,b in (("cpu_start","cpu_end"),("net_start","net_finish"),("gpu_start","gpu_finish"))):
-                brackets += 1
+        group = [hardware[d] for d in range(due - period + 100, due + 1, 100) if d in isolated]
         if len(group) != period // 100 or due not in process or due not in delayed:
             continue
         if any(e["job"] != ((e["hardware_due"] - first) // 100 - 1) % 2 for e in group):
             continue
+        compared += 1
         row, later = process[due], delayed[due]
         last_burst = group[-1]
         job = "AB"[int(last_burst["job"])]
@@ -270,21 +289,24 @@ def report(path, period, seconds):
             source = later if name in ("ram","vram") else row
             latency[name].extend((source["qpc"]-e[key])*1000/e["qpc_hz"] for e in group
                                  if name not in ("ram","vram") or e is last_burst)
-    print(f"bursts={burst_count} bracketed_by_publications={brackets} scheduled={len(hw)}")
+    print(f"bursts={burst_count} bracketed_by_publications={brackets} scheduled={len(hw)} "
+          f"skipped={skipped} isolated={len(isolated)}")
+    print(f"controlled process intervals={compared}/{len(schedule)} "
+          f"excluded={len(schedule) - compared} (missing, mistimed or overlapping worker logs)")
     print(f"CPU worker-clock ties={cpu_ties} recorder ties={measured_ties} reversed={wrong}")
     if whole_process:
         print(f"whole_process_time pairs={pairs} exact={exact_times} ties={time_ties} latest_active={active_times}")
-        print(f"controlled selections out of {len(schedule)}", selections)
+        print(f"controlled selections out of {compared}", selections)
         print(f"CPU selection misses job_ties={job_ties} job_losses={job_losses} "
               f"peer_ties={peer_ties} peer_losses={peer_losses} unexplained={unexplained} "
               f"false_job_leads_either_side={false_leads}")
     if cycles:
         print(f"cycle reference pairs={checked} ties={cycle_ties} exact={exact} "
-              f"controlled_job_and_worker_hover_point_range={job_winners}/{len(schedule)} "
+              f"controlled_job_and_worker_hover_point_range={job_winners}/{compared} "
               f"latest_active_job={latest_job_wins} unique_on_cpu_ties={resolved_ties}")
     for key in hits:
         finite = [v for v in error[key] if isfinite(v)]
-        print(f"{key:10s} correct={hits[key]}/{len(schedule)} global_job_and_worker={leaders.get(key,'-')} "
+        print(f"{key:10s} correct={hits[key]}/{compared} global_job_and_worker={leaders.get(key,'-')} "
               f"error={quantiles(finite)} completion_to_publication_ms={quantiles(latency[key])}")
     print("d3d_duration_us", quantiles((r["gpu_b"]-r["gpu_a"])*1e6/r["gpu_hz"]
                                        for d, r in hardware.items() if first < d <= last and r["gpu_hz"]))

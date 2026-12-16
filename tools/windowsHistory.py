@@ -11,7 +11,7 @@ import sys
 # Embedded Python on the Windows build host omits the script directory.
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from windowsNetwork import read, send
+from windowsNetwork import counter, read, send
 
 columns = ("hardware_due process_due ready qpc hw_begin hw_end hw_mask begin end missed no_memory no_disk "
            "net_begin net_end measured denied missing net_exited net_omitted vram_time vram_ok vram_omitted engine_begin engine_end "
@@ -105,6 +105,11 @@ def desktop_trial(exe, period, output, desktop, quick, pulse_ms):
             raise RuntimeError("Reopened selection failed")
 
 
+def canStartPulse(hz, published, due, ready, now):
+    # The active CPU worker needs at least 32 ms before the next 100 ms deadline.
+    return (now - published) * 1000 < (100 - 32 - (ready - due)) * hz
+
+
 def trial(exe, period, seconds, output):
     hz = ctypes.c_longlong()
     if not ctypes.windll.kernel32.QueryPerformanceFrequency(ctypes.byref(hz)):
@@ -127,6 +132,12 @@ def trial(exe, period, seconds, output):
                     break
                 if index >= 10 * seconds:
                     event = [-1, "drain"] + [0] * (len(events) - 2)
+                    continue
+                # A slow worker can leave several old publications in the pipe.
+                # Preserve these deadlines without replaying bursts back to back.
+                due, _, ready, published = map(int, row[:4])
+                if not canStartPulse(hz.value, published, due, ready, counter()):
+                    event = [-1, "skipped"] + [0] * (len(events) - 2)
                     continue
                 active = index % 2
                 action = "write" if index % 4 < 2 else "read"
