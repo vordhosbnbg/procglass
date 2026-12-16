@@ -110,6 +110,8 @@ Expose 100 ms attribution in Settings and retain the economical 500 ms option. K
 
 **Slow GPU queries 2026-12-16 · 0.16.62** A [single Windows worker](performance/windows.md#independent-wddm-polling) keeps WDDM counter reads off the recording thread. At both process cadences, controlled stalls left gaps without queuing work, retained completed VRAM and rejected late replies. Clang headless Release on build 26200 recovered 40/40 and 10/10 exact 64 MiB changes and counted zero ordinary C++ allocations over 210 stable intervals. Windows Clang headless Debug, Release and MSVC headless Release passed 26/26 each. Shutdown joins a pending read. Driver-wide stalls, native suspension and Linux were untested. Desktop costs and longer recordings follow.
 
+**Worker counts 2026-12-16 · 0.16.63** The [R-005 probe](../tools/windowsCosts.py) records process-path and GPU requests per second alongside timer wakes. It counts an unfinished GPU request once at the next scan, even across a longer stall. A one-second Clang Release sampler check on build 26200 saw ten timer wakes and ten or two GPU requests at 100 or 500 ms, with no overruns. These counters do not cover every scheduler wakeup. Windows Clang Debug 36/36, Release 37/37, MSVC package 36/36 and all three Windows headless suites 26/26 each passed. All desktop presets built the cost probe. Linux was unavailable.
+
 ### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
 
 **Depends on** R-073. **Area** Windows GPU counter qualification.

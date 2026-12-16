@@ -15,6 +15,8 @@ struct RecorderDeadlines {
 };
 struct RecorderStatistics {
     std::uint64_t timerWakes{}, scans{}, snapshots{}, missed{}, accessDenied{}, discovered{};
+    // Submitted background requests, independent of OS thread scheduling.
+    std::uint64_t pathBatches{}, gpuBatches{}, gpuOverruns{};
     std::array<unsigned, 64> scanMilliseconds{}; // Last bin includes longer scans.
 };
 class Recorder {

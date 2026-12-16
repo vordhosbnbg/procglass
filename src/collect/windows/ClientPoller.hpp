@@ -24,11 +24,21 @@ template <class Reader = WddmClients, class Clock = CaptureClock> class ClientPo
         return stage_.load() == Stage::idle;
     }
 
+    // Recorder-thread diagnostics. Count one overrun per unfinished request,
+    // even if the same call blocks many consecutive scans.
+    [[nodiscard]] std::uint64_t requests() const {
+        return requests_;
+    }
+    [[nodiscard]] std::uint64_t overruns() const {
+        return overruns_;
+    }
+
     void sample(AttributionCapture& capture, ClockReading at, bool usable, Milliseconds due, Milliseconds period,
                 TrackingSources sources, std::uint64_t generation, std::span<const ProcessObservation> processes) {
         const auto stage = stage_.load();
         if (pending_) {
             pending_ = false;
+            overruns_ += stage != Stage::idle;
             if (generation == generation_)
                 publish(capture, at, usable, stage);
         }
@@ -54,6 +64,7 @@ template <class Reader = WddmClients, class Clock = CaptureClock> class ClientPo
         period_ = period;
         baseline_ = prior_;
         pending_ = true;
+        ++requests_;
         stage_.store(Stage::running);
         wake_.release();
     }
@@ -139,6 +150,7 @@ template <class Reader = WddmClients, class Clock = CaptureClock> class ClientPo
     Milliseconds nextActivity_{};
     std::optional<ClockReading> prior_;
     bool pending_{};
+    std::uint64_t requests_{}, overruns_{};
     TrackingSources sources_;
     std::uint64_t generation_{};
     ClockReading start_{};

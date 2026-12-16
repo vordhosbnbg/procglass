@@ -50,9 +50,10 @@ inline bool sample(int command, windows::Recorder& recorder, std::uint64_t frame
     const auto ticks = [](FILETIME t) { return (std::uint64_t{t.dwHighDateTime} << 32) | t.dwLowDateTime; };
     EngineTime gpu{previous, now};
     recorder.inspectWorkloads(&gpu, engines);
-    std::printf("%lld %llu %zu %zu %llu %llu %llu %d %d %u %.5f\n", now.count(), ticks(kernel) + ticks(user),
-                memory.WorkingSetSize, memory.PrivateUsage, stats.timerWakes, stats.scans, frames, visible, renderer,
-                gpu.windows, gpu.measured > 0 ? 100 * gpu.weighted / gpu.measured : -1.);
+    std::printf("%lld %llu %zu %zu %llu %llu %llu %d %d %u %.5f %llu %llu %llu\n", now.count(),
+                ticks(kernel) + ticks(user), memory.WorkingSetSize, memory.PrivateUsage, stats.timerWakes, stats.scans,
+                frames, visible, renderer, gpu.windows, gpu.measured > 0 ? 100 * gpu.weighted / gpu.measured : -1.,
+                stats.pathBatches, stats.gpuBatches, stats.gpuOverruns);
     std::fflush(stdout);
     previous = now;
     return true;

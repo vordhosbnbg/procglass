@@ -146,6 +146,9 @@ int checkCadence(bool fast) {
     if (stats.scans < latestWork.frameCount() || !stats.timerWakes || !stats.discovered || !stats.snapshots ||
         recorder.workloadCaptureStatus().processIntervalMs != status.processIntervalMs)
         return 1;
+    if (!stats.pathBatches || stats.pathBatches > stats.scans || stats.gpuBatches > stats.scans ||
+        stats.gpuOverruns > stats.gpuBatches || (recorder.devices().gpus.empty() && stats.gpuBatches))
+        return 1;
     const auto* oldWork = heldWork.at(captureAt);
     if (!oldNetwork.empty() && (latestWork.network().intervals()[0].empty() ||
                                 heldWork.network().at(oldNetwork.back().begin) != &oldNetwork.back() ||

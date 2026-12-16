@@ -13,7 +13,7 @@ from windowsNetwork import read, send
 
 modes = ("absent", "sampler", "cold", "hidden", "visible", "scrub")
 fields = ("mode period workload seconds cpu_ms_s rss_mib private_mib timer_wakes_s scans_s frames_s "
-          "engine_windows busy_percent build_s bursts").split()
+          "engine_windows busy_percent build_s bursts path_batches_s gpu_batches_s gpu_overruns").split()
 
 
 def query(child, command=b"?"):
@@ -23,7 +23,7 @@ def query(child, command=b"?"):
     if not line:
         raise RuntimeError(f"No probe output, exit={child.wait(timeout=10)}")
     row = list(map(float, line.split()))
-    if len(row) != 11:
+    if len(row) != 14:
         raise ValueError(f"Bad sample {line!r}")
     return row
 
@@ -43,10 +43,15 @@ def window(writer, mode, period, workload, child, action):
         if bool(after[7]) != (mode in ("visible", "scrub")) or after[7:9] != before[7:9] or after[7] != after[8]:
             raise RuntimeError(f"Unexpected window/renderer state in {mode}: {before} {after}")
         elapsed = (after[0] - before[0]) / 1000
+        scans, paths, gpu, overruns = (after[i] - before[i] for i in (5, 11, 12, 13))
+        # One request may already be running at the beginning of the window.
+        if not (0 <= paths <= scans and 0 <= gpu <= scans and 0 <= overruns <= gpu + 1):
+            raise RuntimeError(f"Inconsistent worker counts in {mode}: {before} {after}")
         row.update(seconds=round(elapsed, 3), cpu_ms_s=round((after[1]-before[1])/10000/elapsed, 3),
                    rss_mib=round(after[2]/2**20, 2), private_mib=round(after[3]/2**20, 2),
                    timer_wakes_s=round((after[4]-before[4])/elapsed, 3),
-                   scans_s=round((after[5]-before[5])/elapsed, 3),
+                   scans_s=round(scans/elapsed, 3), path_batches_s=round(paths/elapsed, 3),
+                   gpu_batches_s=round(gpu/elapsed, 3), gpu_overruns=int(overruns),
                    frames_s=round((after[6]-before[6])/elapsed, 3),
                    engine_windows=int(after[9]), busy_percent=after[10] if after[9] else "")
     writer.writerow(row)

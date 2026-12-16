@@ -200,7 +200,8 @@ bool delayed(Milliseconds period) {
                              engine->begin == 4ms && engine->end == 1s + period;
     counters.resume.release();
     wait();
-    if (!independent || counters.last != ProcessKey{32, 1} || !counters.continued)
+    if (!independent || counters.last != ProcessKey{32, 1} || !counters.continued || polls.overruns() != 1 ||
+        polls.requests() != counters.memories)
         return false;
     for (auto at = 1s + 2 * period; at <= 2s; at += period) {
         scan(at);
@@ -217,7 +218,7 @@ bool delayed(Milliseconds period) {
     const bool missing = gap && !gap->available && gap->begin == 2s + period && work.at(2s + 4 * period);
     counters.resume.release();
     wait();
-    if (!missing || counters.memories != prior + 1)
+    if (!missing || counters.memories != prior + 1 || polls.requests() != prior + 1 || polls.overruns() != 2)
         return false;
     const auto retry = 2s + 6 * period;
     scan(retry);
@@ -235,7 +236,8 @@ bool delayed(Milliseconds period) {
     sources = {};
     scan(retry + 2 * period);
     const auto* ended = work.deviceObservation(Resource::vram, 0, retry + 2 * period).reading;
-    return polls.idle() && ended && ended->begin == changed && !ended->available && counters.memories == prior + 3;
+    return polls.idle() && ended && ended->begin == changed && !ended->available && counters.memories == prior + 3 &&
+           polls.requests() == counters.memories && polls.overruns() == 2;
 }
 
 bool snapshots() {

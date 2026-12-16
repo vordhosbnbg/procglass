@@ -37,8 +37,12 @@ class ProcessPaths {
     std::array<const ProcessObservation*, Reads::batchLimit> resolved_;
     std::array<Request, ProcessScan::limit> pending_;
     unsigned queued_{};
+    std::uint64_t batches_{};
 
   public:
+    [[nodiscard]] std::uint64_t batches() const {
+        return batches_;
+    }
     std::span<const ProcessObservation* const> update(const CaptureClock& clock, std::span<const ProcessKey> keys) {
         const auto count = reads_.receive(results_);
         unsigned ready{};
@@ -53,8 +57,10 @@ class ProcessPaths {
             pending_[queued_++] = {key, clock};
         }
         const auto batch = std::min(queued_, Reads::batchLimit);
-        if (batch && reads_.submit(std::span(pending_).first(queued_).last(batch)))
+        if (batch && reads_.submit(std::span(pending_).first(queued_).last(batch))) {
             queued_ -= batch;
+            ++batches_;
+        }
         return std::span(resolved_).first(ready);
     }
 };
@@ -238,8 +244,12 @@ struct Recorder::State {
         if (rows)
             work->capture.reserveProcessSamples((rows + 63) / 64 * 64);
         work->capture.observe(at.boot, at.awake, input);
-        if (work->poller)
+        stats.pathBatches = work->paths.batches();
+        if (work->poller) {
             work->poller->sample(work->capture, at, usable, due, period, requested, gpuGeneration, input.processes);
+            stats.gpuBatches = work->poller->requests();
+            stats.gpuOverruns = work->poller->overruns();
+        }
         work->previousPeriod = period;
     }
     void collect() {
