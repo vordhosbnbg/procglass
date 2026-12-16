@@ -277,6 +277,23 @@ Run `procglass_windows_process_test.exe --cycles 100` and `procglass_windows_pro
 
 Every raw cycle value agreed with its held-handle reference, including the baselines. All 81 tied CPU readings had a unique cycle winner. These tests qualify a separate indication of activity for this build. They do not address whether a rendering helper used more cycles in a mixed workload, and they provide no evidence that one cycle always represents a fixed amount of time.
 
+### CPU cycles under mixed load
+
+Windows Clang headless Release 0.16.57 on Windows 11 Pro x64 build 26200. Repeat the [five-minute workload](#scheduled-bursts-over-five-minutes) separately at each cadence. The reader opens one handle per pulse worker, checks its creation time and reads its cumulative cycles after each publication, before issuing another command. The reader releases these handles before checking the post-exit publication. The recorder uses the system snapshot for live processes. Both comparisons include work between pulses, including freeing pages.
+
+[100 ms recording](windows-mixed-100ms-0.16.57.csv.gz) · [500 ms recording](windows-mixed-500ms-0.16.57.csv.gz). Each log adds the pulse worker’s recorded delta, cumulative reference, recorded job total and a partial-coverage flag for cycles. Leader bit 4 indicates the top job across the machine and its expected worker. Bit 5 checks whether the expected worker leads its job without a tie in hover, point and full-interval selection, with matching totals for point and interval. The controlled comparison also requires the higher-ranked of the two jobs to contain the winning reference worker. At 500 ms use the reference totals over five bursts.
+
+| Target | Exact reference pairs | Correct controlled job and worker | First across machine | Unique cycle leaders on CPU time ties | Completion to delivery ms p50 / p95 / p99 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 100 ms | 3,000/3,000 | 3,000/3,000 | 2,566 | 4/4 | 67.7 / 77.1 / 79.5 |
+| 500 ms | 600/600 | 600/600 | 475 | 39/39 | 272.8 / 469.5 / 476.5 |
+
+Both recordings bracketed all 3,000 bursts between publications. Every controlled cycle ranking matched the active job at 100 ms and the job with three of the five bursts at 500 ms. CPU time agreed on 2,996 and 561 selections respectively. One and six reference CPU-time comparisons tied, with three and 33 additional recorder ties. No unequal CPU-time winners were reversed. A cycle winner provides separate evidence of activity. It cannot settle an exact CPU-time tie.
+
+At 100 and 500 ms respectively, every scheduled process scan arrived before the next deadline. Observation offset p50 / p95 / p99 was 8 / 16 / 18 and 10 / 18 / 19 ms. Delivery offset was 9 / 18 / 20 and 11 / 20 / 21 ms. The cycle lists flagged partial coverage on 23 and seven scans. These flags are lower bounds for 0.16.57 because they miss lifetimes that vanished without a final row. Both pulse workers were present throughout.
+
+Each run retained 300,000 ms. After exit, a second publication matched all 2,996 and 598 overlapping process scans, including the raw cycle count of each retained worker, both job totals over the surviving span and their busiest members. There were 2,996 and 597 comparable VRAM observations. All controlled working set, disk, TCP and VRAM comparisons matched at both cadences. VRAM still arrived one scan late. The 1,487 and 1,483 device busy windows covered 297,135 and 296,469 ms. The 300 one-second engine observations per run all had partial coverage. Neither GPU stream met the 100 ms goal.
+
 ## Device attribution
 
 R-082 source check on Windows 11 x64, 2026-12-15. The local `typeperf -q` inventory included Process V2 I/O byte rates, physical disk rates and network interface counters. None of those counters identifies both a process lifetime and a physical disk or interface. The live monitor leaves the contributor lists unavailable.

@@ -90,6 +90,8 @@ Expose 100 ms attribution in Settings and retain the economical 500 ms option. K
 
 **Mixed cycle probe 2026-12-16 · 0.16.57** [The scheduled workload](performance/windows.md#scheduled-bursts-over-five-minutes) now checks cycle totals against both independent worker handles and job rankings across hover, point and range. A six-second Windows Clang headless Release check on build 26200 produced 60/60 exact pairs, 60/60 correct controlled winners and 161 unchanged frames after exit. Windows Clang headless Debug, Release and MSVC headless Release each built the probe and passed 26/26. Full recordings and desktop integration follow.
 
+**Mixed recordings 2026-12-16 · 0.16.57** [Two five-minute trials](performance/windows.md#cpu-cycles-under-mixed-load) on build 26200 with Windows Clang headless Release matched both held worker counters on all 3,000 fast and 600 grouped intervals. Cycle rankings identified the controlled job and worker on every comparison, including 43 CPU-time ties. All 2,996 and 598 surviving frames matched after exit. Partial flags omit some exits without final counters. Desktop, coverage and cost checks continue.
+
 ### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
 
 **Depends on** R-073. **Area** Windows GPU counter qualification.
