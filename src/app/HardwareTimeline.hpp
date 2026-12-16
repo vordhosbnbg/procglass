@@ -181,6 +181,7 @@ class HardwareTimeline {
     };
     struct PinInputs {
         Slice hardware, stacks;
+        std::array<Slice, GpuPercentages::capacity> busy{};
         std::array<Slice, GraphLayout::limit> devices{}, temperatures{};
         const WorkloadHistory* workloads{};
         std::uint64_t workFrame{};

@@ -627,6 +627,11 @@ HardwareTimeline::PinInputs HardwareTimeline::pinInputs(const HardwareHistory& h
                 ioSlot(graph));
         if (graph.resource == Resource::cpu && settings_.stackCpuByCore() && stacks)
             inputs.stacks = slice(*stacks);
+        // The inspector shows timestamped busy alongside device counters.
+        // Either stream can arrive after the ordinary hardware publication.
+        if (graph.resource == Resource::gpu && history.timedBusy(graph.slot))
+            history.forMetric(Metric::gpuBusy, graph.slot,
+                              [&](const auto& ring) { inputs.busy[graph.slot] = slice(ring); });
         if ((graph.resource == Resource::gpu && history.usingGpuCounters(graph.slot)) ||
             graph.resource == Resource::vram || graph.resource == Resource::disk ||
             graph.resource == Resource::network) {

@@ -72,6 +72,26 @@ std::span<const Measure> measures(Resource resource) {
 bool sampledDiagnostic(Metric metric) {
     return metric == Metric::readyThreads || metric == Metric::lowMemory || metric == Metric::outstandingIo;
 }
+void drawGpuPin(const HardwareHistory& history, Milliseconds time, std::size_t slot) {
+    ImGui::Text("Pinned at %.3f s", time.count() / 1000.);
+    history.forMetric(Metric::gpuExecution, slot, [&](const auto& ring) {
+        if (const auto* row = ring.at(time))
+            ImGui::TextWrapped("Execution  %s    DRAM bandwidth  %s    %.3f to %.3f s",
+                               formatValue(row->value(Metric::gpuExecution, slot), Unit::percent).data(),
+                               formatValue(row->value(Metric::gpuBandwidth, slot), Unit::percent).data(),
+                               row->begin.count() / 1000., row->end.count() / 1000.);
+    });
+    history.forMetric(Metric::gpuBusy, slot, [&](const auto& ring) {
+        const auto* row = ring.at(time);
+        const auto busy = row ? row->value(Metric::gpuBusy, slot) : noReading;
+        if (row && std::isfinite(busy))
+            ImGui::TextWrapped("GPU busy  %s    %.3f to %.3f s", formatValue(busy, Unit::percent).data(),
+                               row->begin.count() / 1000., row->end.count() / 1000.);
+        else
+            ImGui::TextDisabled("GPU busy  n/a");
+    });
+}
+
 double result(const MetricSummary& s, Measure::Statistic statistic) {
     if (s.covered == Milliseconds::zero())
         return noReading;
@@ -95,9 +115,26 @@ double result(const MetricSummary& s, Measure::Statistic statistic) {
 
 void IntervalInspector::prepare(const HardwareHistory& history, TimeRange selection, Milliseconds latest,
                                 Resource resource, std::size_t gpuSlot, std::size_t ioSlot) {
-    if (latest_ == latest && range_.begin == selection.begin && range_.end == selection.end && resource_ == resource &&
-        preparedComparison_ == comparing_ && gpuSlot_ == gpuSlot && ioSlot_ == ioSlot)
+    // Device windows append and expire independently of the hardware clock.
+    const auto bounds = [&](Metric metric) {
+        SeriesBounds result;
+        if (resource == Resource::gpu)
+            history.forMetric(metric, gpuSlot, [&](const auto& ring) {
+                const auto parts = ring.intervals();
+                if (!parts[0].empty()) {
+                    const auto& tail = parts[1].empty() ? parts[0] : parts[1];
+                    result = {ring.identity(), parts[0].front().begin, tail.back().end};
+                }
+            });
+        return result;
+    };
+    const auto busy = bounds(Metric::gpuBusy), counters = bounds(Metric::gpuExecution);
+    if (busy_ == busy && counters_ == counters && latest_ == latest && range_.begin == selection.begin &&
+        range_.end == selection.end && resource_ == resource && preparedComparison_ == comparing_ &&
+        gpuSlot_ == gpuSlot && ioSlot_ == ioSlot)
         return;
+    busy_ = busy;
+    counters_ = counters;
     latest_ = latest;
     gpuSlot_ = gpuSlot;
     ioSlot_ = ioSlot;
@@ -124,6 +161,8 @@ void IntervalInspector::draw(const HardwareHistory& history, TimeRange selection
     {
         ValueFont values;
         if (duration.count() == 0) {
+            if (resource == Resource::gpu)
+                return drawGpuPin(history, selection.begin, gpuSlot);
             const auto* observed = history.at(selection.begin);
             if (observed)
                 ImGui::TextWrapped("Pinned at %.3f s. Sample interval %.3f to %.3f s.", selection.begin.count() / 1000.,
@@ -141,18 +180,6 @@ void IntervalInspector::draw(const HardwareHistory& history, TimeRange selection
                     ImGui::Text("%s  %s", label, formatValue(value, measure.unit).data());
                 }
             }
-            if (resource == Resource::gpu) {
-                const auto execution = history.valueAt(Metric::gpuExecution, selection.begin, gpuSlot);
-                if (std::isfinite(execution))
-                    ImGui::Text(
-                        "Execution  %s    DRAM bandwidth  %s", formatValue(execution, Unit::percent).data(),
-                        formatValue(history.valueAt(Metric::gpuBandwidth, selection.begin, gpuSlot), Unit::percent)
-                            .data());
-            }
-            if (resource == Resource::gpu)
-                ImGui::Text(
-                    "GPU busy  %s",
-                    formatValue(history.valueAt(Metric::gpuBusy, selection.begin, gpuSlot), Unit::percent).data());
             if (resource == Resource::vram && observed)
                 ImGui::Text(
                     "Used VRAM  %s    Capacity  %s",

@@ -886,6 +886,13 @@ bool pinnedObservations() {
     frame(67s);
     if (!timeline.settings().nvidiaActive || !unchanged(67s))
         return false;
+    const std::array busy{GaugeInterval{40s, 40200ms, .25f, .25f}};
+    history.observeBusy(0, busy);
+    if (unchanged(67s))
+        return false;
+    frame(67s);
+    if (!unchanged(67s))
+        return false;
     history.observeGpuCounters(GpuPercentages::capacity, {});
     if (unchanged(67s))
         return false;
@@ -984,6 +991,48 @@ std::string contributorTooltip(const procglass::WorkloadHistory& work, procglass
     ImGui::End();
     ImGui::Render();
     return result;
+}
+
+bool gpuInspectionWindows() {
+    using namespace procglass;
+    using namespace std::chrono_literals;
+    HardwareHistory history(8);
+    if (!history.append(HardwareInterval{500ms, 1500ms, {}}))
+        return false;
+    IntervalInspector inspector;
+    const auto show = [&](TimeRange selection, unsigned slot = 0) {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowSize({714, 420});
+        ImGui::Begin("GPU interval fixture");
+        ImGui::LogToBuffer();
+        inspector.draw(history, selection, 1500ms, Resource::gpu, slot);
+        std::string result{ImGui::GetCurrentContext()->LogBuffer.c_str()};
+        ImGui::LogFinish();
+        ImGui::End();
+        ImGui::Render();
+        return result;
+    };
+    const TimeRange range{800ms, 1200ms};
+    const TimeRange point{950ms, 950ms};
+    const std::array busy{GaugeInterval{810ms, 1010ms, .25f, .25f}};
+    history.observeBusy(0, busy);
+    show(range);
+    const auto before = show(range);
+    // Delayed device data can arrive without advancing the hardware deadline.
+    const std::array counters{GpuCounterInterval{900ms, 1s, .75, .50}};
+    history.observeGpuCounters(0, counters);
+    const auto after = show(range);
+    const auto pin = show(point);
+    history.observeGpuCounters(GpuPercentages::capacity, {});
+    const auto held = show(point);
+    const auto gap = show({850ms, 850ms});
+    const auto other = show(point, 1);
+    return !before.contains("Mean execution") && before.contains("0.200 s observed") &&
+           after.contains("Mean execution") && after.contains("0.100 s observed") && after.contains("75.0%") &&
+           pin.contains("0.900 to 1.000 s") && pin.contains("0.810 to 1.010 s") && !pin.contains("0.500 to 1.500") &&
+           pin.contains("75.0%") && pin.contains("50.0%") && pin.contains("25.0%") && held == pin &&
+           !gap.contains("Execution") && gap.contains("25.0%") && !other.contains("Execution") &&
+           !other.contains("25.0%");
 }
 
 bool windowsCycleSelection() {
@@ -2507,10 +2556,15 @@ int main() {
     const bool modalMatches = retainedSettings();
     const bool published = retainedPublication();
     const bool observationsStable = pinnedObservations();
+    const bool gpuWindows = gpuInspectionWindows();
     const bool warmed = warmedWindowsTimeline();
     ImGui::DestroyContext();
     if (!warmed)
         return 1;
+    if (!gpuWindows) {
+        std::fputs("GPU inspection lost the separate busy and counter windows or reused a stale range\n", stderr);
+        return 1;
+    }
     if (!peaksMatch) {
         std::fputs("Cached peak annotations differ from fresh labels or repeat preparation\n", stderr);
         return 1;

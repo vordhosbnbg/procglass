@@ -15,6 +15,12 @@ class IntervalInspector {
     void prepare(const HardwareHistory& history, TimeRange selection, Milliseconds latest, Resource resource,
                  std::size_t gpuSlot, std::size_t ioSlot);
     using Summaries = std::array<MetricSummary, static_cast<unsigned>(Metric::count)>;
+    struct SeriesBounds {
+        std::uint64_t identity{};
+        Milliseconds begin{}, end{};
+        bool operator==(const SeriesBounds&) const = default;
+    };
+    SeriesBounds busy_{}, counters_{};
     Summaries selected_{}, previous_{};
     TimeRange range_{};
     Milliseconds latest_{-1};
