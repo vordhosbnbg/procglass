@@ -68,10 +68,24 @@ bool independent() {
     list = trayContributors(hover, work, gpu, 1s);
     if (!list || list->count != 1 || list->ranked[0].amount != .7 || trayContributors(hover, work, vram, 1s))
         return false;
-    ++task.key.started;
+    const ProcessExit final{task.key, 100000};
+    input.exits = std::span(&final, 1);
+    input.processes = {};
     capture.observe(1500ms, 1500ms, input);
+    if (work.at(1200ms)->samples.size() != 1 || !work.at(1200ms)->liveSamples().empty())
+        return false;
     capture.observeClients(Resource::gpu, 1, 1200ms, usage, true, true, 0);
     list = trayContributors(hover, work, gpu, 1500ms);
+    if (!list || list->unresolved != 1 || list->count)
+        return false;
+    input.exits = {};
+    input.processes = std::span(&task, 1);
+    ++task.key.started;
+    capture.observe(2000ms, 2000ms, input);
+    ++task.key.started;
+    capture.observe(2500ms, 2500ms, input);
+    capture.observeClients(Resource::gpu, 1, 2200ms, usage, true, true, 0);
+    list = trayContributors(hover, work, gpu, 2500ms);
     return list && list->unresolved == 1 && !list->count && !trayContributors(hover, work, gpu, 5s);
 }
 } // namespace

@@ -1,16 +1,71 @@
 #include "collect/windows/NativeHandle.hpp"
+#include "collect/windows/ProcessScan.hpp"
 #include "collect/windows/Recorder.hpp"
 #include "core/HardwareSummary.hpp"
 #include <psapi.h>
 
 #include <algorithm>
+#include <atomic>
 #include <bitset>
 #include <charconv>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <map>
+#include <new>
 #include <string_view>
 
+namespace {
+std::atomic<std::uint64_t> allocations{};
+std::atomic<bool> instrument{};
+struct Diagnostics {
+    struct Bracket {
+        std::uint64_t begin, end;
+    };
+    std::array<Bracket, procglass::WorkloadHistory::fastFrameLimit> queries;
+    unsigned count{}, omitted{}, denied{}, peakRetained{};
+    DWORD peakHandles{};
+    std::uint64_t warmed{}, last{};
+};
+Diagnostics diagnosticScans;
+void inspectScan(const procglass::windows::ProcessCoverage& scan) {
+    auto& d = diagnosticScans;
+    if (d.count < d.queries.size())
+        d.queries[d.count] = {scan.queryBegin, scan.queryEnd};
+    ++d.count;
+    d.denied += scan.exitDenied;
+    d.omitted += scan.exitOmitted;
+    d.peakRetained = std::max(d.peakRetained, scan.retainedHandles);
+    DWORD handles{};
+    if (GetProcessHandleCount(GetCurrentProcess(), &handles))
+        d.peakHandles = std::max(d.peakHandles, handles);
+    d.last = allocations.load(std::memory_order_relaxed);
+    if (d.count <= 4)
+        d.warmed = d.last;
+}
+} // namespace
+void* operator new(std::size_t size) {
+    if (instrument.load(std::memory_order_relaxed))
+        allocations.fetch_add(1, std::memory_order_relaxed);
+    if (auto* memory = std::malloc(size ? size : 1))
+        return memory;
+    throw std::bad_alloc();
+}
+void operator delete(void* memory) noexcept {
+    std::free(memory);
+}
+void* operator new[](std::size_t size) {
+    return ::operator new(size);
+}
+void operator delete[](void* memory) noexcept {
+    ::operator delete(memory);
+}
+void operator delete(void* memory, std::size_t) noexcept {
+    ::operator delete(memory);
+}
+void operator delete[](void* memory, std::size_t) noexcept {
+    ::operator delete(memory);
+}
 namespace {
 double cpuMilliseconds() {
     FILETIME creation{}, exit{}, kernel{}, user{};
@@ -28,7 +83,7 @@ double privateMiB() {
 }
 struct Observed {
     double cpu{};
-    unsigned scans{}, deltas{};
+    unsigned scans{}, deltas{}, exits{};
     procglass::Milliseconds first{}, last{};
 };
 } // namespace
@@ -38,7 +93,7 @@ int main(int argc, char** argv) {
     using namespace procglass;
     using namespace std::chrono_literals;
     const std::string_view prefix = argc >= 2 ? argv[1] : "";
-    const std::string_view mode = argc == 3 ? argv[2] : "500";
+    const std::string_view mode = argc >= 3 ? argv[2] : "500";
     if (prefix == "--worker") {
         unsigned duration{};
         const auto end = mode.data() + mode.size();
@@ -50,10 +105,12 @@ int main(int argc, char** argv) {
         }
         return 0;
     }
-    if (argc > 3 || (mode != "100" && mode != "500"))
+    const bool diagnose = argc == 4 && std::string_view(argv[3]) == "--diagnose";
+    if ((argc > 3 && !diagnose) || (mode != "100" && mode != "500"))
         return 2;
     const bool fast = mode == "100";
-    auto recorder = windows::Recorder::start(true, {}, {}, fast);
+    instrument = diagnose;
+    auto recorder = windows::Recorder::start(true, {}, {}, fast, diagnose ? inspectScan : nullptr);
     if (!recorder) {
         std::fprintf(stderr, "%s\n", recorder.error().c_str());
         return 1;
@@ -64,6 +121,7 @@ int main(int argc, char** argv) {
     std::getchar();
     const double cpu = cpuMilliseconds() - cpuStart, memory = privateMiB();
     const auto stats = (*recorder)->statistics();
+    instrument = false;
     const auto percentile = [&](unsigned pct) {
         std::uint64_t cumulative{};
         for (unsigned i = 0; i < stats.scanMilliseconds.size(); ++i) {
@@ -82,6 +140,17 @@ int main(int argc, char** argv) {
                 mode.data(), cpu, memory, privateMiB(), stats.timerWakes, stats.scans, stats.snapshots, stats.missed,
                 stats.accessDenied, stats.discovered, percentile(50), percentile(95));
     recorder->reset();
+    if (diagnose) {
+        const auto& d = diagnosticScans;
+        if (d.count > d.queries.size() || d.count < 5 || !d.peakHandles || stats.snapshots != stats.scans)
+            return 1;
+        std::printf("allocations=%llu peak_handles=%lu peak_retained=%u exit_denied=%u exit_omitted=%u\n",
+                    static_cast<unsigned long long>(d.last - d.warmed), d.peakHandles, d.peakRetained, d.denied,
+                    d.omitted);
+        for (const auto& query : std::span(d.queries).first(d.count))
+            std::printf("query_begin=%llu query_end=%llu\n", static_cast<unsigned long long>(query.begin),
+                        static_cast<unsigned long long>(query.end));
+    }
 
     const auto summary = snapshot.history.summarize(0ms, snapshot.end);
     double peakCores{};
@@ -96,9 +165,13 @@ int main(int argc, char** argv) {
             const auto& meta = work.metadata(sample.subject);
             if (meta.name() == "procglass_sampler_probe.exe" && meta.process.pid != GetCurrentProcessId()) {
                 auto& w = workers[meta.process];
-                if (!w.scans++)
-                    w.first = frame.end;
-                w.last = frame.end;
+                if (&sample >= frame.samples.data() + frame.liveSamples().size())
+                    ++w.exits;
+                else {
+                    if (!w.scans++)
+                        w.first = frame.end;
+                    w.last = frame.end;
+                }
                 if (std::isfinite(sample.cpuCores)) {
                     ++w.deltas;
                     w.cpu += sample.cpuCores * (frame.end - frame.begin).count();
@@ -118,9 +191,9 @@ int main(int argc, char** argv) {
         peakProcesses = std::max(peakProcesses, processes);
     }
     for (const auto& [key, w] : workers)
-        std::printf("worker=%u start=%llu scans=%u deltas=%u first_ms=%lld last_ms=%lld cpu_ms=%.2f\n", key.pid,
-                    static_cast<unsigned long long>(key.started), w.scans, w.deltas, w.first.count(), w.last.count(),
-                    w.cpu);
+        std::printf("worker=%u start=%llu scans=%u deltas=%u exits=%u first_ms=%lld last_ms=%lld cpu_ms=%.2f\n",
+                    key.pid, static_cast<unsigned long long>(key.started), w.scans, w.deltas, w.exits, w.first.count(),
+                    w.last.count(), w.cpu);
     const auto diagnostic = [&](Metric metric) {
         return summarizeHardware(snapshot.hardware, metric, std::max(0ms, snapshot.end - CpuSnapshot::retention),
                                  snapshot.end);

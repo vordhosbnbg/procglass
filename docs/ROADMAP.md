@@ -4,7 +4,7 @@ Updated 2026-12-16. The Linux and Windows desktops record synchronized CPU, RAM,
 
 Stable IDs survive reordering. **Pending** items describe the implementation path. **Exploration** items preserve a question, its prerequisites, and the evidence needed to adopt a solution. Move an item to **In progress** when work begins and to **Done** after its acceptance checks pass. Record the date, preset, checks run, and outstanding platform limits. Keep long results in a linked report when needed. Run `python3 tools/checkRoadmap.py` after moving or adding items.
 
-**Next on Windows** [100 ms collection and attribution](#pending) (R-085 through R-090) and [precise NVIDIA execution and memory bandwidth](#r-091--qualify-100-ms-nvidia-execution-and-dram-counters-on-windows) (R-091 and R-092).
+**Next on Windows** [100 ms collection and attribution](#pending) (R-086 through R-090) and [precise NVIDIA execution and memory bandwidth](#r-091--qualify-100-ms-nvidia-execution-and-dram-counters-on-windows) (R-091 and R-092).
 
 ## In progress
 
@@ -138,18 +138,6 @@ Record a burst in the tray, open the timeline minutes later and identify which j
 
 **What counts as 100 ms** Measure the source's observation window, deadline error and delay until the reading is queryable. Use actual elapsed time for rates. A buffered batch can qualify if it preserves distinct timestamped intervals. Repeated polls of a one-second average cannot. Keep slower sources at their measured resolution, show missing coverage and leave the corresponding 100 ms target open.
 
-### R-085 · Collect Windows process CPU and memory in one 100 ms scan
-
-**Depends on** R-080, R-081. **Area** Windows process collection.
-
-Compare the current per-PID handle loop with one reusable [system process snapshot](https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntquerysysteminformation) per deadline. Extract PID, creation time, parent, kernel and user time and working set together. Validate record lengths, thread counts and optional extensions before reading them. Reuse lifetime metadata, resolve names off the sampling path and keep the existing reader as a fallback. Evaluate bounded handle retention for final CPU readings on exit. Preserve CPU time units and distinguish private from total working set.
-
-**Accept when** the 100 ms reader identifies alternating CPU workers and resident-memory bursts in the correct job. Repeat the [50–1,100 ms worker trials](performance/windows.md#windows-process-cadence) against the current 100 and 500 ms readers. Compare discovery, usable deltas, CPU recovered and access failures against original worker handles. Count workers entirely between scans. Verify startup baselines, PID reuse, malformed snapshots and parent exit. Report scan latency, CPU, allocations and peak handles during build churn.
-
-**Snapshot 2026-12-16 · 0.16.24** The opt-in `procglass_windows_process_probe 100 --snapshot` reads one validated x64 buffer (512 KiB to 8 MiB, 2,048 retained processes) with a per-PID fallback. Two paired 12-second `windows-clang-headless-release` runs on Windows 11 build 26200 measured 246/246 rows versus 148/246 at the last scan. Snapshot p50/p95 took 2.54/3.21 and 2.78/3.17 ms versus 2.01/7.14 and 2.03/2.32 ms. CPU varied from 22.13 to 31.23 versus 19.53 to 32.55 ms/s. Both readers allocated zero C++ buffers on three stable scans. Windows Clang headless Debug, Release and MSVC headless Release passed 23/23 each, including malformed records and a live child. A Debug resident test failed during concurrent builds and passed in isolation and on the full serial rerun. Recorder integration, exit and churn trials remain open.
-
-**Recorder 2026-12-16 · 0.16.25** Both cadences now use the snapshot reader with background path lookups. The [paired worker trials](performance/windows.md#windows-process-snapshots) used snapshots for all 752 scans. During builds, 100 ms recovered 81.3–82.9% of worker CPU and 500 ms recovered 26.6–36.6%. At 100 ms, higher process coverage increased private commit with publication to about 151 MiB. Windows Clang Debug 33/33 and Release 34/34 passed. Clang headless Debug, Release and MSVC headless Release passed 23/23 each. Tests cover late paths, reused PIDs and old reader ownership. Linux was unavailable. Exit readings, workers between scans, alternating CPU and memory bursts, allocations and handle counts remain open.
-
 ### R-086 · Attribute Windows disk activity by process every 100 ms
 
 **Depends on** R-085. **Area** Windows disk counters.
@@ -211,6 +199,22 @@ Reuse the portable execution and bandwidth history, peaks, tray and inspector. B
 **Accept when** live and replayed bursts agree with the qualified counter intervals in the tray, timeline and inspector. Check distinct activity rankings where supported, missing clients, adapter changes, suspend, toggle, restart and release of a contended session. Verify five-minute retention and ordinary monitoring with profiling disabled, denied or absent from an offline build. Compare R-005 costs and board power with profiling on and off.
 
 ## Done
+
+### R-085 · Collect Windows process CPU and memory in one 100 ms scan
+
+**Depends on** R-080, R-081. **Area** Windows process collection.
+
+Compare the current per-PID handle loop with one reusable [system process snapshot](https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntquerysysteminformation) per deadline. Extract PID, creation time, parent, kernel and user time and working set together. Validate record lengths, thread counts and optional extensions before reading them. Reuse lifetime metadata, resolve names off the sampling path and keep the existing reader as a fallback. Evaluate bounded handle retention for final CPU readings on exit. Preserve CPU time units and distinguish private from total working set.
+
+**Accept when** the 100 ms reader identifies alternating CPU workers and resident-memory bursts in the correct job. Repeat the [50–1,100 ms worker trials](performance/windows.md#windows-process-cadence) against the current 100 and 500 ms readers. Compare discovery, usable deltas, CPU recovered and access failures against original worker handles. Count workers entirely between scans. Verify startup baselines, PID reuse, malformed snapshots and parent exit. Report scan latency, CPU, allocations and peak handles during build churn.
+
+**Snapshot 2026-12-16 · 0.16.24** The opt-in `procglass_windows_process_probe 100 --snapshot` reads one validated x64 buffer (512 KiB to 8 MiB, 2,048 retained processes) with a per-PID fallback. Two paired 12-second `windows-clang-headless-release` runs on Windows 11 build 26200 measured 246/246 rows versus 148/246 at the last scan. Snapshot p50/p95 took 2.54/3.21 and 2.78/3.17 ms versus 2.01/7.14 and 2.03/2.32 ms. CPU varied from 22.13 to 31.23 versus 19.53 to 32.55 ms/s. Both readers allocated zero C++ buffers on three stable scans. Windows Clang headless Debug, Release and MSVC headless Release passed 23/23 each, including malformed records and a live child. A Debug resident test failed during concurrent builds and passed in isolation and on the full serial rerun. Recorder integration, exit and churn trials remain open.
+
+**Recorder 2026-12-16 · 0.16.25** Both cadences now use the snapshot reader with background path lookups. The [paired worker trials](performance/windows.md#windows-process-snapshots) used snapshots for all 752 scans. During builds, 100 ms recovered 81.3–82.9% of worker CPU and 500 ms recovered 26.6–36.6%. At 100 ms, higher process coverage increased private commit with publication to about 151 MiB. Windows Clang Debug 33/33 and Release 34/34 passed. Clang headless Debug, Release and MSVC headless Release passed 23/23 each. Tests cover late paths, reused PIDs and old reader ownership. Linux was unavailable. Exit readings, workers between scans, alternating CPU and memory bursts, allocations and handle counts remain open.
+
+**Completed 2026-12-16 · 0.16.26** The [lifetime and burst trials](performance/windows.md#cpu-at-process-start-and-exit) identified 20/20 CPU bursts and 20/20 working-set observations in the correct job. Two six-way builds recovered 98.6–98.7% of worker CPU at 100 ms and 87.4–90.9% at 500 ms. Separate instrumented trials accounted for every missed worker between scans. The 100 ms builds peaked at 21 retained exit handles and 256 total handles at scan boundaries. Churn caused 3,354 and 3,371 C++ allocations after four scans. The smaller reservation step cut published private commit from about 151 to 111 MiB. Whole-recorder stable allocations and five-minute mode costs belong to R-090.
+
+**Verification** Windows 11 Pro x64 build 26200. Windows Clang Debug 33/33 and Release 34/34 passed. Clang headless Debug, Release and MSVC headless Release passed 23/23 each. Fixtures cover malformed snapshots, startup, PID reuse, parent exit, a live child's final CPU time, suspend, counter regression and exclusion of exits from GPU lifetime joins. Linux and other Windows builds were unavailable.
 
 ### R-083 · Show Windows GPU activity and dedicated memory by process
 

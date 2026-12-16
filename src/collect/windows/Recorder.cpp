@@ -10,7 +10,6 @@
 #include "collect/windows/WddmClients.hpp"
 
 #include <atomic>
-#include <bit>
 #include <mutex>
 #include <system_error>
 #include <thread>
@@ -132,6 +131,7 @@ struct Recorder::State {
     std::unique_ptr<Workloads> work;
     const Milliseconds period;
     RecorderStatistics stats;
+    ProcessObserver observer{};
     std::uint64_t timerWakes{}, gpuGeneration{};
     bool failed{};
     std::thread worker;
@@ -227,7 +227,11 @@ struct Recorder::State {
         const bool usable = sampled && remainedAwake(before, after);
         const auto at = usable ? midpoint(before, after) : after;
         const auto coverage = work->scan.coverage();
+        if (observer)
+            observer(coverage);
         AttributionInput input{work->scan.processes(), coverage.work};
+        if (usable)
+            input.exits = work->scan.exits();
         input.resolvedInvocations = work->paths.update(clock, work->scan.discoveries());
         input.period = period;
         input.coverage.processScan = usable;
@@ -241,8 +245,10 @@ struct Recorder::State {
         stats.missed += input.coverage.missedProcesses;
         const auto elapsed = (after.boot - before.boot).count();
         ++stats.scanMilliseconds[std::clamp<std::int64_t>(elapsed, 0, stats.scanMilliseconds.size() - 1)];
-        if (!input.processes.empty())
-            work->capture.reserveProcessSamples(std::bit_ceil(input.processes.size()));
+        // A single short burst above 256 live rows used to double all 3,001 frames.
+        const auto rows = input.processes.size() + input.exits.size();
+        if (rows)
+            work->capture.reserveProcessSamples((rows + 63) / 64 * 64);
         work->capture.observe(at.boot, at.awake, input);
         work->publishClients(at, usable, gpuGeneration, catalog.gpus.size());
         if (usable && due >= work->nextPoll && (requested.gpuBusy.any() || requested.vram.any())) {
@@ -284,10 +290,12 @@ struct Recorder::State {
 Recorder::Recorder(bool workloads, const GraphLayout& layout, SamplingInterval interval, bool fast)
     : state_(std::make_unique<State>(workloads, layout, interval, fast)) {}
 std::expected<std::unique_ptr<Recorder>, std::string> Recorder::start(bool workloads, const GraphLayout& layout,
-                                                                      SamplingInterval interval, bool fast) {
+                                                                      SamplingInterval interval, bool fast,
+                                                                      ProcessObserver observer) {
     try {
         auto recorder = std::unique_ptr<Recorder>(new Recorder(workloads, layout, interval, fast));
         auto& state = *recorder->state_;
+        state.observer = observer;
         state.control = detail::ownHandle(CreateEventW(nullptr, FALSE, FALSE, nullptr));
         state.ready = detail::ownHandle(CreateEventW(nullptr, TRUE, FALSE, nullptr));
         state.timer = detail::ownHandle(CreateWaitableTimerW(nullptr, FALSE, nullptr));

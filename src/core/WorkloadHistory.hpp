@@ -112,6 +112,7 @@ struct WorkCoverage {
     unsigned missingTaskCpu{}, unresolvedMembership{}, migratingTasks{}, unlabeledTasks{};
     unsigned missingTaskMemory{};
     TransferCoverage transfers{};
+    unsigned exitedProcesses{}; // CPU-only suffix of the process samples.
 };
 struct WorkFrame {
     std::uint64_t id{};
@@ -120,6 +121,9 @@ struct WorkFrame {
     std::vector<WorkSample> samples;
     std::vector<DeviceContributors> devices;
     std::vector<ProcessTransfer> transfers;
+    [[nodiscard]] std::span<const WorkSample> liveSamples() const {
+        return std::span(samples).first(samples.size() - coverage.exitedProcesses);
+    }
 };
 
 class WorkloadHistory {

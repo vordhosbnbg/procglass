@@ -33,6 +33,8 @@ struct AttributionInput {
     Milliseconds period{std::chrono::seconds(4)};
     std::span<const ProcessObservation* const> resolvedInvocations{};
     TransferScan transfers{};
+    // Sorted, unique final CPU counters. Exited workers are never a live client baseline.
+    std::span<const ProcessExit> exits{};
 };
 struct ServiceAttributionInput {
     std::span<const CgroupObservation> groups;

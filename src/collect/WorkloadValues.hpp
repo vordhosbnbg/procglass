@@ -24,6 +24,12 @@ struct ProcessObservation {
     std::optional<std::chrono::milliseconds> invocationObserved;
     // Explicit policy inputs for platforms without POSIX sessions or process groups.
     std::optional<LaneBoundary> laneBoundary;
+    // The source verified that this lifetime began strictly between these two scans.
+    bool cpuFromBirth{};
+};
+struct ProcessExit {
+    ProcessKey key;
+    std::uint64_t cpuTicks{};
 };
 struct TrackedDisk {
     unsigned slot{};

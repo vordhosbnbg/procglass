@@ -1,6 +1,7 @@
 #include "app/ContributorName.hpp"
 #include "app/TrayReadings.hpp"
 #include "collect/AttributionCapture.hpp"
+#include "collect/windows/CaptureClock.hpp"
 #include "collect/windows/NativeHandle.hpp"
 #include "collect/windows/NativeText.hpp"
 #include "collect/windows/ProcessScan.hpp"
@@ -16,6 +17,7 @@
 #include <cstring>
 #include <new>
 #include <string_view>
+#include <thread>
 
 namespace {
 std::atomic<unsigned> allocations{};
@@ -58,29 +60,76 @@ const ProcessObservation* find(const windows::ProcessScan& scan, DWORD pid) {
     const auto it = std::ranges::find(rows, pid, [](const auto& row) { return row.key.pid; });
     return it == rows.end() ? nullptr : &*it;
 }
-int worker(std::string_view readyText, std::string_view stopText) {
-    std::uintptr_t readyValue{}, stopValue{};
-    if (std::from_chars(readyText.data(), readyText.data() + readyText.size(), readyValue).ec != std::errc{} ||
-        std::from_chars(stopText.data(), stopText.data() + stopText.size(), stopValue).ec != std::errc{})
+NativeHandle eventHandle(std::string_view value) {
+    std::uintptr_t address{};
+    const auto end = value.data() + value.size();
+    const auto parsed = std::from_chars(value.data(), end, address);
+    if (parsed.ec != std::errc{} || parsed.ptr != end)
+        return {};
+    return ownHandle(reinterpret_cast<HANDLE>(address));
+}
+int worker(const char* readyText, const char* stopText, const char* runText) {
+    auto ready = eventHandle(readyText), stop = eventHandle(stopText);
+    auto run = runText ? eventHandle(runText) : NativeHandle{};
+    if (!ready || !stop || (runText && !run))
         return 2;
-    auto ready = ownHandle(reinterpret_cast<HANDLE>(readyValue)), stop = ownHandle(reinterpret_cast<HANDLE>(stopValue));
     constexpr std::size_t bytes = 32 * 1024 * 1024;
-    auto* memory =
-        static_cast<volatile unsigned char*>(VirtualAlloc(nullptr, bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
-    if (!memory)
-        return 2;
-    for (std::size_t i = 0; i < bytes; i += 4096)
-        memory[i] = 1;
-    SetEvent(ready.get());
-    const auto deadline = GetTickCount64() + 10000;
-    while (WaitForSingleObject(stop.get(), 0) == WAIT_TIMEOUT && GetTickCount64() < deadline)
+    for (;;) {
+        if (run) {
+            SetEvent(ready.get());
+            const HANDLE events[]{stop.get(), run.get()};
+            if (WaitForMultipleObjects(2, events, FALSE, 5000) != WAIT_OBJECT_0 + 1)
+                return 0;
+        }
+        auto* memory = static_cast<volatile unsigned char*>(
+            VirtualAlloc(nullptr, bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+        if (!memory)
+            return 2;
         for (std::size_t i = 0; i < bytes; i += 4096)
-            memory[i] = static_cast<unsigned char>(memory[i] + 1);
-    VirtualFree(const_cast<unsigned char*>(memory), 0, MEM_RELEASE);
-    return 0;
+            memory[i] = 1;
+        SetEvent(ready.get());
+        const auto deadline = GetTickCount64() + 10000;
+        while (WaitForSingleObject(stop.get(), 0) == WAIT_TIMEOUT && GetTickCount64() < deadline &&
+               (!run || WaitForSingleObject(run.get(), 0) == WAIT_OBJECT_0))
+            for (std::size_t i = 0; i < bytes; i += 4096)
+                memory[i] = static_cast<unsigned char>(memory[i] + 1);
+        VirtualFree(const_cast<unsigned char*>(memory), 0, MEM_RELEASE);
+        if (!run || GetTickCount64() >= deadline)
+            return 0;
+    }
 }
 struct Fixture {
-    NativeHandle process, stop;
+    NativeHandle process, stop, ready, run;
+    DWORD pid{};
+    bool launch(bool alternate = false) {
+        SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+        ready = ownHandle(CreateEventW(&security, FALSE, FALSE, nullptr));
+        stop = ownHandle(CreateEventW(&security, TRUE, FALSE, nullptr));
+        if (alternate)
+            run = ownHandle(CreateEventW(&security, TRUE, FALSE, nullptr));
+        std::array<wchar_t, 32768> path;
+        const auto length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+        if (!ready || !stop || (alternate && !run) || !length || length == path.size())
+            return false;
+        auto command = L"\"" + std::wstring(path.data(), length) + L"\" --fixture";
+        for (auto handle : {ready.get(), stop.get(), run.get()})
+            if (handle)
+                command += L" " + std::to_wstring(reinterpret_cast<std::uintptr_t>(handle));
+        STARTUPINFOW startup{};
+        startup.cb = sizeof(startup);
+        PROCESS_INFORMATION child{};
+        if (!CreateProcessW(path.data(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr,
+                            &startup, &child))
+            return false;
+        process = ownHandle(child.hProcess);
+        const auto thread = ownHandle(child.hThread);
+        pid = child.dwProcessId;
+        return WaitForSingleObject(ready.get(), 5000) == WAIT_OBJECT_0;
+    }
+    bool activate(bool active) {
+        return (active ? SetEvent(run.get()) : ResetEvent(run.get())) &&
+               WaitForSingleObject(ready.get(), 5000) == WAIT_OBJECT_0;
+    }
     ~Fixture() {
         if (process) {
             SetEvent(stop.get());
@@ -277,33 +326,66 @@ bool checkDelayedPaths() {
            history.metadata(next).executable == "C:/second/sample.exe" && history.metadata(last).executable.empty() &&
            !std::isfinite(history.at(450ms)->samples.front().cpuCores);
 }
+bool checkLifetimeEdges() {
+    ProcessObservation task;
+    task.key = {17, 100};
+    task.command = "sample.exe";
+    task.cpuTicks = 4000000;
+    task.residentBytes = 5000;
+    task.laneBoundary = LaneBoundary::root;
+    AttributionCapture capture(10000000, 8, ProcessGrouping::explicitBoundaries);
+    AttributionInput input{std::span(&task, 1), {.processScan = true, .source = WorkloadCounterSource::windows}};
+    input.period = 100ms;
+    capture.observe(0ms, 0ms, input);
+    const auto& history = capture.history();
+    if (std::isfinite(history.frame(0).samples.front().cpuCores))
+        return false;
+    // A previous process exits and its PID is reused in the same interval.
+    const ProcessExit final{task.key, 4250000};
+    input.exits = std::span(&final, 1);
+    task.key.started = 200;
+    task.cpuTicks = 500000;
+    task.cpuFromBirth = true;
+    capture.observe(100ms, 100ms, input);
+    WorkloadHistory saved;
+    history.publishTo(saved);
+    const auto* edge = saved.at(50ms);
+    if (!edge || edge->liveSamples().size() != 1 || edge->samples.size() != 2 ||
+        saved.metadata(edge->samples.back().subject).process != final.key ||
+        saved.metadata(edge->samples.front().subject).process != task.key || edge->samples.front().cpuCores != .5 ||
+        edge->samples.back().cpuCores != .25 || std::isfinite(edge->samples.back().residentBytes))
+        return false;
+    // Stale final counters cannot add work to another lifetime or bridge a suspend.
+    task.cpuFromBirth = false;
+    capture.observe(200ms, 200ms, input);
+    if (history.at(150ms)->samples.size() != 1 || history.at(150ms)->samples.front().cpuCores != 0)
+        return false;
+    ProcessExit last{task.key, 499999};
+    input.exits = std::span(&last, 1);
+    input.processes = {};
+    capture.observe(300ms, 300ms, input);
+    if (!history.at(250ms)->samples.empty())
+        return false;
+    input.processes = std::span(&task, 1);
+    capture.observe(400ms, 400ms, input);
+    last.cpuTicks = 1000000;
+    input.processes = {};
+    capture.observe(500ms, 400ms, input);
+    return !history.at(450ms) && history.frame(history.frameCount() - 1).samples.empty();
+}
 bool checkProcesses(windows::ProcessReader reader) {
     Fixture fixture;
-    SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
-    auto ready = ownHandle(CreateEventW(&security, TRUE, FALSE, nullptr));
-    fixture.stop = ownHandle(CreateEventW(&security, TRUE, FALSE, nullptr));
-    std::array<wchar_t, 32768> path;
-    const auto length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
-    if (!ready || !fixture.stop || !length || length == path.size())
-        return false;
-    auto command = L"\"" + std::wstring(path.data(), length) + L"\" --fixture " +
-                   std::to_wstring(reinterpret_cast<std::uintptr_t>(ready.get())) + L" " +
-                   std::to_wstring(reinterpret_cast<std::uintptr_t>(fixture.stop.get()));
-    STARTUPINFOW startup{};
-    startup.cb = sizeof(startup);
-    PROCESS_INFORMATION process{};
-    if (!CreateProcessW(path.data(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr,
-                        &startup, &process))
-        return false;
-    fixture.process = ownHandle(process.hProcess);
-    const auto thread = ownHandle(process.hThread);
-    if (WaitForSingleObject(ready.get(), 5000) != WAIT_OBJECT_0)
-        return false;
     windows::ProcessScan scan(reader);
     const bool snapshot = reader == windows::ProcessReader::snapshot;
+    if (!scan.sample() || scan.coverage().retainedHandles ||
+        std::ranges::any_of(scan.processes(), &ProcessObservation::cpuFromBirth))
+        return false;
+    Sleep(20);
+    if (!fixture.launch())
+        return false;
     if (!scan.sample() || scan.coverage().snapshot != snapshot)
         return false;
-    const auto* child = find(scan, process.dwProcessId);
+    const auto* child = find(scan, fixture.pid);
     FILETIME created{}, exited{}, kernel{}, user{};
     if (!child || !GetProcessTimes(fixture.process.get(), &created, &exited, &kernel, &user) ||
         child->key.started != ticks(created) || child->cpuTicks > ticks(kernel) + ticks(user) ||
@@ -313,7 +395,8 @@ bool checkProcesses(windows::ProcessReader reader) {
         return false;
     const auto key = child->key;
     const auto cpu = child->cpuTicks;
-    if (std::ranges::contains(scan.discoveries(), key) != snapshot)
+    if (std::ranges::contains(scan.discoveries(), key) != snapshot || child->cpuFromBirth != snapshot ||
+        scan.coverage().retainedHandles > windows::ProcessScan::exitLimit)
         return false;
     ProcessObservation pathResult;
     windows::detail::readProcessPath(key, pathResult);
@@ -328,7 +411,7 @@ bool checkProcesses(windows::ProcessReader reader) {
     capture.observe(0ms, 0ms, input);
     Sleep(150);
     if (!scan.sample() || !(child = find(scan, key.pid)) || child->key != key || child->cpuTicks <= cpu ||
-        std::ranges::contains(scan.discoveries(), key))
+        std::ranges::contains(scan.discoveries(), key) || child->cpuFromBirth)
         return false;
     input.processes = scan.processes();
     input.coverage = scan.coverage().work;
@@ -378,16 +461,83 @@ bool checkProcesses(windows::ProcessReader reader) {
         "Native processes: %zu/%u, missed=%u, omitted=%u, missing working sets=%u, stable allocation checks=%u\n",
         scan.processes().size(), coverage.discovered, coverage.work.missedProcesses, coverage.work.omitted,
         coverage.work.missingTaskMemory, stableChecks);
+    Sleep(30);
     SetEvent(fixture.stop.get());
-    if (WaitForSingleObject(fixture.process.get(), 5000) != WAIT_OBJECT_0 || !scan.sample() || find(scan, key.pid))
+    if (WaitForSingleObject(fixture.process.get(), 5000) != WAIT_OBJECT_0 || !scan.sample() || find(scan, key.pid) ||
+        !GetProcessTimes(fixture.process.get(), &created, &exited, &kernel, &user))
         return false;
+    const auto exits = scan.exits();
+    const auto last = std::ranges::find(exits, key, &ProcessExit::key);
+    if (!snapshot)
+        return last == exits.end();
+    return last != exits.end() && last->cpuTicks == ticks(kernel) + ticks(user) && scan.sample() &&
+           !std::ranges::contains(scan.exits(), key, &ProcessExit::key);
+}
+// Opt-in native trial. Check the actual capture intervals without imposing a timing threshold on CI.
+bool checkBursts() {
+    std::array<Fixture, 2> workers;
+    if (!workers[0].launch(true) || !workers[1].launch(true))
+        return false;
+    windows::ProcessScan scan(windows::ProcessReader::snapshot);
+    AttributionCapture capture(10000000, 32, ProcessGrouping::explicitBoundaries);
+    windows::CaptureClock clock;
+    const auto observe = [&] {
+        const auto before = clock.now();
+        if (!scan.sample() || !scan.coverage().snapshot)
+            return false;
+        const auto after = clock.now();
+        AttributionInput input{scan.processes(), scan.coverage().work};
+        input.period = 100ms;
+        capture.observe(before.boot + (after.boot - before.boot) / 2, before.awake + (after.awake - before.awake) / 2,
+                        input);
+        return true;
+    };
+    const auto& history = capture.history();
+    const auto start = std::chrono::steady_clock::now();
+    if (!observe())
+        return false;
+    SubjectRef job;
+    for (const auto& sample : history.frame(0).samples) {
+        const auto& meta = history.metadata(sample.subject);
+        if (meta.process.pid == GetCurrentProcessId())
+            job = history.metadata(meta.lane).ref;
+    }
+    if (!history.contains(job))
+        return false;
+    HoverContributors hover;
+    constexpr unsigned count = 20;
+    const auto winner = [&](const WorkFrame& frame, Resource resource, DWORD pid) {
+        const auto& list = hover.prepare(history, frame, {resource, job});
+        if (!list.count)
+            return false;
+        const auto& meta = history.metadata(list.ranked[0].subject.slot);
+        return meta.process.pid == pid && meta.parentPid == GetCurrentProcessId() && meta.lane == job.slot;
+    };
+    for (unsigned i = 0; i <= count; ++i) {
+        auto& worker = workers[i % 2];
+        if (i < count && !worker.activate(true))
+            return false;
+        std::this_thread::sleep_until(start + (i + 1) * 100ms);
+        if (!observe() || (i < count && !worker.activate(false)))
+            return false;
+        const auto& frame = history.frame(i + 1);
+        // CPU is the delta ending at this scan. Resident bytes are the gauge
+        // observed at the beginning of the next retained interval.
+        if (frame.begin == frame.end || (i < count && !winner(frame, Resource::cpu, worker.pid)) ||
+            (i && !winner(frame, Resource::memory, workers[(i - 1) % 2].pid)))
+            return false;
+        std::printf("begin_ms=%lld end_ms=%lld cpu_pid=%lu resident_pid=%lu\n", frame.begin.count(), frame.end.count(),
+                    i < count ? worker.pid : 0ul, i ? workers[(i - 1) % 2].pid : 0ul);
+    }
     return true;
 }
 } // namespace
 int main(int argc, char** argv) {
-    if (argc == 4 && std::string_view(argv[1]) == "--fixture")
-        return worker(argv[2], argv[3]);
-    if (!checkJobs() || !checkDelayedPaths()) {
+    if ((argc == 4 || argc == 5) && std::string_view(argv[1]) == "--fixture")
+        return worker(argv[2], argv[3], argc == 5 ? argv[4] : nullptr);
+    if (argc == 2 && std::string_view(argv[1]) == "--bursts")
+        return checkBursts() ? 0 : 1;
+    if (!checkJobs() || !checkDelayedPaths() || !checkLifetimeEdges()) {
         std::fputs("Windows job grouping or retained ancestry failed\n", stderr);
         return 1;
     }

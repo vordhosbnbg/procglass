@@ -180,13 +180,34 @@ void AttributionCapture::processSamples(const AttributionInput& input, double se
             ioRates(sample, prev->io, p.io, seconds);
             if (prev->resident && p.residentBytes)
                 sample.residentBytes = static_cast<double>(*prev->resident);
-        } else if (scheduler && seconds > 0 && cpu) {
-            // A complete event snapshot carries every accumulated lifetime until after its exit.
-            // An absent key in the previous complete snapshot had no accumulated runtime yet.
+        } else if ((scheduler || p.cpuFromBirth) && seconds > 0 && ticks > 0 && cpu) {
+            // A complete scheduler stream or an independently bracketed birth proves
+            // this lifetime had no accumulated CPU at the previous observation.
             sample.cpuCores = static_cast<double>(*cpu) / ticks / seconds;
         }
         history_.record(sample);
         currentProcesses_.push_back({p.key, ref, p.cgroupId, cpu, p.io, p.residentBytes});
+    }
+    if (seconds > 0 && ticks > 0 && !input.exits.empty()) {
+        // A final handle supplies CPU work over the full scan interval, including
+        // zero work after exit. It cannot supply a working set or bracket a GPU client.
+        auto& coverage = history_.coverage();
+        const auto room = WorkloadHistory::samplesPerFrame - currentProcesses_.size();
+        for (const auto& exit : input.exits) {
+            const auto prior = std::ranges::lower_bound(previousProcesses_, exit.key, {}, &ProcessState::key);
+            if (prior == previousProcesses_.end() || prior->key != exit.key || !history_.contains(prior->ref) ||
+                std::ranges::binary_search(currentProcesses_, exit.key, {}, &ProcessState::key))
+                continue;
+            const auto cpu = rate(prior->cpu, exit.cpuTicks, seconds) / ticks;
+            if (!std::isfinite(cpu))
+                continue;
+            if (coverage.exitedProcesses == room) {
+                ++coverage.omitted;
+                continue;
+            }
+            history_.record(WorkSample{prior->ref.slot, cpu});
+            ++coverage.exitedProcesses;
+        }
     }
     previousProcesses_.swap(currentProcesses_);
 }
@@ -291,11 +312,12 @@ void AttributionCapture::observeClients(Resource resource, std::size_t device, M
         before = nullptr;
     const auto find = [&](const WorkFrame& frame, unsigned pid) -> SubjectSlot {
         const auto key = [&](const WorkSample& sample) { return history_.metadata(sample.subject).process.pid; };
-        const auto client = std::ranges::lower_bound(frame.samples, pid, {}, key);
-        if (client == frame.samples.end() || key(*client) != pid)
+        const auto live = frame.liveSamples();
+        const auto client = std::ranges::lower_bound(live, pid, {}, key);
+        if (client == live.end() || key(*client) != pid)
             return noSubject;
         const auto next = client + 1;
-        return next != frame.samples.end() && key(*next) == pid ? noSubject : client->subject;
+        return next != live.end() && key(*next) == pid ? noSubject : client->subject;
     };
     clientValues_.clear();
     for (const auto& client : clients) {
@@ -453,6 +475,7 @@ void AttributionCapture::observe(Milliseconds boot, Milliseconds awake, const At
                             continuous(elapsed, awake - awake_, input.period);
     history_.beginFrame(contiguous ? boot_ : boot, boot);
     history_.coverage() = input.coverage;
+    history_.coverage().exitedProcesses = 0;
     if (input.processes.size() > ProcessObservation::limit)
         history_.coverage().omitted += input.processes.size() - ProcessObservation::limit;
     if (history_.retiredSubjects() != retiredAtPrune_) {

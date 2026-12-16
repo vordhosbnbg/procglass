@@ -4,6 +4,7 @@
 #include "collect/windows/ProcessSnapshot.hpp"
 
 #include <psapi.h>
+#include <realtimeapiset.h>
 #include <tlhelp32.h>
 
 #include <algorithm>
@@ -15,6 +16,22 @@ namespace procglass::windows {
 namespace {
 std::uint64_t ticks(FILETIME value) {
     return (std::uint64_t{value.dwHighDateTime} << 32) | value.dwLowDateTime;
+}
+struct Stamp {
+    std::uint64_t wall{}, boot{};
+};
+Stamp timestamp() {
+    FILETIME wall{};
+    ULONGLONG boot{};
+    GetSystemTimePreciseAsFileTime(&wall);
+    QueryInterruptTimePrecise(&boot);
+    return {ticks(wall), boot};
+}
+bool stableClock(Stamp begin, Stamp end) {
+    if (!begin.wall || end.wall < begin.wall || end.boot < begin.boot)
+        return false;
+    const auto wall = end.wall - begin.wall, boot = end.boot - begin.boot;
+    return std::max(wall, boot) - std::min(wall, boot) <= 20000; // 2 ms
 }
 bool launcher(const std::string& name) {
     constexpr const char* names[]{
@@ -71,6 +88,15 @@ struct ProcessScan::State {
     detail::ProcessSnapshot systemSnapshot;
     std::array<detail::SnapshotProcess, limit> records;
     std::array<ProcessKey, limit> discoveries;
+    struct Retained {
+        ProcessKey key;
+        detail::NativeHandle handle;
+        std::uint64_t since{};
+    };
+    std::array<Retained, exitLimit> retained;
+    std::array<ProcessExit, exitLimit> exits;
+    unsigned exitCount{};
+    Stamp lastQuery;
     std::size_t count{}, newCount{};
     ProcessCoverage coverage;
     explicit State(ProcessReader reader) : reader(reader) {
@@ -90,6 +116,7 @@ struct ProcessScan::State {
             current.emplace_back();
         auto& out = current[count++];
         out.key = key;
+        out.cpuFromBirth = false;
         const auto it = std::ranges::lower_bound(old, key, {}, &ProcessObservation::key);
         if (it != old.end() && it->key == key) {
             out.parent = it->parent;
@@ -110,10 +137,73 @@ struct ProcessScan::State {
         if (previous.size() < count)
             previous.resize(count);
     }
+    void collectExits(Stamp before, bool continuous) {
+        const auto live = std::span(current).first(count);
+        for (auto& item : retained) {
+            if (!item.handle)
+                continue;
+            if (!continuous) {
+                item.handle.reset();
+                continue;
+            }
+            if (std::ranges::binary_search(live, item.key, {}, &ProcessObservation::key)) {
+                if (before.boot - item.since < 20000000) { // Only pin short workers for up to two seconds.
+                    ++coverage.retainedHandles;
+                    continue;
+                }
+            } else {
+                FILETIME created{}, exited{}, kernel{}, user{};
+                if (WaitForSingleObject(item.handle.get(), 0) == WAIT_OBJECT_0 &&
+                    GetProcessTimes(item.handle.get(), &created, &exited, &kernel, &user) &&
+                    ticks(created) == item.key.started && ticks(exited) >= lastQuery.wall &&
+                    ticks(exited) <= before.wall &&
+                    ticks(user) <= std::numeric_limits<std::uint64_t>::max() - ticks(kernel))
+                    exits[exitCount++] = {item.key, ticks(kernel) + ticks(user)};
+                else
+                    ++coverage.exitOmitted;
+            }
+            item.handle.reset();
+        }
+        std::ranges::sort(std::span(exits).first(exitCount), {}, &ProcessExit::key);
+        if (!continuous)
+            return;
+        auto slot = retained.begin();
+        unsigned attempts{};
+        for (const auto key : std::span(discoveries).first(newCount)) {
+            while (slot != retained.end() && slot->handle)
+                ++slot;
+            if (slot == retained.end() || attempts == exitLimit) {
+                ++coverage.exitOmitted;
+                continue;
+            }
+            ++attempts;
+            auto handle =
+                detail::ownHandle(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, key.pid));
+            if (!handle && GetLastError() == ERROR_ACCESS_DENIED)
+                ++coverage.exitDenied;
+            FILETIME created{}, exited{}, kernel{}, user{};
+            if (!handle || !GetProcessTimes(handle.get(), &created, &exited, &kernel, &user) ||
+                ticks(created) != key.started) {
+                ++coverage.exitOmitted;
+                continue;
+            }
+            *slot++ = {key, std::move(handle), before.boot};
+            ++coverage.retainedHandles;
+        }
+    }
     bool sampleSnapshot() {
+        const auto before = timestamp();
         const auto total = systemSnapshot.read(records);
-        if (!total)
+        const auto after = timestamp();
+        coverage.queryBegin = before.wall;
+        coverage.queryEnd = after.wall;
+        if (!total) {
+            lastQuery = {};
+            for (auto& item : retained)
+                item.handle.reset();
             return false;
+        }
+        const bool continuous = stableClock(lastQuery, before) && stableClock(before, after);
         const auto old = beginScan();
         coverage.snapshot = true;
         coverage.discovered = *total;
@@ -126,6 +216,8 @@ struct ProcessScan::State {
             out.residentBytes = record.workingSet;
             if (!out.laneBoundary) {
                 discoveries[newCount++] = record.key;
+                out.cpuFromBirth =
+                    continuous && record.key.started > lastQuery.wall && record.key.started < before.wall;
                 out.parent = record.parent;
                 if (!record.image.empty()) {
                     // The basename is already part of this snapshot. No per-PID name queries.
@@ -138,6 +230,8 @@ struct ProcessScan::State {
                 ++coverage.work.unlabeledTasks;
         }
         finishScan();
+        collectExits(before, continuous);
+        lastQuery = after;
         return true;
     }
     std::span<const Entry> readParents() {
@@ -196,10 +290,14 @@ ProcessCoverage ProcessScan::coverage() const {
 std::span<const ProcessKey> ProcessScan::discoveries() const {
     return std::span(state_->discoveries).first(state_->newCount);
 }
+std::span<const ProcessExit> ProcessScan::exits() const {
+    return std::span(state_->exits).first(state_->exitCount);
+}
 bool ProcessScan::sample() {
     auto& state = *state_;
     state.coverage = {};
     state.newCount = 0;
+    state.exitCount = 0;
     if (state.reader == ProcessReader::snapshot && state.sampleSnapshot())
         return true;
     auto& coverage = state.coverage;

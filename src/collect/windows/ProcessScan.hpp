@@ -14,11 +14,14 @@ struct ProcessCoverage {
     WorkCoverage work{.source = WorkloadCounterSource::windows};
     unsigned discovered{}, accessDenied{};
     bool enumerationTruncated{}, snapshot{};
+    std::uint64_t queryBegin{}, queryEnd{}; // FILETIME brackets for lifetime checks, never rate denominators.
+    unsigned retainedHandles{}, exitDenied{}, exitOmitted{};
 };
 enum class ProcessReader { handles, snapshot };
 class ProcessScan {
   public:
     static constexpr unsigned limit = ProcessObservation::limit;
+    static constexpr unsigned exitLimit = 64;
     explicit ProcessScan(ProcessReader reader = ProcessReader::handles);
     ~ProcessScan();
     ProcessScan(const ProcessScan&) = delete;
@@ -27,6 +30,7 @@ class ProcessScan {
     // Borrowed until the next sample; callers must publish owned capture data.
     [[nodiscard]] std::span<const ProcessObservation> processes() const;
     [[nodiscard]] std::span<const ProcessKey> discoveries() const;
+    [[nodiscard]] std::span<const ProcessExit> exits() const;
     [[nodiscard]] ProcessCoverage coverage() const;
 
   private:

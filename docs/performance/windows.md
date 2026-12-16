@@ -51,6 +51,25 @@ On 2026-12-16, the 0.16.25 recorder used the same paired 20-worker trial and six
 
 All 752 scans used snapshots. No listed process was missed or denied for CPU and working set. Path access is independent. The build workers consumed 8,671.9 and 9,265.6 CPU ms. At 100 ms, two-scan deltas recovered 7,187.5 and 7,531.2 ms. At 500 ms they recovered 3,171.9 and 2,468.8 ms. Results depend on the phase of a worker relative to the deadlines. Missing workers and the two edges of each lifetime remain unmeasured. The additional process coverage also pushes this host past the 256-row reservation into 512 rows per frame. Private commit before publication was 89.75–90.23 MiB at 100 ms and 42.35–42.95 MiB at 500 ms.
 
+### CPU at process start and exit
+
+On 2026-12-16, 0.16.26 repeated the paired Windows 11 Pro x64 build 26200 trials with `windows-clang-headless-release`. These runs include a first CPU delta only for a lifetime that began between two observed snapshots. After discovery the recorder holds at most 64 limited-query handles for short workers. A final delta requires a matching lifetime, a signaled handle and an exit between the preceding and current queries. Timing uses the full elapsed scan interval. A missed lifetime contributes no measured CPU.
+
+| Workload | Period | Found and usable / 20 | Final readings | CPU recovered | Scan p50 / p95 ms | CPU ms/s | Published MiB |
+| --- | ---: | --- | --- | --- | --- | ---: | ---: |
+| Workers | 500 ms | 12, 12 | 12, 12 | 83.0%, 83.9% | 2 / 3, 2 / 2 | 26.5, 5.1 | 47.75, 44.52 |
+| Workers | 100 ms | 19, 19 | 19, 19 | 99.3%, 99.3% | 2 / 3, 2 / 3 | 33.6, 31.0 | 110.73, 110.62 |
+| Workers and build | 500 ms | 14, 13 | 13, 13 | 90.9%, 87.4% | 3 / 4, 3 / 6 | 7.0, 11.7 | 47.69, 47.78 |
+| Workers and build | 100 ms | 18, 18 | 18, 17 | 98.7%, 98.6% | 3 / 4, 3 / 4 | 51.5, 36.7 | 110.91, 110.75 |
+
+During the two fresh builds, original handles measured 9,281.2 and 9,156.2 ms of worker CPU. The 100 ms recorder recovered 9,156.2 and 9,031.3 ms. The 500 ms recorder recovered 8,437.5 and 8,000.0 ms. Every scan used the snapshot and no CPU or working-set queries were denied. Compared with 0.16.25 the new reader recovered more CPU at both periods. The observed 100 ms private commit after publication fell from about 151 to 111 MiB. Rounding reservations to multiples of 64 rows avoids doubling 3,001 frames at 257 processes but can require more growth steps on larger desktops.
+
+**Separate instrumented repetitions** Add `--diagnose` as the last argument to the cadence script, using a fresh build directory per trial. Each worker's original creation and exit times were compared with the FILETIME brackets around every snapshot. At 100 ms exactly one worker per standalone run and two per build ran wholly between scans. At 500 ms those counts were seven and eight alone, six and seven with builds. There were no other missed workers. The two build trials recovered 97.7% and 98.5% at 100 ms and 88.5% and 88.9% at 500 ms.
+
+Both periods peaked at 256 process handles at scan boundaries, including 21 held for exits. Among all desktop lifetimes, exit-handle access was denied zero and two times at 100 ms and zero and one time at 500 ms. Including denials, six and six exit lookups were omitted at 100 ms and two and two at 500 ms. Ordinary C++ allocation calls across the probe between its fourth and last scans were 3,354 and 3,371 at 100 ms and 860 and 868 at 500 ms. This includes new identities, path lookups and capacity growth during churn. It excludes publication and does not establish zero warmed allocations for a stable recorder. The process-scan fixture checks stable allocations separately.
+
+**Alternating workers** Run `procglass_windows_process_test.exe --bursts` from the Release build directory. Two child processes took turns touching 32 MiB for 20 successive deadlines. The captured job ranked the expected worker first on 20/20 CPU intervals and 20/20 working-set observations. The first run's intervals lasted 99–105 ms. The CPU delta ends at the observation and the working-set gauge starts there. The final scan closes the last gauge interval. The test checks each child's PID, recorded parent and job.
+
 ### Five-minute recording and tray activation
 
 Windows Clang Release, 2026-12-15. Both samplers ran simultaneously during desktop builds and tests. The recorder ran for 302 seconds before the first full publication. Both kept 300,000 ms of CPU, low-memory and disk queue coverage. Ready-thread coverage was 299,710 ms at the default cadence and 300,000 ms in fast mode. The last ready-thread measurement can precede the hardware endpoint.
