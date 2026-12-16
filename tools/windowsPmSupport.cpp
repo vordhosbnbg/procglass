@@ -1,6 +1,9 @@
-// Standalone Windows SDK diagnostic. Only --sample and --stream reserve device counters.
+// Standalone Windows SDK diagnostic. Only explicit live modes reserve device counters.
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
+#include "collect/windows/GpuSampler.hpp"
+#include "collect/windows/NvidiaPm.hpp"
+#include "collect/windows/WddmClients.hpp"
 #include <cuda.h>
 #include <cupti_activity.h>
 #include <cupti_pmsampling.h>
@@ -48,9 +51,63 @@ bool anchor(const char* label, std::uint64_t& time) {
 }
 
 using Names = std::array<const char*, 2>;
+// The optional history check resolves the same LUID as the Windows
+// recorder. Raw sampling remains available on unqualified adapters.
+struct HistoryCheck {
+    procglass::windows::CaptureClock clock;
+    std::optional<procglass::windows::detail::NvidiaPm> mapper;
+    procglass::HardwareHistory history{3001}, reader{3001};
+    std::size_t slot{}, mapped{};
+    bool select(CUdevice device, std::string_view name, std::uint64_t luid, unsigned mask) {
+        int sms{}, busWidth{}, memory{};
+        if (name != "NVIDIA GeForce RTX 3080 Ti" || mask != 1 ||
+            cuDeviceGetAttribute(&sms, CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT, device) != CUDA_SUCCESS ||
+            cuDeviceGetAttribute(&busWidth, CU_DEVICE_ATTRIBUTE_GLOBAL_MEMORY_BUS_WIDTH, device) != CUDA_SUCCESS ||
+            cuDeviceGetAttribute(&memory, CU_DEVICE_ATTRIBUTE_MEMORY_CLOCK_RATE, device) != CUDA_SUCCESS || sms != 80 ||
+            busWidth != 384 || memory != 9'501'000)
+            return false;
+        std::vector<procglass::GpuAdapter> catalog;
+        procglass::windows::GpuSampler gpu(catalog);
+        procglass::windows::WddmClients clients(gpu);
+        const auto& ids = clients.adapters();
+        const auto where = std::ranges::find(ids, luid);
+        if (where == ids.end() || std::ranges::count(ids, luid) != 1)
+            return false;
+        slot = static_cast<std::size_t>(where - ids.begin());
+        std::printf("history_slot=%zu instructions_s=%.0f bytes_s=%.0f\n", slot,
+                    procglass::windows::detail::NvidiaPm::instructionsPerSecond,
+                    procglass::windows::detail::NvidiaPm::bytesPerSecond);
+        return true;
+    }
+    void start(std::uint64_t ns) {
+        const auto anchor = clock.now();
+        mapper.emplace(anchor, ns);
+        std::printf("origin_ms=%lld anchor_ns=%llu\n", anchor.boot.count(), ns);
+    }
+    bool observe(std::uint64_t ns, procglass::windows::detail::PmReading reading) {
+        using namespace procglass;
+        using namespace std::chrono_literals;
+        const auto now = clock.now();
+        const auto mappedRow = mapper->accept(now, ns, reading);
+        if (!mappedRow)
+            return false;
+        const auto& row = *mappedRow;
+        history.observeGpuCounters(slot, std::span(&row, 1));
+        history.discardBefore(now.boot - 5min);
+        history.publishTrayTo(reader);
+        if (reader.valueAt(Metric::gpuExecution, row.begin, slot) != row.execution ||
+            reader.valueAt(Metric::gpuBandwidth, row.begin, slot) != row.bandwidth)
+            return false;
+        std::printf("mapped=%zu start_ms=%lld end_ms=%lld clock_ms=%lld execution=%.17g bandwidth=%.17g\n", ++mapped,
+                    row.begin.count(), row.end.count(), now.boot.count(), row.execution, row.bandwidth);
+        return true;
+    }
+};
+
 struct Sampling {
     bool enabled{};
     int streamSeconds{};
+    HistoryCheck* history{};
 };
 
 std::uint64_t cpuTime() {
@@ -67,6 +124,7 @@ struct Decoder {
     CUpti_PmSampling_CounterDataImage_Initialize_Params& image;
     std::size_t capacity;
     std::uint64_t started;
+    HistoryCheck* history;
     std::size_t cursor{}, total{}, resets{};
     std::uint64_t previous{};
 
@@ -163,12 +221,12 @@ struct Decoder {
                     "qpc_first=%lld delivered_ns=%llu qpc_last=%lld\n",
                     total, start, end, values[0], values[1], first, now, last);
         previous = end;
-        return true;
+        return !history || history->observe(now, {start, end, values[0], values[1]});
     }
 };
 
 bool collect(CUpti_Profiler_Host_Object* host, CUpti_PmSampling_Object* session, Names names,
-             const CUpti_Profiler_Host_GetConfigImage_Params& image, int streamSeconds) {
+             const CUpti_Profiler_Host_GetConfigImage_Params& image, Sampling live) {
     CUpti_PmSampling_SetConfig_Params config{};
     config.structSize = CUpti_PmSampling_SetConfig_Params_STRUCT_SIZE;
     config.pPmSamplingObject = session;
@@ -208,7 +266,10 @@ bool collect(CUpti_Profiler_Host_Object* host, CUpti_PmSampling_Object* session,
         return false;
     const auto cpu = cpuTime();
     bool ok = anchor("started", started) && started >= before;
-    Decoder decoder{host, names, init, size.maxSamples, started};
+    Decoder decoder{host, names, init, size.maxSamples, started, live.history};
+    if (ok && live.history)
+        live.history->start(started);
+    const auto streamSeconds = live.streamSeconds;
     const auto seconds = streamSeconds ? streamSeconds : 6;
     if (streamSeconds) {
         std::printf("stream_seconds=%d counter_bytes=%zu capacity=%u\n", seconds, size.counterDataSize,
@@ -242,13 +303,13 @@ bool collect(CUpti_Profiler_Host_Object* host, CUpti_PmSampling_Object* session,
 }
 
 bool sampleDevice(std::size_t ordinal, CUpti_Profiler_Host_Object* host, Names names,
-                  const CUpti_Profiler_Host_GetConfigImage_Params& image, int streamSeconds) {
+                  const CUpti_Profiler_Host_GetConfigImage_Params& image, Sampling live) {
     CUpti_PmSampling_Enable_Params enable{};
     enable.structSize = CUpti_PmSampling_Enable_Params_STRUCT_SIZE;
     enable.deviceIndex = ordinal;
     if (!report("enable", cuptiPmSamplingEnable(&enable)))
         return false;
-    const auto ok = collect(host, enable.pPmSamplingObject, names, image, streamSeconds);
+    const auto ok = collect(host, enable.pPmSamplingObject, names, image, live);
     CUpti_PmSampling_Disable_Params disable{};
     disable.structSize = CUpti_PmSampling_Disable_Params_STRUCT_SIZE;
     disable.pPmSamplingObject = enable.pPmSamplingObject;
@@ -303,8 +364,7 @@ bool buildConfig(CUpti_Profiler_Host_Object* host, std::size_t ordinal, Sampling
     if (!report("passes", cuptiProfilerHostGetNumOfPasses(&passes)))
         return false;
     std::printf("config_bytes=%zu passes=%zu device_scope=%d\n", size.configImageSize, passes.numOfPasses, deviceWide);
-    return deviceWide && passes.numOfPasses == 1 &&
-           (!live.enabled || sampleDevice(ordinal, host, names, image, live.streamSeconds));
+    return deviceWide && passes.numOfPasses == 1 && (!live.enabled || sampleDevice(ordinal, host, names, image, live));
 }
 
 bool checkMetrics(std::size_t ordinal, const std::uint8_t* availability, Sampling live) {
@@ -360,9 +420,13 @@ bool query(CUdevice device, std::size_t ordinal, bool metrics, Sampling live) {
 
 int main(int argc, char** argv) {
     const bool metrics = argc == 2 && std::string_view(argv[1]) == "--metrics";
-    const bool streaming = argc == 4 && std::string_view(argv[1]) == "--stream";
+    const bool history = argc == 4 && std::string_view(argv[1]) == "--history";
+    const bool streaming = history || (argc == 4 && std::string_view(argv[1]) == "--stream");
     const bool live = streaming || (argc == 3 && std::string_view(argv[1]) == "--sample");
     Sampling sampling{live};
+    std::optional<HistoryCheck> check;
+    if (history)
+        sampling.history = &check.emplace();
     if (streaming) {
         const std::string_view duration(argv[3]);
         const auto end = duration.data() + duration.size();
@@ -408,6 +472,10 @@ int main(int argc, char** argv) {
             LARGE_INTEGER hz{};
             if (cuDeviceGetLuid(reinterpret_cast<char*>(&luid), &mask, device) != CUDA_SUCCESS || !luid || !mask ||
                 (mask & (mask - 1)) || !QueryPerformanceFrequency(&hz)) {
+                available = false;
+                break;
+            }
+            if (check && !check->select(device, name, luid, mask)) {
                 available = false;
                 break;
             }

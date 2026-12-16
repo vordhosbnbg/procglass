@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(ProcGlass VERSION 0.17.2 LANGUAGES C CXX)
+project(ProcGlass VERSION 0.17.3 LANGUAGES C CXX)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 option(PROCGLASS_BUILD_APP "Build the executable and its desktop dependencies" ON)
@@ -317,7 +317,7 @@ if(BUILD_TESTING)
 
             # The opt-in permission check uses the host's CUDA and CUPTI SDKs.
             add_executable(procglass_windows_pm_support EXCLUDE_FROM_ALL tools/windowsPmSupport.cpp)
-            target_link_libraries(procglass_windows_pm_support PRIVATE cuda cupti)
+            target_link_libraries(procglass_windows_pm_support PRIVATE procglass_windows cuda cupti)
             configureProcGlassTarget(procglass_windows_pm_support)
         endif()
         add_executable(procglass_windows_process_probe EXCLUDE_FROM_ALL tools/windowsProcessProbe.cpp)

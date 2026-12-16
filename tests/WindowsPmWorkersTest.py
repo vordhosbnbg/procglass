@@ -120,5 +120,33 @@ class WindowsPmStreamTest(unittest.TestCase):
             self.replay("\n".join(line for line in self.stream.splitlines() if not line.startswith("sample=97 ")))
 
 
+class WindowsPmHistoryTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with ZipFile(root / "docs/performance/windows-nvidia-history-0.17.3.zip") as logs:
+            cls.long = logs.read("history.log").decode()
+            cls.workers = json.loads(logs.read("history.json"))
+            cls.short = logs.read("calibration.log").decode()
+
+    def testMappedWindows(self):
+        with redirect_stdout(StringIO()):
+            groups = compare(self.long, self.workers)
+            self.assertEqual(len(checkSamples(self.short)[2]), 119)
+        self.assertEqual(sum(map(len, groups.values())), 40)
+        rows = records(self.long, "mapped")
+        self.assertEqual(len(rows), 3049)
+        self.assertEqual({int(r["end_ms"]) - int(r["start_ms"]) for r in rows}, {99, 100})
+        self.assertTrue(all(a["end_ms"] == b["start_ms"] for a, b in zip(rows, rows[1:])))
+
+    def testIncorrectProjection(self):
+        first = records(self.short, "mapped")[0]
+        for field in ("execution", "bandwidth", "clock_ms", "start_ms", "end_ms"):
+            old = field + "=" + first[field]
+            with self.subTest(field=field), redirect_stdout(StringIO()), self.assertRaises(ValueError):
+                checkSamples(self.short.replace(" " + old, " " + field + "=-1", 1))
+        with redirect_stdout(StringIO()), self.assertRaises(ValueError):
+            checkSamples(self.short.replace("history_slot=0", "history_slot=16"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -6,6 +6,7 @@
 #include "collect/windows/CpuSampler.hpp"
 #include "collect/windows/GpuSampler.hpp"
 #include "collect/windows/IoSampler.hpp"
+#include "collect/windows/NvidiaPm.hpp"
 #include <winsock2.h>
 #include <ws2ipdef.h>
 
@@ -209,6 +210,83 @@ bool checkBusyDelivery() {
     driver.finish({2100ms, 1200ms}, epoch + 2500000); // UTC changed during query
     return !driver.cursor() && driver.readings().empty();
 }
+bool checkPmHistory() {
+    using namespace procglass;
+    using namespace std::chrono_literals;
+    using windows::detail::NvidiaPm;
+    using windows::detail::PmReading;
+    constexpr std::uint64_t base = 62'100'000'000'000;
+    constexpr std::uint64_t period = 99'997'720;
+    constexpr auto reading = [](unsigned n) {
+        return PmReading{base + n * period, base + (n + 1) * period, n % 2 ? 26'877'100'032. : 0., 4'294'967'296.};
+    };
+    constexpr auto origin = windows::ClockReading{17ms, 11ms};
+    NvidiaPm pm(origin, base);
+    HardwareHistory producer(3001), reader(3001);
+    bool valid = true;
+    for (unsigned n = 1; n <= 3100; ++n) {
+        const auto raw = reading(n);
+        const auto elapsed = Milliseconds{static_cast<Milliseconds::rep>((raw.endNs - base) / 1'000'000)} + 25ms;
+        const auto sample = pm.accept({origin.boot + elapsed, origin.awake + elapsed}, raw.endNs + 25'000'000, raw);
+        if (!sample) {
+            countAllocations = false;
+            return false;
+        }
+        producer.observeGpuCounters(1, std::span(&*sample, 1));
+        if (n == 1 || n == 3000) {
+            producer.publishTrayTo(reader);
+            if (n == 1) {
+                allocations = 0;
+                countAllocations = true;
+            }
+        }
+        valid &= sample->end <= origin.boot + elapsed;
+        valid &= std::abs(sample->bandwidth - raw.bytes * 1e9 / period / NvidiaPm::bytesPerSecond) < 1e-12;
+        valid &= producer.valueAt(Metric::gpuExecution, sample->begin, 1) == sample->execution;
+        valid &= !std::isfinite(producer.valueAt(Metric::gpuExecution, sample->begin, 0));
+        if (n == 3000)
+            valid &= sample->end == 300110ms && allocations == 0;
+    }
+    countAllocations = false;
+    const auto first = reader.valueAt(Metric::gpuExecution, 120ms, 1);
+    if (!valid || allocations || !(first > 0) || std::isfinite(producer.valueAt(Metric::gpuExecution, 120ms, 1)) ||
+        reader.valueAt(Metric::gpuExecution, 220ms, 1) != 0 ||
+        std::isfinite(reader.valueAt(Metric::gpuExecution, 300120ms, 1)))
+        return false;
+    NvidiaPm batch(origin, base);
+    const auto now = windows::ClockReading{1017ms, 1011ms};
+    const auto delivered = base + 1'000'000'000;
+    auto bad = reading(4);
+    bad.beginNs -= period;
+    if (!batch.accept(now, delivered, reading(1)) || batch.accept(now, delivered, reading(1)) ||
+        !batch.accept(now, delivered, reading(3)) || batch.accept(now, delivered, bad) ||
+        batch.accept(now, delivered, reading(10)))
+        return false;
+    bad = reading(4);
+    bad.bytes = noReading;
+    if (batch.accept(now, delivered, bad))
+        return false;
+    bad.bytes = -1;
+    if (batch.accept(now, delivered, bad))
+        return false;
+    bad.bytes = 0;
+    bad.instructions = NvidiaPm::instructionsPerSecond;
+    if (batch.accept(now, delivered, bad))
+        return false;
+    const auto next = batch.accept(now, delivered, reading(6));
+    if (!next || next->begin != 616ms || next->end != 716ms)
+        return false;
+    if (batch.accept({2017ms, 1011ms}, delivered + 1'000'000'000, reading(15)) ||
+        batch.accept({2117ms, 1111ms}, delivered + 1'100'000'000, reading(19)))
+        return false;
+    NvidiaPm changed(origin, base);
+    if (changed.accept(now, delivered + 4'000'000, reading(1)) || changed.accept(now, delivered, reading(2)))
+        return false;
+    NvidiaPm stopped(origin, base);
+    return stopped.accept(now, delivered, reading(1)).has_value() && !stopped.accept(now, delivered - 1, reading(2)) &&
+           !stopped.accept(now, delivered, reading(3));
+}
+
 bool checkGpu() {
     using namespace procglass;
     using namespace std::chrono_literals;
@@ -328,6 +406,6 @@ int main() {
         return 1;
     std::printf("Native CPU source=%u, online=%lu, logical width=%zu, warm allocations=%u\n",
                 static_cast<unsigned>(source), online, logical.size(), allocations.load());
-    if (!checkIo() || !checkBusyClock() || !checkBusyDelivery() || !checkGpu())
+    if (!checkIo() || !checkBusyClock() || !checkBusyDelivery() || !checkPmHistory() || !checkGpu())
         return 1;
 }

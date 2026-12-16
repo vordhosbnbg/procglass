@@ -82,6 +82,36 @@ def capture(worker, pm, output, full):
         json.dump(dict(luid=luid, hz=hz, pids=[a, b], origin=origin, rows=rows), file)
 
 
+def checkMapping(pm, samples, started):
+    history, = records(pm, "history_slot")
+    clock, = records(pm, "origin_ms")
+    origin, anchor = int(clock["origin_ms"]), int(clock["anchor_ns"])
+    peaks = int(history["instructions_s"]), int(history["bytes_s"])
+    device, = records(pm, "luid")
+    if (peaks != (21_504_000_000_000, 912_096_000_000) or not 0 <= int(history["history_slot"]) < 16
+            or int(device["node_mask"]) != 1 or "name=NVIDIA GeForce RTX 3080 Ti " not in pm
+            or origin < 0 or anchor != started):
+        raise ValueError("Invalid history configuration")
+
+    def relative(stamp):
+        return origin + (int(stamp) - anchor) // 1_000_000
+
+    last = origin
+    for sample, row in zip(samples, records(pm, "mapped"), strict=True):
+        begin, end, now = int(row["start_ms"]), int(row["end_ms"]), int(row["clock_ms"])
+        if (row["mapped"] != sample["sample"] or not last <= begin < end <= now
+                or (begin, end) != (relative(sample["begin_ns"]), relative(sample["end_ns"]))
+                or abs(relative(sample["delivered_ns"]) - now) > 2):
+            raise ValueError("Incorrect history window")
+        last = end
+        duration = int(sample["end_ns"]) - int(sample["begin_ns"])
+        for raw, fraction, reference in zip(("instructions", "bytes"), ("execution", "bandwidth"), peaks):
+            expected = float(sample[raw]) * 1e9 / (duration * reference)
+            value = float(row[fraction])
+            if not 0 <= value <= 1 or not math.isclose(value, expected, rel_tol=1e-12):
+                raise ValueError("Incorrect history value")
+
+
 def checkSamples(pm):
     device, = records(pm, "luid")
     before, start, stop = records(pm, "clock")
@@ -157,6 +187,8 @@ def checkSamples(pm):
         print(f"p50/p95/p99/max_ms={latency} over_100ms={sum(d > 100_000_000 for d in delays)} "
               f"gaps={sum(s > 0 for s in offsets)} overlaps={sum(s < 0 for s in offsets)} "
               f"min/max_ns={min(offsets)}/{max(offsets)} cpu_ms_s={int(counts['cpu_100ns']) * 1e5 / (end - begin):.3f}")
+    if any(records(pm, key) for key in ("history_slot", "mapped", "origin_ms")):
+        checkMapping(pm, samples, begin)
     return device, start, samples
 
 
