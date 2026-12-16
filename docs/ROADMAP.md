@@ -4,29 +4,9 @@ Updated 2026-12-16. The Linux and Windows desktops record synchronized CPU, RAM,
 
 Stable IDs survive reordering. **Pending** items describe the implementation path. **Exploration** items preserve a question, its prerequisites, and the evidence needed to adopt a solution. Move an item to **In progress** when work begins and to **Done** after its acceptance checks pass. Record the date, preset, checks run, and outstanding platform limits. Keep long results in a linked report when needed. Run `python3 tools/checkRoadmap.py` after moving or adding items.
 
-**Windows** [Five-minute attribution](#r-090--deliver-and-benchmark-continuous-100-ms-windows-monitoring) is complete in 0.17.0 with one-second engine estimates. [NVIDIA history](#r-092--show-precise-windows-nvidia-history-with-independent-contributors) is complete in 0.18.0 for a local MSVC build with CUPTI and a qualified RTX 3080 Ti. R-093 and R-094 track wider hardware coverage and finer GPU attribution.
+**Windows** [Five-minute attribution](#r-090--deliver-and-benchmark-continuous-100-ms-windows-monitoring) is complete in 0.17.0 with one-second engine estimates. [NVIDIA history](#r-092--show-precise-windows-nvidia-history-with-independent-contributors) is complete in 0.18.0 for a local MSVC build with CUPTI and a qualified RTX 3080 Ti. [R-095](#r-095--investigate-direct-windows-nvidia-counters-without-cupti) adds a private direct driver build for the same board in 0.18.7. R-093 and R-094 track wider hardware coverage and finer GPU attribution.
 
 ## In progress
-
-### R-095 · Investigate direct Windows NVIDIA counters without CUPTI
-
-**Depends on** R-091 and R-092. **Area** Optional device-wide NVIDIA history.
-
-Can a Windows build with only the installed driver maintain the two 100 ms device counters? First demonstrate permission checks and a reversible profiling lease without CUPTI or NVPerf. Before integration, qualify configuration and mapping ownership on the exact board and driver, cleanup on failure, overflow and sleep recovery, all 3,000 scheduled intervals, R-005 costs and fallback. Keep R-094 process attribution separate.
-
-**2026-12-16 · 0.18.1.** On Windows 11 x64 build 26200, RTX 3080 Ti and driver 616.64, offline decoding matched both CUPTI totals for 118/118 usable intervals. Independent D3D12 mapping differed by at most 40,287 ns over 120 boundaries. Live acquisition still used elevated CUPTI. Ordinary counter access was denied. Windows Clang headless Debug and Release and MSVC headless Release each passed 26/26. Python passed 53/53 including five packet tests. [Evidence, replay and remaining checks](performance/windows-nvidia-direct.md)
-
-**2026-12-16 · 0.18.2.** [Direct profiling lease](performance/windows-nvidia-direct.md#direct-lease-experiment) verified on the same board and driver without CUDA, CUPTI or NVPerf. MSVC Release reproduced ordinary denial, partial cleanup, elevated binding, exclusion of a second process and successful reacquisition. MSVC headless Debug and Release passed 27/27 each. Buffer ownership, live counts, recovery, five-minute qualification and costs remain open.
-
-**2026-12-16 · 0.18.3.** [Direct sampling and replay](performance/windows-nvidia-direct.md#direct-six-second-captures) succeeded with a private board-specific profile prepared from the reference diagnostic. MSVC Release and Debug each acquired 60 GPU triggers independently of CUPTI and NVPerf at runtime. All 118 complete intervals measured 100 ms and all 80 worker commands fit. Headless MSVC Debug and Release passed 27/27 each, Windows Clang Debug and Release 26/26 each and Python 55/55. Five-minute delivery, overflow and sleep recovery, costs and desktop fallback remain open.
-
-**2026-12-16 · 0.18.4.** [Five minutes through the direct driver](performance/windows-nvidia-direct.md#five-minutes-through-the-direct-driver) on the same board with MSVC Release yielded 3,000/3,000 consecutive 100 ms intervals after the baseline. Two ring wraps and one split trigger preserved all packets. Delivery through acknowledgement took 17.945 ms at p95 and 35.903 ms maximum. MSVC headless Debug and Release passed 27/27 each, Windows Clang headless Debug and Release 26/26 each, Python 56/56. The diagnostic remains separate from the desktop. Forced overflow, sleep recovery, R-005 costs and fallback integration remain open.
-
-**2026-12-16 · 0.18.5.** [Forced overflow](performance/windows-nvidia-direct.md#forced-overflow) was detected after withholding reads for 145 seconds. The shared WDDM driver code released the session and a new MSVC Release stream delivered 60/60 intervals. MSVC headless Debug and Release passed 27/27 each, Clang headless Debug and Release 26/26 each. Desktop recovery, fallback and costs remain open.
-
-**2026-12-16 · 0.18.6.** [Clocked packet decoding](performance/windows-nvidia-direct.md#mapping-triggers-to-history) passed 3,000 synthetic intervals with byte splits, clock drift and zero C++ allocations. MSVC headless Debug and Release passed 27/27 each, Clang headless Debug and Release 26/26 each. Native desktop integration and shared Linux validation remain open.
-
-**2026-12-16 · 0.18.7.** [Local desktop integration](performance/windows-nvidia-direct.md#desktop-build) passed ordinary denial, contention, toggle, isolated Vulkan reopen, 3,096 updates without reader skips and S3 with retained pins and fresh counters. The direct MSVC desktop passed 37/37 in both Debug and Release, direct MSVC headless Debug 27/27 and the CUPTI Release desktop 37/37. Standard Windows Clang desktop Debug passed 36/36, Release 37/37, MSVC package Release 37/37. The profile stays private and opt-in. R-005 costs and shared Linux validation remain open.
 
 **Implementation goal · Windows workload attribution and diagnostics (R-080 through R-084)**
 
@@ -169,6 +149,28 @@ R-064 covers the native Arch package. R-065 establishes the hosted Release build
 **Deferred 2026-12-16** On build 26200, [running times](performance/windows.md#wddm-command-counts) matched only 49/80 single-worker bursts. Keep the one-second WDDM estimate until a source passes. Device-wide NVIDIA counts cannot establish a process ranking.
 
 ## Done
+
+### R-095 · Investigate direct Windows NVIDIA counters without CUPTI
+
+**Depends on** R-091 and R-092. **Area** Optional device-wide NVIDIA history.
+
+Establish whether the installed Windows driver can maintain two 100 ms device counters without a CUPTI or NVPerf runtime. Verify permission checks, reversible ownership, partial failure, overflow and sleep recovery, 3,000 scheduled intervals, desktop fallback and R-005 costs. Keep R-094 process attribution separate.
+
+**Completed 2026-12-16 · 0.18.7.** The [private MSVC desktop](performance/windows-nvidia-direct.md#desktop-build) works on the original RTX 3080 Ti with driver 616.64 on Windows 11 x64 build 26200. It requires the pinned profile prepared on that board and driver permission. The [five-minute reopen test](performance/windows-nvidia-direct.md#native-checks) restored execution, bandwidth, busy time and process history at the selected point. The [R-005 trial](performance/windows-nvidia-direct.md#desktop-costs) covered all six modes and both process cadences. Leave profiling disabled by default. The ordinary packages and independent one-second WDDM process estimates are unchanged. Standard Windows checks and both Linux Clang configurations [passed in CI](https://github.com/vordhosbnbg/procglass/actions/runs/49845902560).
+
+**2026-12-16 · 0.18.1.** On Windows 11 x64 build 26200, RTX 3080 Ti and driver 616.64, offline decoding matched both CUPTI totals for 118/118 usable intervals. Independent D3D12 mapping differed by at most 40,287 ns over 120 boundaries. Live acquisition still used elevated CUPTI. Ordinary counter access was denied. Windows Clang headless Debug and Release and MSVC headless Release each passed 26/26. Python passed 53/53 including five packet tests. [Evidence, replay and remaining checks](performance/windows-nvidia-direct.md)
+
+**2026-12-16 · 0.18.2.** [Direct profiling lease](performance/windows-nvidia-direct.md#direct-lease-experiment) verified on the same board and driver without CUDA, CUPTI or NVPerf. MSVC Release reproduced ordinary denial, partial cleanup, elevated binding, exclusion of a second process and successful reacquisition. MSVC headless Debug and Release passed 27/27 each. Buffer ownership, live counts, recovery, five-minute qualification and costs remain open.
+
+**2026-12-16 · 0.18.3.** [Direct sampling and replay](performance/windows-nvidia-direct.md#direct-six-second-captures) succeeded with a private board-specific profile prepared from the reference diagnostic. MSVC Release and Debug each acquired 60 GPU triggers independently of CUPTI and NVPerf at runtime. All 118 complete intervals measured 100 ms and all 80 worker commands fit. Headless MSVC Debug and Release passed 27/27 each, Windows Clang Debug and Release 26/26 each and Python 55/55. Five-minute delivery, overflow and sleep recovery, costs and desktop fallback remain open.
+
+**2026-12-16 · 0.18.4.** [Five minutes through the direct driver](performance/windows-nvidia-direct.md#five-minutes-through-the-direct-driver) on the same board with MSVC Release yielded 3,000/3,000 consecutive 100 ms intervals after the baseline. Two ring wraps and one split trigger preserved all packets. Delivery through acknowledgement took 17.945 ms at p95 and 35.903 ms maximum. MSVC headless Debug and Release passed 27/27 each, Windows Clang headless Debug and Release 26/26 each, Python 56/56. The diagnostic remains separate from the desktop. Forced overflow, sleep recovery, R-005 costs and fallback integration remain open.
+
+**2026-12-16 · 0.18.5.** [Forced overflow](performance/windows-nvidia-direct.md#forced-overflow) was detected after withholding reads for 145 seconds. The shared WDDM driver code released the session and a new MSVC Release stream delivered 60/60 intervals. MSVC headless Debug and Release passed 27/27 each, Clang headless Debug and Release 26/26 each. Desktop recovery, fallback and costs remain open.
+
+**2026-12-16 · 0.18.6.** [Clocked packet decoding](performance/windows-nvidia-direct.md#mapping-triggers-to-history) passed 3,000 synthetic intervals with byte splits, clock drift and zero C++ allocations. MSVC headless Debug and Release passed 27/27 each, Clang headless Debug and Release 26/26 each. Native desktop integration and shared Linux validation remain open.
+
+**2026-12-16 · 0.18.7.** [Local desktop integration](performance/windows-nvidia-direct.md#desktop-build) passed ordinary denial, contention, toggle, isolated Vulkan reopen, 3,096 updates without reader skips and S3 with retained pins and fresh counters. The direct MSVC desktop passed 37/37 in both Debug and Release, direct MSVC headless Debug 27/27 and the CUPTI Release desktop 37/37. Standard Windows Clang desktop Debug passed 36/36, Release 37/37, MSVC package Release 37/37. The profile stays private and opt-in. See the [subsequent R-005 measurements](performance/windows-nvidia-direct.md#desktop-costs) and CI results above.
 
 **Completed group · Windows NVIDIA history (R-091 and R-092) · 2026-12-16 · 0.18.0**
 

@@ -171,12 +171,69 @@ Exit any existing instance from the tray first. Select one supported GPU chart. 
 
 * In the direct MSVC Release build, the [recorder test](../../tests/WindowsRecorderTest.cpp) with `--require-nvidia-fallback` completed 46 scans in four seconds both under an ordinary token and as an elevated contender. No counter intervals appeared. With access, `--require-nvidia` produced 34 and 37 updates across two sessions. A live module snapshot of the active recorder contained D3D12 and NVML and no CUDA, CUPTI or NVPerf DLL.
 * `--nvidia-five-minutes` ran with 100 ms process scans. Over 310 seconds the reader observed 3,096 updates with no skips, 3,001 retained pairs and an unchanged one-interval tray copy. A second session added 36 updates after a toggle. Retention uses elapsed time, so the interval straddling the cutoff can be present.
-* The [private Vulkan probe](../../tools/windowsScrubProbe.cpp) simulates shell notifications without changing saved preferences. At 500 ms process cadence, `smoke --nvidia` restored the 754 ms pin with both counters measured. Busy time was still in its independent startup gap.
+* The [private Vulkan probe](../../tools/windowsScrubProbe.cpp) simulates shell notifications without changing saved preferences. At 500 ms process cadence, `smoke --nvidia` restored the 754 ms pin with both counters measured. Busy time was still in its independent startup gap. At 100 ms, `reopen-fast --nvidia` ran for 310.101 seconds, including a hide and reopen. It retained 300,000 ms of CPU coverage. At the restored 21.749 s pin, slot zero showed 0.147% execution, 1.094% DRAM bandwidth and 28% busy with hardware and process history available. A module snapshot during this desktop run contained Vulkan, D3D12 and NVML, with no CUDA, CUPTI or NVPerf DLL.
+* The 0.18.7 C++ decoder replayed the local 8,930,976-byte [sustained stream](#five-minutes-through-the-direct-driver) after verifying its archived SHA-256. A separate test harness supplied bytes acknowledged by each recorded D3D12 pair, starting at the last pair before profiling. Across 9,191 drains, including two with partial records, all 3,000 pairs of counts and both millisecond edges matched the independent Python decoder and clock mapping. This was an offline comparison using the recorded clock cadence.
+* The direct MSVC desktop passed 37/37 CTests in Debug and Release. The separate CUPTI Release desktop passed 37/37. Windows Clang desktop Debug passed 36/36 and Release 37/37. The MSVC package preset passed 37/37. [CI for the integration commit](https://github.com/vordhosbnbg/procglass/actions/runs/49845902560) passed both Linux Clang configurations, Windows MSVC Debug and Release, the older network fallback, package checks and fresh-runner installation.
 * The [sleep observer](../../tools/windowsSleepProbe.cpp) ran with `--observe-nvidia` using the [temporary plan and wake timer](windows.md#sleep-and-automatic-resume). Windows reported S3 from 16:21:42.337 to 16:22:17.315 UTC on 2026-12-16, with zero hibernation reads and writes. The machine woke before the timer deadline. The source was unknown. The timer was cleared, the original plan restored and the temporary plan removed. The observer measured 29,658 ms suspended. After trimming the edges, both 27,766 ms gaps were empty, and both pre-sleep pins survived. The direct 100 ms recorder resumed all 14 sources and the ordinary 500 ms control all 12. The second session was active at 10 and 26 seconds after resume, with both old and fresh intervals readable.
 
-## Next decision
+## Desktop costs
 
-Measure the opt-in desktop against R-005 with the same build and profiling off. The tested board and driver are the entire supported scope of this experiment.
+2026-12-16 · R-005 · 0.18.7 (`5028000`) · Windows 11 Pro x64 build 26200, Core i7-5820K, RTX 3080 Ti, NVIDIA 616.64. One pass with the local MSVC Release desktop, five minutes of retention and 100 ms hardware deadlines. [Measurements, native checks and timestamps](windows-nvidia-direct-costs-0.18.7.zip) include CPU time, memory, recorder timer expirations, process scans, GPU batches and overruns, frame submissions, busiest WDDM engine and a separate board power log. Columns give **off / on** for the same executable with profiling access.
+
+The [cost driver](../../tools/windowsCosts.py) ran the absent control once. In each active mode it ran both process periods, profiling first at 500 ms and last at 100 ms. The probes ran elevated on an isolated desktop with simulated shell notifications. The ordinary workload and power observer ran separately. Each active run warmed up for 12 seconds. Hidden mode first showed a rendered window for three seconds. Every profiled query required an active session. Eight idle seconds preceded a fresh eight-way Windows Clang headless Release build of `procglass_windows` and `procglass_presentation`. The final mixed window followed two seconds of warm-up with 40 CPU, disk, loopback and GPU bursts alternating with 40 idle slots over eight seconds. The archive includes the mixed windows and sampler publication measurements. The control recorded 41.3 W idle and a 12.927 s build.
+
+**Keep direct profiling off by default.** At 500 ms, the unopened tray used 44.84 / 129.13 MiB private memory and 50.89 / 105.46 MiB working set. Board power was 34.83 / 41.53 W. At 100 ms the corresponding private memory was 79.58 / 165.43 MiB and power was 34.97 / 42.98 W. The visible and scrubbing trials sustained at least 119.6 frames/s rounded to one decimal place. In the 500 ms scrubbing trial the busiest WDDM engine rose from 5.9% to 23.5% during idle and from 9.1% to 24.4% during mixed work. The direct session adds a D3D12 device and queue alongside the mapped buffers and the driver’s own allocations. Closing the timeline stops frame submission. It does not release a requested profiling lease. Turn the switch off for that.
+
+Timer wakes count the recorder timer. Direct profiling schedules 20 extra drain deadlines each second. Total scheduler wakeups were unavailable. RSS is the working set. GPU % is the process’s busiest WDDM engine over observed time. A dash means no engine observation. Power is the median of one-second NVML samples between the two performance-counter timestamps. It includes other GPU clients. The 500 ms mixed sampler reading of 88.5 W and the 100 ms idle scrub reading of 63.8 W include other activity. The desktop baseline changed during testing, and short CPU windows can round down to zero in Windows process accounting. Treat differences as observations from individual pairs. The [earlier CUPTI results](windows.md#windows-nvidia-recording-costs) used different desktop conditions.
+
+### Idle
+
+| Mode | Process ms | CPU ms/s | RSS MiB | Private MiB | Timer wakes/s | Frames/s | GPU % | Board W |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Sampler | 500 | 17.6 / 13.6 | 46.0 / 101.3 | 43.0 / 126.9 | 10.0 / 10.0 | 0.0 / 0.0 | — / — | 40.3 / 43.8 |
+| Sampler | 100 | 58.4 / 74.1 | 58.5 / 114.6 | 76.8 / 162.6 | 10.2 / 10.4 | 0.0 / 0.0 | — / — | 39.6 / 45.6 |
+| Tray before open | 500 | 30.9 / 40.9 | 50.9 / 105.5 | 44.8 / 129.1 | 12.8 / 13.3 | 0.0 / 0.0 | — / — | 34.8 / 41.5 |
+| Tray before open | 100 | 61.7 / 52.6 | 64.5 / 119.1 | 79.6 / 165.4 | 12.7 / 13.3 | 0.0 / 0.0 | — / — | 35.0 / 43.0 |
+| Hidden | 500 | 3.9 / 0.0 | 108.5 / 161.6 | 95.7 / 187.4 | 13.8 / 13.8 | 0.0 / 0.0 | — / — | 47.4 / 42.3 |
+| Hidden | 100 | 40.5 / 59.8 | 137.9 / 188.6 | 166.9 / 256.8 | 12.6 / 13.6 | 0.0 / 0.0 | — / — | 39.3 / 41.7 |
+| Visible | 500 | 100.3 / 142.7 | 174.9 / 196.2 | 205.2 / 231.9 | 12.6 / 14.1 | 120.0 / 120.1 | 5.2 / 12.3 | 43.6 / 48.0 |
+| Visible | 100 | 127.3 / 148.5 | 201.4 / 222.8 | 274.9 / 301.2 | 11.9 / 10.9 | 120.0 / 120.1 | 5.6 / 11.1 | 45.7 / 48.4 |
+| Scrubbing | 500 | 150.5 / 152.4 | 175.5 / 197.0 | 205.8 / 232.5 | 12.2 / 13.5 | 120.0 / 120.0 | 5.9 / 23.5 | 44.9 / 48.7 |
+| Scrubbing | 100 | 135.0 / 148.5 | 202.0 / 223.9 | 275.7 / 301.9 | 12.0 / 11.7 | 120.0 / 120.0 | 4.5 / 5.6 | 42.7 / 63.8 |
+
+### Parallel build
+
+| Mode | Process ms | CPU ms/s | RSS MiB | Private MiB | Timer wakes/s | Frames/s | GPU % | Board W | Build s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Sampler | 500 | 11.3 / 24.2 | 46.1 / 102.1 | 43.0 / 127.5 | 10.1 / 10.0 | 0.0 / 0.0 | — / — | 40.1 / 44.0 | 12.38 / 12.22 |
+| Sampler | 100 | 60.2 / 78.5 | 69.0 / 115.8 | 85.0 / 162.8 | 10.0 / 10.5 | 0.0 / 0.0 | — / — | 39.8 / 43.7 | 12.96 / 12.34 |
+| Tray before open | 500 | 28.1 / 39.9 | 53.6 / 106.4 | 47.0 / 129.7 | 12.6 / 13.0 | 0.0 / 0.0 | — / — | 35.5 / 41.2 | 12.77 / 13.28 |
+| Tray before open | 100 | 72.1 / 61.5 | 75.2 / 129.8 | 87.9 / 173.5 | 11.2 / 11.7 | 0.0 / 0.0 | — / — | 35.5 / 42.1 | 12.91 / 13.18 |
+| Hidden | 500 | 13.5 / 3.8 | 109.3 / 162.5 | 95.8 / 188.2 | 12.5 / 12.6 | 0.0 / 0.0 | — / — | 39.3 / 42.0 | 12.67 / 12.48 |
+| Hidden | 100 | 60.6 / 57.3 | 146.8 / 198.4 | 172.3 / 263.1 | 11.6 / 11.4 | 0.0 / 0.0 | — / — | 38.9 / 41.4 | 13.38 / 13.04 |
+| Visible | 500 | 144.4 / 117.8 | 176.0 / 197.4 | 205.9 / 232.7 | 12.6 / 12.3 | 119.8 / 119.6 | 4.8 / 11.2 | 44.2 / 47.3 | 13.01 / 13.34 |
+| Visible | 100 | 136.0 / 133.8 | 204.3 / 225.6 | 275.4 / 301.6 | 11.3 / 11.5 | 120.0 / 120.0 | 5.4 / 10.1 | 43.6 / 48.1 | 13.04 / 13.10 |
+| Scrubbing | 500 | 119.3 / 158.6 | 176.7 / 198.0 | 206.4 / 232.9 | 12.4 / 12.7 | 120.0 / 120.0 | 5.7 / 21.3 | 45.1 / 48.1 | 13.07 / 13.87 |
+| Scrubbing | 100 | 210.4 / 165.8 | 204.5 / 226.3 | 275.6 / 301.8 | 12.0 / 11.4 | 120.0 / 120.0 | 4.6 / 6.9 | 42.8 / 48.1 | 12.97 / 13.03 |
+
+### Mixed work
+
+| Mode | Process ms | CPU ms/s | RSS MiB | Private MiB | Timer wakes/s | Frames/s | GPU % | Board W |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Sampler | 500 | 13.7 / 17.6 | 46.3 / 102.3 | 43.0 / 127.5 | 10.1 / 10.1 | 0.0 / 0.0 | — / — | 43.4 / 88.5 |
+| Sampler | 100 | 52.6 / 64.3 | 69.9 / 116.9 | 85.0 / 163.0 | 10.6 / 10.4 | 0.0 / 0.0 | — / — | 45.3 / 46.5 |
+| Tray before open | 500 | 30.9 / 31.2 | 53.7 / 106.5 | 47.0 / 129.7 | 13.1 / 13.0 | 0.0 / 0.0 | — / — | 35.7 / 44.4 |
+| Tray before open | 100 | 42.5 / 50.1 | 76.2 / 130.6 | 87.9 / 173.5 | 12.8 / 12.7 | 0.0 / 0.0 | — / — | 39.9 / 45.0 |
+| Hidden | 500 | 0.0 / 1.9 | 109.7 / 162.7 | 96.0 / 188.2 | 13.2 / 12.2 | 0.0 / 0.0 | — / — | 40.9 / 42.6 |
+| Hidden | 100 | 42.4 / 54.0 | 147.6 / 199.1 | 172.3 / 263.1 | 11.1 / 13.6 | 0.0 / 0.0 | — / — | 39.3 / 44.6 |
+| Visible | 500 | 79.2 / 79.1 | 176.5 / 197.9 | 205.9 / 232.8 | 11.9 / 13.7 | 120.0 / 120.0 | 4.3 / 14.5 | 45.4 / 48.7 |
+| Visible | 100 | 63.7 / 59.8 | 206.2 / 227.8 | 275.7 / 302.0 | 12.2 / 11.4 | 120.0 / 120.0 | 5.6 / 13.1 | 44.8 / 48.7 |
+| Scrubbing | 500 | 65.6 / 75.2 | 177.1 / 198.6 | 206.4 / 233.1 | 11.9 / 13.3 | 120.0 / 120.0 | 9.1 / 24.4 | 45.8 / 48.7 |
+| Scrubbing | 100 | 52.1 / 73.3 | 206.5 / 228.1 | 275.8 / 301.8 | 13.2 / 12.3 | 120.0 / 120.0 | 6.1 / 8.5 | 43.0 / 50.4 |
+
+## Scope
+
+Only the private build on this exact board, driver and Windows installation was qualified. Device removal, other hardware, driver updates and physical multi-adapter selection remain untested. This work does not change Windows process attribution, the standard desktop or release packages.
 
 ### Local evidence identifiers
 
