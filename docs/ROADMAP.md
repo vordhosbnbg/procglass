@@ -8,6 +8,16 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## In progress
 
+### R-087 · Attribute Windows network traffic by process every 100 ms
+
+**Depends on** R-085. **Area** Windows network counters.
+
+Probe `ProcessNetworkIoCounters` through [per-process queries](https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntqueryinformationprocess) on Windows 11 24H2 and later. Detect support at runtime. Measure the cost of querying live processes and reusing a bounded set of lifetime-checked handles. Track received and sent bytes across interfaces. Keep access denial, missing data and measured inactivity distinct.
+
+**Accept when** independent senders and receivers alternate 100 ms bursts over TCP and UDP, IPv4 and IPv6, loopback and remote links. Verify job, direction and timing against application logs. Compare payload, process bytes and interface octets under retransmission and simultaneous traffic on two adapters. Test process exit, PID reuse, denied queries and older builds. Preserve interface totals throughout.
+
+**Progress 2026-12-16 · 0.16.30** The [network query probe](performance/windows.md#windows-network-query-cost) on Windows 11 Pro x64 build 26200 returned the same number of readings with and without handle reuse. At 100 ms the median cost fell from 942 to 152 µs per scan, with 142 retained handles at peak. At 500 ms it fell from 975 to 160 µs with 148 handles. Windows Clang headless Debug, Release and MSVC headless Release each passed 25/25, including restricted handles, process exit, PID reuse, simulated older builds and three stable scans without allocations. Live tests on older systems, controlled network trials and recorder integration remain open.
+
 **Implementation goal · Windows workload attribution and diagnostics (R-080 through R-084)**
 
 After a spike on Windows 11 x64, a user can select the recorded interval, identify the responsible jobs and workers where the evidence allows, and see which activity the recorder could not attribute. Implement R-080 through R-084 in priority order. Keep ordinary monitoring usable without elevation, tracing or a background service. Follow the [platform capture decision](architecture/0004-platform-capture.md) and keep [Event Tracing for Windows (ETW) optional](architecture/0005-windows-optional-tracing.md).
@@ -137,14 +147,6 @@ R-064 covers the native Arch package. R-065 establishes the hosted Release build
 Record a burst in the tray, open the timeline minutes later and identify which job and worker were active in that tenth of a second. Target 10 Hz for hardware and contributors across CPU, RAM, disk, network, GPU and VRAM on Windows 11 x64. Keep ordinary collection usable without elevation, a service or [an armed trace](architecture/0005-windows-optional-tracing.md). R-082 adds device-specific I/O evidence. The optional NVIDIA work can proceed alongside this group.
 
 **What counts as 100 ms** Measure the source's observation window, deadline error and delay until the reading is queryable. Use actual elapsed time for rates. A buffered batch can qualify if it preserves distinct timestamped intervals. Repeated polls of a one-second average cannot. Keep slower sources at their measured resolution, show missing coverage and leave the corresponding 100 ms target open.
-
-### R-087 · Attribute Windows network traffic by process every 100 ms
-
-**Depends on** R-085. **Area** Windows network counters.
-
-Probe `ProcessNetworkIoCounters` through [per-process queries](https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntqueryinformationprocess) on Windows 11 24H2 and later. Detect support at runtime. Measure the cost of querying live processes and reusing a bounded set of lifetime-checked handles. Track received and sent bytes across interfaces. Keep access denial, missing data and measured inactivity distinct.
-
-**Accept when** independent senders and receivers alternate 100 ms bursts over TCP and UDP, IPv4 and IPv6, loopback and remote links. Verify job, direction and timing against application logs. Compare payload, process bytes and interface octets under retransmission and simultaneous traffic on two adapters. Test process exit, PID reuse, denied queries and older builds. Preserve interface totals throughout.
 
 ### R-088 · Measure GPU engine activity and dedicated memory at 100 ms
 

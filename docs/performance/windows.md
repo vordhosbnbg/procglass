@@ -138,6 +138,21 @@ On Windows 11 Pro x64 build 26200, `windows-clang-headless-release` 0.16.29 ran 
 
 The 80 observed intervals lasted 89–111 ms. At p50 / p95 / p99, scan start lagged its nominal deadline by 6.91 / 14.64 / 16.23 ms. The snapshot and capture update took 2.76 / 3.80 / 4.35 ms. The charges became queryable 77.04 / 88.51 / 91.82 ms after the operation finished. These nearest-rank percentiles measure capture before desktop publication. The probe checks the production snapshot, attribution and hover paths, with an independent fixture scheduler. The five-minute resident run belongs to R-090. No trace was armed.
 
+### Windows network query cost
+
+On Windows 11 Pro x64 build 26200, the [native information class and structure](https://github.com/winsiderss/systeminformer/blob/master/phnt/include/ntpsapi.h) matched a 16-byte pair of received and sent counters. The reader dynamically resolves [NtQueryInformationProcess](https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntqueryinformationprocess), checks for at least build 26100 and tests class 114 on its own process. It rejects errors and other return sizes. Successful zero readings indicate measured inactivity only after a valid baseline. The build check alone cannot establish support.
+
+On 2026-12-16, `windows-clang-headless-release` 0.16.30 ran `procglass_windows_network_probe.exe --measure 100` and `--measure 500` on an ordinary desktop. Each pair made 120 scans after warm-up, alternating query order on each shared process snapshot. Times exclude process discovery, capture and publication. CPU uses coarse thread times and is approximate.
+
+| Period | Handle policy | Readings | Denials | Successful opens | Peak retained | Query p50 / p95 / p99 (µs) | CPU (ms/s) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 ms | Reopen | 16,942 | 12,120 | 16,942 | 0 | 942 / 1,020 / 1,200 | 9.11 |
+| 100 ms | Reuse | 16,942 | 12,120 | 2 | 142 | 152 / 165 / 393 | 1.30 |
+| 500 ms | Reopen | 16,973 | 12,005 | 16,973 | 0 | 975 / 1,094 / 1,196 | 1.82 |
+| 500 ms | Reuse | 16,973 | 12,005 | 51 | 148 | 160 / 473 / 830 | 0.26 |
+
+Denials include repeat observations of protected processes. Reuse skipped 11,918 and 10,905 previously denied opens respectively. The cache retries after five seconds, checks PID and creation time, drops departed processes and rejects signaled handles. It retains up to 256 handles, using one temporary handle at a time above that limit. Two sorted entry buffers plus the output buffer reserve 192 KiB for 2,048 lifetimes on x64. No rights beyond limited query and synchronization are requested. These checks cover query cost. The process counters have no adapter identity.
+
 ### Optional trace qualification
 
 Build `procglass_windows_trace_probe` with a Windows testing preset. It is separate from the desktop and is never installed. `--self-test` launches one local 40 ms child and one short thread. It uses a fake controller and synthetic ETW records carrying the child's real process and thread IDs. Synthetic thread trials exercise reordered events, missing and duplicate boundaries, overlapping lifetimes, TID reuse, interval cutoffs and local overflow. No arguments or an unknown option prints usage and returns 2 without starting a trace.

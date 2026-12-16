@@ -4,6 +4,7 @@
 #include "collect/windows/CaptureClock.hpp"
 #include "collect/windows/NativeHandle.hpp"
 #include "collect/windows/NativeText.hpp"
+#include "collect/windows/NetworkScan.hpp"
 #include "collect/windows/ProcessScan.hpp"
 #include "collect/windows/ProcessSnapshot.hpp"
 #include "core/WorkloadTracks.hpp"
@@ -432,6 +433,10 @@ bool checkProcesses(windows::ProcessReader reader) {
     if (!found)
         return false;
 
+    windows::NetworkScan network;
+    const auto totals = network.read(scan.processes(), 150ms);
+    if (network.coverage().supported && !std::ranges::contains(totals, key, &windows::NetworkTotal::key))
+        return false;
     std::array<ProcessKey, windows::ProcessScan::limit> previousKeys{};
     unsigned stableChecks{};
     for (unsigned attempt = 0; attempt < 32 && stableChecks < 3; ++attempt) {
@@ -443,10 +448,15 @@ bool checkProcesses(windows::ProcessReader reader) {
         allocations = 0;
         countAllocations = true;
         const auto success = scan.sample();
+        const auto readings = network.read(scan.processes(), 250ms + attempt * 100ms);
         countAllocations = false;
         if (!success || scan.coverage().snapshot != snapshot)
             return false;
         const auto current = scan.processes();
+        const auto stats = network.coverage();
+        if (stats.retained > windows::NetworkScan::handleLimit ||
+            readings.size() + stats.denied + stats.missing != current.size())
+            return false;
         if (current.size() == oldSize && std::ranges::equal(std::span(previousKeys).first(oldSize), current, {},
                                                             std::identity{}, &ProcessObservation::key)) {
             if (allocations != 0) {
@@ -467,8 +477,9 @@ bool checkProcesses(windows::ProcessReader reader) {
         coverage.work.missingTaskMemory, stableChecks);
     Sleep(30);
     SetEvent(fixture.stop.get());
-    if (WaitForSingleObject(fixture.process.get(), 5000) != WAIT_OBJECT_0 || !scan.sample() || find(scan, key.pid) ||
-        !GetProcessTimes(fixture.process.get(), &created, &exited, &kernel, &user))
+    if (WaitForSingleObject(fixture.process.get(), 5000) != WAIT_OBJECT_0 ||
+        std::ranges::contains(network.read(scan.processes(), 4s), key, &windows::NetworkTotal::key) || !scan.sample() ||
+        find(scan, key.pid) || !GetProcessTimes(fixture.process.get(), &created, &exited, &kernel, &user))
         return false;
     const auto exits = scan.exits();
     const auto last = std::ranges::find(exits, key, &ProcessExit::key);
