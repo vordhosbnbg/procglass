@@ -105,6 +105,71 @@ On 2026-12-16 two Windows Clang Release 0.16.42 instances of `procglass_windows_
 
 A frame count is not a deadline count. A frame can be clipped at the retention boundary. Zero missed processes in the snapshot does not imply access to every per-process network counter.
 
+### Scheduled bursts over five minutes
+
+Windows 11 Pro x64 build 26200, RTX 3080 Ti driver 616.64, Windows Clang headless Release 0.16.46, 2026-12-16. Run the tests separately. Both keep the hardware interval at 100 ms. The Python controller uses two distinct job trees, a temporary 256 KiB direct-I/O file per worker, IPv4 TCP loopback and two D3D11 clients on the same adapter. No trace, elevation, system input, external network traffic or saved preferences are involved.
+
+```powershell
+cmake --build --preset windows-clang-headless-release --target procglass_windows_history_probe
+$probe = "build/windows-clang-headless-release/procglass_windows_history_probe.exe"
+python tools/windowsHistory.py $probe 100 build/history-fast.csv
+python tools/windowsHistory.py $probe 500 build/history-normal.csv
+python tools/windowsHistoryReport.py build/history-fast.csv 100
+python tools/windowsHistoryReport.py build/history-normal.csv 500
+```
+
+[Workload controller](../../tools/windowsHistory.py) · [Native reader and worker](../../tools/windowsHistoryProbe.cpp) · [Analysis](../../tools/windowsHistoryReport.py)
+
+After ten seconds of warm-up, each hardware publication starts the next burst. The jobs alternate every 100 ms. Each active worker touches 48 MiB, reads or writes 256 KiB and consumes about 32 ms of elapsed time. The job's TCP hub sends or receives 128 KiB to or from two peers. A separate worker allocates and clears a 64 MiB D3D11 texture. The idle job releases both allocations. Independent QPC stamps bracket these operations. The two jobs reverse direction every other pair. A final drain allows the last client observation to acquire a lifetime. This workload is synchronized to the recorder. It tests adjacent winners and does not estimate discovery of arbitrary bursts wholly between scans.
+
+The logs contain one line per received hardware publication. Missing deadlines count against the expected grid. Times ending in `_due` are scheduled capture milliseconds, `ready` is the time a reader owned its copy, and `qpc` and worker timestamps use the listed counter frequency. GPU timestamps use their own frequency. The hardware mask uses bits 0–4 for CPU, RAM, disk, interface and VRAM totals. The leader masks use bits 0–3 for the machine-wide winning job and expected worker on CPU, RAM, disk and network. Missing GPU rows use −1. A repeated observation is counted once. A late observation became queryable at or beyond the next deadline. Partial counts overlap timing categories. They include missing process reads, denied network queries, or omitted WDDM rows as applicable.
+
+[100 ms log](windows-mixed-100ms-0.16.46.csv.gz) · [500 ms log](windows-mixed-500ms-0.16.46.csv.gz). The report script also accepts the gzip files directly.
+
+#### Scheduled observations
+
+The last two columns give nearest-rank p50 / p95 / p99 in milliseconds from the scheduled deadline. Observation is the measurement timestamp for a point or the end of an interval. Delivery includes publication to a consumer. The hardware row applies separately to CPU, physical RAM, disk, interface and total VRAM. A working-set reading at the scan boundary applies to the interval beginning at that boundary, so its label in history arrives one process scan later.
+
+| Process target | Stream | On time | Late | Missed | Partial | Observation | Delivery |
+| --- | --- | ---: | ---: | ---: | ---: | --- | --- |
+| 100 ms | Hardware at 100 ms | 3,000 | 0 | 0 | 0 | 5 / 14 / 15 | 9 / 18 / 20 |
+| 100 ms | CPU and working sets, each | 3,000 | 0 | 0 | 0 | 7 / 16 / 18 | 9 / 18 / 20 |
+| 100 ms | Disk | 3,000 | 0 | 0 | 301 | 7 / 16 / 18 | 9 / 18 / 20 |
+| 100 ms | Network | 3,000 | 0 | 0 | 3,000 | 9 / 17 / 19 | 9 / 18 / 20 |
+| 100 ms | Dedicated memory | 0 | 3,000 | 0 | 0 | 9 / 17 / 19 | 109 / 118 / 120 |
+| 100 ms | Engine at one second | 300 | 0 | 0 | 300 | 11 / 20 / 21 | 109 / 117 / 119 |
+| 500 ms | Hardware at 100 ms | 3,000 | 0 | 0 | 0 | 6 / 14 / 15 | 7 / 16 / 20 |
+| 500 ms | CPU and working sets, each | 600 | 0 | 0 | 0 | 10 / 18 / 19 | 11 / 20 / 21 |
+| 500 ms | Disk | 600 | 0 | 0 | 84 | 10 / 18 / 19 | 11 / 20 / 21 |
+| 500 ms | Network | 600 | 0 | 0 | 600 | 11 / 19 / 20 | 11 / 20 / 21 |
+| 500 ms | Dedicated memory | 0 | 600 | 0 | 0 | 11 / 19 / 20 | 511 / 520 / 521 |
+| 500 ms | Engine at one second | 300 | 0 | 0 | 300 | 11 / 20 / 20 | 511 / 519 / 521 |
+
+At 100 ms the native reader saw 1,500 distinct completed device busy windows, covering 299,808 ms. At 500 ms the native reader saw 1,501 distinct completed device busy windows, covering 299,970 ms. Median duration was 200 ms. Neither engine activity nor device busy delivered 3,000 independent results. Every engine interval omitted at least one client row. Median denied network reads per scan were 99 at both cadences. A measured worker can have a valid result despite incomplete machine-wide coverage.
+
+#### Worker fidelity
+
+A 100 ms interval has one active job. At 500 ms, compare CPU time and both I/O directions with the sum of five logged bursts, and snapshots with the last active job. Grouped results cannot reconstruct the five individual winners. The global column requires both the job and the intended worker to rank first among all recorded applications. A larger unrelated process can lead in working-set bytes throughout the test. The controlled column compares only the two known workers. Disk and network additionally require exact counts by worker and direction. The GPU client list ranks individual processes on the selected adapter.
+
+| Target | Stream | Correct controlled results | Global job and worker first | Absolute error p50 / p95 / p99 | Completion to delivery ms p50 / p95 / p99 |
+| --- | --- | ---: | ---: | --- | --- |
+| 100 ms | CPU | 2,995/3,000 | 1,773 | 0 / 15.625 / 31.250 ms | 67.8 / 76.8 / 80.5 |
+| 100 ms | Working set | 3,000/3,000 | 0 | 0.008 / 0.012 / 0.012 MiB | 167.7 / 176.8 / 179.5 |
+| 100 ms | Disk | 3,000/3,000 | 2,938 | 0 / 0 / 0 B | 67.8 / 76.8 / 80.5 |
+| 100 ms | TCP hub | 3,000/3,000 | 2,999 | 0 / 0 / 0 B | 99.5 / 108.5 / 112.2 |
+| 100 ms | Dedicated memory | 3,000/3,000 | — | 0 / 0 / 0 MiB | 190.7 / 201.0 / 204.2 |
+| 500 ms | CPU | 577/600 | 335 | 15.625 / 46.875 / 62.500 ms | 272.9 / 470.1 / 476.4 |
+| 500 ms | Working set | 600/600 | 0 | 0.012 / 0.012 / 0.012 MiB | 572.9 / 581.3 / 586.0 |
+| 500 ms | Disk | 600/600 | 589 | 0 / 0 / 0 B | 272.9 / 470.1 / 476.4 |
+| 500 ms | TCP hub | 600/600 | 599 | 0 / 0 / 0 B | 304.6 / 501.8 / 508.2 |
+| 500 ms | Dedicated memory | 600/600 | — | 0 / 0 / 0 MiB | 596.6 / 605.3 / 610.8 |
+
+CPU error sums the absolute errors of the two pulse workers. The worker's own CPU measurement covers the timed pulse. The recorder also charges process work between pulses, including freeing pages. At 500 ms six independent CPU totals tied and 17 other intervals tied in the recorder. No unequal CPU winners reversed. Memory error compares the two observed processes' byte difference to the allocated size. Disk latency starts at the end of the pulse containing the file operation. The TCP figures cover the hub only. Each matching job has another 128 KiB in the opposite direction at its peers.
+
+At 100 ms all 3,000 bursts were bracketed by publications. The recorder tied the two workers on CPU five times, with no reversed winners. The last publication retained 3,000 process frames over 300,000 ms. After exit all 2,997 overlapping process frames agreed. Only 2,845 had comparable VRAM snapshots. Four more VRAM readings expired at the front between publications. Five-minute client retention under this load needs a larger budget. At 500 ms all 3,000 operations were bracketed by publications. The last publication retained 600 process frames over 300,000 ms. After exit, all 598 overlapping frames agreed, including 597 with dedicated memory and 598 overlapping an engine interval. The engine comparison counts overlapping process intervals, not distinct engine readings. The test compares the top three jobs, values and leaders plus retained worker lifetimes. It uses a fresh publication and a stalled reader. The isolated tray activation and Vulkan tests exercise different paths.
+
+The first 100 ms trial completed the burst log but failed the post-exit comparison without identifying a stream. The revised check reports the affected stream, looks up the original client observation by its own bounds and counts expired client prefixes separately from changed or missing interior readings. No conclusion about the first failure follows from a later successful run.
+
 ## Device attribution
 
 R-082 source check on Windows 11 x64, 2026-12-15. The local `typeperf -q` inventory included Process V2 I/O byte rates, physical disk rates and network interface counters. None of those counters identifies both a process lifetime and a physical disk or interface. The live monitor leaves the contributor lists unavailable.

@@ -100,13 +100,14 @@ int checkCadence(bool fast) {
     if (status.mode != WorkloadCaptureMode::windows || status.processIntervalMs != (fast ? 100 : 500))
         return 1;
 
+    windows::RecorderDeadlines due;
     CpuSnapshot held;
     WorkloadHistory heldWork;
     bool ready = false;
     const auto deadline = GetTickCount64() + 5000;
     while (GetTickCount64() < deadline) {
         if (WaitForSingleObject(recorder.notification(), 1000) != WAIT_OBJECT_0 ||
-            !recorder.readLatest(held, true, &heldWork))
+            !recorder.readLatest(held, true, &heldWork, false, &due))
             return 1;
         if (heldWork.frameCount() > 2 && held.end > 150ms) {
             const auto& frame = heldWork.frame(heldWork.frameCount() - 1);
@@ -121,6 +122,9 @@ int checkCadence(bool fast) {
         heldWork.frameCount(SubjectKind::cgroup))
         return 1;
 
+    if (due.hardware <= 0ms || due.processes <= 0ms || due.hardware % 100ms != 0ms ||
+        due.processes % windows::Recorder::processPeriod(fast) != 0ms)
+        return 1;
     const auto oldEnd = held.end;
     const auto captureAt = heldWork.frame(heldWork.frameCount() - 1).end - 1ms;
     const auto oldId = heldWork.publicationId();

@@ -9,6 +9,10 @@ namespace procglass::windows {
 struct ProcessCoverage;
 // Optional synchronous diagnostics on the recording thread. The observer may only borrow the scan.
 using ProcessObserver = void (*)(const ProcessCoverage&);
+// Scheduled times for diagnostics. Never use these in place of observations.
+struct RecorderDeadlines {
+    Milliseconds hardware{-1}, processes{-1};
+};
 struct RecorderStatistics {
     std::uint64_t timerWakes{}, scans{}, snapshots{}, missed{}, accessDenied{}, discovered{};
     std::array<unsigned, 64> scanMilliseconds{}; // Last bin includes longer scans.
@@ -39,7 +43,8 @@ class Recorder {
     void setFastWorkloads(bool fast);
     void setGraphLayout(const GraphLayout& layout);
     [[nodiscard]] bool readLatest(CpuSnapshot& destination, bool includeHardware = true,
-                                  WorkloadHistory* workloads = nullptr, bool includeTrayHardware = false);
+                                  WorkloadHistory* workloads = nullptr, bool includeTrayHardware = false,
+                                  RecorderDeadlines* deadlines = nullptr);
     // The callback sees a borrowed view for the duration of this synchronous call.
     void inspectWorkloads(void* context, void (*inspect)(void*, const WorkloadHistory&));
 

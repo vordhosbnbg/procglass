@@ -1,0 +1,150 @@
+"""Summarize a windowsHistory.py log without treating a repeated sample as fresh."""
+import argparse
+import csv
+import gzip
+from math import ceil, isfinite
+from pathlib import Path
+
+
+def quantiles(data):
+    values = sorted(data)
+    if not values:
+        return "-"
+    return "/".join(f"{values[ceil(p * len(values)) - 1]:.3f}" for p in (.5, .95, .99))
+
+
+def rows(path):
+    opener = gzip.open if path.suffix == ".gz" else open
+    with opener(path, "rt", newline="") as stream:
+        for line in csv.DictReader(stream):
+            # Keep the absolute D3D timestamps intact until their subtraction.
+            yield {name: value if name == "action" else int(value) if value.lstrip("-").isdigit() else float(value)
+                   for name, value in line.items()}
+
+
+def report(path, period, seconds):
+    first = 10000
+    last = first + seconds * 1000
+    schedule = range(first + period, last + 1, period)
+    hardware = {}
+    process = {}
+    delayed = {}
+    previous = None
+    for row in rows(path):
+        due = int(row["hardware_due"])
+        at = int(row["process_due"])
+        if due in hardware or due % 100 or at % period:
+            raise ValueError(f"Bad deadline {due}/{at}")
+        hardware[due] = row
+        if at not in process:
+            process[at] = row
+            if previous is not None:
+                delayed[previous] = row
+            previous = at
+    if not hardware or min(hardware) > first or max(hardware) < last + period:
+        raise ValueError("Incomplete recording")
+
+    def coverage(name, deadlines, series, cadence, observed, valid, partial):
+        samples = [(due, series[due]) for due in deadlines if due in series and valid(due, series[due])]
+        late = sum(row["ready"] >= due + cadence for due, row in samples)
+        partial_count = sum(bool(partial(r)) for _, r in samples)
+        print(f"{name:10s} scheduled={len(deadlines)} fresh={len(samples) - late} late={late} "
+              f"missed={len(deadlines) - len(samples)} partial={partial_count} "
+              f"offset_ms={quantiles(r[observed] - d for d, r in samples)} "
+              f"queryable_ms={quantiles(r['ready'] - d for d, r in samples)}")
+
+    hw = range(first + 100, last + 1, 100)
+    for bit, name in enumerate(("cpu", "ram", "disk", "network", "vram")):
+        coverage("hw_" + name, hw, hardware, 100, "hw_end",
+                 lambda d, r: int(r["hw_mask"]) & (1 << bit) and r["hw_begin"] < r["hw_end"],
+                 lambda r: False)
+    for name in ("cpu", "ram", "disk"):
+        coverage(name, schedule, process, period, "end",
+                 lambda d, r: r["end"] > r["begin"] and all(
+                     isfinite(r[k + job]) and r[k + job] >= 0
+                     for k in (["read", "write"] if name == "disk" else [name]) for job in "AB"),
+                 lambda r: r["missed"] or (name == "ram" and r["no_memory"]) or (name == "disk" and r["no_disk"]))
+    coverage("network", schedule, process, period, "net_end",
+             lambda d, r: r["net_end"] >= r["end"] and r["net_begin"] < r["net_end"] and r["measured"],
+             lambda r: r["denied"] + r["missing"])
+    coverage("vram", schedule, delayed, period, "vram_time",
+             lambda d, r: r["vram_ok"] and process[d]["end"] <= r["vram_time"] <= r["end"]
+             and r["vramA"] >= 0 and r["vramB"] >= 0, lambda r: r["vram_omitted"])
+    coverage("engine", range(first + 1000, last + 1, 1000), delayed, 1000, "engine_end",
+             lambda d, r: r["engine_ok"] and process[d]["end"] <= r["engine_end"] <= r["end"],
+             lambda r: r["engine_omitted"])
+    busy = {(r["busy_begin"], r["busy_end"]) for d, r in hardware.items() if first < r["busy_end"] <= last}
+    print(f"busy windows={len(busy)} duration_ms={quantiles(b-a for a, b in busy)} "
+          f"covered_ms={sum(b-max(first, a) for a,b in busy):.0f}")
+    print("network denied per observation", quantiles(r["denied"] for d, r in process.items() if d in schedule))
+
+    # Process memory is held from the left endpoint. VRAM is joined on the
+    # next scan. Both describe the state established by the last burst.
+    hits = dict.fromkeys(("cpu", "ram", "disk", "network", "vram"), 0)
+    leaders = dict.fromkeys(("cpu", "ram", "disk", "network"), 0)
+    error = {key: [] for key in hits}
+    latency = {key: [] for key in hits}
+    burst_count = brackets = cpu_ties = measured_ties = wrong = 0
+    for due in schedule:
+        group = [hardware[d] for d in range(due - period + 100, due + 1, 100) if d in hardware]
+        burst_count += len(group)
+        for event in group:
+            prior = hardware.get(int(event["hardware_due"]) - 100)
+            if prior and all(prior["qpc"] < event[a] < event[b] < event["qpc"]
+                             for a,b in (("cpu_start","cpu_end"),("net_start","net_finish"),("gpu_start","gpu_finish"))):
+                brackets += 1
+        if len(group) != period // 100 or due not in process or due not in delayed:
+            continue
+        if any(e["job"] != ((e["hardware_due"] - first) // 100 - 1) % 2 for e in group):
+            continue
+        row, later = process[due], delayed[due]
+        last_burst = group[-1]
+        job = "AB"[int(last_burst["job"])]
+        other = "B" if job == "A" else "A"
+        for name, bit in (("cpu",1),("ram",2),("disk",4),("network",8)):
+            leaders[name] += bool(int((later if name == "ram" else row)["leaders" + job]) & bit)
+        cpu = {suffix: sum(e["cpu_ticks"] for e in group if e["job"] == i) for i,suffix in enumerate("AB")}
+        cpu_job = max(cpu, key=cpu.get)
+        if cpu["A"] == cpu["B"]:
+            cpu_ties += 1
+        elif row["cpuA"] == row["cpuB"]:
+            measured_ties += 1
+        elif row["cpu" + cpu_job] > row["cpu" + ("B" if cpu_job == "A" else "A")]:
+            hits["cpu"] += 1
+        else:
+            wrong += 1
+        error["cpu"].append(sum(abs(row["cpu" + k] - cpu[k]) for k in "AB") / 10000)
+        for name, target in (("ram",48),("vram",64)):
+            delta = (later[name + job] - later[name + other]) / (1024*1024)
+            hits[name] += delta > 0
+            error[name].append(abs(delta - target))
+        for name, fields, sizes in (("disk",("read","write"),256*1024), ("network",("received","sent"),131072)):
+            differences = []
+            for i, suffix in enumerate("AB"):
+                for action, field in zip(("read","write"),fields):
+                    expected = sum(e["job"] == i and e["action"] == action for e in group) * sizes
+                    differences.append(abs(row[field+suffix]-expected))
+            hits[name] += not any(differences)
+            error[name].append(sum(differences))
+        for name,key in (("cpu","cpu_end"),("disk","cpu_end"),("network","net_finish"),
+                         ("ram","cpu_end"),("vram","gpu_finish")):
+            source = later if name in ("ram","vram") else row
+            latency[name].extend((source["qpc"]-e[key])*1000/e["qpc_hz"] for e in group
+                                 if name not in ("ram","vram") or e is last_burst)
+    print(f"bursts={burst_count} bracketed_by_publications={brackets} scheduled={len(hw)}")
+    print(f"CPU worker-clock ties={cpu_ties} recorder ties={measured_ties} reversed={wrong}")
+    for key in hits:
+        finite = [v for v in error[key] if isfinite(v)]
+        print(f"{key:10s} correct={hits[key]}/{len(schedule)} global_job_and_worker={leaders.get(key,'-')} "
+              f"error={quantiles(finite)} completion_to_publication_ms={quantiles(latency[key])}")
+    print("d3d_duration_us", quantiles((r["gpu_b"]-r["gpu_a"])*1e6/r["gpu_hz"]
+                                       for d, r in hardware.items() if first < d <= last and r["gpu_hz"]))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("log", type=Path)
+    parser.add_argument("period", type=int, choices=(100, 500))
+    parser.add_argument("--seconds", type=int, default=300)
+    args = parser.parse_args()
+    report(args.log, args.period, args.seconds)

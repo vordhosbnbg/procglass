@@ -157,6 +157,7 @@ struct Recorder::State {
     std::unique_ptr<Workloads> work;
     std::atomic<bool> fastWorkloads;
     RecorderStatistics stats;
+    RecorderDeadlines deadlines;
     ProcessObserver observer{};
     std::uint64_t timerWakes{}, gpuGeneration{};
     bool failed{};
@@ -248,6 +249,7 @@ struct Recorder::State {
         if (thermalsDue)
             capture.observeTemperatures(at.boot, at.awake, valid ? readings : Temperatures{}, *inFlight,
                                         std::max(interval.duration(), 1000ms), false);
+        deadlines.hardware = due;
         inFlight.reset();
         if (work)
             work->capture.advance(at.boot);
@@ -285,6 +287,7 @@ struct Recorder::State {
         if (!usable)
             input.processes = {};
         std::unique_lock lock(mutex);
+        deadlines.processes = due;
         ++stats.scans;
         stats.snapshots += coverage.snapshot;
         stats.discovered += coverage.discovered;
@@ -415,9 +418,11 @@ void Recorder::setGraphLayout(const GraphLayout& layout) {
     state_->requested = sources;
 }
 bool Recorder::readLatest(CpuSnapshot& destination, bool includeHardware, WorkloadHistory* workloads,
-                          bool includeTrayHardware) {
+                          bool includeTrayHardware, RecorderDeadlines* deadlines) {
     std::lock_guard lock(state_->mutex);
     ResetEvent(state_->ready.get());
+    if (deadlines)
+        *deadlines = state_->deadlines;
     state_->capture.snapshot().publishTo(destination, includeHardware, includeTrayHardware);
     if (workloads && state_->work && workloads->publicationId() != state_->work->capture.history().publicationId())
         state_->work->capture.history().publishTo(*workloads);

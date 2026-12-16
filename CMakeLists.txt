@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(ProcGlass VERSION 0.16.45 LANGUAGES C CXX)
+project(ProcGlass VERSION 0.16.46 LANGUAGES C CXX)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 option(PROCGLASS_BUILD_APP "Build the executable and its desktop dependencies" ON)
@@ -303,6 +303,9 @@ if(BUILD_TESTING)
         add_executable(procglass_windows_gpu_probe EXCLUDE_FROM_ALL tools/windowsGpuProbe.cpp tools/windowsGpuWorker.cpp)
         target_link_libraries(procglass_windows_gpu_probe PRIVATE procglass_windows d3d11 d3dcompiler)
         configureProcGlassTarget(procglass_windows_gpu_probe)
+        add_executable(procglass_windows_history_probe EXCLUDE_FROM_ALL tools/windowsHistoryProbe.cpp tools/windowsGpuWorker.cpp)
+        target_link_libraries(procglass_windows_history_probe PRIVATE procglass_windows d3d11 d3dcompiler)
+        configureProcGlassTarget(procglass_windows_history_probe)
         if(MSVC)
             # The direct node comparison uses the Windows SDK's d3dkmthk.h.
             add_executable(procglass_windows_gpu_counters EXCLUDE_FROM_ALL tools/windowsGpuCounters.cpp)
