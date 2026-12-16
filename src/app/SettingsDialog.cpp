@@ -259,7 +259,10 @@ void SettingsDialog::draw(float size, Appearance& appearance, double now, Worklo
 #endif
             preferencesChanged_ = true;
         }
-#ifdef PROCGLASS_WINDOWS_NVIDIA
+#ifdef PROCGLASS_WINDOWS_GENERATED
+        ImGui::SetItemTooltip("Select one compatible NVIDIA GPU chart. Execution and DRAM bandwidth require "
+                              "counter access. Profiling increases idle power. Turn off to release the profiler.");
+#elif defined(PROCGLASS_WINDOWS_NVIDIA)
         ImGui::SetItemTooltip("Select one supported RTX 3080 Ti GPU chart. Device execution and DRAM bandwidth "
                               "require counter access on this build. Reserves the profiler and increases idle power. "
                               "Turn off to release it. Toggle off and on to retry.");
@@ -269,7 +272,7 @@ void SettingsDialog::draw(float size, Appearance& appearance, double now, Worklo
 #endif
 #ifdef PROCGLASS_WINDOWS_GENERATED
         ImGui::TextDisabled("Direct driver · Generated profile");
-        ImGui::SetItemTooltip("RTX 3080 Ti · 616.64. ProcGlass verifies the GPU layout each time and "
+        ImGui::SetItemTooltip("GA102 · Experimental on other boards and drivers. ProcGlass checks the layout and "
                               "reuses an encrypted local profile after the first valid sample.");
 #elif defined(PROCGLASS_WINDOWS_DIRECT)
         ImGui::TextDisabled("Direct driver · RTX 3080 Ti · 616.64");

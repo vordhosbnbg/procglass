@@ -51,8 +51,8 @@ class Recorder {
 #ifdef PROCGLASS_WINDOWS_NVIDIA
     void setNvidiaCounters(bool enabled);
 #ifdef PROCGLASS_WINDOWS_GENERATED
-    // Identity check only. Never reserves the profiler or loads a profile.
-    [[nodiscard]] static bool canOfferNvidiaProfile();
+    // Read-only compatibility check. Never reserves the profiler or loads a profile.
+    [[nodiscard]] bool canOfferNvidiaProfile() const;
 #endif
 #endif
     void setGraphLayout(const GraphLayout& layout);

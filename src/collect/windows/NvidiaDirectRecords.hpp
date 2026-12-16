@@ -18,8 +18,8 @@ class DirectDecoder {
   public:
     using Record = std::array<ga102::Packet, 93>;
     static constexpr std::uint64_t period = 100'000'000;
-    DirectDecoder(ClockReading origin, Calibration first)
-        : mapper_(origin, first.qpcNs), clocks_{first}, lastQpc_(first.qpcNs) {}
+    DirectDecoder(ClockReading origin, Calibration first, NvidiaPm::Rates rates = NvidiaPm::reference)
+        : mapper_(origin, first.qpcNs, rates), clocks_{first}, lastQpc_(first.qpcNs) {}
 
     // The returned view borrows the batch until the next call.
     using Batch = std::span<const GpuCounterInterval>;

@@ -16,12 +16,15 @@ struct PmReading {
 
 class NvidiaPm {
   public:
-    // Only the qualified RTX 3080 Ti profile. These are fixed reference
-    // rates, independent of the current P-state.
+    // The static program and CUPTI diagnostic retain their reference rates.
     static constexpr double instructionsPerSecond = 10240. * 2'100'000'000.;
     static constexpr double bytesPerSecond = 912'096'000'000.;
-    NvidiaPm(ClockReading anchor, std::uint64_t anchorNs)
-        : anchor_(anchor), previous_(anchor), origin_(anchorNs), delivered_(anchorNs) {}
+    struct Rates {
+        double execution, bandwidth;
+    };
+    static constexpr Rates reference{instructionsPerSecond, bytesPerSecond};
+    NvidiaPm(ClockReading anchor, std::uint64_t anchorNs, Rates rates = reference)
+        : anchor_(anchor), previous_(anchor), origin_(anchorNs), delivered_(anchorNs), rates_(rates) {}
 
     [[nodiscard]] std::optional<GpuCounterInterval> accept(ClockReading now, std::uint64_t deliveredNs, PmReading row,
                                                            std::uint64_t measuredNs = 0) {
@@ -51,8 +54,11 @@ class NvidiaPm {
         // Direct triggers provide an exact GPU duration. The calibrated
         // QPC duration above determines placement on the timeline.
         const double seconds = static_cast<double>(measuredNs ? measuredNs : duration) / 1e9;
-        const double execution = row.instructions / (instructionsPerSecond * seconds);
-        const double bandwidth = row.bytes / (bytesPerSecond * seconds);
+        if (!(rates_.execution > 0) || !(rates_.bandwidth > 0) || !std::isfinite(rates_.execution) ||
+            !std::isfinite(rates_.bandwidth))
+            return {};
+        const double execution = row.instructions / (rates_.execution * seconds);
+        const double bandwidth = row.bytes / (rates_.bandwidth * seconds);
         if (execution > 1 || bandwidth > 1)
             return {};
         return GpuCounterInterval{begin, end, execution, bandwidth};
@@ -64,5 +70,6 @@ class NvidiaPm {
     }
     ClockReading anchor_, previous_;
     std::uint64_t origin_, delivered_, lastEnd_{};
+    Rates rates_;
 };
 } // namespace procglass::windows::detail

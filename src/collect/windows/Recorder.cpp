@@ -180,7 +180,7 @@ struct Recorder::State {
             try {
                 const auto ids = clients ? clients->adapters() : WddmClients(gpu).adapters();
                 const auto luid = ids[slot];
-                if (luid && std::ranges::count(ids, luid) == 1) {
+                if (luid && slot < catalog.gpus.size() && std::ranges::count(ids, luid) == 1) {
                     const auto publish = [&](std::span<const GpuCounterInterval> rows) {
                         std::lock_guard guard(mutex);
                         if (seen != revision || !step.load())
@@ -191,7 +191,7 @@ struct Recorder::State {
                         }
                         return true;
                     };
-                    started = detail::runNvidiaSession(clock, luid, profileCache, publish);
+                    started = detail::runNvidiaSession(clock, {luid, catalog.gpus[slot].id}, profileCache, publish);
                 }
             } catch (const std::bad_alloc&) {
                 // Optional profiler startup can fail without ending capture.
@@ -474,6 +474,16 @@ void Recorder::setFastWorkloads(bool fast) {
         SetEvent(state_->control.get());
 }
 #ifdef PROCGLASS_WINDOWS_NVIDIA
+#ifdef PROCGLASS_WINDOWS_GENERATED
+bool Recorder::canOfferNvidiaProfile() const {
+    const auto ids = state_->work ? state_->work->clients.adapters() : WddmClients(state_->gpu).adapters();
+    for (size_t i = 0; i < state_->catalog.gpus.size() && i < ids.size(); ++i)
+        if (ids[i] && std::ranges::count(ids, ids[i]) == 1 &&
+            detail::canGenerateProfile({ids[i], state_->catalog.gpus[i].id}))
+            return true;
+    return false;
+}
+#endif
 void Recorder::setNvidiaCounters(bool enabled) {
     std::lock_guard lock(state_->mutex);
     if (enabled == state_->profileRequested)

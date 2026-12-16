@@ -152,17 +152,58 @@ constexpr DWORD cacheLimit = 64 * 1024;
 static_assert(std::has_unique_object_representations_v<Profile> && std::is_trivially_copyable_v<Profile> &&
               sizeof(Profile) == 49488 && std::has_unique_object_representations_v<topology::Layout>);
 
-std::string cacheKey() {
-    std::string key("ProcGlass/GA102/v1/");
-    key += expectedGpu;
-    key += qualifiedBios;
-    key += qualifiedPci;
-    key.append(reinterpret_cast<const char*>(&qualifiedDriver), sizeof(qualifiedDriver));
-    key.append(reinterpret_cast<const char*>(&topology::expectedLayout), sizeof(topology::Layout));
+std::string cacheKey(const Target& target) {
+    std::string key("ProcGlass/GA102/v2/");
+    // Serialize the fields individually so that neither ABI padding nor a
+    // transient OS identifier participates in the key.
+    const auto add = [&](const auto& value) {
+        static_assert(std::has_unique_object_representations_v<std::remove_cvref_t<decltype(value)>>);
+        key.append(reinterpret_cast<const char*>(&value), sizeof(value));
+    };
+    add(target.driver);
+    add(target.uuid);
+    add(target.bios);
+    add(std::array{target.device, target.subsystem, target.revision, target.bus, target.slot, target.function,
+                   target.architecture, target.implementation, target.cores, target.smMHz, target.memoryMHz,
+                   target.busWidth});
+    add(target.layout);
     return key;
 }
 
-bool restore(const fs::path& path, Profile& result) {
+bool readManagement(Target& target) {
+    using Init = int (*)();
+    using Find = int (*)(const char*, void**);
+    using Read = int (*)(void*, char*, Word);
+    using Number = int (*)(void*, Word*);
+    using Clock = int (*)(void*, Word, Word*);
+    const auto dll = LoadLibraryExW(L"nvml.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!dll)
+        return false;
+    const std::unique_ptr<std::remove_pointer_t<HMODULE>, decltype(&FreeLibrary)> module(dll, FreeLibrary);
+    const auto init = reinterpret_cast<Init>(GetProcAddress(dll, "nvmlInit_v2"));
+    const auto shutdown = reinterpret_cast<Init>(GetProcAddress(dll, "nvmlShutdown"));
+    const auto find = reinterpret_cast<Find>(GetProcAddress(dll, "nvmlDeviceGetHandleByPciBusId_v2"));
+    const auto uuid = reinterpret_cast<Read>(GetProcAddress(dll, "nvmlDeviceGetUUID"));
+    const auto bios = reinterpret_cast<Read>(GetProcAddress(dll, "nvmlDeviceGetVbiosVersion"));
+    const auto family = reinterpret_cast<Number>(GetProcAddress(dll, "nvmlDeviceGetArchitecture"));
+    const auto cores = reinterpret_cast<Number>(GetProcAddress(dll, "nvmlDeviceGetNumGpuCores"));
+    const auto width = reinterpret_cast<Number>(GetProcAddress(dll, "nvmlDeviceGetMemoryBusWidth"));
+    const auto maxClock = reinterpret_cast<Clock>(GetProcAddress(dll, "nvmlDeviceGetMaxClockInfo"));
+    if (!init || !shutdown || !find || !uuid || !bios || !family || !cores || !width || !maxClock || init())
+        return false;
+    char address[32]{};
+    std::snprintf(address, sizeof(address), "0000:%02x:%02x.%x", target.bus, target.slot, target.function);
+    void* gpu{};
+    Word architecture{};
+    constexpr Word ampere = 7, sm = 1, memory = 2;
+    const bool ok = !find(address, &gpu) && gpu && !family(gpu, &architecture) && architecture == ampere &&
+                    !uuid(gpu, target.uuid.data(), 95) && !bios(gpu, target.bios.data(), 95) &&
+                    !cores(gpu, &target.cores) && !width(gpu, &target.busWidth) && !maxClock(gpu, sm, &target.smMHz) &&
+                    !maxClock(gpu, memory, &target.memoryMHz);
+    return !shutdown() && ok;
+}
+
+bool restore(const Target& target, const fs::path& path, Profile& result) {
     auto file = ownHandle(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr,
                                       OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
     LARGE_INTEGER size{};
@@ -174,7 +215,7 @@ bool restore(const fs::path& path, Profile& result) {
     if (!ReadFile(file.get(), bytes.data(), static_cast<DWORD>(size.QuadPart), &read, nullptr) || read != size.QuadPart)
         return false;
 
-    auto key = cacheKey();
+    auto key = cacheKey(target);
     DATA_BLOB entropy{static_cast<DWORD>(key.size()), reinterpret_cast<BYTE*>(key.data())};
     DATA_BLOB encrypted{read, bytes.data()}, plain{};
     if (!CryptUnprotectData(&encrypted, nullptr, &entropy, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &plain))
@@ -187,20 +228,56 @@ bool restore(const fs::path& path, Profile& result) {
 }
 } // namespace
 
-ProfileSource resolveProfile(const topology::Layout& layout, const fs::path& path, Profile& result) {
-    if (layout != topology::expectedLayout)
+bool compatible(const Target& target) {
+    return target.driver && target.device && target.uuid.back() == 0 &&
+           std::string_view(target.uuid.data()).starts_with("GPU-") && target.bios.front() && target.bios.back() == 0 &&
+           target.architecture == 0x170 && target.implementation == 2 && target.smMHz && target.memoryMHz &&
+           target.cores == target.layout.smCount * 128 && target.busWidth == 384 &&
+           target.layout == topology::expectedLayout;
+}
+
+bool identify(Device& device, std::uint64_t luid, std::string_view adapterId, Target& target) {
+    DXGI_ADAPTER_DESC1 desc{};
+    LARGE_INTEGER version{};
+    D3DKMT_ADAPTERADDRESS pci{};
+    if (!device.openSelected(luid, desc, version, pci))
+        return false;
+    Target candidate{static_cast<std::uint64_t>(version.QuadPart),
+                     desc.DeviceId,
+                     desc.SubSysId,
+                     desc.Revision,
+                     pci.BusNumber,
+                     pci.DeviceNumber,
+                     pci.FunctionNumber};
+    if (!readManagement(candidate) || !adapterId.starts_with("nvml:") || adapterId.substr(5) != candidate.uuid.data())
+        return false;
+    // NV2080_CTRL_CMD_MC_GET_ARCH_INFO. Ampere includes incompatible
+    // implementations. Identify the chip before any layout-specific requests.
+    auto chip = topology::query(0x20801701, 16);
+    if (!topology::read(device, chip) || chip.payload[0] != 0x170 || chip.payload[1] != 2)
+        return false;
+    candidate.architecture = chip.payload[0];
+    candidate.implementation = chip.payload[1];
+    if (!topology::discover(device, candidate.layout) || !compatible(candidate))
+        return false;
+    target = candidate;
+    return true;
+}
+
+ProfileSource resolveProfile(const Target& target, const fs::path& path, Profile& result) {
+    if (!compatible(target))
         return ProfileSource::rejected;
-    if (!path.empty() && restore(path, result))
+    if (!path.empty() && restore(target, path, result))
         return ProfileSource::cached;
-    if (!Assembler(layout, result).build() || !result.approved())
+    if (!Assembler(target.layout, result).build() || !result.approved())
         return ProfileSource::rejected;
     return ProfileSource::generated;
 }
 
-bool saveProfile(const fs::path& path, const Profile& profile) {
-    if (path.empty() || !profile.approved())
+bool saveProfile(const Target& target, const fs::path& path, const Profile& profile) {
+    if (path.empty() || !compatible(target) || !profile.approved())
         return false;
-    auto key = cacheKey();
+    auto key = cacheKey(target);
     DATA_BLOB entropy{static_cast<DWORD>(key.size()), reinterpret_cast<BYTE*>(key.data())};
     DATA_BLOB plain{sizeof(profile), reinterpret_cast<BYTE*>(const_cast<Profile*>(&profile))}, encrypted{};
     if (!CryptProtectData(&plain, nullptr, &entropy, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &encrypted))

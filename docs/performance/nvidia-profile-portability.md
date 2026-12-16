@@ -2,7 +2,7 @@
 
 2026-12-16 · Follow-up to [R-095](../ROADMAP.md#r-095--investigate-direct-windows-nvidia-counters-without-cupti) · Windows 11 Pro x64 build 26200, RTX 3080 Ti (GA102), driver 616.64
 
-**We can regenerate the approved Windows configuration byte for byte from the measured layout and a compact private template. Portability to other boards remains unproven.** Neither a matching product name nor the right number of cores establishes which counter units are present. The desktop keeps its original checks. These experiments used the [qualified Windows program](windows-nvidia-direct.md#desktop-build) and did not program an unknown GPU.
+**We can regenerate the approved Windows configuration byte for byte from the measured layout and a compact private template. Portability to other boards remains unproven.** Neither a matching product name nor the right number of cores establishes which counter units are present. The [generated desktop](#adapter-discovery-and-driver-changes) now discovers the target. Historical results below identify the checks in each version. These experiments used the [qualified Windows program](windows-nvidia-direct.md#desktop-build) and did not program an unknown GPU.
 
 ## What Linux already solved
 
@@ -234,6 +234,14 @@ The [focused test](../../tests/WindowsPmProfileTest.cpp) in the private MSVC Rel
 0.18.14 · On the first live launch of this build, ordinary recording starts before the [desktop](../../src/app/Desktop.cpp) checks the board identity and offers a choice. The identity check does not reserve the profiler, access the cache or submit counter settings. Normal tray launches ask immediately. When Windows requests a hidden or minimized start, the choice waits for the first timeline open so a hidden dialog cannot block tray startup. Replay and isolated desktop probes skip setup.
 
 The [preference test](../../tests/DesktopPreferencesTest.cpp) in MSVC Release passed accept, decline, missing or invalid markers, no answer, reload and later changes. A short local check on the qualified Windows host found that an explicit hidden launch also hid the initial dialog. After deferring that case, the Release desktop produced a visible NVIDIA performance counters dialog alongside the live timeline when launched hidden with `--show-window`. The process was stopped without answering. The saved settings file retained its original hash. The two answers were exercised with injected choices in temporary preferences.
+
+## Adapter discovery and driver changes
+
+0.18.15 · The [generated build](#generated-desktop-build) opens the unique requested DXGI adapter by its current Windows LUID and requires one physical node. It looks up the current PCI address in the system NVML library and verifies the returned UUID against the recorder's selected slot. Other adapters no longer exclude a machine. Select one named GPU chart when multiple GPUs are present.
+
+The [probe](../../src/collect/windows/NvidiaDirectProfile.cpp) checks the NVML architecture and the driver's [read-only architecture control](https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/main/src/common/sdk/nvidia/inc/ctrl/ctrl2080/ctrl2080mc.h) against the [chip implementation](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/main/src/common/inc/swref/published/nv_arch.h). The ordinary-token response on this machine was architecture 0x170, implementation 2, revision 0xa1. Only GA102 has an embedded template. The driver version, board IDs, UUID, PCI address, video BIOS, core count, memory width, maximum clocks and layout all participate in cache invalidation. The transient LUID is excluded. The reference rates now use the selected card's [NVML](https://github.com/NVIDIA/go-nvml/blob/main/pkg/nvml/nvml.h) core count times maximum SM frequency and twice the maximum memory frequency times bus width in bytes.
+
+The first increment retained the original layout check. The focused MSVC Release test verified that simulated changes of driver, UUID, board, PCI location, video BIOS and clocks cause fresh generation. The original static profile and raw capture diagnostic keep their exact identity checks. One tested Windows private transport remains available. A different driver must accept its request and reply formats. A successful discovery alone cannot establish compatibility.
 
 ## Next qualification
 

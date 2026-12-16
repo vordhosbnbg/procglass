@@ -1,5 +1,5 @@
 #pragma once
-// Private WDDM requests for the one qualified board and driver. Used
+// Private WDDM requests for direct NVIDIA sampling. Used
 // only by the diagnostic and an explicitly configured local MSVC build.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -7,7 +7,7 @@
 #include <winternl.h>
 
 #include <d3dkmthk.h>
-#include <dxgi1_3.h>
+#include <dxgi1_4.h>
 #include <wrl/client.h>
 
 #include <algorithm>
@@ -47,6 +47,7 @@ template <size_t Words> struct DriverRequest {
 using Request = DriverRequest<995>;
 static_assert(offsetof(Request, fields) == headerBytes && offsetof(Request, payload) == 68 && sizeof(Request) == 4048);
 
+// Only the raw capture diagnostic and original static program use reference identity.
 constexpr LONGLONG qualifiedDriver = 0x0020000000100680LL;
 constexpr char qualifiedBios[] = "94.02.71.00.af";
 constexpr char qualifiedPci[] = "0000:03:00.0";
@@ -63,6 +64,27 @@ class Device {
     Device& operator=(const Device&) = delete;
     ~Device() {
         close();
+    }
+
+    // Resolve the requested hardware node directly, regardless of enumeration
+    // order or the presence of unrelated integrated and discrete adapters.
+    bool openSelected(std::uint64_t luid, DXGI_ADAPTER_DESC1& info, LARGE_INTEGER& version,
+                      D3DKMT_ADAPTERADDRESS& pci) {
+        ComPtr<IDXGIFactory4> factory;
+        ComPtr<IDXGIAdapter1> adapter;
+        LUID id{static_cast<DWORD>(luid), static_cast<LONG>(luid >> 32)};
+        if (!luid || FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) ||
+            FAILED(factory->EnumAdapterByLuid(id, IID_PPV_ARGS(&adapter))) || FAILED(adapter->GetDesc1(&info)) ||
+            info.AdapterLuid.HighPart != id.HighPart || info.AdapterLuid.LowPart != id.LowPart ||
+            info.VendorId != 0x10de || (info.Flags & (DXGI_ADAPTER_FLAG_SOFTWARE | DXGI_ADAPTER_FLAG_REMOTE)) ||
+            FAILED(adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &version)) || version.QuadPart <= 0 ||
+            !attach(std::move(adapter), id))
+            return false;
+        UINT nodes{};
+        D3DKMT_QUERYADAPTERINFO physical{adapter_, KMTQAITYPE_PHYSICALADAPTERCOUNT, &nodes, sizeof(nodes)};
+        D3DKMT_QUERYADAPTERINFO address{adapter_, KMTQAITYPE_ADAPTERADDRESS, &pci, sizeof(pci)};
+        return !D3DKMTQueryAdapterInfo(&physical) && nodes == 1 && !D3DKMTQueryAdapterInfo(&address) &&
+               pci.BusNumber <= 255 && pci.DeviceNumber < 32 && pci.FunctionNumber < 8;
     }
 
     bool open(std::uint64_t expectedLuid = 0) {
@@ -88,12 +110,17 @@ class Device {
             if (FAILED(result) || FAILED(other->GetDesc1(&desc)) || !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE))
                 return false;
         }
-        dxgi_ = std::move(adapter);
         if (verbose_)
             std::printf("device=%04x subsystem=%08x driver=%016llx luid=%08lx%08lx\n", info.DeviceId, info.SubSysId,
                         version.QuadPart, static_cast<ULONG>(info.AdapterLuid.HighPart), info.AdapterLuid.LowPart);
+        return attach(std::move(adapter), info.AdapterLuid);
+    }
+
+  private:
+    bool attach(ComPtr<IDXGIAdapter1> adapter, LUID id) {
+        dxgi_ = std::move(adapter);
         D3DKMT_OPENADAPTERFROMLUID open{};
-        open.AdapterLuid = info.AdapterLuid;
+        open.AdapterLuid = id;
         if (D3DKMTOpenAdapterFromLuid(&open))
             return false;
         adapter_ = open.hAdapter;
@@ -105,6 +132,7 @@ class Device {
         return true;
     }
 
+  public:
     bool close() {
         bool ok = true;
         if (device_) {

@@ -336,8 +336,9 @@ struct Session {
 };
 } // namespace
 
-bool runNvidiaSession(const CaptureClock& clock, std::uint64_t luid, const std::filesystem::path&,
+bool runNvidiaSession(const CaptureClock& clock, PmAdapter adapter, const std::filesystem::path&,
                       const PmPublish& publish) {
+    const auto luid = adapter.luid;
     using namespace std::chrono;
     Session session;
     if (!session.open(luid))

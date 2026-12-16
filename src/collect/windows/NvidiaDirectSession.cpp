@@ -1,9 +1,6 @@
 #include "collect/windows/NvidiaDirectRecords.hpp"
 #include "collect/windows/NvidiaSession.hpp"
 
-#ifdef PROCGLASS_WINDOWS_GENERATED
-#include "collect/windows/Recorder.hpp"
-#endif
 #include "collect/windows/NvidiaDirectDriver.hpp"
 #ifdef PROCGLASS_WINDOWS_GENERATED
 #include "collect/windows/NvidiaDirectProfile.hpp"
@@ -12,16 +9,14 @@
 #include <d3d12.h>
 #include <thread>
 
-#ifdef PROCGLASS_WINDOWS_GENERATED
-namespace procglass::windows {
-bool Recorder::canOfferNvidiaProfile() {
-    detail::direct::Device device;
-    return detail::direct::matchesCard() && device.open();
-}
-} // namespace procglass::windows
-#endif
-
 namespace procglass::windows::detail {
+#ifdef PROCGLASS_WINDOWS_GENERATED
+bool canGenerateProfile(PmAdapter adapter) {
+    direct::Device device;
+    direct::Target target;
+    return direct::identify(device, adapter.luid, adapter.id, target);
+}
+#endif
 namespace {
 // The queue is only a clock source. Submit no GPU work and require the
 // frequency used by the qualified profile on the very same adapter.
@@ -58,12 +53,13 @@ class DeviceClock {
 };
 } // namespace
 
-bool runNvidiaSession(const CaptureClock& clock, std::uint64_t luid,
+bool runNvidiaSession(const CaptureClock& clock, PmAdapter adapter,
                       [[maybe_unused]] const std::filesystem::path& profileCache, const PmPublish& publish) {
     using namespace std::chrono;
 #ifdef PROCGLASS_WINDOWS_GENERATED
     // The writer joins after releasing the lease and before destroying its
     // immutable input. No file I/O or encryption on the sampling path.
+    direct::Target target;
     direct::Profile profile;
     std::jthread writer;
 #endif
@@ -71,19 +67,20 @@ bool runNvidiaSession(const CaptureClock& clock, std::uint64_t luid,
     direct::Stream stream(device);
     direct::Lease lease(device);
     DeviceClock calibration;
-    if (!luid || !direct::matchesCard() || !device.open(luid))
-        return false;
 #ifdef PROCGLASS_WINDOWS_GENERATED
-    direct::topology::Layout layout{};
-    if (!direct::topology::discover(device, layout))
+    if (!direct::identify(device, adapter.luid, adapter.id, target))
         return false;
-    const auto source = direct::resolveProfile(layout, profileCache, profile);
+    const auto source = direct::resolveProfile(target, profileCache, profile);
     if (source == direct::ProfileSource::rejected)
         return false;
     bool pending = source == direct::ProfileSource::generated && !profileCache.empty();
     direct::Program program(stream, &profile);
+    const NvidiaPm::Rates rates{target.executionRate(), target.bandwidthRate()};
 #else
+    if (!adapter.luid || !direct::matchesCard() || !device.open(adapter.luid))
+        return false;
     direct::Program program(stream);
+    constexpr auto rates = NvidiaPm::reference;
 #endif
     if (!lease.acquire(false, &stream) || !calibration.open(device.adapter()) || !program.prepare() || !publish({}))
         return false;
@@ -91,7 +88,7 @@ bool runNvidiaSession(const CaptureClock& clock, std::uint64_t luid,
     const auto first = calibration.read();
     if (!first)
         return false;
-    DirectDecoder decoder(clock.now(), *first);
+    DirectDecoder decoder(clock.now(), *first, rates);
     if (!program.start())
         return false;
     static_assert(sizeof(DirectDecoder::Record) == direct::triggerBytes);
@@ -118,7 +115,7 @@ bool runNvidiaSession(const CaptureClock& clock, std::uint64_t luid,
             try {
                 writer = std::jthread([&] {
                     try {
-                        (void)direct::saveProfile(profileCache, profile);
+                        (void)direct::saveProfile(target, profileCache, profile);
                     } catch (const std::exception&) {
                         // Cache persistence is optional. Retry on the next miss.
                     }

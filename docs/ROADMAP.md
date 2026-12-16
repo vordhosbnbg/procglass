@@ -188,6 +188,8 @@ Establish whether the installed Windows driver can maintain two 100 ms device co
 
 **2026-12-16 · 0.18.14 · [First-launch choice](performance/nvidia-profile-portability.md#first-launch).** The private generated desktop offers encrypted profile reuse and remembers either answer. Windows MSVC Release passed the focused preferences CTest. On the qualified Windows 11 RTX 3080 Ti system, opening the timeline after a hidden start showed the prompt without changing real preferences. The two choices were tested with temporary settings. CI, long runs and sleep were intentionally omitted.
 
+**2026-12-16 · 0.18.15 · [Adapter discovery and driver changes](performance/nvidia-profile-portability.md#adapter-discovery-and-driver-changes).** The generated desktop matches GA102 by chip identity and selected hardware node. The exact board and driver now identify cache entries. MSVC Release built and the focused profile CTest passed simulated identity changes. Ordinary discovery read 0x170 and implementation 2 on Windows 11 build 26200. Alternate hardware and driver versions remain untested.
+
 **Completed group · Windows NVIDIA history (R-091 and R-092) · 2026-12-16 · 0.18.0**
 
 ### R-092 · Show precise Windows NVIDIA history with independent contributors

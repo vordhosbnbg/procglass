@@ -68,8 +68,6 @@ bool keysRequireLayout(const ImGuiIO& io, bool panning, bool zooming) {
 }
 #ifdef PROCGLASS_WINDOWS_GENERATED
 std::optional<bool> askNvidiaProfile(SDL_Window* parent) {
-    if (!DesktopRecorder::canOfferNvidiaProfile())
-        return {};
     constexpr SDL_MessageBoxButtonData buttons[] = {
         {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT | SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Use standard readings"},
         {0, 1, "Enable counters"}};
@@ -77,9 +75,10 @@ std::optional<bool> askNvidiaProfile(SDL_Window* parent) {
         SDL_MESSAGEBOX_INFORMATION | SDL_MESSAGEBOX_BUTTONS_LEFT_TO_RIGHT,
         parent,
         "ProcGlass · NVIDIA performance counters",
-        "Measure GPU execution and memory bandwidth every 100 ms on this RTX 3080 Ti?\n\n"
+        "Measure GPU execution and memory bandwidth every 100 ms on a compatible NVIDIA GPU?\n\n"
         "ProcGlass will generate and validate a profile, then save an encrypted copy on this PC for future runs.\n\n"
-        "This requires NVIDIA counter access, reserves the GPU profiler and increases idle power. "
+        "Select one compatible GPU chart. Counters require driver permission, reserve the profiler and increase idle "
+        "power. "
         "If access is unavailable, standard readings continue.\n\n"
         "You can change this later in Settings under NVIDIA performance counters.",
         2,
@@ -253,7 +252,8 @@ class Desktop {
 
 #ifdef PROCGLASS_WINDOWS_GENERATED
     void offerProfile() {
-        if (!savedPreferences_.offerNvidiaProfile([&] { return askNvidiaProfile(window_); }))
+        if (!recorder_->canOfferNvidiaProfile() ||
+            !savedPreferences_.offerNvidiaProfile([&] { return askNvidiaProfile(window_); }))
             return;
         timeline_.setPreferences(savedPreferences_);
         recorder_->setNvidiaCounters(savedPreferences_.nvidiaCounters);
