@@ -2,6 +2,12 @@
 
 Measured on Windows 11 x64 build 26200 with an Intel Core i7-5820K (12 logical processors), GeForce RTX 3080 Ti, NVIDIA 616.64, a 3840 × 2160 display at 120 Hz and 200% Windows scaling. LLVM-MinGW Clang 23.1.4 and Ninja built Release binaries. The collector at `149cec4` uses 100 ms hardware and 500 ms process intervals with five-minute retention. The default layout tracks CPU, RAM, GPU, VRAM, disk and network.
 
+## Windows attribution milestone
+
+0.17.0 closes R-085 through R-090 on build 26200. The [3,000-burst repeat](#repeating-the-fast-control-after-the-worker-stall) matched CPU cycles, working sets, all-disk charges, loopback TCP and dedicated memory at 100 ms. CPU time alone resolved 2,953. [Reopening after exit](#bursts-while-the-timeline-is-hidden) recovered 2,975/2,975 comparable fast intervals and 595/595 grouped intervals in separate desktop trials. The 500 ms default limits [resident cost](#cost-with-independent-wddm-polling). See [sleep and automatic resume](#sleep-and-automatic-resume) for native gap handling.
+
+The [GPU coverage audit](#gpu-coverage-across-3000-scheduled-intervals) includes wider intervals and gaps. A WDDM engine ranking spans about one second even at the fast setting. The [remaining qualification](../ROADMAP.md#r-093--extend-windows-network-and-gpu-hardware-coverage) covers older Windows 11, remote loss, concurrent physical links, GPU reset and replacement. [Adjacent GPU worker attribution](../ROADMAP.md#r-094--qualify-per-process-gpu-engine-activity-at-100-ms) remains unqualified. Device-wide counters cannot fill it.
+
 ## Windows process cadence
 
 On 2026-12-15, paired Windows Clang Release 0.16.3 recorders sampled the same Windows 11 x64 desktop without elevation. Hardware stayed at 100 ms. The recorders ran without a tray or renderer. A separate pair was collecting the five-minute memory sample in the background. Each row gives two runs in order.
