@@ -108,6 +108,8 @@ Expose 100 ms attribution in Settings and retain the economical 500 ms option. K
 
 **Native tie verification 2026-12-16 · 0.16.61** [Five-minute repeats](performance/windows.md#job-ranking-after-the-cpu-tie-fix) preserved 27 and 46 job ties at 100 and 500 ms with no false leads. All 3,000 and 600 independent time and cycle pairs matched. Cycles, working sets, disk and TCP identified the controlled job and worker every time. One 100 ms write had 4,096 unexplained bytes. Both short Vulkan reopen checks passed. The full Windows test results above apply. R-087 remote, multi-adapter and older-build qualification, R-088 engine resolution and native reset and replacement, and Linux validation remain open. R-091 and R-092 remain optional.
 
+**Slow GPU queries 2026-12-16 · 0.16.62** A [single Windows worker](performance/windows.md#independent-wddm-polling) keeps WDDM counter reads off the recording thread. At both process cadences, controlled stalls left gaps without queuing work, retained completed VRAM and rejected late replies. Clang headless Release on build 26200 recovered 40/40 and 10/10 exact 64 MiB changes and counted zero ordinary C++ allocations over 210 stable intervals. Windows Clang headless Debug, Release and MSVC headless Release passed 26/26 each. Shutdown joins a pending read. Driver-wide stalls, native suspension and Linux were untested. Desktop costs and longer recordings follow.
+
 ### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
 
 **Depends on** R-073. **Area** Windows GPU counter qualification.

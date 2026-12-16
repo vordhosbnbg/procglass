@@ -61,7 +61,7 @@ class WddmClients {
     WddmClients(const WddmClients&) = delete;
     WddmClients& operator=(const WddmClients&) = delete;
     // Lists borrow the sampler until the next call.
-    void readActivity(std::span<const ProcessObservation> processes, const TrackingSources& sources, bool continuous);
+    void readActivity(std::span<const ProcessKey> processes, const TrackingSources& sources, bool continuous);
     void readMemory(const TrackingSources& sources);
     [[nodiscard]] const ClientReadings& readings() const;
     [[nodiscard]] const AdapterLuids& adapters() const;

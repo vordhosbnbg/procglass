@@ -403,6 +403,14 @@ All 3,000 hardware deadlines after warm-up were met in each run, as were all 3,0
 
 All dedicated-memory snapshots arrived one process scan late. The 1,495 and 1,496 device busy windows covered 298,704 and 298,895 ms. Their median duration was 200 ms. Each recording retained 300,000 ms of process history. All 2,997 and 598 overlapping frames agreed after exit. The [short Vulkan controls](#following-an-exited-worker-through-tray-reopen) at 32 ms passed all six checks at the restored pins of 4,761 and 4,756 ms and both adjacent scans. The full-duration reopen and R-005 costs above were measured on 0.16.59 before the tie fix.
 
+### Independent WDDM polling
+
+Windows 11 Pro x64 build 26200, Clang headless Release 0.16.62, RTX 3080 Ti. Previously the recording thread finished both Windows GPU counter queries before notifying the desktop. An unresponsive query could delay the current publication and every subsequent process scan. One worker now owns a single request. It wakes at most once per process scan with VRAM enabled or once per second with engines alone. Its process keys occupy 32 KiB at capacity, in addition to the worker thread and existing counter buffers. Only a matched adapter enables this worker. There is no new timer. The worker must return before shutdown can finish. Hardware polling, including NVML, remains synchronous.
+
+At both cadences the [controlled test](../../tests/WindowsGpuClientsTest.cpp) held an engine read across the next scan, reused the input process key and verified the original key on the worker. The completed memory snapshot remained available. The missed engine interval became unavailable, and the next query established a baseline. Holding a memory read across four more scans produced one unavailable marker and no queued polls. A generation change rejected a completed old reply. These tests hold the reader in code and do not simulate driver-wide locks.
+
+Repeat the [resident allocation trial](#resident-dedicated-memory-snapshots) with the same commands. All 40 fast and ten normal transitions identified the expected worker with exactly 64 MiB more dedicated memory. The reader recovered 42 and 12 snapshots after exit. With both `procglass_sampler_probe --steady 100` and `--steady 500` running, the 40-second checks counted zero ordinary C++ allocations across all threads in 176 and 34 stable intervals. The longest consecutive runs were 131 and 26. Process changes and their two-second settling periods excluded 124 and 26 intervals respectively.
+
 ## Device attribution
 
 R-082 source check on Windows 11 x64, 2026-12-15. The local `typeperf -q` inventory included Process V2 I/O byte rates, physical disk rates and network interface counters. None of those counters identifies both a process lifetime and a physical disk or interface. The live monitor leaves the contributor lists unavailable.

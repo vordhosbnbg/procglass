@@ -45,7 +45,7 @@ def memory_trial(options, stack, file):
     writer = csv.writer(file)
     writer.writerow(("period_ms", "step", "luid", "slot", "expected_pid", "idle_pid", "submit_qpc",
                      "finished_qpc", "published_qpc", "observed_us", "expected_bytes", "idle_bytes"))
-    # A notification follows a new poll and publishes the preceding one.
+    # A scan dispatches a poll and publishes the preceding result.
     # Change residency now, then wait for the following lifetime check.
     previous = latest()
     pending = None

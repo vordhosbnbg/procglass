@@ -201,7 +201,7 @@ struct WddmClients::State {
             memoryQuery.add(L"\\GPU Process Memory(*)\\Dedicated Usage", memory.counter);
         }
     }
-    void readRows(std::span<const ProcessObservation> processes, const TrackingSources& sources, bool busy) {
+    void readRows(std::span<const ProcessKey> processes, const TrackingSources& sources, bool busy) {
         auto& counter = busy ? activity : memory;
         if (!counter.counter)
             return;
@@ -236,10 +236,9 @@ struct WddmClients::State {
                 out.add(instance->pid, static_cast<double>(raw.FirstValue));
                 continue;
             }
-            const auto process =
-                std::ranges::lower_bound(processes, instance->pid, {}, [](const auto& p) { return p.key.pid; });
-            if (process == processes.end() || process->key.pid != instance->pid ||
-                !engines.append({{instance->luid, process->key, instance->engine}, raw.FirstValue, raw.SecondValue}))
+            const auto process = std::ranges::lower_bound(processes, instance->pid, {}, &ProcessKey::pid);
+            if (process == processes.end() || process->pid != instance->pid ||
+                !engines.append({{instance->luid, *process, instance->engine}, raw.FirstValue, raw.SecondValue}))
                 ++out.omitted;
         }
     }
@@ -252,8 +251,7 @@ const AdapterLuids& WddmClients::adapters() const {
 const ClientReadings& WddmClients::readings() const {
     return state_->readings;
 }
-void WddmClients::readActivity(std::span<const ProcessObservation> processes, const TrackingSources& sources,
-                               bool continuous) {
+void WddmClients::readActivity(std::span<const ProcessKey> processes, const TrackingSources& sources, bool continuous) {
     auto& state = *state_;
     auto& out = state.readings;
     for (auto& list : out.activity)

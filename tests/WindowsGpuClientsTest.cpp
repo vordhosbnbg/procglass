@@ -1,6 +1,7 @@
 #include "AllocationCounter.hpp"
 #include "app/TrayReadings.hpp"
 #include "collect/AttributionCapture.hpp"
+#include "collect/windows/ClientPoller.hpp"
 #include "collect/windows/WddmClients.hpp"
 #include <cstdio>
 
@@ -118,6 +119,125 @@ bool idleToActive() {
            !readings.memory[1].values.capacity();
 }
 
+struct DelayedCounters {
+    ClientReadings output{AdapterLuids{2}};
+    std::binary_semaphore entered{0}, resume{0};
+    enum class Stall { none, memory, activity } stall{};
+    ClockReading clock{};
+    unsigned memories{}, engines{};
+    bool continued{};
+    ProcessKey last{};
+    ClockReading now() const {
+        return clock;
+    }
+    void read(Stall query) {
+        if (stall == query) {
+            entered.release();
+            resume.acquire();
+        }
+        clock.boot += 2ms;
+        clock.awake += 2ms;
+    }
+    void readMemory(const TrackingSources&) {
+        read(Stall::memory);
+        auto& list = output.memory[0];
+        list.reset();
+        list.add(32, ++memories);
+    }
+    void readActivity(std::span<const ProcessKey> keys, const TrackingSources&, bool continuous) {
+        read(Stall::activity);
+        ++engines;
+        last = keys.front();
+        continued = continuous;
+        auto& list = output.activity[0];
+        list.reset();
+        list.add(last.pid, .75);
+    }
+    const ClientReadings& readings() const {
+        return output;
+    }
+};
+
+bool delayed(Milliseconds period) {
+    using Stall = DelayedCounters::Stall;
+    DelayedCounters counters;
+    windows::detail::ClientPoller<DelayedCounters, DelayedCounters> polls(counters, counters);
+    AttributionCapture capture(10000000, 64, ProcessGrouping::explicitBoundaries);
+    ProcessObservation task;
+    task.key = {32, 1};
+    task.laneBoundary = LaneBoundary::root;
+    AttributionInput input{std::span(&task, 1), {.processScan = true, .source = WorkloadCounterSource::windows}};
+    input.period = period;
+    TrackingSources sources;
+    sources.vram.set(0);
+    sources.gpuBusy.set(0);
+    const auto& work = capture.history();
+    const auto wait = [&] {
+        while (!polls.idle())
+            std::this_thread::yield();
+    };
+    unsigned generation{};
+    const auto scan = [&](Milliseconds at, Stall stall = Stall::none) {
+        capture.observe(at, at, input);
+        if (polls.idle()) {
+            counters.clock = {at + 1ms, at + 1ms};
+            counters.stall = stall;
+        }
+        polls.sample(capture, {at, at}, true, at, period, sources, generation, input.processes);
+    };
+    for (auto at = 0ms; at < 1s; at += period) {
+        scan(at);
+        wait();
+    }
+    scan(1s, Stall::activity);
+    counters.entered.acquire();
+    // Reuse the scan's input while the engine query still owns its copy.
+    ++task.key.started;
+    scan(1s + period);
+    const auto* memory = work.deviceObservation(Resource::vram, 0, 1s + period).reading;
+    const auto* engine = work.deviceObservation(Resource::gpu, 0, 1s + period).reading;
+    const bool independent = memory && memory->available && memory->begin == 1002ms && engine && !engine->available &&
+                             engine->begin == 4ms && engine->end == 1s + period;
+    counters.resume.release();
+    wait();
+    if (!independent || counters.last != ProcessKey{32, 1} || !counters.continued)
+        return false;
+    for (auto at = 1s + 2 * period; at <= 2s; at += period) {
+        scan(at);
+        wait();
+    }
+    if (counters.engines != 3 || counters.continued || counters.last != task.key)
+        return false;
+    scan(2s + period, Stall::memory);
+    counters.entered.acquire();
+    const auto prior = counters.memories;
+    for (int i = 2; i < 6; ++i)
+        scan(2s + i * period);
+    const auto* gap = work.deviceObservation(Resource::vram, 0, 2s + 5 * period).reading;
+    const bool missing = gap && !gap->available && gap->begin == 2s + period && work.at(2s + 4 * period);
+    counters.resume.release();
+    wait();
+    if (!missing || counters.memories != prior + 1)
+        return false;
+    const auto retry = 2s + 6 * period;
+    scan(retry);
+    wait();
+    if (counters.memories != prior + 2 || work.deviceObservation(Resource::vram, 0, retry).reading != gap)
+        return false;
+    scan(retry + period);
+    wait();
+    const auto* restored = work.deviceObservation(Resource::vram, 0, retry + period).reading;
+    if (!restored || !restored->available || restored->begin != retry + 2ms)
+        return false;
+    const auto changed = retry + period + 5ms;
+    capture.endClientGeneration(changed);
+    ++generation;
+    sources = {};
+    scan(retry + 2 * period);
+    const auto* ended = work.deviceObservation(Resource::vram, 0, retry + 2 * period).reading;
+    return polls.idle() && ended && ended->begin == changed && !ended->available && counters.memories == prior + 3;
+}
+
 bool snapshots() {
     windows::detail::SnapshotClock stamp;
     if (stamp.accept(0) || !stamp.accept(9) || stamp.accept(9) || stamp.accept(0) || stamp.accept(9) ||
@@ -206,7 +326,8 @@ bool independent() {
 }
 } // namespace
 int main() {
-    if (!names() || !rates() || !engineDiscontinuities() || !idleToActive() || !snapshots() || !independent()) {
+    if (!names() || !rates() || !engineDiscontinuities() || !idleToActive() || !snapshots() || !independent() ||
+        !delayed(100ms) || !delayed(500ms)) {
         std::fputs("WDDM identity, engine rates or independent GPU lists failed\n", stderr);
         return 1;
     }
