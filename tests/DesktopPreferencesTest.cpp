@@ -28,6 +28,16 @@ int main() {
                 return 1;
         }
     DesktopPreferences custom;
+#ifdef _WIN32
+    if (loadPreferences(path).fastWindowsWorkloads)
+        return 1;
+    custom.fastWindowsWorkloads = true;
+    if (!savePreferences(path, custom) || loadPreferences(path) != custom)
+        return 1;
+    std::ofstream(path) << "[Desktop]\nFastWorkloads=invalid\n";
+    if (loadPreferences(path).fastWindowsWorkloads)
+        return 1;
+#endif
 #ifdef __linux__
     if (!loadPreferences(path).nvidiaCounters)
         return 1;

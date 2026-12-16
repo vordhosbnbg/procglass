@@ -61,7 +61,12 @@ void drawWorkloadCapture(WorkloadCaptureStatus capture) {
     else if (capture.processIntervalMs)
         ImGui::Text("Process sampling every %u ms", unsigned(capture.processIntervalMs));
 
-    if (capture.mode == WorkloadCaptureMode::replay || capture.mode == WorkloadCaptureMode::windows)
+    if (capture.mode == WorkloadCaptureMode::windows) {
+        ImGui::TextWrapped("Process CPU, working sets, disk, network and dedicated GPU memory use this interval "
+                           "where available. GPU engine rankings use one-second windows.");
+        return;
+    }
+    if (capture.mode == WorkloadCaptureMode::replay)
         return;
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
     switch (capture.issue) {
@@ -238,6 +243,13 @@ void SettingsDialog::draw(float size, Appearance& appearance, double now, Worklo
         ImGui::SetItemTooltip("Applies to hardware charts and the tray. Workload capture has its own interval.");
         ImGui::SameLine();
         ImGui::Text("%.1f s", samplingInterval_.duration().count() / 1000.);
+    }
+    if (capture.mode == WorkloadCaptureMode::windows) {
+        if (checkbox("100 ms process sampling", preferences.fastWindowsWorkloads))
+            preferencesChanged_ = true;
+        ImGui::SetItemTooltip(
+            "Off uses 500 ms. Faster sampling captures shorter bursts and uses more CPU and memory. "
+            "History stays available when switching. Restart at 500 ms to release the extra capacity.");
     }
 #ifdef __linux__
     if (capture.mode != WorkloadCaptureMode::replay) {

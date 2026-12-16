@@ -94,6 +94,17 @@ In a 40-second observation after the first publication the hidden tray test used
 
 A six-way headless build, the 20 short workers, a local disk and TCP workload and the two D3D11 probes ran during the repeat. Using separate worker process handles as ground truth, the cadence harness measured 9,093.8 ms of worker CPU. The default discovered 12 workers and had deltas for eight, accounting for 3,859.4 ms (42.4%). Fast mode found 18 and had deltas for 12, accounting for 7,109.4 ms (78.2%). Both GPU workers had the expected distinct activity and allocation rankings. Dedicated memory again matched the independent Windows counters byte for byte.
 
+### Tray reopen after contributor integration
+
+On 2026-12-16 two Windows Clang Release 0.16.42 instances of `procglass_windows_tray_test` ran together for 312 seconds on build 26200. Both overlapped builds and CTest. The test substitutes shell notifications, uses the native single-instance activation and coalescing recorder events, and publishes reader-owned history. Each trial retained the original process frame and CPU mean on reopening, kept a stalled reader valid through eviction and expired the original interval on the subsequent publication. Both preserved the deliberate RAM gap. Neither ran a Vulkan renderer or measured a controlled burst.
+
+| Process period | Retained process frames | Frames reporting missed processes | CPU coverage | RAM coverage | RAM coverage inside the disabled interval |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 100 ms | 3,000 | 0 | 300,000 ms | 294,901 ms | 0 ms |
+| 500 ms | 601 | 0 | 300,000 ms | 294,903 ms | 0 ms |
+
+A frame count is not a deadline count. A frame can be clipped at the retention boundary. Zero missed processes in the snapshot does not imply access to every per-process network counter.
+
 ## Device attribution
 
 R-082 source check on Windows 11 x64, 2026-12-15. The local `typeperf -q` inventory included Process V2 I/O byte rates, physical disk rates and network interface counters. None of those counters identifies both a process lifetime and a physical disk or interface. The live monitor leaves the contributor lists unavailable.

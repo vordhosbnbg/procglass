@@ -787,10 +787,11 @@ bool pinnedObservations() {
     TestPainter painter;
     CpuStackHistory stacks(64);
     WorkloadHistory* workloads = nullptr;
+    WorkloadCaptureStatus capture{};
     auto& io = ImGui::GetIO();
     const auto frame = [&](Milliseconds end) {
         ImGui::NewFrame();
-        timeline.draw(history, end, devices, workloads, 12., &stacks, {}, &painter);
+        timeline.draw(history, end, devices, workloads, 12., &stacks, {}, &painter, nullptr, capture);
         ImGui::Render();
     };
     const auto unchanged = [&](Milliseconds end) {
@@ -872,6 +873,19 @@ bool pinnedObservations() {
     if (timeline.settings().preferences.nvidiaCounters || !timeline.takePreferencesChanged())
         return false;
 #endif
+    capture = {WorkloadCaptureMode::windows, CollectorIssue::none, 500};
+    frame(67s);
+    const auto hardwarePeriod = timeline.settings().samplingInterval();
+    for (bool fast : {true, false}) {
+        ImGui::ActivateItemByID(ImHashStr("##Enabled", 0, dialog->GetID("100 ms process sampling")));
+        frame(67s);
+        if (!timeline.takePreferencesChanged() || timeline.settings().preferences.fastWindowsWorkloads != fast ||
+            timeline.settings().samplingInterval() != hardwarePeriod)
+            return false;
+        capture.processIntervalMs = fast ? 100 : 500;
+    }
+    capture = {};
+    frame(67s);
     ImGui::ActivateItemByID(ImHashStr("##Enabled", 0, dialog->GetID("Stack CPU by core")));
     frame(67s);
     ImGui::ActivateItemByID(dialog->GetID("×###Close settings"));

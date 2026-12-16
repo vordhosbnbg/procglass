@@ -135,6 +135,8 @@ DesktopPreferences loadPreferences(const fs::path& path) {
                 readBool(value, preferences.minimizeToTrayOnClose);
             else if (key == "StartMinimizedInTray")
                 readBool(value, preferences.startMinimizedInTray);
+            else if (key == "FastWorkloads")
+                readBool(value, preferences.fastWindowsWorkloads);
         } else if (section == "Graphs") {
             if (key == "PeakLabels")
                 readCount(value, preferences.peakLabels);
@@ -165,6 +167,8 @@ bool savePreferences(const fs::path& path, const DesktopPreferences& preferences
     data += preferences.minimizeToTrayOnClose ? "true" : "false";
     data += "\nStartMinimizedInTray=";
     data += preferences.startMinimizedInTray ? "true" : "false";
+    data += "\nFastWorkloads=";
+    data += preferences.fastWindowsWorkloads ? "true" : "false";
     data += "\n\n[Graphs]\nPeakLabels=" + std::to_string(preferences.peakLabels) +
             "\nTemperaturePeakLabels=" + std::to_string(preferences.temperaturePeakLabels) +
             "\nHoverContributors=" + std::to_string(preferences.hoverContributors) + '\n';

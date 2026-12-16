@@ -137,6 +137,13 @@ class Desktop {
         }
         if (!settingsPath_.empty())
             savedPreferences_ = loadPreferences(settingsPath_);
+#ifdef _WIN32
+        // A command-line request belongs to this session. Keep the saved
+        // cadence when unrelated graph or startup preferences change.
+        fastOverride_ = workloadOptions_.fast && !savedPreferences_.fastWindowsWorkloads;
+        workloadOptions_.fast |= savedPreferences_.fastWindowsWorkloads;
+        savedPreferences_.fastWindowsWorkloads = workloadOptions_.fast;
+#endif
         timeline_.setPreferences(savedPreferences_);
         const char* traceSetting = std::getenv("PROCGLASS_TRACE_FRAMES");
         traceFrames_ = traceSetting && std::string_view(traceSetting) == "1";
@@ -652,9 +659,15 @@ class Desktop {
 #ifdef __linux__
             if (recorder_ && preferences.nvidiaCounters != savedPreferences_.nvidiaCounters)
                 recorder_->setNvidiaCounters(preferences.nvidiaCounters);
+#elif defined(_WIN32)
+            if (preferences.fastWindowsWorkloads != savedPreferences_.fastWindowsWorkloads) {
+                fastOverride_ = false;
+                if (recorder_)
+                    recorder_->setFastWorkloads(preferences.fastWindowsWorkloads);
+            }
 #endif
             savedPreferences_ = preferences;
-            if (!settingsPath_.empty() && !savePreferences(settingsPath_, savedPreferences_)) {
+            if (!settingsPath_.empty() && !saveSessionPreferences()) {
                 const auto utf8Path = settingsPath_.u8string();
                 std::fprintf(stderr, "ProcGlass could not save %s\n", reinterpret_cast<const char*>(utf8Path.c_str()));
             }
@@ -675,6 +688,17 @@ class Desktop {
             }
         }
         present(action);
+    }
+
+    bool saveSessionPreferences() const {
+#ifdef _WIN32
+        if (fastOverride_) {
+            auto persisted = savedPreferences_;
+            persisted.fastWindowsWorkloads = false;
+            return savePreferences(settingsPath_, persisted);
+        }
+#endif
+        return savePreferences(settingsPath_, savedPreferences_);
     }
 
     void present(WindowAction action) {
@@ -719,6 +743,9 @@ class Desktop {
 
     std::filesystem::path settingsPath_;
     DesktopPreferences savedPreferences_;
+#ifdef _WIN32
+    bool fastOverride_{};
+#endif
     DesktopSource source_;
     WorkloadOptions workloadOptions_;
     DesktopLoop loop_;
