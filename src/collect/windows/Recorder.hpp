@@ -2,6 +2,7 @@
 #include "collect/CpuCapture.hpp"
 #include "collect/WorkloadCaptureStatus.hpp"
 #include "core/WorkloadHistory.hpp"
+#include <bitset>
 #include <expected>
 #include <filesystem>
 #include <memory>
@@ -52,7 +53,10 @@ class Recorder {
     void setNvidiaCounters(bool enabled);
 #ifdef PROCGLASS_WINDOWS_GENERATED
     // Read-only compatibility check. Never reserves the profiler or loads a profile.
-    [[nodiscard]] bool canOfferNvidiaProfile() const;
+    [[nodiscard]] std::bitset<GpuPercentages::capacity> compatibleNvidiaAdapters() const;
+    [[nodiscard]] bool canOfferNvidiaProfile() const {
+        return compatibleNvidiaAdapters().any();
+    }
 #endif
 #endif
     void setGraphLayout(const GraphLayout& layout);

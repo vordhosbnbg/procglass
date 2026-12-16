@@ -1,17 +1,17 @@
-# Choose one source for the private build. The built-in generator needs
+# The standard desktop uses the built-in generator. It needs
 # only Python and checked-in evidence, with the same pins as the SDK route.
 if((PROCGLASS_WINDOWS_PM_PROFILE AND windowsGenerated) OR
    (PROCGLASS_WINDOWS_PM_TEMPLATE AND PROCGLASS_WINDOWS_PM_INPUT_DIR) OR
-   (PROCGLASS_WINDOWS_PM_GA102 AND (PROCGLASS_WINDOWS_PM_TEMPLATE OR PROCGLASS_WINDOWS_PM_INPUT_DIR)))
+   (windowsBuiltin AND (PROCGLASS_WINDOWS_PM_TEMPLATE OR PROCGLASS_WINDOWS_PM_INPUT_DIR)))
     message(FATAL_ERROR "Choose one private NVIDIA profile, template, input directory or built-in GA102 generator")
 endif()
-if(NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR PROCGLASS_WINDOWS_PACKAGE OR PROCGLASS_WINDOWS_CUPTI_DLL)
-    message(FATAL_ERROR "Direct NVIDIA sampling requires a private x64 MSVC build, no packaging and no CUPTI backend")
+if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR PROCGLASS_WINDOWS_CUPTI_DLL OR (NOT MSVC AND NOT windowsBuiltin))
+    message(FATAL_ERROR "Direct NVIDIA sampling requires x64 and no CUPTI backend. Private inputs require MSVC.")
 endif()
 
 function(configureWindowsCounters)
     set(expectedProfile "92faa2112e60ea17c2b59ac79e7771b2d936fdb1db920fddba83dd92dd5bab0a")
-    if(PROCGLASS_WINDOWS_PM_TEMPLATE OR PROCGLASS_WINDOWS_PM_GA102)
+    if(PROCGLASS_WINDOWS_PM_TEMPLATE OR windowsBuiltin)
         find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
         set(tools "${PROJECT_SOURCE_DIR}/tools")
         set(evidence "${PROJECT_SOURCE_DIR}/docs/performance")
@@ -26,7 +26,7 @@ function(configureWindowsCounters)
         string(RANDOM LENGTH 16 token)
         set(prefix "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/pm-${token}")
     endif()
-    if(PROCGLASS_WINDOWS_PM_GA102)
+    if(windowsBuiltin)
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
             "${tools}/windowsPmGa102.py" "${tools}/windowsPmMetrics.py")
         execute_process(COMMAND "${Python3_EXECUTABLE}" -I -B "${tools}/windowsPmGa102.py"
@@ -41,7 +41,7 @@ function(configureWindowsCounters)
         endif()
         set(inputDir "${PROCGLASS_WINDOWS_PM_INPUT_DIR}")
     endif()
-    if(PROCGLASS_WINDOWS_PM_GA102 OR PROCGLASS_WINDOWS_PM_INPUT_DIR)
+    if(windowsBuiltin OR PROCGLASS_WINDOWS_PM_INPUT_DIR)
         # Read data only. No compiler include path points at the supplied directory.
         set(expectedProfile "8b7bcc5e541123b5c031ef6517767180ea428f1f93997d9f1cd551633f6545f6")
         foreach(kind Profile Layout Seed)
@@ -51,7 +51,7 @@ function(configureWindowsCounters)
             endif()
             file(READ "${header}" direct${kind} LIMIT 150000)
         endforeach()
-        if(PROCGLASS_WINDOWS_PM_GA102)
+        if(windowsBuiltin)
             # Only the fresh, exclusively created generator directory is temporary.
             file(REAL_PATH "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles" scratch)
             file(REAL_PATH "${prefix}" generated)

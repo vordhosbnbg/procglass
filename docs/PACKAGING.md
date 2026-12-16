@@ -50,7 +50,7 @@ Use `gh workflow run ci.yml --ref BRANCH -f version_tag=vVERSION` to rehearse th
 
 ## Build the Windows x64 packages
 
-Initialize the pinned submodules. Use 64-bit PowerShell 7 in a Visual Studio x64 developer environment with CMake, Ninja, an x64 .NET runtime (tested with .NET 10) and the Vulkan SDK's `glslc` on PATH. CI stages the SDK with the official LunarG checksum.
+Initialize the pinned submodules. Use 64-bit PowerShell 7 in a Visual Studio x64 developer environment with CMake, Ninja, Python 3.10 or later, an x64 .NET runtime (tested with .NET 10) and the Vulkan SDK's `glslc` on PATH. CI stages the SDK with the official LunarG checksum.
 
 Run `./tools/ci/stageWix.ps1` once before working offline. It checks the SHA-256 digests of the [WiX CLI](https://www.nuget.org/packages/wix/5.0.2) and [WiX UI](https://www.nuget.org/packages/WixToolset.UI.wixext/5.0.2) and extracts both into the build tree. Neither WiX nor .NET is required on the user's machine.
 
@@ -65,7 +65,7 @@ ctest --preset windows-msvc-package
 
 CPack stages the desktop once. Its pre-build script passes those exact files to WiX and CPack then creates the ZIP. Both packages contain a Windows GUI executable with a static C++ runtime. A Vulkan-capable driver is required for the window. See [running ProcGlass on Windows](WINDOWS.md).
 
-The build script verifies the two checksums in `build/windows-distribution/SHA256SUMS.windows`, MSI architecture and version, archived executable, notices, replay and live CPU sampling. For LLVM-MinGW use `windows-clang-package` and pass `-BuildDir build/windows-clang-package` to the script. To create only a local ZIP without WiX, use `cpack --config build/windows-msvc-package/CPackConfig.cmake -C Release -D CPACK_PROCGLASS_ZIP_ONLY=ON`.
+Both presets include the [optional Ampere counters](WINDOWS.md) from repository sources. Python runs only at build time. Packaging rejects private profiles, external templates, CUPTI and simulated replay. The archived executable checks layouts with `--check-nvidia` without reserving the GPU counters. Zero matches is valid. The build script verifies the two checksums in `build/windows-distribution/SHA256SUMS.windows`, MSI architecture and version, archived executable, notices, replay and live CPU sampling. For LLVM-MinGW use `windows-clang-package` and pass `-BuildDir build/windows-clang-package` to the script. To create only a local ZIP without WiX, use `cpack --config build/windows-msvc-package/CPackConfig.cmake -C Release -D CPACK_PROCGLASS_ZIP_ONLY=ON`.
 
 ## Sign the Windows packages
 

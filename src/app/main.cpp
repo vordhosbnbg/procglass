@@ -1,6 +1,9 @@
 #include "app/Desktop.hpp"
 #ifdef _WIN32
 #include "collect/windows/CpuSampler.hpp"
+#ifdef PROCGLASS_WINDOWS_GENERATED
+#include "collect/windows/Recorder.hpp"
+#endif
 #else
 #include "collect/linux/CollectorProtocol.hpp"
 #include "collect/linux/SystemCpu.hpp"
@@ -27,6 +30,10 @@ void printUsage(std::ostream& out) {
     out << "Usage: procglass [--show-window] [OPTION]\n"
 #ifdef _WIN32
            "  By default, record system hardware and sample process CPU and RAM every 500 ms.\n"
+#ifdef PROCGLASS_WINDOWS_GENERATED
+           "  --check-nvidia   Check Ampere layouts without reserving counters\n"
+           "  --sample-nvidia   Try 100 ms counters on one compatible GPU without saving settings\n"
+#endif
            "  --no-workloads   Record hardware history only\n"
            "  --workloads   Record hardware and process history\n"
            "  --workloads-100ms   Sample Windows processes every 100 ms at higher CPU and memory cost\n"
@@ -67,6 +74,54 @@ int replayHistory() {
               << "%, coverage " << summary.covered.count() << " / " << samples.back().end.count() << " ms\n";
     return 0;
 }
+
+#ifdef PROCGLASS_WINDOWS_GENERATED
+// Use the desktop recorder with no settings path. The package check never
+// reserves the profiler. Only an explicit sample request can start a session.
+int checkNvidia(bool sample) {
+    using namespace procglass;
+    auto owner = windows::Recorder::start(false);
+    if (!owner) {
+        std::cerr << owner.error() << '\n';
+        return 1;
+    }
+    auto& recorder = **owner;
+    const auto compatible = recorder.compatibleNvidiaAdapters();
+    std::cout << "NVIDIA Ampere compatible layouts " << compatible.count() << '\n';
+    const auto& gpus = recorder.devices().gpus;
+    size_t selected{};
+    for (size_t i = 0; i < gpus.size() && i < compatible.size(); ++i)
+        if (compatible.test(i)) {
+            std::cout << gpus[i].label << '\n';
+            selected = i;
+        }
+    if (!sample)
+        return 0;
+    if (compatible.count() != 1) {
+        std::cout << "Standard readings. Sampling requires exactly one compatible adapter.\n";
+        return 2;
+    }
+    recorder.setGraphLayout(GraphLayout{std::vector<GraphSpec>{{Resource::gpu, gpus[selected].id}}});
+    recorder.setNvidiaCounters(true);
+    CpuSnapshot snapshot;
+    const auto deadline = std::chrono::steady_clock::now() + 3s;
+    while (std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(50ms);
+        if (!recorder.readLatest(snapshot))
+            return 1;
+        const auto& history = snapshot.hardware;
+        const auto execution = history.liveCounter(Metric::gpuExecution, selected, snapshot.end);
+        const auto bandwidth = history.liveCounter(Metric::gpuBandwidth, selected, snapshot.end);
+        if (execution >= 0 && bandwidth >= 0) {
+            std::cout << "Active at 100 ms. Execution " << execution * 100 << "%, DRAM bandwidth " << bandwidth * 100
+                      << "%\n";
+            return 0;
+        }
+    }
+    std::cout << "Standard readings. No complete interval. Check driver access and other profilers.\n";
+    return 2;
+}
+#endif
 
 int sampleCpu() {
 #ifdef _WIN32
@@ -174,6 +229,10 @@ int main(int argc, char** argv) {
         if (command == "--replay") {
             return replayHistory();
         }
+#ifdef PROCGLASS_WINDOWS_GENERATED
+        if (command == "--check-nvidia" || command == "--sample-nvidia")
+            return checkNvidia(command == "--sample-nvidia");
+#endif
         if (command == "--sample") {
             return sampleCpu();
         }

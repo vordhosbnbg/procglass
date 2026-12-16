@@ -1,12 +1,11 @@
 #pragma once
-// Private WDDM requests for direct NVIDIA sampling. Used
-// only by the diagnostic and an explicitly configured local MSVC build.
+// Private WDDM requests for opt-in direct NVIDIA sampling.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
 #include <winternl.h>
 
-#include <d3dkmthk.h>
+#include "collect/windows/DirectKmt.hpp"
 #include <dxgi1_4.h>
 #include <wrl/client.h>
 
@@ -84,7 +83,7 @@ class Device {
         UINT nodes{};
         D3DKMT_QUERYADAPTERINFO physical{adapter_, KMTQAITYPE_PHYSICALADAPTERCOUNT, &nodes, sizeof(nodes)};
         D3DKMT_QUERYADAPTERINFO address{adapter_, KMTQAITYPE_ADAPTERADDRESS, &pci, sizeof(pci)};
-        return !D3DKMTQueryAdapterInfo(&physical) && nodes == 1 && !D3DKMTQueryAdapterInfo(&address) &&
+        return !api_.queryAdapterInfo(&physical) && nodes == 1 && !api_.queryAdapterInfo(&address) &&
                pci.BusNumber <= 255 && pci.DeviceNumber < 32 && pci.FunctionNumber < 8;
     }
 
@@ -119,15 +118,17 @@ class Device {
 
   private:
     bool attach(ComPtr<IDXGIAdapter1> adapter, LUID id) {
+        if (!api_)
+            return false;
         dxgi_ = std::move(adapter);
         D3DKMT_OPENADAPTERFROMLUID open{};
         open.AdapterLuid = id;
-        if (D3DKMTOpenAdapterFromLuid(&open))
+        if (api_.openAdapterFromLuid(&open))
             return false;
         adapter_ = open.hAdapter;
         D3DKMT_CREATEDEVICE device{};
         device.hAdapter = adapter_;
-        if (D3DKMTCreateDevice(&device))
+        if (api_.createDevice(&device))
             return false;
         device_ = device.hDevice;
         return true;
@@ -138,11 +139,11 @@ class Device {
         bool ok = true;
         if (device_) {
             D3DKMT_DESTROYDEVICE d{std::exchange(device_, 0u)};
-            ok = D3DKMTDestroyDevice(&d) == 0;
+            ok = api_.destroyDevice(&d) == 0;
         }
         if (adapter_) {
             D3DKMT_CLOSEADAPTER a{std::exchange(adapter_, 0u)};
-            ok &= D3DKMTCloseAdapter(&a) == 0;
+            ok &= api_.closeAdapter(&a) == 0;
         }
         return ok;
     }
@@ -152,6 +153,9 @@ class Device {
     }
     bool verbose() const {
         return verbose_;
+    }
+    const KmtApi& api() const {
+        return api_;
     }
     D3DKMT_HANDLE handle() const {
         return device_;
@@ -166,7 +170,7 @@ class Device {
         escape.pPrivateDriverData = &request;
         escape.PrivateDriverDataSize = request.bytes;
         const auto command = request.operation == control ? request.fields[2] : request.operation;
-        const auto result = D3DKMTEscape(&escape);
+        const auto result = api_.escape(&escape);
         if (verbose_ &&
             ((request.bytes < 324 && command != 0xb0cc0109) || result || request.status != 1 || request.fields[4]))
             std::printf("command=%08x nt=%08lx driver=%08x rm=%08x\n", command, static_cast<ULONG>(result),
@@ -175,6 +179,7 @@ class Device {
     }
 
   private:
+    KmtApi api_;
     bool verbose_;
     ComPtr<IDXGIAdapter1> dxgi_;
     D3DKMT_HANDLE adapter_{}, device_{};
@@ -239,7 +244,7 @@ class Stream {
     bool open(Word profiler) {
         profiler_ = profiler;
         queue_.hDevice = device_.handle();
-        if (D3DKMTCreatePagingQueue(&queue_) || !allocate(ring_, false) || !allocate(status_, true))
+        if (device_.api().createPagingQueue(&queue_) || !allocate(ring_, false) || !allocate(status_, true))
             return false;
         Request attach{.bytes = 101, .operation = 0x01000167, .fields = {deviceClient, ring_.allocation}};
         attach.payload[0] = status_.allocation;
@@ -265,7 +270,7 @@ class Stream {
             if (!std::exchange(b->data, nullptr))
                 continue;
             D3DKMT_UNLOCK2 unlock{device_.handle(), b->allocation};
-            ok &= D3DKMTUnlock2(&unlock) == 0;
+            ok &= device_.api().unlock2(&unlock) == 0;
         }
         if (std::exchange(attached_, false)) {
             Request detach{.bytes = 56, .operation = 0x01000168, .fields = {deviceClient, profiler_}};
@@ -277,11 +282,11 @@ class Stream {
             D3DKMT_DESTROYALLOCATION release{};
             release.hDevice = device_.handle();
             release.hResource = std::exchange(b->resource, 0u);
-            ok &= D3DKMTDestroyAllocation(&release) == 0;
+            ok &= device_.api().destroyAllocation(&release) == 0;
         }
         if (queue_.hPagingQueue) {
             D3DDDI_DESTROYPAGINGQUEUE release{std::exchange(queue_.hPagingQueue, 0u)};
-            ok &= D3DKMTDestroyPagingQueue(&release) == 0;
+            ok &= device_.api().destroyPagingQueue(&release) == 0;
         }
         return ok;
     }
@@ -349,7 +354,7 @@ class Stream {
         a.Flags.CreateResource = 1;
         a.Flags.CreateShared = 1;
         a.Flags.NtSecuritySharing = 1;
-        if (D3DKMTCreateAllocation2(&a))
+        if (device_.api().createAllocation2(&a))
             return false;
         buffer.resource = a.hResource;
         buffer.allocation = info.hAllocation;
@@ -357,7 +362,7 @@ class Stream {
         m.hPagingQueue = queue_.hPagingQueue;
         m.NumAllocations = 1;
         m.AllocationList = &buffer.allocation;
-        const auto rc = D3DKMTMakeResident(&m);
+        const auto rc = device_.api().makeResident(&m);
         if (m.NumAllocations != 1)
             return false;
         if (rc == 0x103 && queue_.FenceValueCPUVirtualAddress) {
@@ -374,7 +379,7 @@ class Stream {
         D3DKMT_LOCK2 lock{};
         lock.hDevice = device_.handle();
         lock.hAllocation = buffer.allocation;
-        if (D3DKMTLock2(&lock) || !lock.pData)
+        if (device_.api().lock2(&lock) || !lock.pData)
             return false;
         buffer.data = lock.pData;
         MEMORY_BASIC_INFORMATION memory{};

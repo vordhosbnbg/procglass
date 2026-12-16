@@ -147,6 +147,14 @@ struct Recorder::State {
         return ERROR_SUCCESS;
     }
     void profile() {
+#ifndef DEVICE_NOTIFY_CALLBACK
+        // LLVM-MinGW declares the registration function but omits the callback payload.
+        constexpr DWORD DEVICE_NOTIFY_CALLBACK = 2;
+        struct DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS {
+            decltype(&power) callback;
+            void* context;
+        };
+#endif
         DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS subscription{power, this};
         HPOWERNOTIFY handle{};
         // Unregister after dropping the publication lock. Clock discontinuity
@@ -475,13 +483,14 @@ void Recorder::setFastWorkloads(bool fast) {
 }
 #ifdef PROCGLASS_WINDOWS_NVIDIA
 #ifdef PROCGLASS_WINDOWS_GENERATED
-bool Recorder::canOfferNvidiaProfile() const {
+std::bitset<GpuPercentages::capacity> Recorder::compatibleNvidiaAdapters() const {
+    std::bitset<GpuPercentages::capacity> compatible;
     const auto ids = state_->work ? state_->work->clients.adapters() : WddmClients(state_->gpu).adapters();
     for (size_t i = 0; i < state_->catalog.gpus.size() && i < ids.size(); ++i)
         if (ids[i] && std::ranges::count(ids, ids[i]) == 1 &&
             detail::canGenerateProfile({ids[i], state_->catalog.gpus[i].id}))
-            return true;
-    return false;
+            compatible.set(i);
+    return compatible;
 }
 #endif
 void Recorder::setNvidiaCounters(bool enabled) {

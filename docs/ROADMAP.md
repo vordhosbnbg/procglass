@@ -222,6 +222,8 @@ Establish whether the installed Windows driver can maintain two 100 ms device co
 
 **2026-12-17 · 0.18.31 · [Ampere desktop profiles](performance/nvidia-profile-portability.md#ampere-desktop-profiles).** Added live discovery and generation for GA104, GA106 and GA107. Windows 11 x64 build 26200, MSVC Release passed five focused CTests. Six synthetic programs matched the offline expansion, cache and decoder checks. Read-only discovery still found all 80 SMs on GA102. The three additional chips have no live hardware result.
 
+**2026-12-17 · 0.18.32 · [Standard Windows packages](performance/nvidia-profile-portability.md#standard-windows-packages).** Both x64 desktop toolchains now include opt-in GA102, GA104, GA106 and GA107 counters. The MSI and ZIP contain identical MSVC executables. On Windows 11 Pro x64 build 26200, RTX 3080 Ti and driver 616.64, verified live 100 ms samples with permission, encrypted cache reuse and ordinary-token fallback. Focused MSVC package 12/12, Clang package 13/13 and Clang Debug 8/8 passed. Other Ampere hardware remains unverified. R-094 still uses the separate one-second WDDM estimate.
+
 **Completed group · Windows NVIDIA history (R-091 and R-092) · 2026-12-16 · 0.18.0**
 
 ### R-092 · Show precise Windows NVIDIA history with independent contributors

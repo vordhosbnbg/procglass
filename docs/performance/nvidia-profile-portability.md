@@ -2,13 +2,23 @@
 
 2026-12-16 · Follow-up to [R-095](../ROADMAP.md#r-095--investigate-direct-windows-nvidia-counters-without-cupti) · Windows 11 Pro x64 build 26200, RTX 3080 Ti (GA102), driver 616.64
 
-**We can [build the private Windows desktop](#building-ga102-counters-without-the-nvidia-sdk) from repository sources and fixtures without an NVIDIA SDK or captured counter template. All 4,084 settings and 60 batches match the original. The [shared model](#cross-architecture-metric-generation) covers selected fields for 27 chip names. Only GA102 has a verified complete program.** Neither a matching product name nor the right number of cores establishes which counter units are present. The [generated desktop](#profiles-for-variable-ga102-layouts) now discovers the target and adapts to other [Ampere layouts](#ampere-desktop-profiles). Historical results below identify the checks in each version. These experiments used the [qualified Windows program](windows-nvidia-direct.md#desktop-build) and did not program an unknown GPU.
+**We can [build the standard Windows desktop](#building-ga102-counters-without-the-nvidia-sdk) from repository sources and fixtures without an NVIDIA SDK or captured counter template. All 4,084 settings and 60 batches match the original. The [shared model](#cross-architecture-metric-generation) covers selected fields for 27 chip names. Only GA102 has a live-verified complete program.** Neither a matching product name nor the right number of cores establishes which counter units are present. The [generated desktop](#profiles-for-variable-ga102-layouts) now discovers the target and adapts to other [Ampere layouts](#ampere-desktop-profiles). Historical results below identify the checks in each version. These experiments used the [qualified Windows program](windows-nvidia-direct.md#desktop-build) and did not program an unknown GPU.
 
 ## Ampere desktop profiles
 
 0.18.31 · The [target comparison](#from-the-schedule-to-2579-operations) identified a shared GA102 hardware performance monitor for GA104, GA106 and GA107. The C++ assembler uses the same fixed system blocks and two SM sweeps six slots apart, including when a group has fewer active lanes. It skips disabled positions. The [driver implementation ID](https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/main/src/common/sdk/nvidia/inc/ctrl/ctrl2080/ctrl2080mc.h) selects the allowed physical group count and limits for active TPCs and framebuffer groups. The [GA104 diagram](https://www.nvidia.com/content/PDF/nvidia-ampere-ga-102-gpu-architecture-whitepaper-v2.pdf#page=46) and [smaller dies](https://comptoir-hardware.com/articles/cartes-graphiques/45395-test-nvidia-geforce-rtx-3050.html?start=1) inform the bounds. Actual masks, routes, core count, width and clocks come from the selected device. The profile cache includes the chip and entire layout.
 
 [Six synthetic cases](../../tests/WindowsPmAmpereTest.py) compared all C++ operations, request boundaries and credit allocations with an independent Python expansion. The two GA104 cases used 2,608 and 1,970 settings, GA106 used 1,726 and 1,520, and GA107 used 1,196 and 1,014. Tests cover narrower buses, missing groups, sparse TPCs, packet reassembly, encrypted cache reuse and invalid identification. Only the GA102 reference has an independent complete capture. On the other chips the fixed domains, credit policy, transport and returned packet format still need live confirmation. A failed driver request or invalid interval ends profiling and leaves standard readings available.
+
+### Standard Windows packages
+
+0.18.32 · The [standard x64 desktop](../WINDOWS.md) includes the generated backend in the per-user MSI and portable ZIP. [CMake](../../cmake/WindowsNvidia.cmake) runs the pinned offline expansion at configure time. The desktop uses C++ for discovery, assembly, validation and encrypted caching. It needs no Python or NVIDIA SDK at runtime. Private input paths, CUPTI and simulated Ada replay are excluded. Both toolchains [resolve the WDDM functions](../../src/collect/windows/DirectKmt.hpp) from the system copy of GDI32. This avoids LLVM-MinGW imports through DXGI that prevented startup on the test machine. Missing functions leave ordinary recording available.
+
+Windows 11 Pro x64 build 26200, RTX 3080 Ti, NVIDIA 616.64. The MSVC Release package passed 12 focused CTests, the LLVM-MinGW Clang Release package passed 13 including static runtime checks, and Clang Debug passed eight. Coverage included discovery, lease cleanup, generated programs, preferences, timeline and replay. The MSVC package script verified checksums, MSI metadata, notices, runtime imports and archived CPU/replay/layout commands. Extracting the MSI and ZIP independently produced the same executable SHA-256, `3cca4d57444d6e592d1f19ed101218fa750f9e828351bae99f9df14b7884a65f`.
+
+* With an ordinary token, `--check-nvidia` in the ZIP reported one compatible layout. The driver rejected profiler creation with `ffffffcb`. The archived `--sample-nvidia` returned 2 and reported standard readings. The separate fallback probe continued for 46 process scans, with no counter rows.
+* With counter permission, the extracted MSVC executable and the Clang package executable each published a complete execution and DRAM interval at 100 ms. The MSVC profile probe started two independent recorders on the named adapter, confirmed the encrypted cache and reused it without rewriting. Each session used 80 SMs, 93 packets, 4,084 settings and 60 requests.
+* These were short checks. The [earlier five-minute results](#five-minute-continuity-and-delivery) apply to the original board. No additional GPU, driver, installation, sleep trial or CI run was used for this packaging change.
 
 ## What Linux already solved
 
@@ -183,13 +193,7 @@ On Windows 11 x64 build 26200 the MSVC Release desktop linked with both legacy i
 
 0.18.21 · **The private Windows desktop can build its direct GA102 counters entirely from repository sources and test fixtures.** This includes the offline configuration step. No CUDA Toolkit, CUPTI, NVPerf, SDK diagnostic, captured profile or extracted template is required. The installed NVIDIA driver, NVML and permission to use performance counters are still required for live measurements.
 
-Use an x64 MSVC developer shell, the pinned submodules, CMake 3.28 or newer, Ninja, the [Windows desktop Vulkan tools](../BUILDING.md#headless-builds-and-checks) and Python 3.10 or later. Use a fresh build directory. The package preset supplies the desktop settings and static runtime. The explicit override turns off packaging. Keep the executable and generated files private.
-
-```powershell
-cmake --preset windows-msvc-package -B build/windows-msvc-ga102 -DPROCGLASS_WINDOWS_PACKAGE=OFF -DPROCGLASS_WINDOWS_PM_GA102=ON
-cmake --build build/windows-msvc-ga102 --config Release --target procglass procglass_windows_pm_profile_test procglass_windows_pm_direct procglass_windows_pm_layout
-ctest --test-dir build/windows-msvc-ga102 -C Release -R '^windows\.pm-(lease|layout|profile|ga102)$' --output-on-failure --no-tests=error
-```
+As of 0.18.32, follow the [standard Windows packaging instructions](../PACKAGING.md#build-the-windows-x64-packages). Both the MSVC and LLVM-MinGW desktop presets use this generator by default. To run the focused offline checks after building, use `ctest --preset windows-msvc-package -R '^windows\.pm-' --output-on-failure` or substitute `windows-clang-package`. Neither the raw probe nor its reference program can enable profiling on an unrecognized device.
 
 To check the generator alone, run `python -I -B tools/windowsPmGa102.py`. Expect `verified_settings=4084 verified_batches=60`. The command runs without opening a device or writing headers. CMake runs the same check and requests the headers in a new temporary directory.
 
@@ -203,7 +207,7 @@ The [assembler](../../tools/windowsPmProgram.py) expands the rules over the [ref
 
 On Windows 11 x64 build 26200, the fresh MSVC Release build had all three external input paths and the CUPTI DLL unset. All three staged headers matched the [0.18.20 SDK build](#building-the-desktop-without-a-captured-template) byte for byte. The executable imported no CUDA, CUPTI, NVPerf or Python DLL. All four focused CTests passed. The [15 Python checks](../../tests/WindowsPmScheduleTest.py) include a separate process with an empty `PATH`, only seven first-party scripts and the two fixtures. It produced all three pinned headers without the SDK analyzer or any private build inputs.
 
-CMake rejected the new option in combination with each older input, the CUPTI backend or packaging. The previous header directory still configured separately. Only this GA102 metric pair and 100 ms session have been reconstructed. Matching the reference does not qualify another architecture, driver or board. No new live profiling, CI or sleep runs were performed.
+In 0.18.21 CMake rejected this option in combination with each older input, the CUPTI backend or packaging. The standard desktop now packages the built-in generator. The previous header directory still configured separately. Only this GA102 metric pair and 100 ms session have been reconstructed. Matching the reference does not qualify another architecture, driver or board. No new live profiling, CI or sleep runs were performed.
 
 ## Cross-architecture metric generation
 
@@ -312,7 +316,7 @@ Windows 11 x64 build 26200, MSVC Release. Four focused CTests passed for hardwar
 
 ### Simulated Ada desktop
 
-0.18.28 · Use the [private MSVC prerequisites](#building-ga102-counters-without-the-nvidia-sdk). The optional replay build uses the same offline seed generator. The flag defaults to off and the build excludes packaging. The simulated session needs a Vulkan display and no NVIDIA profiler access.
+0.18.28 · Use the [MSVC prerequisites](#building-ga102-counters-without-the-nvidia-sdk). The optional replay build uses the same offline seed generator. The flag defaults to off and the build excludes packaging. The simulated session needs a Vulkan display and no NVIDIA profiler access.
 
 ```powershell
 cmake --preset windows-msvc-package -B build/windows-ada -DPROCGLASS_WINDOWS_PACKAGE=OFF -DPROCGLASS_WINDOWS_PM_GA102=ON -DPROCGLASS_WINDOWS_PM_ADA_REPLAY=ON
@@ -568,7 +572,7 @@ The [preference test](../../tests/DesktopPreferencesTest.cpp) in MSVC Release pa
 
 0.18.15 · The [generated build](#generated-desktop-build) opens the unique requested DXGI adapter by its current Windows LUID and requires one physical node. It looks up the current PCI address in the system NVML library and verifies the returned UUID against the recorder's selected slot. Other adapters no longer exclude a machine. Select one named GPU chart when multiple GPUs are present.
 
-The [probe](../../src/collect/windows/NvidiaDirectProfile.cpp) checks the NVML architecture and the driver's [read-only architecture control](https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/main/src/common/sdk/nvidia/inc/ctrl/ctrl2080/ctrl2080mc.h) against the [chip implementation](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/main/src/common/inc/swref/published/nv_arch.h). The ordinary-token response on this machine was architecture 0x170, implementation 2, revision 0xa1. Only GA102 has an embedded template. The driver version, board IDs, UUID, PCI address, video BIOS, core count, memory width, maximum clocks and layout all participate in cache invalidation. The transient LUID is excluded. The reference rates now use the selected card's [NVML](https://github.com/NVIDIA/go-nvml/blob/main/pkg/nvml/nvml.h) core count times maximum SM frequency and twice the maximum memory frequency times bus width in bytes.
+The [probe](../../src/collect/windows/NvidiaDirectProfile.cpp) checks the NVML architecture and the driver's [read-only architecture control](https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/main/src/common/sdk/nvidia/inc/ctrl/ctrl2080/ctrl2080mc.h) against the [chip implementation](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/main/src/common/inc/swref/published/nv_arch.h). The ordinary-token response on this machine was architecture 0x170, implementation 2, revision 0xa1. That build only accepted GA102. The [current backend](#ampere-desktop-profiles) also uses that target for GA104, GA106 and GA107. The driver version, board IDs, UUID, PCI address, video BIOS, core count, memory width, maximum clocks and layout all participate in cache invalidation. The transient LUID is excluded. The reference rates now use the selected card's [NVML](https://github.com/NVIDIA/go-nvml/blob/main/pkg/nvml/nvml.h) core count times maximum SM frequency and twice the maximum memory frequency times bus width in bytes.
 
 The first increment retained the original layout check. The focused MSVC Release test verified that simulated changes of driver, UUID, board, PCI location, video BIOS and clocks cause fresh generation. The original static profile and raw capture diagnostic keep their exact identity checks. One tested Windows private transport remains available. A different driver must accept its request and reply formats. A successful discovery alone cannot establish compatibility.
 
@@ -578,7 +582,7 @@ The first increment retained the original layout check. The focused MSVC Release
 
 ### Read-only check on a new machine
 
-The [layout diagnostic](../../tools/windowsPmLayout.cpp) needs the Windows SDK and x64 MSVC. It requires no template, profiling lease, CUDA toolkit or elevation. In a configured MSVC build, run the following commands. Replace the build directory as appropriate and substitute the DXGI index printed by the first command for `0`.
+The [layout diagnostic](../../tools/windowsPmLayout.cpp) builds with MSVC or LLVM-MinGW. The packaged app also provides `--check-nvidia`. It requires no template, profiling lease, CUDA toolkit or elevation. In a configured MSVC build, run the following commands. Replace the build directory as appropriate and substitute the DXGI index printed by the first command for `0`.
 
 ```powershell
 cmake --build build/windows-msvc-generated --config Release --target procglass_windows_pm_layout
@@ -586,7 +590,7 @@ cmake --build build/windows-msvc-generated --config Release --target procglass_w
 .\build\windows-msvc-generated\Release\procglass_windows_pm_layout.exe --read 0
 ```
 
-The list includes the device ID, driver version encoded by DXGI, architecture, implementation, layout read status and SM count. `layout=1` means the diagnostic could read a consistent GA102 layout. It does not check profiling permission or counter accuracy. The JSON reader accepts an omitted index when exactly one matching layout is present. No UUID or counter settings are printed. The earlier offline Python comparison still expects the original reference.
+The list includes the device ID, driver version encoded by DXGI, architecture, implementation, layout read status and SM count. `layout=1` means the diagnostic could read a consistent supported Ampere layout. It does not check profiling permission or counter accuracy. The JSON reader accepts an omitted index when exactly one matching layout is present. No UUID or counter settings are printed. The earlier offline Python comparison still expects the original reference.
 
 ### How the program changes
 
@@ -610,4 +614,4 @@ Windows 11 x64 build 26200, MSVC Release. Four CTests passed for hardware counte
 ## Next qualification
 
 * Compare the generated program with an independent capture on another GA102 card and repeat on the original card with a different driver. Check the physical slot formulas, credit allocation, request format, packet IDs and reference rates. Verify controlled loads, 3,000 intervals, overflow, sleep, cleanup, costs and fallback before claiming a new combination is qualified.
-* Additional chip implementations require independent templates and evidence of their driver controls, resource requirements, metric units, packet format and trigger support. Discovery cannot derive those from a board name or SM count. Keep ordinary GPU readings available on any mismatch.
+* Qualify GA104, GA106 and GA107 on physical devices against independent driver controls, resource requirements, metric units, packet format and trigger timing. Discovery cannot derive those from a board name or SM count. Keep ordinary GPU readings available on any mismatch.

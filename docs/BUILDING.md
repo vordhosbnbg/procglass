@@ -57,7 +57,7 @@ On a host with an active network interface, run `procglass_windows_recorder_test
 
 For the display-free SDL/ImGui UI fixtures on Windows, initialize the pinned submodules and install the Vulkan SDK, then use `windows-clang-ui-debug` or `windows-clang-ui-release` for configure, build and CTest. These presets enable `PROCGLASS_BUILD_UI` while leaving the desktop executable off. Font compression builds from the pinned Zstandard source; the native icon build tool uses Windows software rendering. They require neither pkg-config, GLib nor a Unix SVG tool. The ordinary headless presets still skip the UI dependencies.
 
-The Windows 11 x64 desktop build also needs `glslc` from the Vulkan SDK on `PATH`. Use a native LLVM-MinGW shell with CMake and Ninja. Initialize the submodules before configuring.
+The Windows 11 x64 desktop build also needs `glslc` from the Vulkan SDK on `PATH` and Python 3.10 or later for offline [Ampere counter generation](performance/nvidia-profile-portability.md#ampere-desktop-profiles). CMake accepts `-DPython3_EXECUTABLE=PATH`. A non-package development build can omit the backend with `-DPROCGLASS_WINDOWS_AMPERE=OFF`. Use a native LLVM-MinGW shell with CMake and Ninja. Initialize the submodules before configuring.
 
 ```powershell
 cmake --preset windows-clang-release

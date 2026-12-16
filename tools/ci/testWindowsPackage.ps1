@@ -45,13 +45,14 @@ try {
     }
     if (Get-Command dumpbin.exe -ErrorAction SilentlyContinue) {
         $imports = & dumpbin.exe /DEPENDENTS $exe
-        if ($LASTEXITCODE -or $imports -match '(?i)\b(?:VCRUNTIME|MSVCP|vulkan-1|SDL3)[^ ]*\.dll') {
+        if ($LASTEXITCODE -or $imports -match '(?i)\b(?:VCRUNTIME|MSVCP|vulkan-1|SDL3|nvml|nvcuda|cupti|nvperf)[^ ]*\.dll') {
             throw "Unexpected runtime import in the archived executable: $imports"
         }
     }
     $expected = @{
         '--version' = "^ProcGlass $([regex]::Escape($Version)) "
         '--replay' = '50\.0%.*3000 / 4000 ms'
+        '--check-nvidia' = '^NVIDIA Ampere compatible layouts \d+'
         '--sample' = '^System CPU \d+(\.\d+)?%'
     }
     foreach ($argument in $expected.Keys) {
