@@ -953,6 +953,28 @@ PDH and PerfLib scanned 345 rows per query. All matched a PID in the snapshot. O
 
 All single-worker bursts finished before the following read. The heavy GPU timestamps spanned 73.8–85.0 ms in the two fast runs, but 35 of those 40 active workers had zero running-time delta. Even at 500 ms the final ten heavy bursts credited the idle peer. A fresh query timestamp cannot establish fresh execution attribution. Keep the one-second engine estimate and leave the 100 ms activity target open. The two batch readers agreed on both workers’ dedicated bytes at all 300 samples. Every alternating allocation switched the larger reading by exactly 67,108,864 bytes (40/40 at 100 ms, 10/10 at 500 ms). This qualifies the memory snapshot independently on this system. Other drivers, adapter replacement and native driver reset remain unverified.
 
+### WDDM command counts
+
+Windows 11 Pro x64 build 26200, RTX 3080 Ti, NVIDIA 616.64 with hardware scheduling enabled, MSVC headless Release 0.16.78, 2026-12-16. The [D3D11 workers](#gpu-counter-timing-trials) ran with the same driver settings throughout. Build the two opt-in GPU probe and counter targets with Windows SDK 10.0.26100.0. The comparison requires the WDDM 3.1 node selector and a single physical adapter per LUID.
+
+```powershell
+python tools/windowsGpuNodes.py fast.jsonl.gz --period 100 --pairs 10
+python tools/windowsGpuNodes.py normal.jsonl.gz --period 500 --pairs 5
+python tools/windowsGpuNodes.py docs/performance/windows-gpu-nodes-0.16.78.jsonl.gz --replay
+python tests/WindowsGpuNodesTest.py
+```
+
+[Raw observations](windows-gpu-nodes-0.16.78.jsonl.gz) include a baseline, two held PIDs, the adapter LUID, QPC bounds, worker commands and independent GPU clocks. Each read queried 14 nodes per worker, alternating the order of [PROCESS_NODE and PROCESS_NODE2](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dkmthk/ne-d3dkmthk-d3dkmt_querystatistics_type). Each node records the QPC midpoint, raw running time, render command submissions and completions, then client render DMA submissions and completions. All five counters agreed between selectors at every one of the 244 measured steps. Query costs exclude discovering clients and opening handles. Both workers remained identifiable throughout.
+
+| Period | Steps | PROCESS_NODE p50 / p95 µs | PROCESS_NODE2 p50 / p95 µs | Running time winner | Command count winner |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 100 ms | 162 | 31.2 / 84.9 | 29.8 / 84.5 | 49/80 | 79/80 |
+| 500 ms | 82 | 35.5 / 90.2 | 34.0 / 90.6 | 25/40 | 40/40 |
+
+The last two columns cover alternating draws, dispatches, copies and heavy dispatches with one idle peer. A winner must beat the other worker in the same interval. Replay computes each node’s running fraction over its own elapsed time, rejects fractions above one and compares each worker’s busiest node. It checks [packet counters](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dkmthk/ns-d3dkmthk-d3dkmt_querystatistics_packet_information) for resets before summing deltas. A 155 ms heavy command and a 291 ms render and compute pair overran the 100 ms period. Both remain misses in their respective groups. Of the 19 timely heavy bursts at 100 ms, all 19 had zero running time for the active worker. Both workers showed positive running time in 8/10 overlap trials at 100 ms and 5/5 at 500 ms. Both read zero in 11/12 and 7/7 idle trials.
+
+The timestamp-only control submitted no draw, dispatch or copy. Across 30 comparisons against a worker doing over 10 ms of measured GPU work, both workers submitted and completed exactly one render command packet each. The control’s GPU timestamps differed by less than 2 µs. Releasing the previous texture also produced commands on the supposedly idle side of 28/30 allocation changes. Client render DMA counts never advanced. A command count can distinguish an active queue from an empty one, but it cannot rank engine time. The desktop continues to use the one-second estimate and independently timed dedicated memory.
+
 ### Resident dedicated memory snapshots
 
 Windows Clang headless Release 0.16.36, same machine and driver, 2026-12-16. Build `procglass_windows_gpu_probe`. Run `python tools/windowsGpu.py fast.csv --memory --period 100 --pairs 20 --worker build/windows-clang-headless-release/procglass_windows_gpu_probe.exe`, then repeat with a new filename, period 500 and five pairs. The real recorder ran the hardware clock at 500 ms in both trials. The two workers warmed both devices, trimmed their own allocation caches and alternated holding one additional 64 MiB texture. The reader waited for each process publication, then asked the workers to swap. [Worker and reader log](windows-vram-resident-0.16.36.csv) uses 10 MHz QPC ticks and capture-relative microseconds.

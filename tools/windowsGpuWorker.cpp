@@ -128,9 +128,10 @@ struct Worker {
                 return false;
             const float color[]{.25f, .5f, .75f, 1};
             context->ClearRenderTargetView(target.Get(), color);
-        } else {
+        } else if (kind != "marker") {
             return false;
         }
+        // "marker" submits just the timestamp queries as a negative control.
         context->End(finish.Get());
         context->End(disjoint.Get());
         context->Flush();

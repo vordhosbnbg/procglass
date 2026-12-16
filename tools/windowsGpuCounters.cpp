@@ -32,6 +32,7 @@ struct Worker {
 struct Sample {
     struct Node {
         Ticks time{}, running{};
+        ULONG queued{}, completed{}, dmaQueued{}, dmaCompleted{};
     };
     struct Client {
         std::array<Node, maxNodes> nodes{};
@@ -82,25 +83,101 @@ struct Match {
         return true;
     }
 
-    bool direct(Sample& out) const {
+    bool direct(Sample& out, bool physical = false) const {
         D3DKMT_QUERYSTATISTICS query{};
         query.AdapterLuid = luid;
         query.Type = D3DKMT_QUERYSTATISTICS_PROCESS_NODE;
+#if defined(DXGKDDI_INTERFACE_VERSION_WDDM3_1) && DXGKDDI_INTERFACE_VERSION >= DXGKDDI_INTERFACE_VERSION_WDDM3_1
+        if (physical)
+            query.Type = D3DKMT_QUERYSTATISTICS_PROCESS_NODE2;
+#else
+        if (physical)
+            return false;
+#endif
         for (unsigned w = 0; w < workers.size(); ++w) {
             query.hProcess = workers[w].handle.get();
             for (unsigned n = 0; n < nodes; ++n) {
-                query.QueryProcessNode.NodeId = n;
+#if defined(DXGKDDI_INTERFACE_VERSION_WDDM3_1) && DXGKDDI_INTERFACE_VERSION >= DXGKDDI_INTERFACE_VERSION_WDDM3_1
+                if (physical)
+                    query.QueryProcessNode2 = {0, static_cast<UINT16>(n)};
+                else
+#endif
+                    query.QueryProcessNode.NodeId = n;
                 const auto before = now();
                 if (D3DKMTQueryStatistics(&query) != 0)
                     return false;
-                out.clients[w].nodes[n] = {before + (now() - before) / 2,
-                                           query.QueryResult.ProcessNodeInformation.RunningTime.QuadPart};
+                const auto midpoint = before + (now() - before) / 2;
+                const auto& value = query.QueryResult.ProcessNodeInformation;
+                const auto& queue = value.PacketStatistics.QueuePacket[D3DKMT_RenderCommandBuffer];
+                const auto& dma = value.PacketStatistics.DmaPacket[D3DKMT_ClientRenderBuffer];
+                out.clients[w].nodes[n] = {
+                    midpoint,           value.RunningTime.QuadPart, queue.PacketSubmited, queue.PacketCompleted,
+                    dma.PacketSubmited, dma.PacketCompleted};
                 ++out.rows;
             }
         }
         return true;
     }
 };
+
+// Compare the two node selectors on the same physical adapter. Keep packet
+// counts separate from time, including on systems with hardware scheduling.
+int nodeTrial(const Match& match) {
+    D3DKMT_OPENADAPTERFROMLUID open{};
+    open.AdapterLuid = match.luid;
+    if (D3DKMTOpenAdapterFromLuid(&open))
+        return 12;
+    const auto info = [&](KMTQUERYADAPTERINFOTYPE type, auto& data) {
+        D3DKMT_QUERYADAPTERINFO req{};
+        req.hAdapter = open.hAdapter;
+        req.Type = type;
+        req.pPrivateDriverData = &data;
+        req.PrivateDriverDataSize = sizeof(data);
+        return D3DKMTQueryAdapterInfo(&req) == 0;
+    };
+    UINT count{};
+    const bool single = info(KMTQAITYPE_PHYSICALADAPTERCOUNT, count) && count == 1;
+    int scheduling = -1;
+#if defined(DXGKDDI_INTERFACE_VERSION_WDDM2_7) && DXGKDDI_INTERFACE_VERSION >= DXGKDDI_INTERFACE_VERSION_WDDM2_7
+    D3DKMT_WDDM_2_7_CAPS caps{};
+    if (info(KMTQAITYPE_WDDM_2_7_CAPS, caps))
+        scheduling = caps.HwSchEnabled ? 1 : 0;
+#endif
+    D3DKMT_CLOSEADAPTER close{open.hAdapter};
+    D3DKMTCloseAdapter(&close);
+    if (!single)
+        return 13;
+    LARGE_INTEGER hz{};
+    QueryPerformanceFrequency(&hz);
+    std::printf("%u %lld %d\n", match.nodes, hz.QuadPart, scheduling);
+    std::fflush(stdout);
+    char line[16];
+    while (std::fgets(line, sizeof(line), stdin)) {
+        std::array<Sample, 2> samples{};
+        for (unsigned i = 0; i < samples.size(); ++i) {
+            const unsigned index = line[0] == '1' ? 1 - i : i;
+            auto& out = samples[index];
+            out.begin = now();
+            const auto ok = match.direct(out, index != 0);
+            out.end = now();
+            if (!ok)
+                return 14;
+        }
+        for (const auto& worker : match.workers)
+            if (WaitForSingleObject(worker.handle.get(), 0) != WAIT_TIMEOUT)
+                return 11;
+        for (const auto& out : samples) {
+            std::printf(" %lld %lld", out.begin, out.end);
+            for (const auto& client : out.clients)
+                for (const auto& n : std::span(client.nodes).first(match.nodes))
+                    std::printf(" %lld %lld %lu %lu %lu %lu", n.time, n.running, n.queued, n.completed, n.dmaQueued,
+                                n.dmaCompleted);
+        }
+        std::puts("");
+        std::fflush(stdout);
+    }
+    return 0;
+}
 
 struct Pdh {
     detail::PerformanceQuery query;
@@ -214,7 +291,8 @@ struct Batch {
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 5)
+    const bool nodes = argc == 6 && std::string_view(argv[5]) == "--nodes";
+    if (argc != 5 && !nodes)
         return 2;
     std::array<unsigned, 4> args{};
     for (unsigned i = 0; i < args.size(); ++i) {
@@ -239,6 +317,8 @@ int main(int argc, char** argv) {
     match.nodes = stats.QueryResult.AdapterInformation.NodeCount;
     if (!match.nodes || match.nodes > maxNodes)
         return 5;
+    if (nodes)
+        return nodeTrial(match);
     Pdh pdh;
     Batch batch;
     if (!pdh.init() || !batch.init())

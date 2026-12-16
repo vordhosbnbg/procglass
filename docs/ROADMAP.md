@@ -66,6 +66,8 @@ Replace the [one-second activity and two-second memory schedule](performance/win
 
 **Dedicated memory identity 2026-12-16 · 0.16.74** A [replay and native controls](performance/windows.md#duplicate-dedicated-memory-readings) on build 26200 checked duplicate memory rows, overflow and adapter isolation. Clang headless Release passed 20 focused repeats, 50/50 allocation changes and 54/54 snapshots after exit. All 270 stable intervals had zero ordinary C++ allocations. Both short desktop controls passed 36/36 comparisons together. Windows Clang Debug 36/36, Release 37/37, MSVC package 36/36 and the three headless presets 26/26 each passed. Shared code is unchanged since the Linux checks in R-090. Native reset and replacement and 100 ms engine resolution remain open.
 
+**WDDM command counts 2026-12-16 · 0.16.78** On build 26200 and RTX 3080 Ti driver 616.64, [both node selectors](performance/windows.md#wddm-command-counts) agreed at all 244 reads. Running time found the right worker for 49/80 single-worker bursts at 100 ms and 25/40 at 500 ms. Packet counts tied the timestamp-only worker with the busy worker in all 30 comparisons. Keep the one-second engine estimate. MSVC headless Release ran both trials and Debug ran a short control. Seven replay tests passed. Windows Clang Debug 36/36, Release 37/37, MSVC package 36/36 and the three headless presets 26/26 each passed. The probes are Windows-only. Fresh engine timing, physical reset and adapter replacement remain open.
+
 ### R-090 · Deliver and benchmark continuous 100 ms Windows monitoring
 
 **Depends on** R-005, R-085 through R-089. **Area** Recorder, Settings, tray and timeline.
