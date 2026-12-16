@@ -186,6 +186,7 @@ struct Inspection {
                             return client.amount;
             return -1.;
         };
+        std::printf(" %u %u %u", scan.coverage.missingTaskCpu, scan.coverage.missingTaskCycles, scan.coverage.omitted);
         selectCycles(scan, scan.begin);
         for (const auto& job : jobs) {
             const auto pulse = std::ranges::find(scan.liveSamples(), job.pulse.slot, &WorkSample::subject);

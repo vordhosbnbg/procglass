@@ -94,6 +94,8 @@ Expose 100 ms attribution in Settings and retain the economical 500 ms option. K
 
 **Desktop cycles 2026-12-16 · 0.16.58** The [Windows guide](WINDOWS.md) covers the separate CPU cycle rows, the ranking switch and the tray fallback for tied or zero CPU time. Windows Clang Debug 36/36, Release 37/37 and MSVC package 36/36 passed. The tray and hovered timeline used zero warmed work-buffer allocations. Short Clang Release Vulkan reopen checks at both cadences recovered each of six cycle leaders after exit on build 26200. The shell callback was simulated. Full-duration reopen, more precise partial counts and costs follow. Linux remains unavailable.
 
+**Missing lifetimes 2026-12-16 · 0.16.59** The recorder checks all lifetimes present at either scan endpoint. Missing final CPU readings now leave partial coverage even when there is no row for the departed worker. [Observed workloads](WINDOWS.md) and the probe distinguish CPU time, cycles, working sets and disk charges. Replay verifies the four combinations of final time and cycle availability. Windows Clang Debug 36/36, Release 37/37, MSVC package 36/36 and all three Windows headless suites 26/26 each passed. All six built the native history probe. Linux was unavailable.
+
 ### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
 
 **Depends on** R-073. **Area** Windows GPU counter qualification.

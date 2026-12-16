@@ -159,7 +159,15 @@ void AttributionCapture::processSamples(const AttributionInput& input, double se
     auto prev = previousProcesses_.begin();
     const bool windows = input.coverage.source == WorkloadCounterSource::windows;
     auto charge = input.diskCharges.begin();
-    unsigned matched{}, charged{};
+    unsigned matched{}, charged{}, timed{}, counted{}, resident{};
+    const auto record = [&](const WorkSample& sample) {
+        if (windows) {
+            timed += std::isfinite(sample.cpuCores);
+            counted += sample.cpuCycles().has_value();
+            resident += std::isfinite(sample.residentBytes);
+        }
+        history_.record(sample);
+    };
     const bool scheduler = input.coverage.source == WorkloadCounterSource::scheduler;
     const bool bpf = input.coverage.source == WorkloadCounterSource::bpf || scheduler;
     const auto ticks = bpf ? 1000000000L : ticks_;
@@ -202,15 +210,8 @@ void AttributionCapture::processSamples(const AttributionInput& input, double se
             if (windows && p.cpuCycles)
                 sample.setCpuCycles(*p.cpuCycles);
         }
-        history_.record(sample);
+        record(sample);
         currentProcesses_.push_back({p.key, ref, p.cgroupId, cpu, p.io, p.residentBytes, p.cpuCycles});
-    }
-    if (windows && seconds > 0) {
-        // A missing endpoint (including birth or exit) leaves that lifetime uncovered.
-        auto& coverage = history_.coverage();
-        coverage.diskCharges = charged != 0;
-        coverage.missingTaskIo =
-            static_cast<unsigned>(previousProcesses_.size() + currentProcesses_.size()) - matched - charged;
     }
     if (seconds > 0 && ticks > 0 && !input.exits.empty()) {
         // A final handle supplies CPU work over the full scan interval, including
@@ -232,9 +233,21 @@ void AttributionCapture::processSamples(const AttributionInput& input, double se
             WorkSample sample{prior->ref.slot, cpu};
             if (windows && prior->cycles && exit.cpuCycles && *exit.cpuCycles >= *prior->cycles)
                 sample.setCpuCycles(*exit.cpuCycles - *prior->cycles);
-            history_.record(sample);
+            record(sample);
             ++coverage.exitedProcesses;
         }
+    }
+    if (windows && seconds > 0) {
+        // Count each lifetime present at either endpoint exactly once. A departed worker without
+        // a final reading has no row, but still limits coverage for the interval.
+        const auto lifetimes = static_cast<unsigned>(previousProcesses_.size() + currentProcesses_.size()) - matched;
+        auto& coverage = history_.coverage();
+        coverage.diskCharges = charged != 0;
+        coverage.missingTaskIo = lifetimes - charged;
+        coverage.missingTaskCpu = lifetimes - timed;
+        coverage.missingTaskCycles = lifetimes - counted;
+        coverage.cycleReadings = counted != 0;
+        coverage.missingTaskMemory = lifetimes - resident;
     }
     previousProcesses_.swap(currentProcesses_);
 }

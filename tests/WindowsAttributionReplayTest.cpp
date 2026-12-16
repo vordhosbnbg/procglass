@@ -188,6 +188,54 @@ struct Inspection {
     }
 };
 
+void exitCoverage() {
+    int tick = 0;
+    for (const bool finalTime : {false, true}) {
+        for (const bool finalCycles : {false, true}) {
+            AttributionCapture capture(10000000, 4, ProcessGrouping::explicitBoundaries);
+            std::array<ProcessObservation, 2> tasks{};
+            for (auto& task : tasks) {
+                task.key = {unsigned(++tick), 100};
+                task.cpuCycles = 17;
+                task.residentBytes = 2048;
+            }
+            AttributionInput input{tasks, {.processScan = true, .source = WorkloadCounterSource::windows}};
+            input.period = 100ms;
+            capture.observe(0ms, 0ms, input);
+            ProcessExit departed{tasks.back().key, 30000};
+            if (finalCycles)
+                departed.cpuCycles = 78000;
+            if (finalTime)
+                input.exits = std::span(&departed, 1);
+            input.processes = std::span(tasks).first(1);
+            capture.observe(100ms, 100ms, input);
+            WorkloadHistory saved;
+            capture.history().publishTo(saved);
+            const auto& frame = saved.frame(1);
+            const auto& c = frame.coverage;
+            VERIFY(c.missingTaskCpu == !finalTime && c.missingTaskCycles == !(finalTime && finalCycles));
+            VERIFY(c.missingTaskMemory == 1 && c.exitedProcesses == finalTime && frame.liveSamples().size() == 1);
+            HoverContributors hover;
+            WorkloadRanking ranking;
+            HardwareHistory hardware(1);
+            for (auto scope : {ContributorScope{Resource::cpu}, ContributorScope{Resource::memory},
+                               ContributorScope{.resource = Resource::cpu, .cpu = CpuMetric::cycles}}) {
+                const bool partial = scope.resource == Resource::memory || !finalTime ||
+                                     (scope.cpu == CpuMetric::cycles && !finalCycles);
+                const auto& list = hover.prepare(saved, frame, scope);
+                VERIFY(list.measured && list.partial == partial);
+                ranking.prepare(saved, hardware, 100ms, 0ms, 100ms, scope.resource, primaryIoDevice, IoScope::device,
+                                scope.cpu);
+                VERIFY(ranking.partial() == partial && ranking.observed() == 100ms);
+            }
+            input.exits = {};
+            capture.observe(200ms, 200ms, input);
+            const auto& next = capture.history().frame(2).coverage;
+            VERIFY(!next.missingTaskCpu && !next.missingTaskCycles && !next.missingTaskMemory);
+        }
+    }
+}
+
 void cycleEdges() {
     int tick = 0;
     ProcessObservation task;
@@ -349,6 +397,7 @@ void replay(Milliseconds period, bool suspend) {
 }
 } // namespace
 int main() {
+    exitCoverage();
     cycleEdges();
     tiedWorkers();
     for (const auto period : {100ms, 500ms}) {

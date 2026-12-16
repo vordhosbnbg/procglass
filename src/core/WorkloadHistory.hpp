@@ -155,10 +155,17 @@ struct WorkCoverage {
     bool processScan{}, groupScan{};
     WorkloadCounterSource source{WorkloadCounterSource::procfs};
     unsigned missingTaskCpu{}, unresolvedMembership{}, migratingTasks{}, unlabeledTasks{};
-    unsigned missingTaskMemory{};
+    unsigned missingTaskMemory{}, missingTaskCycles{};
     TransferCoverage transfers{};
     unsigned exitedProcesses{}; // CPU-only suffix of the process samples.
-    bool diskCharges{};         // Windows read/write rates are process charges across all disks.
+    bool cycleReadings{};
+    bool diskCharges{}; // Windows read/write rates are process charges across all disks.
+    [[nodiscard]] bool partialProcesses(Resource resource, bool cycles = false) const {
+        return missedProcesses || omitted ||
+               (resource == Resource::memory ? missingTaskMemory
+                : cycles                     ? missingTaskCycles
+                                             : missingTaskCpu);
+    }
     [[nodiscard]] bool partialDiskCharges() const {
         return missingTaskIo || missedProcesses || omitted;
     }

@@ -107,7 +107,7 @@ const ContributorList& HoverContributors::prepare(const WorkloadHistory& work, c
                                   (windows && scope.resource == Resource::memory));
     const bool processMetric = windows && (scope.resource == Resource::cpu || scope.resource == Resource::memory);
     if (processMetric)
-        list_.partial = frame.coverage.missedProcesses || frame.coverage.omitted;
+        list_.partial = frame.coverage.partialProcesses(scope.resource, cycles);
     if (jobs)
         leaders_.assign(work.slots(), {});
     const auto& coverage = frame.coverage.transfers;
@@ -396,7 +396,7 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
             if (!f.coverage.processScan ||
                 (cycles && (f.coverage.source != WorkloadCounterSource::windows || f.observedPeriod.count() <= 0)))
                 continue;
-            partial_ |= f.coverage.missedProcesses || f.coverage.omitted;
+            partial_ |= f.coverage.partialProcesses(resource, cycles);
         } else if ((resource == Resource::disk && f.coverage.groupScan) ||
                    (resource != Resource::disk && f.coverage.processScan))
             observed_ += overlap;

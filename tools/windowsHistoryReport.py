@@ -62,13 +62,14 @@ def report(path, period, seconds):
     if cycles:
         coverage("cycles", schedule, process, period, "end",
                  lambda d,r: r["end"] > r["begin"] and min(r["cyclesA"], r["cyclesB"]) >= 0,
-                 lambda r: r["cycles_partialA"])
+                 lambda r: r["cycles_partialA"] or r.get("no_cycles"))
     for name in ("cpu", "ram", "disk"):
         coverage(name, schedule, process, period, "end",
                  lambda d, r: r["end"] > r["begin"] and all(
                      isfinite(r[k + job]) and r[k + job] >= 0
                      for k in (["read", "write"] if name == "disk" else [name]) for job in "AB"),
-                 lambda r: r["missed"] or (name == "ram" and r["no_memory"]) or (name == "disk" and r["no_disk"]))
+                 lambda r: r["missed"] or r.get("omitted") or (name == "cpu" and r.get("no_cpu")) or
+                 (name == "ram" and r["no_memory"]) or (name == "disk" and r["no_disk"]))
     coverage("network", schedule, process, period, "net_end",
              lambda d, r: r["net_end"] >= r["end"] and r["net_begin"] < r["net_end"] and r["measured"],
              lambda r: r["denied"] + r["missing"])

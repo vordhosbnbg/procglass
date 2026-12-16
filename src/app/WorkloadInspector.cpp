@@ -215,6 +215,10 @@ void WorkloadInspector::draw(const WorkloadHistory& history, TimeRange selection
     if (windows) {
         ImGui::TextWrapped("Observed %zu matching processes. Missed %u. Omitted %u.", rows_.size(), c.missedProcesses,
                            c.omitted);
+        if (c.missingTaskCpu)
+            ImGui::TextDisabled("Missing CPU time for %u process lifetimes", c.missingTaskCpu);
+        if (c.cycleReadings && c.missingTaskCycles)
+            ImGui::TextDisabled("Missing CPU cycles for %u process lifetimes", c.missingTaskCycles);
         if (!c.diskCharges)
             ImGui::TextDisabled("No process disk charges available for this interval.");
         else if (c.missingTaskIo)
