@@ -7,7 +7,7 @@
 
 namespace procglass::windows {
 struct RecorderStatistics {
-    std::uint64_t timerWakes{}, scans{}, missed{}, accessDenied{}, discovered{};
+    std::uint64_t timerWakes{}, scans{}, snapshots{}, missed{}, accessDenied{}, discovered{};
     std::array<unsigned, 64> scanMilliseconds{}; // Last bin includes longer scans.
 };
 class Recorder {

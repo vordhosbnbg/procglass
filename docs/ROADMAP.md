@@ -148,6 +148,8 @@ Compare the current per-PID handle loop with one reusable [system process snapsh
 
 **Snapshot 2026-12-16 · 0.16.24** The opt-in `procglass_windows_process_probe 100 --snapshot` reads one validated x64 buffer (512 KiB to 8 MiB, 2,048 retained processes) with a per-PID fallback. Two paired 12-second `windows-clang-headless-release` runs on Windows 11 build 26200 measured 246/246 rows versus 148/246 at the last scan. Snapshot p50/p95 took 2.54/3.21 and 2.78/3.17 ms versus 2.01/7.14 and 2.03/2.32 ms. CPU varied from 22.13 to 31.23 versus 19.53 to 32.55 ms/s. Both readers allocated zero C++ buffers on three stable scans. Windows Clang headless Debug, Release and MSVC headless Release passed 23/23 each, including malformed records and a live child. A Debug resident test failed during concurrent builds and passed in isolation and on the full serial rerun. Recorder integration, exit and churn trials remain open.
 
+**Recorder 2026-12-16 · 0.16.25** Both cadences now use the snapshot reader with background path lookups. The [paired worker trials](performance/windows.md#windows-process-snapshots) used snapshots for all 752 scans. During builds, 100 ms recovered 81.3–82.9% of worker CPU and 500 ms recovered 26.6–36.6%. At 100 ms, higher process coverage increased private commit with publication to about 151 MiB. Windows Clang Debug 33/33 and Release 34/34 passed. Clang headless Debug, Release and MSVC headless Release passed 23/23 each. Tests cover late paths, reused PIDs and old reader ownership. Linux was unavailable. Exit readings, workers between scans, alternating CPU and memory bursts, allocations and handle counts remain open.
+
 ### R-086 · Attribute Windows disk activity by process every 100 ms
 
 **Depends on** R-085. **Area** Windows disk counters.

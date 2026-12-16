@@ -30,7 +30,7 @@ template <class Request, class Result, unsigned Limit> class BackgroundReads {
             if (!lock || requested_ || completed_)
                 return false;
             std::ranges::copy(requests, requests_.begin());
-            requested_ = requests.size();
+            requested_ = static_cast<unsigned>(requests.size());
         }
         wake_.notify_one();
         return true;

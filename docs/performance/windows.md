@@ -38,6 +38,19 @@ cmake --preset windows-clang-headless-release -B build/cadence-work -DBUILD_TEST
 python tools/windowsCadence.py $probe build/cadence-work
 ```
 
+### Windows process snapshots
+
+On 2026-12-16, the 0.16.25 recorder used the same paired 20-worker trial and six-way fresh builds as the per-PID reader, on Windows 11 Pro x64 build 26200 with `windows-clang-headless-release`. These repetitions used different workers from the earlier baseline. Each pair shared the same original worker handles. The probes recorded their own CPU and private commit, including a separate owned publication at the end. CPU per second uses the capture endpoint as the duration estimate.
+
+| Workload | Period | Found / 20 | Usable / 20 | CPU recovered | Scan p50 / p95 ms | CPU ms/s | Published MiB |
+| --- | ---: | --- | --- | --- | --- | ---: | ---: |
+| Workers | 500 ms | 12, 12 | 6, 7 | 31.9%, 37.3% | 2 / 3, 2 / 3 | 3.8, 8.9 | 55.92, 55.73 |
+| Workers | 100 ms | 19, 19 | 14, 15 | 80.8%, 80.4% | 2 / 3, 2 / 3 | 34.8, 52.9 | 150.72, 150.70 |
+| Workers and build | 500 ms | 12, 13 | 5, 5 | 36.6%, 26.6% | 4 / 9, 2 / 3 | 16.7, 9.2 | 55.71, 55.88 |
+| Workers and build | 100 ms | 19, 18 | 15, 14 | 82.9%, 81.3% | 4 / 10, 3 / 4 | 57.3, 45.8 | 151.09, 150.71 |
+
+All 752 scans used snapshots. No listed process was missed or denied for CPU and working set. Path access is independent. The build workers consumed 8,671.9 and 9,265.6 CPU ms. At 100 ms, two-scan deltas recovered 7,187.5 and 7,531.2 ms. At 500 ms they recovered 3,171.9 and 2,468.8 ms. Results depend on the phase of a worker relative to the deadlines. Missing workers and the two edges of each lifetime remain unmeasured. The additional process coverage also pushes this host past the 256-row reservation into 512 rows per frame. Private commit before publication was 89.75–90.23 MiB at 100 ms and 42.35–42.95 MiB at 500 ms.
+
 ### Five-minute recording and tray activation
 
 Windows Clang Release, 2026-12-15. Both samplers ran simultaneously during desktop builds and tests. The recorder ran for 302 seconds before the first full publication. Both kept 300,000 ms of CPU, low-memory and disk queue coverage. Ready-thread coverage was 299,710 ms at the default cadence and 300,000 ms in fast mode. The last ready-thread measurement can precede the hardware endpoint.

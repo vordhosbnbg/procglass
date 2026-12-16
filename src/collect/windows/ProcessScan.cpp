@@ -70,7 +70,8 @@ struct ProcessScan::State {
     ProcessReader reader;
     detail::ProcessSnapshot systemSnapshot;
     std::array<detail::SnapshotProcess, limit> records;
-    std::size_t count{};
+    std::array<ProcessKey, limit> discoveries;
+    std::size_t count{}, newCount{};
     ProcessCoverage coverage;
     explicit State(ProcessReader reader) : reader(reader) {
         current.reserve(limit);
@@ -124,6 +125,7 @@ struct ProcessScan::State {
             out.cpuTicks = record.cpuTicks;
             out.residentBytes = record.workingSet;
             if (!out.laneBoundary) {
+                discoveries[newCount++] = record.key;
                 out.parent = record.parent;
                 if (!record.image.empty()) {
                     // The basename is already part of this snapshot. No per-PID name queries.
@@ -154,17 +156,33 @@ struct ProcessScan::State {
         std::ranges::sort(rows, {}, &Entry::pid);
         return rows;
     }
-    void readImage(HANDLE handle, ProcessObservation& out) {
-        DWORD units = static_cast<DWORD>(image.size());
-        if (!QueryFullProcessImageNameW(handle, 0, image.data(), &units))
-            return;
-        const auto path = std::wstring_view(image.data(), units);
-        out.executableClipped = detail::assignUtf8<512>(out.executable, path);
-        std::ranges::replace(out.executable, '\\', '/');
-        const auto separator = path.find_last_of(L"/\\");
-        detail::assignUtf8<63>(out.command, separator == path.npos ? path : path.substr(separator + 1));
-    }
 };
+
+namespace {
+void readImage(HANDLE handle, ProcessObservation& out, std::span<wchar_t> image) {
+    DWORD units = static_cast<DWORD>(image.size());
+    if (!QueryFullProcessImageNameW(handle, 0, image.data(), &units))
+        return;
+    const auto path = std::wstring_view(image.data(), units);
+    out.executableClipped = detail::assignUtf8<512>(out.executable, path);
+    std::ranges::replace(out.executable, '\\', '/');
+    const auto separator = path.find_last_of(L"/\\");
+    detail::assignUtf8<63>(out.command, separator == path.npos ? path : path.substr(separator + 1));
+}
+} // namespace
+
+void detail::readProcessPath(ProcessKey key, ProcessObservation& result) {
+    result.key = key;
+    result.executable.clear();
+    result.command.clear();
+    result.invocationObserved.reset();
+    const auto handle = ownHandle(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, key.pid));
+    FILETIME created{}, exited{}, kernel{}, user{};
+    if (!handle || !GetProcessTimes(handle.get(), &created, &exited, &kernel, &user) || ticks(created) != key.started)
+        return;
+    std::array<wchar_t, 32768> image;
+    readImage(handle.get(), result, image);
+}
 
 ProcessScan::ProcessScan(ProcessReader reader) : state_(std::make_unique<State>(reader)) {}
 ProcessScan::~ProcessScan() = default;
@@ -175,9 +193,13 @@ std::span<const ProcessObservation> ProcessScan::processes() const {
 ProcessCoverage ProcessScan::coverage() const {
     return state_->coverage;
 }
+std::span<const ProcessKey> ProcessScan::discoveries() const {
+    return std::span(state_->discoveries).first(state_->newCount);
+}
 bool ProcessScan::sample() {
     auto& state = *state_;
     state.coverage = {};
+    state.newCount = 0;
     if (state.reader == ProcessReader::snapshot && state.sampleSnapshot())
         return true;
     auto& coverage = state.coverage;
@@ -222,7 +244,7 @@ bool ProcessScan::sample() {
                 parents = state.readParents();
             const auto row = std::ranges::lower_bound(*parents, pid, {}, &State::Entry::pid);
             out.parent = row != parents->end() && row->pid == pid ? row->parent : 0;
-            state.readImage(handle.get(), out);
+            readImage(handle.get(), out, state.image);
         }
         out.cpuTicks = ticks(kernel) + ticks(user);
         if (out.command.empty())

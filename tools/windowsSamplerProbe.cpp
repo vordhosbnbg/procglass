@@ -78,9 +78,9 @@ int main(int argc, char** argv) {
     if (!(*recorder)->readLatest(snapshot, true, &work))
         return 1;
     std::printf("period_ms=%s cpu_ms=%.2f private_MiB=%.2f published_MiB=%.2f timer_wakes=%llu scans=%llu "
-                "missed=%llu denied=%llu discovered=%llu median_ms=%u p95_ms=%u\n",
-                mode.data(), cpu, memory, privateMiB(), stats.timerWakes, stats.scans, stats.missed, stats.accessDenied,
-                stats.discovered, percentile(50), percentile(95));
+                "snapshots=%llu missed=%llu denied=%llu discovered=%llu median_ms=%u p95_ms=%u\n",
+                mode.data(), cpu, memory, privateMiB(), stats.timerWakes, stats.scans, stats.snapshots, stats.missed,
+                stats.accessDenied, stats.discovered, percentile(50), percentile(95));
     recorder->reset();
 
     const auto summary = snapshot.history.summarize(0ms, snapshot.end);

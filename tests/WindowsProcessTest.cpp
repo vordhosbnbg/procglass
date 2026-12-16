@@ -235,6 +235,48 @@ bool checkSnapshot() {
     put(size + 4, 1u);
     return !decodeProcessSnapshot(bytes, std::span(rows).first(1));
 }
+bool checkDelayedPaths() {
+    ProcessObservation task;
+    task.key = {17, 100};
+    task.command = "sample.exe";
+    task.laneBoundary = LaneBoundary::root;
+    AttributionCapture capture(10000000, 5, ProcessGrouping::explicitBoundaries);
+    AttributionInput input{std::span(&task, 1), {.processScan = true, .source = WorkloadCounterSource::windows}};
+    input.period = 100ms;
+    capture.observe(0ms, 0ms, input);
+    capture.observe(100ms, 100ms, input);
+    const auto& history = capture.history();
+    const auto worker = history.at(50ms)->samples.front().subject;
+    const auto original = history.metadata(worker).ref;
+    WorkloadHistory saved;
+    history.publishTo(saved);
+    auto resolved = task;
+    resolved.executable = "C:/first/sample.exe";
+    resolved.invocationObserved = 155ms;
+    const ProcessObservation* results[]{&resolved};
+    input.resolvedInvocations = results;
+    capture.observe(200ms, 200ms, input);
+    input.resolvedInvocations = {};
+    capture.observe(300ms, 300ms, input);
+    if (!saved.metadata(worker).executable.empty() || !history.contains(original) ||
+        history.at(250ms)->samples.front().subject != worker ||
+        history.metadata(worker).executable != resolved.executable ||
+        history.metadata(worker).invocationObserved != 155ms)
+        return false;
+    task.key.started = 200;
+    capture.observe(400ms, 400ms, input);
+    const auto next = history.at(350ms)->samples.front().subject;
+    resolved.key = task.key;
+    resolved.executable = "C:/second/sample.exe";
+    resolved.invocationObserved = 430ms;
+    task.key.started = 300;
+    input.resolvedInvocations = results;
+    capture.observe(500ms, 500ms, input);
+    const auto last = history.at(450ms)->samples.front().subject;
+    return history.metadata(worker).executable == "C:/first/sample.exe" &&
+           history.metadata(next).executable == "C:/second/sample.exe" && history.metadata(last).executable.empty() &&
+           !std::isfinite(history.at(450ms)->samples.front().cpuCores);
+}
 bool checkProcesses(windows::ProcessReader reader) {
     Fixture fixture;
     SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
@@ -271,12 +313,22 @@ bool checkProcesses(windows::ProcessReader reader) {
         return false;
     const auto key = child->key;
     const auto cpu = child->cpuTicks;
+    if (std::ranges::contains(scan.discoveries(), key) != snapshot)
+        return false;
+    ProcessObservation pathResult;
+    windows::detail::readProcessPath(key, pathResult);
+    if (pathResult.executable.empty() || pathResult.executable.find('\\') != std::string::npos)
+        return false;
+    windows::detail::readProcessPath({key.pid, key.started + 1}, pathResult);
+    if (!pathResult.executable.empty() || !pathResult.command.empty())
+        return false;
     AttributionCapture capture(10000000, 4, ProcessGrouping::explicitBoundaries);
     AttributionInput input{scan.processes(), scan.coverage().work};
     input.period = 500ms;
     capture.observe(0ms, 0ms, input);
     Sleep(150);
-    if (!scan.sample() || !(child = find(scan, key.pid)) || child->key != key || child->cpuTicks <= cpu)
+    if (!scan.sample() || !(child = find(scan, key.pid)) || child->key != key || child->cpuTicks <= cpu ||
+        std::ranges::contains(scan.discoveries(), key))
         return false;
     input.processes = scan.processes();
     input.coverage = scan.coverage().work;
@@ -335,7 +387,7 @@ bool checkProcesses(windows::ProcessReader reader) {
 int main(int argc, char** argv) {
     if (argc == 4 && std::string_view(argv[1]) == "--fixture")
         return worker(argv[2], argv[3]);
-    if (!checkJobs()) {
+    if (!checkJobs() || !checkDelayedPaths()) {
         std::fputs("Windows job grouping or retained ancestry failed\n", stderr);
         return 1;
     }

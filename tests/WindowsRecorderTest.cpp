@@ -10,8 +10,9 @@ using namespace procglass;
 using namespace std::chrono_literals;
 bool findSelf(const WorkloadHistory& work, const WorkFrame& frame) {
     for (const auto& sample : frame.samples)
-        if (work.metadata(sample.subject).process.pid == GetCurrentProcessId())
-            return std::isfinite(sample.cpuCores) && sample.residentBytes > 0;
+        if (const auto& meta = work.metadata(sample.subject); meta.process.pid == GetCurrentProcessId())
+            return std::isfinite(sample.cpuCores) && sample.residentBytes > 0 && !meta.executable.empty() &&
+                   meta.invocationObserved && meta.executable.find('\\') == std::string::npos;
     return false;
 }
 bool checkScheduling(bool fast) {
@@ -96,7 +97,7 @@ int checkCadence(bool fast) {
         latestWork.publicationId() == oldId || held.end != oldEnd || heldWork.publicationId() != oldId)
         return 1;
     const auto stats = recorder.statistics();
-    if (stats.scans < latestWork.frameCount() || !stats.timerWakes || !stats.discovered ||
+    if (stats.scans < latestWork.frameCount() || !stats.timerWakes || !stats.discovered || !stats.snapshots ||
         recorder.workloadCaptureStatus().processIntervalMs != status.processIntervalMs)
         return 1;
     const auto* oldWork = heldWork.at(captureAt);

@@ -1,4 +1,5 @@
 #include "collect/windows/Recorder.hpp"
+#include "collect/BackgroundReads.hpp"
 #include "collect/CaptureSchedule.hpp"
 #include "collect/windows/CaptureClock.hpp"
 #include "collect/windows/CpuSampler.hpp"
@@ -20,8 +21,45 @@ namespace {
 ClockReading midpoint(ClockReading begin, ClockReading end) {
     return {begin.boot + (end.boot - begin.boot) / 2, begin.awake + (end.awake - begin.awake) / 2};
 }
+class ProcessPaths {
+    struct Request {
+        ProcessKey key;
+        std::optional<CaptureClock> clock;
+    };
+    using Reads = BackgroundReads<Request, ProcessObservation, 128>;
+    Reads reads_{[](Request request, ProcessObservation& result) {
+        detail::readProcessPath(request.key, result);
+        if (!result.executable.empty())
+            result.invocationObserved = request.clock->now().boot;
+    }};
+    std::array<ProcessObservation, Reads::batchLimit> results_;
+    std::array<const ProcessObservation*, Reads::batchLimit> resolved_;
+    std::array<Request, ProcessScan::limit> pending_;
+    unsigned queued_{};
+
+  public:
+    std::span<const ProcessObservation* const> update(const CaptureClock& clock, std::span<const ProcessKey> keys) {
+        const auto count = reads_.receive(results_);
+        unsigned ready{};
+        for (const auto& result : std::span(results_).first(count))
+            if (result.invocationObserved)
+                resolved_[ready++] = &result;
+        // Prefer short-lived new workers over the startup backlog. At capacity the
+        // snapshot's own basename still identifies each omitted path.
+        for (const auto key : keys) {
+            if (queued_ == pending_.size())
+                break;
+            pending_[queued_++] = {key, clock};
+        }
+        const auto batch = std::min(queued_, Reads::batchLimit);
+        if (batch && reads_.submit(std::span(pending_).first(queued_).last(batch)))
+            queued_ -= batch;
+        return std::span(resolved_).first(ready);
+    }
+};
 struct Workloads {
-    ProcessScan scan;
+    ProcessScan scan{ProcessReader::snapshot};
+    ProcessPaths paths;
     AttributionCapture capture;
     WddmClients clients;
     std::optional<ClockReading> lastPoll, pending;
@@ -190,12 +228,14 @@ struct Recorder::State {
         const auto at = usable ? midpoint(before, after) : after;
         const auto coverage = work->scan.coverage();
         AttributionInput input{work->scan.processes(), coverage.work};
+        input.resolvedInvocations = work->paths.update(clock, work->scan.discoveries());
         input.period = period;
         input.coverage.processScan = usable;
         if (!usable)
             input.processes = {};
         std::unique_lock lock(mutex);
         ++stats.scans;
+        stats.snapshots += coverage.snapshot;
         stats.discovered += coverage.discovered;
         stats.accessDenied += coverage.accessDenied;
         stats.missed += input.coverage.missedProcesses;

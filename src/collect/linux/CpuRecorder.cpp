@@ -1,6 +1,6 @@
 #include "collect/linux/CpuRecorder.hpp"
+#include "collect/BackgroundReads.hpp"
 #include "collect/CaptureSchedule.hpp"
-#include "collect/linux/BackgroundReads.hpp"
 #include "collect/linux/CgroupScan.hpp"
 #include "collect/linux/CollectorClient.hpp"
 #include "collect/linux/NvidiaCounters.hpp"

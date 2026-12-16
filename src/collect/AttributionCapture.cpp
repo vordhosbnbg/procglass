@@ -80,9 +80,13 @@ SubjectSlot AttributionCapture::processIdentity(std::size_t index, unsigned dept
         // ancestry and identity even if the scanner can now only classify it as a root.
         const bool sameBoundary = grouping_ == ProcessGrouping::posix || !p.laneBoundary ||
                                   old.boundary == *p.laneBoundary || (reparented && old.parent != noSubject);
+        // A Windows snapshot carries the basename. A later path lookup enriches that
+        // lifetime without making each subsequent basename-only scan a new invocation.
+        const bool sameExecutable =
+            (grouping_ == ProcessGrouping::explicitBoundaries && invocation.executable.empty()) ||
+            (old.executable == invocation.executable && old.executableClipped == invocation.executableClipped);
         if (!resolving && sameBoundary && old.groupId == p.cgroupId && old.command == invocation.command &&
-            old.executable == invocation.executable && old.arguments == invocation.arguments && old.cgroup == cgroup &&
-            old.executableClipped == invocation.executableClipped &&
+            sameExecutable && old.arguments == invocation.arguments && old.cgroup == cgroup &&
             old.argumentsClipped == invocation.argumentsClipped &&
             (old.boundary != LaneBoundary::missingParent || !parentObserved || reparented ||
              parentNode->observation->key.started > p.key.started)) {
@@ -243,7 +247,13 @@ void AttributionCapture::resolveRetainedInvocations(std::span<const ProcessObser
         auto& subject = history_.metadata(found->second.slot);
         // A successful read can reach the recorder after the task has exited.
         // Its label still belongs to the retained PID and start ticks.
-        if (!subject.invocationObserved && subject.command.empty())
+        if (grouping_ == ProcessGrouping::explicitBoundaries && subject.executable.empty() &&
+            !observation->executable.empty()) {
+            const auto text = invocationText(*observation);
+            subject.executable = text.executable;
+            subject.executableClipped = text.executableClipped;
+            subject.invocationObserved = observation->invocationObserved;
+        } else if (!subject.invocationObserved && subject.command.empty())
             setInvocation(subject, invocationText(*observation), observation->invocationObserved);
     }
 }

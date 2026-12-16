@@ -6,6 +6,8 @@ namespace procglass::windows {
 namespace detail {
 // PID-sorted live processes. Previously classified lifetimes keep their original boundary.
 void assignJobBoundaries(std::span<ProcessObservation> processes);
+// For background discovery. Failed lookups and PID reuse leave the path empty.
+void readProcessPath(ProcessKey key, ProcessObservation& result);
 } // namespace detail
 
 struct ProcessCoverage {
@@ -24,6 +26,7 @@ class ProcessScan {
     [[nodiscard]] bool sample();
     // Borrowed until the next sample; callers must publish owned capture data.
     [[nodiscard]] std::span<const ProcessObservation> processes() const;
+    [[nodiscard]] std::span<const ProcessKey> discoveries() const;
     [[nodiscard]] ProcessCoverage coverage() const;
 
   private:
