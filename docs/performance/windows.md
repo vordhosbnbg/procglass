@@ -564,6 +564,19 @@ On Windows 11 Pro x64 build 26200 the [loopback workers](../../tools/windowsNetw
 
 Version 0.16.66 keeps at most 256 post-exit readings in 8 KiB on x64, one for each already retained handle. No new handle is opened for an absent worker. Only a signaled handle that was previously measured can supply an exit observation. The [native fixture](../../tests/WindowsProcessTest.cpp) validates both a missing process and a still-present snapshot row against an independently held handle. The next read releases these observations. A still-running process omitted from a scan supplies no exit reading.
 
+### Network rankings after worker exit
+
+On 2026-12-16, version 0.16.68 on Windows 11 Pro x64 build 26200 ran the [two-job control](../../tools/windowsNetwork.py) with `--exits` before the path to `procglass_windows_network_probe.exe`. Clang headless Debug, Release and MSVC headless Release each ran both process periods, both directions, TCP and UDP over IPv4 and IPv6. In each pair of adjacent windows the first job sent 128 KiB from one worker to two peers. The second job reversed the direction. Each controller waited for its three workers to exit. The [timestamps and readings](windows-network-exits-0.16.68.csv) place each transfer and all three exits between a warmed publication and the start of the next network scan.
+
+| Process period | Correct job, worker and direction | Observed window | Exit confirmation to publication p50 / p95 / p99 |
+| --- | ---: | ---: | ---: |
+| 100 ms | 24/24 | 91–110 ms | 87.56 / 98.13 / 99.03 ms |
+| 500 ms | 24/24 | 490–508 ms | 485.39 / 491.41 / 493.99 ms |
+
+The probe checked hover, point and range rankings, worker absence from the live rows and unchanged historical charges in a new publication after a further 550 ms. It matched each independently held handle by creation time and required it to be signaled. All 288 process receive and send deltas matched the first independent read. Each UDP job recorded 262,144 B including both endpoints. Each TCP job recorded 262,148 B, four extra send bytes across two closed connections. Two TCP send counters increased by another byte on the later read, once on IPv4 and once on IPv6. Neither changed the recorded interval.
+
+Readings covered 160–175 processes including 5–11 exits per interval, with 98–100 denied and 0–5 missing. All intervals were partial. The single physical interface recorded 278,520 B received and 65,035 B sent independently across the trials. The open-socket Clang Release control still matched all 80 transfers exactly. These loopback trials leave remote traffic, retransmission and simultaneous use of two physical adapters untested.
+
 ### Optional trace qualification
 
 Build `procglass_windows_trace_probe` with a Windows testing preset. It is separate from the desktop and is never installed. `--self-test` launches one local 40 ms child and one short thread. It uses a fake controller and synthetic ETW records carrying the child's real process and thread IDs. Synthetic thread trials exercise reordered events, missing and duplicate boundaries, overlapping lifetimes, TID reuse, interval cutoffs and local overflow. No arguments or an unknown option prints usage and returns 2 without starting a trace.

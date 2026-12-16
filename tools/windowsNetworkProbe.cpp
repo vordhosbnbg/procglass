@@ -13,6 +13,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstdio>
+#include <ranges>
 #include <thread>
 
 namespace {
@@ -124,9 +125,43 @@ LONGLONG stamp() {
     return value.QuadPart;
 }
 
+// Hold an independent, lifetime-checked reference handle for each socket
+// worker. Compare the first post-exit reading and a later read separately.
+struct ExitReference {
+    windows::detail::NativeHandle handle;
+    NetworkCounters start{}, observed{};
+
+    bool open(ProcessKey key) {
+        handle =
+            windows::detail::ownHandle(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, key.pid));
+        FILETIME created{}, exited{}, kernel{}, user{};
+        if (!handle || !GetProcessTimes(handle.get(), &created, &exited, &kernel, &user) ||
+            ticks(created) != key.started)
+            return false;
+        const auto initial = windows::detail::readNetworkCounters(handle.get());
+        if (!initial || WaitForSingleObject(handle.get(), 0) != WAIT_TIMEOUT)
+            return false;
+        start = *initial;
+        return true;
+    }
+
+    bool read() {
+        if (WaitForSingleObject(handle.get(), 0) != WAIT_OBJECT_0)
+            return false;
+        const auto result = windows::detail::readNetworkCounters(handle.get());
+        if (!result || result->received < start.received || result->sent < start.sent)
+            return false;
+        observed = {result->received - start.received, result->sent - start.sent};
+        return true;
+    }
+};
+
 // The companion drives two independent jobs with three endpoints each. Report
 // the published history, never sample the sockets from this process.
-bool bursts(char** roles) {
+bool bursts(char** roles, Milliseconds exitPeriod = {}) {
+    const bool exiting = exitPeriod.count() != 0;
+    std::array<ExitReference, 8> references;
+    std::array<NetworkFrame, 2> saved;
     std::array<unsigned, 8> pids{};
     for (unsigned i = 0; i < pids.size(); ++i) {
         const std::string_view text = roles[i];
@@ -141,7 +176,8 @@ bool bursts(char** roles) {
         if (names.interfaces[i].kind == DeviceKind::interface)
             sources.interfaces.set(i);
     IoCounters disks, current, previous;
-    auto starting = Recorder::start(true, {}, {}, true, [](const ProcessCoverage&) { beforeNetwork = stamp(); });
+    auto starting =
+        Recorder::start(true, {}, {}, exitPeriod != 500ms, [](const ProcessCoverage&) { beforeNetwork = stamp(); });
     if (!starting)
         return false;
     auto& recorder = **starting;
@@ -151,7 +187,7 @@ bool bursts(char** roles) {
     WorkloadRanking ranking;
     std::array<SubjectRef, 8> subjects;
     Milliseconds last{-1};
-    for (unsigned step = 0; step <= 20; ++step) {
+    for (unsigned step = 0; step <= (exiting ? 2u : 20u); ++step) {
         const NetworkFrame* window{};
         const auto deadline = GetTickCount64() + 5000;
         do {
@@ -179,8 +215,10 @@ bool bursts(char** roles) {
                 }
                 if (!work.contains(subjects[i]) || work.metadata(subjects[i].slot).lane != subjects[i / 4 * 4].slot)
                     return false;
+                if (exiting && i % 4 && !references[i].open(work.metadata(subjects[i].slot).process))
+                    return false;
             }
-            std::printf("%lld\n", published);
+            std::printf("%lld\n", stamp());
         } else {
             std::uint64_t received{}, sent{};
             unsigned adapters{};
@@ -200,9 +238,25 @@ bool bursts(char** roles) {
             if (!jobs.count || jobs.ranked[0].subject != job ||
                 hover.busiestMember(job.slot) != subjects[active + 1].slot)
                 return false;
+            if (exiting) {
+                if (window->exited < 3 || !jobs.partial || hover.tiedForBusiest(job.slot))
+                    return false;
+                saved[step - 1] = *window;
+                const auto live = work.frame(work.frameCount() - 1).liveSamples();
+                for (auto i = active + 1; i < active + 4; ++i)
+                    if (!work.contains(subjects[i]) || !references[i].read() ||
+                        std::ranges::contains(live, subjects[i].slot, &WorkSample::subject))
+                        return false;
+                ranking.prepare(work, snapshot.hardware, snapshot.end, window->begin, window->begin, Resource::network,
+                                primaryIoDevice, IoScope::allInterfaces);
+                if (ranking.rows().empty() || ranking.rows().front().subject != job || !ranking.partial() ||
+                    ranking.busiestMember(job.slot) != subjects[active + 1].slot || ranking.tiedForBusiest(job.slot))
+                    return false;
+            }
             ranking.prepare(work, snapshot.hardware, snapshot.end, window->begin, window->end, Resource::network,
                             primaryIoDevice, IoScope::allInterfaces);
-            if (ranking.rows().empty() || ranking.rows().front().subject != job)
+            if (ranking.rows().empty() || ranking.rows().front().subject != job ||
+                ranking.busiestMember(job.slot) != subjects[active + 1].slot || ranking.tiedForBusiest(job.slot))
                 return false;
             std::array<NetworkCounters, 8> measured{};
             const auto seconds = (window->end - window->begin).count() / 1000.;
@@ -217,10 +271,49 @@ bool bursts(char** roles) {
                         sent, std::llround(ranking.rows().front().amount));
             for (auto row : measured)
                 std::printf(" %llu %llu", row.received, row.sent);
+            if (exiting) {
+                std::printf(" %u %lld", window->exited, stamp());
+                for (auto i = active + 1; i < active + 4; ++i)
+                    std::printf(" %llu %llu", references[i].observed.received, references[i].observed.sent);
+            }
             std::putchar('\n');
         }
         std::fflush(stdout);
         previous = current;
+    }
+    if (exiting) {
+        Sleep(550);
+        WorkloadHistory reopened;
+        if (!recorder.readLatest(snapshot, true, &reopened))
+            return false;
+        for (unsigned j = 0; j < saved.size(); ++j) {
+            const auto* frame = reopened.network().at(saved[j].begin);
+            const auto job = subjects[4 * j];
+            if (!frame || *frame != saved[j] || !reopened.contains(job))
+                return false;
+            const auto& jobs = hover.prepareNetwork(reopened, *frame);
+            if (!jobs.count || jobs.ranked.front().subject != job ||
+                hover.busiestMember(job.slot) != subjects[4 * j + 1].slot)
+                return false;
+        }
+        // A post-exit counter may continue to change. The historical
+        // interval must retain its originally observed bytes.
+        for (const auto& frame : saved) {
+            const auto prior = work.charges(frame), after = reopened.charges(frame);
+            if (!std::ranges::equal(prior | std::views::join, after | std::views::join,
+                                    [](const auto& a, const auto& b) {
+                                        return a.subject == b.subject && a.received == b.received && a.sent == b.sent;
+                                    }))
+                return false;
+        }
+        std::printf("%lld", stamp());
+        for (auto& reference : references)
+            if (reference.handle) {
+                if (!reference.read())
+                    return false;
+                std::printf(" %llu %llu", reference.observed.received, reference.observed.sent);
+            }
+        std::putchar('\n');
     }
     return true;
 }
@@ -229,6 +322,11 @@ bool bursts(char** roles) {
 int main(int argc, char** argv) {
     if (argc == 10 && std::string_view(argv[1]) == "--bursts")
         return bursts(argv + 2) ? 0 : 1;
+    if (argc == 11 && std::string_view(argv[1]) == "--exits") {
+        const std::string_view ms = argv[2];
+        if (ms == "100" || ms == "500")
+            return bursts(argv + 3, ms == "100" ? 100ms : 500ms) ? 0 : 1;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--self-test")
         return selfTest() ? 0 : 1;
     if (argc == 3 && std::string_view(argv[1]) == "--measure") {
@@ -236,6 +334,6 @@ int main(int argc, char** argv) {
         if (ms == "100" || ms == "500")
             return measure(ms == "100" ? 100ms : 500ms) ? 0 : 1;
     }
-    std::fputs("Use --self-test or --measure 100|500.\n", stderr);
+    std::fputs("Use --self-test, --measure 100|500 or the windowsNetwork.py controller.\n", stderr);
     return 2;
 }
