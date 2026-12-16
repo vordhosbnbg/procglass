@@ -2,6 +2,7 @@
 import argparse
 import csv
 import gzip
+import json
 from math import ceil, isfinite
 from pathlib import Path
 
@@ -18,14 +19,38 @@ def rows(path):
     with opener(path, "rt", newline="") as stream:
         for line in csv.DictReader(stream):
             # Keep the absolute D3D timestamps intact until their subtraction.
-            yield {name: value if name == "action" else int(value) if value.lstrip("-").isdigit() else float(value)
-                   for name, value in line.items()}
+            for name, value in line.items():
+                if name == "busy_batch":
+                    line[name] = json.loads(value)
+                elif name != "action":
+                    line[name] = int(value) if value.lstrip("-").isdigit() else float(value)
+            yield line
+
+
+def gpuWindows(records, stream):
+    """Expand buffered windows at their first delivery, retaining the clock of the reader."""
+    latest = (-1, -1)
+    for row in records:
+        observed = row[stream + "_begin"], row[stream + "_end"]
+        if stream != "busy" or "busy_batch" not in row:
+            yield observed[0], observed[1], row
+            continue
+        for begin, end, percent in row["busy_batch"]:
+            if begin < 0 or begin < latest[1] or end <= begin or not 0 <= percent <= 100:
+                raise ValueError(f"Bad busy window {begin}, {end}, {percent}")
+            latest = begin, end
+            yield begin, end, row
+        if observed != latest:
+            if observed == (-1, -1) and not row["busy_batch"]:
+                latest = observed
+            else:
+                raise ValueError(f"Latest busy window {observed} differs from batch tail {latest}")
 
 
 def gpuCoverage(records, stream, first, last):
     """Intersect the actual GPU windows with the requested 100 ms grid.
 
-    The log contains the latest window at each publication. A repeated row
+    Older logs contain only the latest window at each publication. A repeated row
     supplies no new evidence. Report duration and delivery separately from
     native resolution and the completeness of the contributor list.
     """
@@ -38,8 +63,7 @@ def gpuCoverage(records, stream, first, last):
     omitted = [False] * count
     previous = None
     windows = ahead = 0
-    for row in records:
-        begin, end = row[stream + "_begin"], row[stream + "_end"]
+    for begin, end, row in gpuWindows(records, stream):
         if end <= first or begin >= last or not row.get(stream + "_ok", True):
             continue
         if previous == (begin, end):
@@ -120,7 +144,7 @@ def report(path, period, seconds):
     coverage("engine", range(first + 1000, last + 1, 1000), delayed, 1000, "engine_end",
              lambda d, r: r["engine_ok"] and process[d]["end"] <= r["engine_end"] <= r["end"],
              lambda r: r["engine_omitted"])
-    busy = {(r["busy_begin"], r["busy_end"]) for d, r in hardware.items() if first < r["busy_end"] <= last}
+    busy = {(a, b) for a, b, _ in gpuWindows(hardware.values(), "busy") if first < b <= last}
     print(f"busy windows={len(busy)} duration_ms={quantiles(b-a for a, b in busy)} "
           f"covered_ms={sum(b-max(first, a) for a,b in busy):.0f}")
     for stream in ("busy", "engine"):

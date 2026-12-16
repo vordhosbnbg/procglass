@@ -469,6 +469,14 @@ Each engine series contained 301 intersecting windows including the one crossing
 
 Run `python -B tests/WindowsHistoryReportTest.py` for repeated, clipped, delayed, overlapping, unavailable and incomplete windows and the five-minute grid. The four tests passed on Windows. A separate per-millisecond count matched the coverage and timing categories across both streams in all 13 archived mixed recordings.
 
+### Measuring buffered GPU delivery
+
+The [native history probe](../../tools/windowsHistoryProbe.cpp) previously logged just the last busy interval from each publication. It waited one process period after the last burst. In six of the eight 100 ms logs through 0.16.68 the final busy timestamp fell 22–93 ms short of the end. Those logs cannot distinguish a missing observation from one delivered after the reader stopped.
+
+Version 0.16.70 records every newly visible busy interval, including batches. Each `busy_batch` field contains an array of triples giving capture start and end in milliseconds and driver busy percent. All members of the batch share the time the reader received it. The [report](../../tools/windowsHistoryReport.py) rejects overlaps, invalid percentages and disagreement between a batch and its last observation. Older recordings retain their original interpretation. The controller reads publications for 1,500 ms after the final pulse to allow a 1,200 ms interval, another poll and clock deferral. No additional pulses are sent. Score only the original 3,000 scheduled 100 ms intervals after warm-up.
+
+Clang headless Release, Windows 11 Pro x64 build 26200. In a six-second pilot the one-period drain ended at 16,100 ms with a final device window ending at 15,936 ms. The longer drain in a second pilot captured 31 intersecting busy windows and all 6,000 ms. The six [report tests](../../tests/WindowsHistoryReportTest.py) include a batch containing 0% and 100% readings, missing and invalid entries and an empty follow-up poll. The updated report preserved the GPU coverage counts across all 15 prior five-minute logs.
+
 ### Reopening with independent WDDM polling
 
 The [desktop trial](#following-an-exited-worker-through-tray-reopen) used 32 ms pulses in two separate 310-second Clang Release runs on 0.16.63. Each used a private desktop, real Vulkan and a simulated tray callback. The [worker logs and selection checks](windows-reopen-0.16.63.csv.gz) cover one pulse per visible process scan. Every burst with a following trigger finished before it. The workers exited while the timeline was hidden. Both recordings retained 300,000 ms of CPU coverage. At 100 and 500 ms, respectively, the renderer submitted 2,815 and 2,793 frames before hiding, then 79 each after reopening.

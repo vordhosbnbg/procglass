@@ -20,6 +20,7 @@ for suffix in "AB":
     columns += [name + suffix for name in
                 ("cpu ram read write received sent vram engine leaders cycles reference job_cycles cycles_partial "
                  "time_reference selected job_ticks peer_ticks").split()]
+columns.append("busy_batch")
 events = ("job action cpu_start cpu_end cpu_ticks net_start net_finish payload gpu_start gpu_finish gpu_a gpu_b "
           "gpu_hz").split()
 
@@ -122,7 +123,7 @@ def trial(exe, period, seconds, output):
                 writer.writerow([*row, hz.value, *event])
                 log.flush()
                 index = (int(row[0]) - 10000) // 100
-                if index >= 10 * seconds + period // 100:
+                if index >= 10 * seconds + 15:  # 1.5 s drain matches the native reader
                     break
                 if index >= 10 * seconds:
                     event = [-1, "drain"] + [0] * (len(events) - 2)

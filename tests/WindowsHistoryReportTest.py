@@ -18,6 +18,22 @@ class WindowsHistoryReportTest(unittest.TestCase):
                                       covered_ms=300, wider_than_100ms=3, omissions=0, end_ahead_of_reader=0,
                                       delivery_ms="98.000/198.000/198.000"))
 
+    def testAllWindowsInBatchShareDeliveryTime(self):
+        rows = [dict(busy_begin=-1, busy_end=-1, ready=100, busy_batch=[]),
+                dict(busy_begin=300, busy_end=500, ready=510,
+                     busy_batch=[[100, 300, 0], [300, 500, 100]]),
+                dict(busy_begin=300, busy_end=500, ready=620, busy_batch=[])]
+        result = gpuCoverage(rows, "busy", 100, 500)
+        self.assertEqual(result, dict(scheduled=4, windows=2, timely=1, late=3, partial=0, empty=0,
+                                      covered_ms=400, wider_than_100ms=4, omissions=0, end_ahead_of_reader=0,
+                                      delivery_ms="110.000/310.000/310.000"))
+
+    def testMissingOrInvalidBatchEntries(self):
+        for batch in ([], [[100, 300, 20]], [[300, 500, 110]], [[100, 310, 0], [300, 500, 10]]):
+            row = dict(busy_begin=300, busy_end=500, ready=510, busy_batch=batch)
+            with self.subTest(batch=batch), self.assertRaises(ValueError):
+                gpuCoverage([row], "busy", 100, 500)
+
     def testGapAndUnavailableClients(self):
         rows = [dict(engine_begin=-1, engine_end=-1, ready=110),
                 dict(engine_begin=100, engine_end=160, ready=170, engine_omitted=3),

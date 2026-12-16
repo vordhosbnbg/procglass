@@ -125,6 +125,7 @@ struct Inspection {
     CpuSnapshot snapshot;
     WorkloadHistory work;
     windows::RecorderDeadlines due;
+    Milliseconds busyThrough{};
     HoverContributors hover;
     WorkloadRanking point, range;
     void selectCycles(const WorkFrame& scan, Milliseconds begin) {
@@ -285,7 +286,22 @@ struct Inspection {
                         amountFor(point, job.root), cycles.partial, cpuTime(job.reference.get()), selected[i], jobTicks,
                         peerTicks);
         }
-        std::putchar('\n');
+        // Latest alone loses earlier driver windows in the same publication.
+        // Emit each new interval once, at the time the reader received it.
+        std::fputs(" [", stdout);
+        if (busy && busy->end > busyThrough) {
+            snapshot.hardware.forMetric(Metric::gpuBusy, 0, [&](const auto& ring) {
+                bool comma = false;
+                for (auto part : ring.intervals(busyThrough, busy->end))
+                    for (const auto& window : part) {
+                        std::printf("%s[%lld,%lld,%.0f]", comma ? "," : "", window.begin.count(), window.end.count(),
+                                    100 * window.value(Metric::gpuBusy, 0));
+                        comma = true;
+                    }
+            });
+            busyThrough = busy->end;
+        }
+        std::puts("]");
         std::fflush(stdout);
     }
 };
@@ -316,8 +332,9 @@ bool record(unsigned period, unsigned seconds, char** pids) {
                     return false;
         view.report(jobs, ready, published);
         last = due;
-        // Drain the final dedicated memory snapshot and engine interval.
-        if (due >= warmup + seconds * 1s + Milliseconds{period})
+        // A 100 ms drain can miss the busy window crossing the last deadline.
+        // Allow a 1,200 ms device window plus polling and clock deferral.
+        if (due >= warmup + seconds * 1s + 1500ms)
             break;
     }
     for (auto& job : jobs)

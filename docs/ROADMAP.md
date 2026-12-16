@@ -130,6 +130,8 @@ Expose 100 ms attribution in Settings and retain the economical 500 ms option. K
 
 **Mixed workloads 2026-12-16 · 0.16.68** After the network changes, [Clang headless Release on build 26200](performance/windows.md#five-minutes-with-post-exit-network-observations) matched every controlled cycle, working-set, disk, TCP and VRAM comparison across 3,000 and 600 process intervals. CPU time resolved 2,975 and 553 unique expected job and worker pairs. Network coverage remained partial. Across 232 stable intervals the probe counted zero ordinary C++ allocations. The three headless Windows presets each passed 26/26. The R-087, R-088 and Linux limits remain open.
 
+**Buffered GPU readings 2026-12-16 · 0.16.70** The [mixed control](performance/windows.md#measuring-buffered-gpu-delivery) records complete busy batches and waits 1.5 seconds for observations crossing the last deadline. The Clang headless Release pilot covered 6,000/6,000 ms on build 26200. Six report tests passed and the earlier counts matched across 15 archived logs. Windows Clang Debug 36/36, Release 37/37, MSVC package 36/36 and the three headless presets 26/26 each passed. All six built the probe. The R-087, R-088 and Linux limits remain open.
+
 ### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
 
 **Depends on** R-073. **Area** Windows GPU counter qualification.
