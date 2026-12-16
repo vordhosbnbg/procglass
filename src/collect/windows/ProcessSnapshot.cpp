@@ -15,7 +15,8 @@ namespace {
 // versions also reserve the parent ID. Keep these offsets local to this reader.
 struct ProcessHeader {
     std::uint32_t next, threads;
-    std::byte reserved[24];
+    std::byte reserved[16];
+    std::uint64_t cycles;
     std::int64_t created, user, kernel;
     std::uint16_t length, maximum;
     std::uintptr_t name;
@@ -25,6 +26,7 @@ struct ProcessHeader {
     std::uint64_t workingSet;
 };
 static_assert(sizeof(SYSTEM_PROCESS_INFORMATION) == 256 && sizeof(SYSTEM_THREAD_INFORMATION) == 80);
+static_assert(offsetof(ProcessHeader, cycles) == 24);
 static_assert(offsetof(ProcessHeader, created) == 32 && offsetof(ProcessHeader, parent) == 88);
 static_assert(offsetof(ProcessHeader, length) == offsetof(SYSTEM_PROCESS_INFORMATION, ImageName));
 static_assert(offsetof(ProcessHeader, pid) == offsetof(SYSTEM_PROCESS_INFORMATION, UniqueProcessId));
@@ -90,6 +92,7 @@ std::optional<unsigned> decodeProcessSnapshot(std::span<const std::byte> bytes, 
                                  static_cast<unsigned>(h.parent),
                                  static_cast<std::uint64_t>(h.user) + static_cast<std::uint64_t>(h.kernel),
                                  h.workingSet,
+                                 h.cycles,
                                  image,
                                  extension};
             ++count;

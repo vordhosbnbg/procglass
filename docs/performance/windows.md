@@ -264,6 +264,19 @@ One Windows Clang Release 0.16.53 pass repeated the [same workload](#windows-mon
 
 At 500 and 100 ms respectively, the idle tray used 43.8 and 76.4 MiB before opening, compared with two-run means of 43.9 and 76.7 MiB on 0.16.49. The sampler with its first full reader used 52.43 and 118.1 MiB. Process churn and the variation between runs exceed the size of the new reservation. The repeat measures the overall cost of this revision. It cannot isolate a CPU change from reserving the buffers. The default stays at 500 ms.
 
+### CPU cycles during short process bursts
+
+Windows 11 Pro x64 build 26200, Windows Clang headless Release 0.16.54, 2026-12-16 on the host above. The x64 [process snapshot layout](https://raw.githubusercontent.com/winsiderss/systeminformer/master/phnt/include/ntexapi.h) places cumulative thread cycles at offset 24. This field is reserved in the public SDK declaration. Check it against [QueryProcessCycleTime](https://learn.microsoft.com/en-us/windows/win32/api/realtimeapiset/nf-realtimeapiset-queryprocesscycletime) on held handles, matching PID and creation time at each step. [GetProcessTimes](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getprocesstimes) and the existing user and kernel counters provide CPU time. Keep cycles separate. A cycle count alone cannot establish elapsed CPU seconds across processors and clock rates.
+
+Run `procglass_windows_process_test.exe --cycles 100` and `procglass_windows_process_test.exe --cycles 500` concurrently twice. Each fixture starts two independent single-threaded workers. Each takes a turn spinning for 2, 8, 16 and 32 ms of elapsed time. The ninth interval leaves both waiting. QPC brackets the request, completion notification and subsequent snapshot, when the workers are asleep. The [four logs](windows-process-cycles-0.16.54.csv) include both workers’ CPU time deltas in 100 ns units, cycle deltas and reference deltas.
+
+| Process target | Active bursts | CPU time ties at 2 / 8 / 16 / 32 ms | Correct cycle winners | Both idle and zero |
+| --- | ---: | --- | ---: | ---: |
+| 100 ms | 160 | 34 / 13 / 0 / 0 | 160 | 20/20 |
+| 500 ms | 80 | 19 / 15 / 0 / 0 | 80 | 10/10 |
+
+Every raw cycle value agreed with its held-handle reference, including the baselines. All 81 tied CPU readings had a unique cycle winner. These tests qualify a separate indication of activity for this build. They do not address whether a rendering helper used more cycles in a mixed workload, and they provide no evidence that one cycle always represents a fixed amount of time.
+
 ## Device attribution
 
 R-082 source check on Windows 11 x64, 2026-12-15. The local `typeperf -q` inventory included Process V2 I/O byte rates, physical disk rates and network interface counters. None of those counters identifies both a process lifetime and a physical disk or interface. The live monitor leaves the contributor lists unavailable.

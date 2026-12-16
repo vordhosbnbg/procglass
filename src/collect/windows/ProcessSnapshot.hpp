@@ -20,7 +20,7 @@ struct ProcessCharges {
 struct SnapshotProcess {
     ProcessKey key;
     std::uint32_t parent{};
-    std::uint64_t cpuTicks{}, workingSet{};
+    std::uint64_t cpuTicks{}, workingSet{}, cycles{};
     std::span<const std::byte> image;
     std::span<const std::byte> extension;
     [[nodiscard]] std::optional<ProcessCharges> charges(unsigned build) const;

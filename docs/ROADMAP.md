@@ -82,6 +82,8 @@ Expose 100 ms attribution in Settings and retain the economical 500 ms option. K
 
 **Verification 2026-12-16 · 0.16.53** The [six-mode repeat](performance/windows.md#desktop-cost-after-reserving-wddm-buffers) measured 43.8 and 76.4 MiB of private memory in the unopened tray at 500 and 100 ms. After the first full sampler publication it measured 52.43 and 118.1 MiB. Keep 500 ms as the default. The [short reopen trials](performance/windows.md#following-an-exited-worker-through-tray-reopen) passed at both cadences this time. The earlier CPU misses, R-087 remote and multi-adapter checks, R-088 timing and reset checks, and shared Linux validation still prevent group completion. Windows Clang Release ran the probes. The full Windows test results above apply to the same code. No Linux runtime was available.
 
+**Short CPU bursts 2026-12-16 · 0.16.54** On build 26200 the [snapshot cycle comparison](performance/windows.md#cpu-cycles-during-short-process-bursts) agreed with both held process handles across all four runs. Cycles identified the active worker in 240/240 bursts including 81 CPU time ties. Both workers measured zero cycles in 30/30 idle intervals. Windows Clang headless Debug, Release and MSVC headless Release each passed 26/26. Linux was unavailable. History, inspection and mixed-worker checks remain open. Cycle counts are independent of CPU time.
+
 ### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
 
 **Depends on** R-073. **Area** Windows GPU counter qualification.

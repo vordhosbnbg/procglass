@@ -69,11 +69,26 @@ NativeHandle eventHandle(std::string_view value) {
         return {};
     return ownHandle(reinterpret_cast<HANDLE>(address));
 }
-int worker(const char* readyText, const char* stopText, const char* runText) {
+constexpr unsigned pulseDurations[]{2, 8, 16, 32};
+int worker(const char* readyText, const char* stopText, const char* runText, bool pulse = false) {
     auto ready = eventHandle(readyText), stop = eventHandle(stopText);
     auto run = runText ? eventHandle(runText) : NativeHandle{};
     if (!ready || !stop || (runText && !run))
         return 2;
+    if (pulse) {
+        if (!run)
+            return 2;
+        const HANDLE events[]{stop.get(), run.get()};
+        for (unsigned i = 0;; ++i) {
+            SetEvent(ready.get());
+            if (WaitForMultipleObjects(2, events, FALSE, 5000) != WAIT_OBJECT_0 + 1)
+                return 0;
+            const auto deadline =
+                std::chrono::steady_clock::now() + Milliseconds{pulseDurations[i % std::size(pulseDurations)]};
+            while (std::chrono::steady_clock::now() < deadline)
+                YieldProcessor();
+        }
+    }
     constexpr std::size_t bytes = 32 * 1024 * 1024;
     for (;;) {
         if (run) {
@@ -102,17 +117,17 @@ int worker(const char* readyText, const char* stopText, const char* runText) {
 struct Fixture {
     NativeHandle process, stop, ready, run;
     DWORD pid{};
-    bool launch(bool alternate = false) {
+    bool launch(bool alternate = false, bool pulse = false) {
         SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
         ready = ownHandle(CreateEventW(&security, FALSE, FALSE, nullptr));
         stop = ownHandle(CreateEventW(&security, TRUE, FALSE, nullptr));
         if (alternate)
-            run = ownHandle(CreateEventW(&security, TRUE, FALSE, nullptr));
+            run = ownHandle(CreateEventW(&security, !pulse, FALSE, nullptr));
         std::array<wchar_t, 32768> path;
         const auto length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
         if (!ready || !stop || (alternate && !run) || !length || length == path.size())
             return false;
-        auto command = L"\"" + std::wstring(path.data(), length) + L"\" --fixture";
+        auto command = L"\"" + std::wstring(path.data(), length) + (pulse ? L"\" --cycle-fixture" : L"\" --fixture");
         for (auto handle : {ready.get(), stop.get(), run.get()})
             if (handle)
                 command += L" " + std::to_wstring(reinterpret_cast<std::uintptr_t>(handle));
@@ -248,7 +263,8 @@ bool checkSnapshot() {
     const auto put = [&](unsigned offset, auto value) { std::memcpy(bytes.data() + offset, &value, sizeof(value)); };
     put(0, size);
     put(4, 1u);
-    put(8, std::uint64_t{100}); // private working set
+    put(8, std::uint64_t{100});          // private working set
+    put(24, std::uint64_t{90000000001}); // Thread cycles, independent of CPU time.
     put(32, std::uint64_t{50});
     put(40, std::uint64_t{5000000010});
     put(48, std::uint64_t{3000});
@@ -264,8 +280,9 @@ bool checkSnapshot() {
     std::array<SnapshotProcess, 2> rows;
     if (decodeProcessSnapshot(bytes, rows) != 2u || rows[0].key != ProcessKey{42, 21} ||
         rows[1].key != ProcessKey{81, 50} || rows[1].parent != 42 || rows[1].cpuTicks != 5000003010 ||
-        rows[1].workingSet != 9000000000 || rows[1].image.size() != 8 ||
-        std::memcmp(rows[1].image.data(), L"test", 8) || decodeProcessSnapshot(bytes, std::span(rows).first(1)) != 2u)
+        rows[1].cycles != 90000000001 || rows[0].cycles || rows[1].workingSet != 9000000000 ||
+        rows[1].image.size() != 8 || std::memcmp(rows[1].image.data(), L"test", 8) ||
+        decodeProcessSnapshot(bytes, std::span(rows).first(1)) != 2u)
         return false;
     const auto valid = bytes;
     const auto rejects = [&](unsigned offset, auto value) {
@@ -488,6 +505,82 @@ bool checkProcesses(windows::ProcessReader reader) {
     return last != exits.end() && last->cpuTicks == ticks(kernel) + ticks(user) && scan.sample() &&
            !std::ranges::contains(scan.exits(), key, &ProcessExit::key);
 }
+// Compare the raw snapshot field against both held process handles while
+// the two workers are waiting. One idle interval follows every four pairs.
+bool checkCycles(Milliseconds period) {
+    std::array<Fixture, 2> workers;
+    if (!workers[0].launch(true, true) || !workers[1].launch(true, true))
+        return false;
+    windows::detail::ProcessSnapshot snapshot;
+    std::array<windows::detail::SnapshotProcess, windows::ProcessScan::limit> rows;
+    struct Reading {
+        std::uint64_t ticks{}, cycles{}, reference{};
+    };
+    using Pair = std::array<Reading, 2>;
+    const auto observe = [&](Pair& values) {
+        const auto count = snapshot.read(rows);
+        if (!count || *count > rows.size())
+            return false;
+        const auto records = std::span(rows).first(*count);
+        for (unsigned i = 0; i < workers.size(); ++i) {
+            const auto& child = workers[i];
+            const auto item = std::ranges::find(records, child.pid, [](const auto& r) { return r.key.pid; });
+            FILETIME created{}, exited{}, kernel{}, user{};
+            ULONG64 cycles{};
+            if (item == records.end() || !GetProcessTimes(child.process.get(), &created, &exited, &kernel, &user) ||
+                item->key.started != ticks(created) || !QueryProcessCycleTime(child.process.get(), &cycles))
+                return false;
+            values[i] = {item->cpuTicks, item->cycles, cycles};
+        }
+        return true;
+    };
+    Pair previous{};
+    if (!observe(previous))
+        return false;
+    const auto stamp = [] {
+        LARGE_INTEGER qpc{};
+        QueryPerformanceCounter(&qpc);
+        return qpc.QuadPart;
+    };
+    LARGE_INTEGER hz{};
+    QueryPerformanceFrequency(&hz);
+    const auto start = std::chrono::steady_clock::now();
+    bool valid = true;
+    std::puts("period_ms,step,active,pulse_ms,qpc_hz,issued,finished,before,after,ticks_a,ticks_b,cycles_a,cycles_b,"
+              "reference_a,reference_b");
+    const auto count = period == 100ms ? 90 : 45;
+    for (int step = 0; step < count; ++step) {
+        const auto index = step % 9;
+        const auto active = index == 8 ? -1 : index % 2;
+        const auto issued = stamp();
+        if (active >= 0 && !workers[active].activate(true))
+            return false;
+        const auto finished = stamp();
+        std::this_thread::sleep_until(start + (step + 1) * period);
+        Pair current{};
+        const auto before = stamp();
+        if (!observe(current))
+            return false;
+        const auto after = stamp();
+        for (unsigned i = 0; i < 2; ++i) {
+            auto& x = current[i];
+            const auto& y = previous[i];
+            if (x.ticks < y.ticks || x.cycles < y.cycles || x.reference < y.reference)
+                return false;
+            valid &= x.cycles == x.reference && y.cycles == y.reference;
+        }
+        const auto a = current[0].cycles - previous[0].cycles;
+        const auto b = current[1].cycles - previous[1].cycles;
+        valid &= active < 0 ? (!a && !b) : active == 0 ? (a > b) : (b > a);
+        std::printf("%lld,%d,%d,%u,%lld,%lld,%lld,%lld,%lld,%llu,%llu,%llu,%llu,%llu,%llu\n", period.count(), step,
+                    active, active < 0 ? 0 : pulseDurations[index / 2], hz.QuadPart, issued, finished, before, after,
+                    current[0].ticks - previous[0].ticks, current[1].ticks - previous[1].ticks, a, b,
+                    current[0].reference - previous[0].reference, current[1].reference - previous[1].reference);
+        previous = current;
+    }
+    return valid;
+}
+
 // Opt-in native trial. Check the actual capture intervals without imposing a timing threshold on CI.
 bool checkBursts() {
     std::array<Fixture, 2> workers;
@@ -550,6 +643,14 @@ bool checkBursts() {
 int main(int argc, char** argv) {
     if ((argc == 4 || argc == 5) && std::string_view(argv[1]) == "--fixture")
         return worker(argv[2], argv[3], argc == 5 ? argv[4] : nullptr);
+    if (argc == 5 && std::string_view(argv[1]) == "--cycle-fixture")
+        return worker(argv[2], argv[3], argv[4], true);
+    if (argc == 3 && std::string_view(argv[1]) == "--cycles") {
+        const std::string_view period = argv[2];
+        if (period != "100" && period != "500")
+            return 2;
+        return checkCycles(period == "100" ? 100ms : 500ms) ? 0 : 1;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--bursts")
         return checkBursts() ? 0 : 1;
     if (!checkJobs() || !checkDelayedPaths() || !checkLifetimeEdges()) {
