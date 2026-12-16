@@ -1,5 +1,6 @@
 #include "collect/windows/GpuSampler.hpp"
 #include "collect/NvmlTypes.hpp"
+#include "collect/windows/BusySamples.hpp"
 #include "collect/windows/NativeHandle.hpp"
 
 #include <array>
@@ -8,6 +9,18 @@
 namespace procglass::windows {
 namespace {
 constexpr int nvmlSuccess = 0, nvmlNotSupported = 3;
+constexpr int nvmlNotFound = 6;
+std::uint64_t wallTime() {
+    FILETIME time;
+    GetSystemTimePreciseAsFileTime(&time);
+    const auto ticks = (std::uint64_t{time.dwHighDateTime} << 32) | time.dwLowDateTime;
+    return ticks / 10 - 11644473600000000ULL;
+}
+struct Sample {
+    std::uint64_t timestamp;
+    unsigned percent, padding;
+};
+static_assert(sizeof(Sample) == 16);
 struct DriverModule {
     // DCH drivers install NVML in System32. Use the OS directory even when launched from an extracted ZIP.
     HMODULE handle{LoadLibraryExW(L"nvml.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)};
@@ -33,6 +46,11 @@ struct GpuSampler::State {
     struct Adapter {
         nvml::DeviceHandle* handle;
         bool gpuBusy, vram;
+        detail::BusySamples batch{};
+        bool polled{};
+        std::optional<ClockReading> gaugeTime{};
+        unsigned gaugeValue{};
+        std::optional<GaugeInterval> held{};
     };
     DriverModule module;
     int (*init)() = module.symbol<decltype(init)>("nvmlInit_v2");
@@ -45,11 +63,55 @@ struct GpuSampler::State {
     int (*uuid)(nvml::DeviceHandle*, char*, unsigned) = module.symbol<decltype(uuid)>("nvmlDeviceGetUUID");
     int (*usage)(nvml::DeviceHandle*,
                  nvml::Utilization*) = module.symbol<decltype(usage)>("nvmlDeviceGetUtilizationRates");
+    int (*samples)(nvml::DeviceHandle*, unsigned, std::uint64_t, unsigned*, unsigned*,
+                   Sample*) = module.symbol<decltype(samples)>("nvmlDeviceGetSamples");
+    std::array<Sample, detail::BusySamples::limit> scratch{};
+    std::uint64_t generation{};
     int (*memory)(nvml::DeviceHandle*, nvml::Memory*) = module.symbol<decltype(memory)>("nvmlDeviceGetMemoryInfo_v2");
     int (*temperature)(nvml::DeviceHandle*, unsigned,
                        unsigned*) = module.symbol<decltype(temperature)>("nvmlDeviceGetTemperature");
     bool ready = init && shutdown && count && byIndex && uuid && (usage || memory) && init() == nvmlSuccess;
     std::vector<Adapter> adapters;
+    void readBusy(Adapter& adapter, const CaptureClock& clock, Milliseconds period) {
+        using namespace std::chrono_literals;
+        const auto now = clock.now();
+        if (!adapter.polled && samples) {
+            adapter.batch.start(now, wallTime());
+            unsigned type{}, size = static_cast<unsigned>(scratch.size());
+            constexpr unsigned gpuUtilizationSamples = 1, unsignedValue = 1;
+            const auto code =
+                samples(adapter.handle, gpuUtilizationSamples, adapter.batch.cursor(), &type, &size, scratch.data());
+            if (code == nvmlNotFound)
+                return;
+            if (code == nvmlSuccess && type == unsignedValue && size <= scratch.size()) {
+                const auto utc = wallTime();
+                for (const auto& sample : std::span(scratch).first(size))
+                    adapter.batch.accept(sample.timestamp, sample.percent, utc);
+                return;
+            }
+            adapter.batch.reset();
+            if (code != nvmlNotSupported)
+                return;
+            adapter.polled = true;
+        }
+        // No driver timestamps. Retain one sample-and-hold gauge at most
+        // once a second, without a new timer or any fabricated subintervals.
+        adapter.held.reset();
+        if (adapter.gaugeTime && now.boot - adapter.gaugeTime->boot < 1s)
+            return;
+        nvml::Utilization value{};
+        if (!usage || usage(adapter.handle, &value) != nvmlSuccess || value.gpu > 100) {
+            adapter.gaugeTime.reset();
+            return;
+        }
+        if (adapter.gaugeTime && remainedAwake(*adapter.gaugeTime, now) &&
+            now.boot - adapter.gaugeTime->boot <= 2 * std::max(period, 1000ms)) {
+            const float fraction = adapter.gaugeValue / 100.f;
+            adapter.held = GaugeInterval{adapter.gaugeTime->boot, now.boot, fraction, fraction};
+        }
+        adapter.gaugeTime = now;
+        adapter.gaugeValue = value.gpu;
+    }
     ~State() {
         if (ready)
             shutdown();
@@ -124,16 +186,29 @@ Temperatures GpuSampler::temperatures(const TrackingSources& sources) const {
     }
     return readings;
 }
-void GpuSampler::read(const TrackingSources& sources, GpuPercentages& utilization, VramReadings& memory) const {
-    utilization = {};
+std::span<const GaugeInterval> GpuSampler::busy(std::size_t slot) const {
+    if (slot >= state_->adapters.size())
+        return {};
+    const auto& adapter = state_->adapters[slot];
+    if (adapter.held)
+        return std::span(&*adapter.held, 1);
+    // On 616.64 the initial NVML timestamps can run ahead of UTC until
+    // the first clock correction around five seconds. Never backfill them.
+    return adapter.batch.readings(Milliseconds{6000});
+}
+void GpuSampler::read(const TrackingSources& sources, const CaptureClock& clock, std::uint64_t generation,
+                      VramReadings& memory, Milliseconds period) {
     memory.fill({});
+    const bool changed = std::exchange(state_->generation, generation) != generation;
     for (std::size_t i = 0; i < state_->adapters.size(); ++i) {
-        const auto& adapter = state_->adapters[i];
-        if (sources.gpuBusy[i] && adapter.gpuBusy) {
-            nvml::Utilization value{};
-            if (state_->usage(adapter.handle, &value) == nvmlSuccess && value.gpu <= 100)
-                utilization.percent[i] = static_cast<std::uint8_t>(value.gpu);
+        auto& adapter = state_->adapters[i];
+        if (changed || !sources.gpuBusy[i]) {
+            adapter.batch.reset();
+            adapter.gaugeTime.reset();
+            adapter.held.reset();
         }
+        if (sources.gpuBusy[i] && adapter.gpuBusy)
+            state_->readBusy(adapter, clock, period);
         if (sources.vram[i] && adapter.vram) {
             nvml::Memory value;
             if (state_->memory(adapter.handle, &value) == nvmlSuccess && value.total && value.used <= value.total &&

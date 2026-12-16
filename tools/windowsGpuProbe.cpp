@@ -132,6 +132,45 @@ int memoryTrial(bool fast) {
     return 7;
 }
 
+int busyTrial(bool fast) {
+    auto starting = windows::Recorder::start(false, {}, SamplingInterval{fast ? 1 : 5});
+    if (!starting)
+        return 1;
+    auto& recorder = **starting;
+    // Calibrate in this process. Waiting for the parent to read a message
+    // includes pipe delivery and scheduling delay in every timestamp.
+    const auto utc = [] {
+        FILETIME time;
+        GetSystemTimePreciseAsFileTime(&time);
+        const auto ticks = (std::uint64_t{time.dwHighDateTime} << 32) | time.dwLowDateTime;
+        return ticks / 10 - 11644473600000000ULL;
+    };
+    const auto before = utc();
+    const auto elapsed = recorder.elapsed();
+    const auto after = utc();
+    std::printf("%llu %lld %llu\n", before, static_cast<long long>(elapsed.count()), after);
+    std::fflush(stdout);
+    Sleep(16000);
+    CpuSnapshot snapshot;
+    if (!recorder.readLatest(snapshot, true))
+        return 1;
+    bool found{};
+    for (std::size_t slot = 0; slot < snapshot.devices.gpus.size(); ++slot) {
+        const auto& history = snapshot.hardware;
+        if (!history.timedBusy(slot))
+            continue;
+        history.forMetric(Metric::gpuBusy, slot, [&](const auto& ring) {
+            for (const auto part : ring.intervals())
+                for (const auto& window : part) {
+                    std::printf("%zu %lld %lld %.0f\n", slot, static_cast<long long>(window.begin.count()),
+                                static_cast<long long>(window.end.count()), 100 * window.value(Metric::gpuBusy, slot));
+                    found = true;
+                }
+        });
+    }
+    return found ? 0 : 1;
+}
+
 int sample() {
     auto recorder = windows::Recorder::start(true);
     if (!recorder)
@@ -183,6 +222,11 @@ int main(int argc, char** argv) {
         return sample();
     if (argc == 2 && std::string_view(argv[1]) == "--worker")
         return runGpuWorker();
+    if (argc == 3 && std::string_view(argv[1]) == "--busy") {
+        const auto period = std::string_view(argv[2]);
+        if (period == "100" || period == "500")
+            return busyTrial(period == "100");
+    }
     if (argc == 3 && std::string_view(argv[1]) == "--memory") {
         const auto period = std::string_view(argv[2]);
         if (period == "100" || period == "500")

@@ -183,9 +183,11 @@ struct Recorder::State {
     }
     void sampleHardware(SamplingInterval interval, LogicalCpuCounters& logical, Milliseconds due) {
         TrackingSources sources;
+        std::uint64_t generation{};
         {
             std::lock_guard lock(mutex);
             sources = requested;
+            generation = gpuGeneration;
             inFlight = sources;
         }
         const auto before = clock.now();
@@ -206,7 +208,7 @@ struct Recorder::State {
                 hardware.lowMemory = low != FALSE;
         }
         io.read(sources, hardware.disks, hardware.interfaces);
-        gpu.read(sources, hardware.gpu, hardware.vram);
+        gpu.read(sources, clock, generation, hardware.vram, interval.duration());
         const bool thermalsDue = sources.gpuBusy.any() && due >= nextTemperature;
         Temperatures readings;
         if (thermalsDue) {
@@ -228,6 +230,10 @@ struct Recorder::State {
             logical.clear();
         capture.observe(at.boot, at.awake, observedCpu && valid ? std::optional{aggregate} : std::nullopt, hardware,
                         interval, logical);
+        if (valid && generation == gpuGeneration)
+            for (std::size_t slot = 0; slot < catalog.gpus.size(); ++slot)
+                if (inFlight->gpuBusy[slot])
+                    capture.observeBusy(slot, gpu.busy(slot));
         if (readyDue)
             capture.observeReadyThreads(at.boot, at.awake, valid && inFlight->cpuDetails ? readyThreads : std::nullopt,
                                         std::max(interval.duration(), 500ms));
@@ -354,6 +360,9 @@ void* Recorder::notification() const {
 RecorderStatistics Recorder::statistics() const {
     std::lock_guard lock(state_->mutex);
     return state_->stats;
+}
+Milliseconds Recorder::elapsed() const {
+    return state_->clock.now().boot;
 }
 WorkloadCaptureStatus Recorder::workloadCaptureStatus() const {
     return state_->work ? WorkloadCaptureStatus{WorkloadCaptureMode::windows, CollectorIssue::none,

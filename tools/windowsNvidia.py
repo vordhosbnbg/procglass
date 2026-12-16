@@ -78,6 +78,65 @@ class Monitor:
         return value.value
 
 
+def verify_busy(options, stack, file):
+    monitor = Monitor(stack, options.index)
+    count = c.c_uint()
+    monitor.check(monitor.api.nvmlDeviceGetCount_v2(c.byref(count)))
+    if count.value != 1 or options.index != 0:
+        raise RuntimeError("The recorder comparison requires a single NVML device")
+    worker = stack.enter_context(subprocess.Popen(
+        [options.worker, "--worker"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True))
+    read(worker)
+    monitor.latest(1, ())
+    recorder = stack.enter_context(subprocess.Popen(
+        [options.worker, "--busy", str(options.busy)], stdout=subprocess.PIPE, text=True))
+    before, elapsed, after = read(recorder)
+    if not 0 <= after - before <= 1000:
+        raise RuntimeError("Unable to bracket the capture clock within one millisecond")
+    origin = (before + after) // 2 - elapsed * 1000
+    deadline = time.perf_counter()
+    reference = {}
+    for i in range(160):
+        deadline += .1
+        workers([worker], [("idle", "compute", "copy", "idle")[(i // 20) % 4]])
+        time.sleep(max(0, deadline - time.perf_counter()))
+        reference.update(monitor.latest(1, ()))
+    lines, _ = recorder.communicate(timeout=5)
+    reference.update(monitor.latest(1, ()))
+    if recorder.returncode or not reference:
+        raise RuntimeError("Missing timestamped busy readings")
+    output = csv.writer(file)
+    output.writerow(("hardware_ms", "begin_ms", "end_ms", "percent", "nvml_begin_us", "nvml_end_us",
+                     "nvml_percent", "origin_us"))
+    errors = []
+    duration_errors = []
+    widths = []
+    seen = set()
+    mismatches = 0
+    for text in lines.splitlines():
+        slot, begin, end, value = map(int, text.split())
+        if slot != options.index:
+            continue
+        a = min(reference, key=lambda stamp: abs(stamp - origin - begin * 1000))
+        b = min(reference, key=lambda stamp: abs(stamp - origin - end * 1000))
+        output.writerow((options.busy, begin, end, value, a, b, reference[b], origin))
+        # Two NVML clients can apply different clock corrections to the same
+        # device sample. Compare both endpoints, and report duration drift separately.
+        if begin < 6000 or a >= b or b in seen or value != reference[b]:
+            mismatches += 1
+        seen.add(b)
+        errors.extend((abs(a - origin - begin * 1000), abs(b - origin - end * 1000)))
+        duration_errors.append(abs((b-a) - (end-begin)*1000))
+        widths.append(end - begin)
+    if not widths:
+        raise RuntimeError("No matching busy history")
+    print(f"hardware={options.busy} ms intervals={len(widths)} spacing_ms="
+          f"{min(widths)}/{statistics.median(widths)}/{max(widths)} max_offset_us={max(errors)}"
+          f" max_duration_error_us={max(duration_errors)} mismatches={mismatches}")
+    if mismatches or max(errors) > 10000 or max(duration_errors) > 4000:
+        raise RuntimeError("Device busy observations did not match the reference clock")
+
+
 def trial(options, stack, file):
     monitor = Monitor(stack, options.index)
     children = [stack.enter_context(subprocess.Popen(
@@ -132,8 +191,10 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--index", type=int, default=0, help="NVML adapter index matching the D3D11 default device")
     parser.add_argument("--phase", type=int, choices=(0, 1), default=0, help="Choose the first active worker")
+    parser.add_argument("--busy", type=int, choices=(100, 500), help="Verify recorded windows against NVML timestamps")
     parser.add_argument("--worker", type=Path,
                         default=Path("build/windows-clang-headless-release/procglass_windows_gpu_probe.exe"))
     with ExitStack() as cleanup:
         opts = parser.parse_args()
-        trial(opts, cleanup, cleanup.enter_context(opts.output.open("x", encoding="utf-8", newline="")))
+        run = verify_busy if opts.busy else trial
+        run(opts, cleanup, cleanup.enter_context(opts.output.open("x", encoding="utf-8", newline="")))

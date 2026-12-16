@@ -22,6 +22,8 @@ class Recorder {
         return static_cast<unsigned>(1 + WorkloadHistory::retention / processPeriod(fast));
     }
     [[nodiscard]] RecorderStatistics statistics() const;
+    // Sample the same monotonic clock as the recorder for external workload logs.
+    [[nodiscard]] Milliseconds elapsed() const;
 
     [[nodiscard]] static std::expected<std::unique_ptr<Recorder>, std::string>
     start(bool workloads, const GraphLayout& layout = {}, SamplingInterval interval = {}, bool fast = false,

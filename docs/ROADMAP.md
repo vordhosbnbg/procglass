@@ -38,6 +38,8 @@ Replace the [one-second activity and two-second memory schedule](performance/win
 
 **Busy history 2026-12-16 · 0.16.38** [Independent adapter intervals](architecture/0001-history-and-presentation.md) now feed the tray, timeline and inspector. The bounded ring retains 3,001 windows per active adapter and owner. Tests cover a delayed peak crossing a tray column boundary, 0% and 100%, stale live labels, gaps, wrap, held readers and a second adapter on the original gauge. Windows Clang Debug 35/35 and Release 36/36 passed. The two focused Clang headless Release tests passed. Linux checks are unavailable. Native NVML timestamp ingestion follows separately.
 
+**Device busy 2026-12-16 · 0.16.39** The recorder drains bounded NVML batches, leaves six seconds of unstable startup timestamps uncovered and preserves windows independently of hardware polling. [Two native comparisons](performance/windows.md#timestamped-device-busy-windows) matched 49/49 and 46/46 percentages at 100 and 500 ms polling, with median 200 ms source windows. Both failed the 4 ms duration tolerance across clients. The largest error was 11.197 ms. Windows Clang Debug 35/35, Release 36/36 and Clang headless Debug, Release and MSVC headless Release 25/25 each passed, including synthetic invalid, repeated, missing, suspended and shifted timestamps and allocation checks. Linux was unavailable. Driver timing, 100 ms engine activity, native reset and multiple adapters remain open.
+
 ### R-089 · Retain and query five minutes of 100 ms contributors
 
 **Depends on** R-050, R-080. **Area** Portable history, replay and inspection.

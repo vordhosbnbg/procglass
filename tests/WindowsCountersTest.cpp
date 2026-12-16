@@ -1,6 +1,7 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include "collect/CpuCapture.hpp"
+#include "collect/windows/BusySamples.hpp"
 #include "collect/windows/CaptureClock.hpp"
 #include "collect/windows/CpuSampler.hpp"
 #include "collect/windows/GpuSampler.hpp"
@@ -115,20 +116,70 @@ bool checkIo() {
                 allocations.load());
     return true;
 }
+bool checkBusyClock() {
+    using namespace procglass;
+    using namespace std::chrono_literals;
+    constexpr std::uint64_t epoch = 1797383700000000;
+    windows::detail::BusySamples driver;
+    driver.start({0ms, 0ms}, epoch);
+    const auto sample = [&](unsigned t, unsigned percent) { driver.accept(epoch + t, percent, epoch + 5000000); };
+    sample(0, 60); // backlog predating this recording
+    sample(100000, 85);
+    sample(300000, 0);
+    sample(300000, 90);
+    sample(500000, 100);
+    const auto batch = driver.readings();
+    if (batch.size() != 2 || !driver.readings(500ms).empty() || driver.readings(300ms).size() != 1 ||
+        batch[0].begin != 100ms || batch[0].end != 300ms || batch[0].first != 0 || batch[1].begin != 300ms ||
+        batch[1].end != 500ms || batch[1].first != 1)
+        return false;
+    driver.start({1s, 1s}, epoch + 1000000);
+    if (!driver.readings().empty() || driver.cursor() != epoch + 500000)
+        return false;
+    sample(500228, 90); // extra sample less than 1 ms later
+    sample(700000, 25);
+    sample(1100000, 40); // missed one timestamp
+    sample(1300000, 75);
+    const auto next = driver.readings();
+    if (next.size() != 2 || next[0].first != .25 || next[1].begin != 1100ms || next[1].first != .75)
+        return false;
+    driver.start({2s, 1s}, epoch + 2000000); // suspend
+    sample(2100000, 55);
+    if (!driver.readings().empty())
+        return false;
+    driver.start({2200ms, 1200ms}, epoch + 3200000); // UTC adjustment
+    sample(3300000, 0);
+    sample(3500000, 101); // invalid breaks continuity
+    sample(3700000, 20);
+    sample(3900000, 50);
+    const auto final = driver.readings();
+    if (final.size() != 1 || final.front().begin != 2700ms || final.front().end != 2900ms)
+        return false;
+    driver.start({3s, 2s}, epoch + 4000000);
+    driver.accept(epoch + 4300000, 40, epoch + 4100000); // driver ahead of the query
+    sample(4300000, 40);
+    if (!driver.readings().empty())
+        return false;
+    sample(4500000, 25);
+    if (driver.readings().size() != 1 || driver.readings()[0].begin != 3300ms)
+        return false;
+    driver.reset();
+    return !driver.cursor() && driver.readings().empty();
+}
 bool checkGpu() {
     using namespace procglass;
+    using namespace std::chrono_literals;
     std::vector<GpuAdapter> adapters;
     windows::GpuSampler sampler(adapters);
     if (adapters.size() > GpuPercentages::capacity)
         return false;
     TrackingSources source;
-    GpuPercentages gpu;
+    windows::CaptureClock clock;
     VramReadings memory;
-    gpu.percent.fill(0);
     memory.fill({0, 1});
-    sampler.read(source, gpu, memory);
+    sampler.read(source, clock, 0, memory, 100ms);
     for (unsigned i = 0; i < GpuPercentages::capacity; ++i)
-        if (std::isfinite(gpu.fraction(i)) || memory[i].total != VramReading::missing ||
+        if (!sampler.busy(i).empty() || memory[i].total != VramReading::missing ||
             memory[i].used != VramReading::missing)
             return false;
     const auto disabled = sampler.temperatures(source);
@@ -137,12 +188,12 @@ bool checkGpu() {
             return false;
     source.gpuBusy.set();
     source.vram.set();
-    sampler.read(source, gpu, memory);
+    sampler.read(source, clock, 0, memory, 100ms);
     allocations = 0;
     countAllocations = true;
     Temperatures temperatures;
     for (unsigned i = 0; i < 16; ++i) {
-        sampler.read(source, gpu, memory);
+        sampler.read(source, clock, 0, memory, 100ms);
         temperatures = sampler.temperatures(source);
     }
     countAllocations = false;
@@ -154,14 +205,14 @@ bool checkGpu() {
             return false;
     }
     for (unsigned i = 0; i < GpuPercentages::capacity; ++i) {
-        if (i >= adapters.size() && (std::isfinite(gpu.fraction(i)) || memory[i].total != VramReading::missing))
+        if (i >= adapters.size() && (!sampler.busy(i).empty() || memory[i].total != VramReading::missing))
             return false;
         if (memory[i].total != VramReading::missing && memory[i].used > memory[i].total)
             return false;
         if (i < adapters.size()) {
             if (!adapters[i].id.starts_with("nvml:GPU-"))
                 return false;
-            std::printf("GPU slot %u: utilization=%g, VRAM=%.1f/%.1f MiB\n", i, gpu.fraction(i),
+            std::printf("GPU slot %u: busy samples=%zu, VRAM=%.1f/%.1f MiB\n", i, sampler.busy(i).size(),
                         memory[i].value(Metric::vramUsed) / 1048576.0, memory[i].value(Metric::vramTotal) / 1048576.0);
         }
     }
@@ -234,6 +285,6 @@ int main() {
         return 1;
     std::printf("Native CPU source=%u, online=%lu, logical width=%zu, warm allocations=%u\n",
                 static_cast<unsigned>(source), online, logical.size(), allocations.load());
-    if (!checkIo() || !checkGpu())
+    if (!checkIo() || !checkBusyClock() || !checkGpu())
         return 1;
 }
