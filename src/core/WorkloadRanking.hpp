@@ -4,6 +4,7 @@
 
 namespace procglass {
 enum class ClientMetric { primary, memoryActivity };
+enum class CpuMetric { time, cycles };
 enum class IoScope { device, allDisks, allInterfaces };
 struct ContributorScope {
     Resource resource{};
@@ -11,6 +12,7 @@ struct ContributorScope {
     std::size_t device{primaryIoDevice};
     bool gpuCounters{};
     IoScope io{IoScope::device};
+    CpuMetric cpu{CpuMetric::time};
     bool operator==(const ContributorScope&) const = default;
 };
 [[nodiscard]] inline bool jobTransfers(const WorkFrame& frame, ContributorScope scope) {
@@ -51,7 +53,8 @@ class HoverContributors {
     std::vector<JobLeader> leaders_;
 };
 
-// CPU ranks observed jobs in core-seconds. Device I/O ranks jobs by transferred bytes,
+// CPU ranks observed jobs in core-seconds or independently measured cycles.
+// Device I/O ranks jobs by transferred bytes,
 // falling back to unit accounting for the primary disk when no process intervals cover the selection.
 // RSS is a time-weighted observed sum of task RSS and can count shared pages more than once.
 class WorkloadRanking {
@@ -63,8 +66,14 @@ class WorkloadRanking {
         }
     };
     void prepare(const WorkloadHistory& work, const HardwareHistory& hardware, Milliseconds latest, Milliseconds from,
-                 Milliseconds to, Resource resource, std::size_t device = primaryIoDevice,
-                 IoScope io = IoScope::device);
+                 Milliseconds to, Resource resource, std::size_t device = primaryIoDevice, IoScope io = IoScope::device,
+                 CpuMetric cpu = CpuMetric::time);
+    [[nodiscard]] bool hasCpuCycles() const {
+        return hasCycles_;
+    }
+    [[nodiscard]] bool estimatedCycles() const {
+        return estimatedCycles_;
+    }
     [[nodiscard]] bool processTransfers() const {
         return transfers_;
     }
@@ -115,6 +124,7 @@ class WorkloadRanking {
     Resource resource_{};
     std::size_t device_{primaryIoDevice};
     IoScope io_{IoScope::device};
-    bool transfers_{}, partial_{};
+    CpuMetric cpu_{CpuMetric::time};
+    bool transfers_{}, partial_{}, hasCycles_{}, estimatedCycles_{};
 };
 } // namespace procglass

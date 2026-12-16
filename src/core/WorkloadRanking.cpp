@@ -3,9 +3,13 @@
 
 namespace procglass {
 namespace {
-double measurement(const WorkSample& sample, Resource resource) {
+double measurement(const WorkSample& sample, Resource resource, CpuMetric cpu) {
     switch (resource) {
     case Resource::cpu:
+        if (cpu == CpuMetric::cycles) {
+            const auto delta = sample.cpuCycles();
+            return delta ? static_cast<double>(*delta) : noReading;
+        }
         return sample.cpuCores;
     case Resource::disk:
         return sample.readRate + sample.writeRate;
@@ -68,6 +72,10 @@ const ContributorList& HoverContributors::prepare(const WorkloadHistory& work, c
     scope_ = scope;
     list_ = {};
     leaders_.clear();
+    const bool cycles = scope.cpu == CpuMetric::cycles;
+    if (cycles && (scope.resource != Resource::cpu || frame.coverage.source != WorkloadCounterSource::windows ||
+                   !frame.coverage.processScan || frame.observedPeriod.count() <= 0))
+        return list_;
     if (scope.io == IoScope::allInterfaces)
         return list_; // Independent windows require a NetworkFrame.
     const bool charges = scope.io == IoScope::allDisks;
@@ -110,8 +118,10 @@ const ContributorList& HoverContributors::prepare(const WorkloadHistory& work, c
         list_.partial = (network ? coverage.partialInterfaces : coverage.partialDisks)[slot];
     }
     static_assert(WorkloadHistory::samplesPerFrame <= UINT16_MAX && WorkloadHistory::transfersPerFrame <= UINT16_MAX);
+    const double fraction = cycles ? double((frame.end - frame.begin).count()) / frame.observedPeriod.count() : 1.;
     const auto amountAt = [&](std::size_t i) {
-        return transfers ? frame.transfers[i].rate() : measurement(frame.samples[i], scope.resource);
+        return transfers ? frame.transfers[i].rate()
+                         : measurement(frame.samples[i], scope.resource, scope.cpu) * fraction;
     };
     const auto count = transfers ? frame.transfers.size() : frame.samples.size();
     for (std::size_t i = 0; i < count; ++i) {
@@ -256,9 +266,10 @@ const ContributorList& HoverContributors::prepareDevice(const WorkloadHistory& w
 }
 
 void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory& hardware, Milliseconds latest,
-                              Milliseconds from, Milliseconds to, Resource resource, std::size_t device, IoScope io) {
+                              Milliseconds from, Milliseconds to, Resource resource, std::size_t device, IoScope io,
+                              CpuMetric cpu) {
     if (revision_ == work.publicationId() && latest_ == latest && requestedFrom_ == from && requestedTo_ == to &&
-        resource_ == resource && device_ == device && io_ == io)
+        resource_ == resource && device_ == device && io_ == io && cpu_ == cpu)
         return;
     // A selection uses one accounting source. Never add unit and process bytes for the same disk.
     bool transfers = false;
@@ -278,6 +289,9 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
     }
     const bool rebuildOwners =
         work.publicationId() != revision_ || resource_ != resource || transfers_ != transfers || io_ != io;
+    const bool cycles = cpu == CpuMetric::cycles;
+    cpu_ = cpu;
+    hasCycles_ = estimatedCycles_ = false;
     io_ = io;
     transfers_ = transfers;
     partial_ = false;
@@ -298,7 +312,7 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
             from = frame->begin;
             to = frame->end;
         }
-        if (from == to && !charges)
+        if (from == to && !charges && !cycles)
             if (const auto* interval = hardware.at(from)) {
                 from = interval->begin;
                 to = interval->end;
@@ -320,6 +334,7 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
     }
     totals_.assign(work.slots(), 0);
     if (to <= from || usesGpuAdapter(resource) ||
+        (cycles && (resource != Resource::cpu || !work.hasWindowsProcesses())) ||
         (network && (resource != Resource::network || device != primaryIoDevice)) ||
         (charges && (resource != Resource::disk || device != primaryIoDevice)) ||
         (!transfers && io == IoScope::device &&
@@ -378,19 +393,24 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
             observed_ += overlap;
             partial_ |= f.coverage.partialDiskCharges();
         } else if (processMetric) {
-            if (!f.coverage.processScan)
+            if (!f.coverage.processScan ||
+                (cycles && (f.coverage.source != WorkloadCounterSource::windows || f.observedPeriod.count() <= 0)))
                 continue;
             partial_ |= f.coverage.missedProcesses || f.coverage.omitted;
         } else if ((resource == Resource::disk && f.coverage.groupScan) ||
                    (resource != Resource::disk && f.coverage.processScan))
             observed_ += overlap;
         bool measured = false;
-        const double weight = charges && point ? 1. : overlap.count() / 1000.;
+        const double weight = cycles             ? double(overlap.count()) / f.observedPeriod.count()
+                              : charges && point ? 1.
+                                                 : overlap.count() / 1000.;
         for (const auto& sample : f.samples) {
             const auto lane = owners_[sample.subject];
             if (lane == noSubject)
                 continue;
-            const auto value = measurement(sample, resource);
+            if (processMetric && resource == Resource::cpu && !hasCycles_ && sample.cpuCycles())
+                hasCycles_ = true;
+            const auto value = measurement(sample, resource, cpu);
             if (processMetric) {
                 if (std::isfinite(value)) {
                     workerTotals_[sample.subject] += value * weight;
@@ -404,8 +424,10 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
             } else if (std::isfinite(value))
                 totals_[lane] += value * weight;
         }
-        if (measured)
+        if (measured) {
             observed_ += overlap;
+            estimatedCycles_ |= cycles && overlap != f.observedPeriod;
+        }
     }
     if (processMetric && observed_ < to - from)
         partial_ = true;
@@ -431,6 +453,8 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
         attributed_ += amount;
     }
     std::ranges::sort(ranked_, ranksBefore);
+    if (cycles)
+        return; // Hardware CPU totals are measured in core-seconds.
     if (transfers || charges) {
         if (work.hasWindowsProcesses() && observed_ < to - from)
             partial_ = true;

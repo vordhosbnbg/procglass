@@ -134,6 +134,17 @@ struct Inspection {
                 VERIFY(row.total() == list.ranked.front().amount && row.total() == ranking.attributed());
             }
         }
+        const auto& cycles = hover.prepare(work, *frame, {.resource = Resource::cpu, .cpu = CpuMetric::cycles});
+        VERIFY(cycles.measured && !cycles.partial && cycles.count == 1 &&
+               cycles.ranked[0].amount == 5000000000. + burst.pid);
+        const auto root = cycles.ranked[0].subject.slot;
+        VERIFY(pid(root) == burst.pid - 1 && pid(hover.busiestMember(root)) == burst.pid);
+        ranking.prepare(work, hardware, finish, middle, middle, Resource::cpu, primaryIoDevice, IoScope::device,
+                        CpuMetric::cycles);
+        VERIFY(ranking.hasCpuCycles() && !ranking.estimatedCycles() && !ranking.partial() &&
+               ranking.observed() == period && !std::isfinite(ranking.machine()));
+        VERIFY(ranking.attributed() == cycles.ranked[0].amount && ranking.busiestMember(root) != noSubject &&
+               pid(ranking.busiestMember(root)) == burst.pid);
         const auto& vram = hover.prepareDevice(work, *memory, {.resource = Resource::vram, .device = 0});
         if (tick == gap + 1)
             VERIFY(!vram.count && vram.unresolved == 1);
@@ -158,6 +169,11 @@ struct Inspection {
                                                               : 2048. * a + 8192. * b;
             VERIFY(std::abs(ranking.attributed() - sum) < 1e-6);
         }
+        ranking.prepare(work, hardware, finish, start, finish, Resource::cpu, primaryIoDevice, IoScope::device,
+                        CpuMetric::cycles);
+        VERIFY(ranking.observed() == (a + b) * period && ranking.partial() == (gap < tick));
+        VERIFY(ranking.attributed() == a * 5000000011. + b * 5000000021. && !ranking.estimatedCycles());
+        VERIFY(ranking.rows().size() == 2 && work.metadata(ranking.rows()[0].subject.slot).process.pid == 20);
         for (int i = 0; i < 300; ++i) {
             const auto when = start + i * 1s + 500ms;
             const auto* engine = work.deviceAt(Resource::gpu, 0, when, when + 1ms);
@@ -207,7 +223,29 @@ void cycleEdges() {
     read(12, {});
     read(14, {});
     VERIFY(!capture.history().at(450ms) && saved.at(450ms)->samples.front().cpuCycles() == 15);
+    HoverContributors hover;
+    WorkloadRanking ranking;
+    HardwareHistory hardware(1);
+    const ContributorScope scope{.resource = Resource::cpu, .cpu = CpuMetric::cycles};
+    const auto* fallback = capture.history().at(1050ms);
+    VERIFY(!capture.history().at(950ms) && fallback);
+    VERIFY(!hover.prepare(capture.history(), *fallback, scope).measured);
+    VERIFY(!hover.prepare(saved, *saved.at(450ms), {.resource = Resource::cpu}).count);
+    VERIFY(hover.prepare(saved, *saved.at(450ms), scope).ranked[0].amount == 15);
+    const auto select = [&](Milliseconds from, Milliseconds to) {
+        ranking.prepare(saved, hardware, 500ms, from, to, Resource::cpu, primaryIoDevice, IoScope::device,
+                        CpuMetric::cycles);
+    };
+    select(300ms, 500ms);
+    VERIFY(ranking.partial() && ranking.attributed() == 15 && ranking.observed() == 100ms);
+    select(430ms, 470ms);
+    VERIFY(!ranking.partial() && ranking.attributed() == 6 && ranking.estimatedCycles());
+    select(360ms, 360ms);
+    VERIFY(!ranking.hasCpuCycles() && ranking.partial() && ranking.rows().empty() && ranking.observed() == 0ms);
     saved.advance(WorkloadHistory::retention + 475ms);
+    select(490ms, 490ms);
+    VERIFY(ranking.estimatedCycles() && ranking.attributed() == 3.75 && ranking.observed() == 25ms);
+    VERIFY(hover.prepare(saved, *saved.at(490ms), scope).ranked[0].amount == 3.75);
     VERIFY(saved.at(490ms)->begin == 475ms && saved.at(490ms)->observedPeriod == 100ms);
 }
 
@@ -230,11 +268,25 @@ void tiedWorkers() {
         // Two equal 15.625 ms readings, followed by a larger third
         // reading, then two equal leaders with an additional smaller worker.
         const auto last = tick == 0 ? 0 : tick == 1 ? 2 : .5;
-        work.record({b, .15625, 100, 0, 100});
-        work.record({a, .15625, 0, 100, 100});
-        work.record({job, last * .15625, last * 100, 0, last * 100});
+        WorkSample newer{b, .15625, 100, 0, 100}, older{a, .15625, 0, 100, 100};
+        WorkSample parent{job, last * .15625, last * 100, 0, last * 100};
+        newer.setCpuCycles(37);
+        older.setCpuCycles(5);
+        if (tick != 2)
+            parent.setCpuCycles(0);
+        work.record(newer);
+        work.record(older);
+        work.record(parent);
         const std::array traffic{NetworkCharge{b, 100, 0}, NetworkCharge{a, 0, 100}, NetworkCharge{job, 0, last * 100}};
         VERIFY(work.recordNetwork({.begin = begin, .end = end, .measured = 3}, traffic));
+        const auto& cycles =
+            hover.prepare(work, *work.at(begin), {.resource = Resource::cpu, .cpu = CpuMetric::cycles});
+        VERIFY(cycles.count == 1 && cycles.partial == (tick == 2) && cycles.ranked[0].amount == 42);
+        VERIFY(hover.busiestMember(job) == b && !hover.tiedForBusiest(job));
+        selection.prepare(work, hardware, end, begin, begin, Resource::cpu, primaryIoDevice, IoScope::device,
+                          CpuMetric::cycles);
+        VERIFY(selection.partial() == (tick == 2) && selection.busiestMember(job) == b &&
+               !selection.tiedForBusiest(job));
         const auto expected = tick == 1 ? job : a;
         for (auto resource : {Resource::cpu, Resource::memory, Resource::disk, Resource::network}) {
             const auto io = resource == Resource::disk      ? IoScope::allDisks

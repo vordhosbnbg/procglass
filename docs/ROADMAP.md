@@ -86,6 +86,8 @@ Expose 100 ms attribution in Settings and retain the economical 500 ms option. K
 
 **Cycle history 2026-12-16 · 0.16.55** Build 26200 now records [independent CPU cycle deltas](architecture/0004-platform-capture.md) in the existing 40-byte process rows. Native checks compare live and final counters with a held worker. Replay covers zero, missing, overflow, regression, PID reuse, suspend, clipping, wrap and delayed readers at both cadences with zero warmed allocations. Windows Clang Debug 36/36, Release 37/37, MSVC package 36/36 and the three Windows headless suites 26/26 each passed. Linux was unavailable. Selection and mixed-workload qualification remain open.
 
+**Cycle ranking 2026-12-16 · 0.16.56** Hover, point and range queries rank cycles independently of core-seconds. Partial intervals use their fraction of the original scan and flag the estimate. Replay verifies both worker rankings on every 100 and 500 ms interval, including ties, missing counters, clipping, zero CPU time, source changes and held readers. Windows Clang headless Debug, Release and MSVC headless Release passed 26/26 each. Linux was unavailable. Desktop integration and mixed-workload measurements remain open.
+
 ### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
 
 **Depends on** R-073. **Area** Windows GPU counter qualification.
