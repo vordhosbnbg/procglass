@@ -10,7 +10,8 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from windowsPmGa102 import checkProgram, checkSweep, desktopInputs, packEvent
+from windowsPmGa102 import checkProgram, checkSweep, desktopInputs
+from windowsPmMetrics import Fields, packEvent, verifyCatalog
 from windowsPmProgram import blockBytes, compare, extract, generate, readProfile
 from windowsPmTarget import Target
 from windowsPmTopology import compareLayout, readLayout, verify
@@ -92,34 +93,70 @@ class Image:
             return rows
 
         selectors = slots(1, 4)
-        values = {i: self.word(row, 1) for i, row in enumerate(selectors)}
-        values[4], values[5] = packSelectors([self.word(row, 2) for row in selectors])
-        for i, row in enumerate(slots(2, 6)):
-            values[6 + 2 * i] = self.scalar(row, 2, 4)
+        values = [self.word(row, 1) for row in selectors]
+        values.extend(packSelectors([self.word(row, 2) for row in selectors]))
+        for row in slots(2, 6):
             controls = self.word(row, 1)
             require(controls & 0xc0c0c0c0 == 0)
-            values[7 + 2 * i] = controls
-        for i, row in enumerate(slots(3, 4)):
-            values[18 + i] = packEvent(self.scalar(row, 1), self.scalar(row, 2), self.scalar(row, 3, 4),
-                                        self.scalar(row, 4))
-        return values
+            values.extend((self.scalar(row, 2, 4), controls))
+        for row in slots(3, 4):
+            values.append(packEvent(self.scalar(row, 1), self.scalar(row, 2), self.scalar(row, 3, 4),
+                                    self.scalar(row, 4)))
+        return tuple(values)
 
-    def metricFields(self, expectedDomains, expectedRecords):
-        (kind, tag, body), = self.sections()
-        require((kind, tag) == (1, 2))
-        records = self.pointer(body, 1)
-        start = self.pointer(records, 0)
-        require(self.integer(start) == expectedRecords and self.integer(self.pointer(records, 1)) == 0)
+    def recordVector(self, table, index, allowed):
+        start = self.pointer(table, index)
+        count = self.integer(start)
+        require(count in allowed)
         rows = []
-        for i in range(expectedRecords):
+        for i in range(count):
             pos = start + 4 + i * 24
             require(pos + 24 <= len(self.data))
             op, address, value, mask = struct.unpack_from("<IIQQ", self.data, pos)
             require(op == 0x102 and max(value, mask) < 1 << 32)
             rows.append((address, value, mask))
-        units = self.children(body, 3, len(expectedDomains))
-        require([self.scalar(unit, 0, 4) for unit in units] == expectedDomains)
-        return rows, [self.unit(unit) for unit in units]
+        return tuple(rows)
+
+    def fields(self):
+        routes, domains, separate = (), (), ()
+        for kind, tag, body in self.sections():
+            if (kind, tag) == (7, 7):
+                require(not separate)
+                entry, = self.children(body, 0, 1)
+                # Compare the two observed vectors only. The nested
+                # descriptor in field 1 is outside the model.
+                separate = (self.recordVector(entry, 2, (4,)), self.recordVector(entry, 3, (2,)))
+                continue
+            require((kind, tag) == (1, 2) and not routes)
+            records = self.pointer(body, 1)
+            require(self.integer(self.pointer(records, 1)) == 0)
+            routes = self.recordVector(records, 0, (1, 2))
+            count = self.integer(self.pointer(body, 3))
+            require(1 <= count <= 3)
+            units = self.children(body, 3, count)
+            domains = tuple((self.scalar(unit, 0, 4), self.unit(unit)) for unit in units)
+        return Fields(routes, domains, separate)
+
+    def metricFields(self, expectedDomains, expectedRecords):
+        fields = self.fields()
+        require(not fields.separate and len(fields.routes) == expectedRecords)
+        require([domain for domain, _ in fields.domains] == expectedDomains)
+        return list(fields.routes), [dict(enumerate(words)) for _, words in fields.domains]
+
+
+def observedFields(images):
+    pair = images["pair"].fields()
+    sm = images["sm"].fields()
+    dram = images["dram"].fields()
+    require(tuple(domain for domain, _ in sm.domains) == (() if sm.separate else (4, 25))
+            and len(sm.routes) == (0 if sm.separate else 1), "Unexpected execution control")
+    require(len(dram.routes) == len(dram.domains) == 1 and dram.domains[0][0] in (5, 30),
+            "Unexpected memory control")
+    # The TU memory domain sorts between the two execution domains.
+    require(pair.routes == sm.routes + dram.routes and not dram.separate and sm.separate == pair.separate,
+            "Metric record controls disagree")
+    require(pair.domains == tuple(sorted(sm.domains + dram.domains)), "Metric domain controls disagree")
+    return pair
 
 
 def packSelectors(words):
@@ -282,7 +319,9 @@ def main():
         chips = catalog(result.stdout)
         report(chips)
         if target:
-            target.report(chips)
+            names = target.report(chips)
+            verifyCatalog({chip: (names[chip], observedFields(images)) for chip, images in chips.items()})
+            print(f"metric_model_chips={len(chips)} sdk_match=1")
         translation = compareFields(chips)
         print("ga102_metric_controls=match")
         if args.profile or target:

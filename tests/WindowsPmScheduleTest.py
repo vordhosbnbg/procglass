@@ -13,7 +13,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import windowsPmGa102 as ga102
-from windowsPmGa102 import checkProgram, checkSweep, packEvent, triggerTicks
+from windowsPmGa102 import checkProgram, checkSweep, triggerTicks
+from windowsPmMetrics import families, metricFields, metricWords, packEvent, sourceTag, verifyCatalog
 from windowsPmSchedule import Image, catalog, packSelectors, reconstruct
 from windowsPmTarget import Target, metricOffsets
 
@@ -63,6 +64,56 @@ class WindowsPmScheduleTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             packSelectors([1, 2, 3, 0x08000000])
 
+    def testSeparateRecordsAreBounded(self):
+        image = Image(sample(), "GA102")
+        offset = len(image.data)
+        row = struct.pack("<IIQQ", 0x102, 3, 7, 9)
+        header = struct.pack("<I", 2)
+        with patch.object(image, "pointer", return_value=offset):
+            image.data = sample() + header + row * 2
+            self.assertEqual(image.recordVector(0, 3, (2,)), ((3, 7, 9), (3, 7, 9)))
+            for vector in (struct.pack("<I", 3) + row * 3, header + row + row[:-1],
+                           header + row + struct.pack("<IIQQ", 0x102, 3, 1 << 32, 9),
+                           header + row + struct.pack("<IIQQ", 0, 3, 7, 9)):
+                image.data = sample() + vector
+                with self.assertRaises(ValueError):
+                    image.recordVector(0, 3, (2,))
+
+    def testMetricCatalogMatchesIndependentReference(self):
+        catalog = verifyCatalog()
+        self.assertEqual((len(catalog), len(families)), (27, 10))
+        self.assertEqual(len({fields for _, fields in catalog.values()}), 7)
+        self.assertEqual(sum(len(fields.domains) for _, fields in catalog.values()), 71)
+        self.assertEqual(sum(len(fields.routes) for _, fields in catalog.values()), 49)
+        with self.assertRaisesRegex(ValueError, "Unknown"):
+            metricFields("AD105")
+        catalog["AD102"] = catalog["GA102"]
+        with self.assertRaisesRegex(ValueError, "AD102"):
+            verifyCatalog(catalog)
+
+    def testDifferentMemoryAndExecutionLayouts(self):
+        turing = metricFields("TU117")
+        self.assertEqual([domain for domain, _ in turing.domains], [4, 5, 25])
+        self.assertEqual(turing.domains[0][1], turing.domains[2][1])
+        self.assertEqual(turing.domains[1][1][:2], (0x18191c1d, 0x16171a1b))
+        split = metricFields("GB205")
+        self.assertEqual([domain for domain, _ in split.domains], [30])
+        self.assertEqual(tuple(map(len, split.separate)), (4, 2))
+        self.assertEqual(metricFields("GH100").domains, metricFields("GA102").domains)
+        self.assertNotEqual(metricFields("GH100").routes, metricFields("GA102").routes)
+
+    def testEqualSchedulesNeedDifferentSourceEncodings(self):
+        self.assertEqual(metricFields("GA102"), metricFields("AD102"))
+        for domain in (4, 25):
+            self.assertNotEqual(sourceTag("ga102", domain, 0, 2), sourceTag("ad102", domain, 0, 2))
+            # Aliasing if a consumer identifies a chip from the tag alone.
+            self.assertEqual(sourceTag("ga102", domain, 0, 2), sourceTag("ad102", domain, 8, 2))
+        self.assertEqual(sourceTag("ga102", 30, 5, 3), sourceTag("ad102", 30, 5, 3))
+        for args in (("ga102", 4, 8, 2), ("ad102", 25, 16, 2), ("ad102", 30, 0, 32),
+                     ("gh100", 4, 0, 2), ("ga102", 5, 0, 1)):
+            with self.assertRaises(ValueError):
+                sourceTag(*args)
+
     def testMetricOffsets(self):
         table = [4 * i for i in range(22)]
         tail = [4 * i for i in range(22, 28)]
@@ -105,7 +156,8 @@ class WindowsPmScheduleTest(unittest.TestCase):
             evidence = root / "docs/performance"
             tools.mkdir()
             evidence.mkdir(parents=True)
-            for part in ("PmGa102", "PmProgram", "PmTopology", "PmPackets", "PmCalibration", "PmWorkers", "Gpu"):
+            for part in ("PmGa102", "PmMetrics", "PmProgram", "PmTopology", "PmPackets", "PmCalibration",
+                         "PmWorkers", "Gpu"):
                 shutil.copyfile(source / "tools" / f"windows{part}.py", tools / f"windows{part}.py")
             for name in ("windows-nvidia-layout-0.18.10.json", "windows-nvidia-topology-0.18.8.zip"):
                 shutil.copyfile(source / "docs/performance" / name, evidence / name)
@@ -120,7 +172,7 @@ class WindowsPmScheduleTest(unittest.TestCase):
 
     def testBuiltinSelectorsAndNegativeControl(self):
         with self.assertRaises(ValueError):
-            ga102.metricUnit((ga102.dramWrite, ga102.dramRead), 0x600)
+            metricWords((0x17, 0x16))
         seed, program, layout = ga102.buildReference()
         self.assertEqual(program[0], "")
         # Drop the write input without changing the program dimensions.

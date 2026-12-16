@@ -7,6 +7,7 @@ import struct
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from windowsPmMetrics import metricFields, packEvent, sourceTag
 from windowsPmProgram import blockBytes, encode, generate, layoutHeader, seedHeader
 from windowsPmTopology import compareLayout, readLayout, verify
 
@@ -60,13 +61,6 @@ def triggerTicks(frequency, nanoseconds):
     return frequency // 10
 
 
-def packEvent(source, mode, count, high=0):
-    # The target packs four fields. Bits 12 through 18 remain clear.
-    if not (0 <= source < 16 and 0 <= mode < 64 and 0 <= count < 4096 and 0 <= high < 8):
-        raise ValueError("Invalid GA102 event fields")
-    return (high << 29) | (source << 25) | (mode << 19) | count
-
-
 # These are private build inputs. Keep the assembler and layout byte-identical
 # to their existing pins, and leave the original static probe without a UUID.
 headerDigests = {
@@ -97,32 +91,16 @@ def desktopInputs(directory, seed, program, layout):
 # IDs, local registers and group geometry are GA102-specific. The existing
 # assembler expands them over the actual units and splits driver requests.
 full = 0xffffffff
-smExecution = 0x1d
-dramRead = 0x16
-dramWrite = 0x17
 
 
-def metricUnit(selectors, tag):
-    """One SM event or two independent DRAM events, read before write."""
-    if selectors not in ((smExecution,), (dramRead, dramWrite)):
-        raise ValueError("Unexpected GA102 event selection")
-    # Four selector banks in hardware order. Each source occupies a byte
-    # of bank zero. No additional routing nibbles are needed for this pair.
+def metricUnit(words, tag):
+    """Apply the GA102 local register layout to the 22 schedule words."""
     banks = (0x50, 0x40, 0x48, 0x58)
-    rows = [(offset, int.from_bytes(bytes(selectors), "little") if i == 0 else 0, full)
-            for i, offset in enumerate(banks)]
-    rows.extend((offset, 0, full) for offset in (0xcc, 0xd0))
-
-    # Each active input uses one control pair and one event slot. Clear
-    # unused lanes too, including the last two controls without selectors.
-    controls = [bank + 4 for bank in banks] + [0x60, 0x64]
-    for i, offset in enumerate(controls):
-        enabled = i < len(selectors)
-        rows.append((offset, 0xff00 if enabled else 0, full))
-        rows.append((4 * i, (2 + i) << 24 if enabled else 0, full))
-    for i in range(4):
-        event = packEvent(i, 1, 1) if i < len(selectors) else 0
-        rows.append((0x20 + 4 * i, event, full))
+    offsets = [*banks, 0xcc, 0xd0]
+    for i, offset in enumerate([bank + 4 for bank in banks] + [0x60, 0x64]):
+        offsets.extend((offset, 4 * i))
+    offsets.extend(0x20 + 4 * i for i in range(4))
+    rows = [(offset, value, full) for offset, value in zip(offsets, words, strict=True)]
 
     # The per-unit packet tag gains the physical slot during expansion.
     for i in range(2):
@@ -131,7 +109,7 @@ def metricUnit(selectors, tag):
     return rows
 
 
-def globalPhases():
+def globalPhases(records):
     """Global control, two stream channels and the fixed 100 ms trigger."""
     control = 0x24a620
     trigger = control + 0x74
@@ -161,8 +139,8 @@ def globalPhases():
                   (trigger + 4, ticks, full), (trigger + 8, 0, full), (control + 0x0c, 0, full)))
     beforeUnits = [(control + 0x20, 0x40, full), (control, mode | 0xe, full)]
     # The SM route is emitted once. The DRAM route is mirrored four bytes later.
-    routes = [(0x419b04, 0x80809c, 0x8080ff)]
-    routes.extend((0x9a01e0 + 4 * i, 0xe1, 0xff1) for i in range(2))
+    execution, dram = records
+    routes = [execution, dram, (dram[0] + 4, *dram[1:])]
     startStop = [(control, 1, full), (trigger, 1, 1), (trigger, 0, 1), (control, 0, 1)]
     cleanup = [(0x481a08 + 4 * i, 0, 0xf << 28) for i in range(2)]
     cleanup.extend((channel, 0xa204, full) for channel in channels)
@@ -181,10 +159,14 @@ def counterSeed():
     group = [(0, 0, enable), (0, 4, 4), (0, 0, enable), (0, enable, enable)]
     common = [(offset, 0, full) for offset in (0x108, 0x110, 0x100, 0x124)]
     common.extend(((0xc8, enable, full), (0x9c, 0, full)))
+    fields = metricFields("GA102")
+    units = dict(fields.domains)
+    if fields.separate or units.keys() != {4, 25, 30} or units[4] != units[25]:
+        raise ValueError("Unexpected GA102 schedule")
     return dict(identity="", fixed=fixed, groupBases=groupBases, group=group, common=common,
-                smBase=0x180000 // blockBytes, sm=metricUnit((smExecution,), 0x500),
-                dramBase=0x200000 // blockBytes, dram=metricUnit((dramRead, dramWrite), 0x600),
-                constants=globalPhases())
+                smBase=0x180000 // blockBytes, sm=metricUnit(units[4], sourceTag("ga102", 4, 0, 0)),
+                dramBase=0x200000 // blockBytes, dram=metricUnit(units[30], sourceTag("ga102", 30, 0, 0)),
+                constants=globalPhases(fields.routes))
 
 
 def buildReference():

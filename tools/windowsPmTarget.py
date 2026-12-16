@@ -6,6 +6,7 @@ import re
 import struct
 
 from windowsPmGa102 import triggerTicks
+from windowsPmMetrics import sourceTag
 from windowsPmProgram import blockBytes
 
 
@@ -67,12 +68,31 @@ class Target:
             raise ValueError("Unexpected target class")
         return match[1].decode("ascii"), tuple(self.pointer(methods + 8 * i) for i in range(21))
 
+    def checkTags(self, family, method):
+        # The two slot-8 branches encode group and lane using masks,
+        # a group prefix and a shift. Compare every representable ID.
+        checked = 0
+        starts = {"ga102": (0x2e, 0x45), "ad102": (0x2b, 0x42)}
+        for domain, offset in zip((4, 30), starts[family], strict=True):
+            groupMask, laneMask, prefix, shift = (self.read(method + offset + i, "B") for i in (3, 7, 11, 15))
+            if groupMask not in (7, 15) or laneMask != 31 or shift != 5:
+                raise ValueError("Unexpected source geometry")
+            for group in range(groupMask + 1):
+                for lane in range(laneMask + 1):
+                    expected = ((prefix | group) << shift) | lane
+                    if sourceTag(family, domain, group, lane) != expected:
+                        raise ValueError("Unexpected source tag")
+                    checked += 1
+        return checked
+
     def report(self, chips):
         groups = defaultdict(list)
         methods = {}
+        names = {}
         for chip, images in chips.items():
             pair = images["pair"]
             name, slots = self.dispatch(pair.integer(pair.chipId))
+            names[chip] = name
             groups[name].append(chip)
             methods[chip] = slots
         print(f"hwpm_targets={len(groups)}")
@@ -84,6 +104,15 @@ class Target:
             sameSmTag = self.read(0x1dca69, "B") == self.read(0x1f2476, "B")
             print(f"ga102_ad102_method_entries_changed={different} "
                   f"same_offset_table={int(sameOffsets)} same_sm_tag_prefix={int(sameSmTag)}")
+
+        checked = 0
+        for family in ("ga102", "ad102"):
+            encoders = {methods[chip][8] for chip in groups[family]}
+            if len(encoders) != 1:
+                raise ValueError("Expected one source encoder per target")
+            checked += self.checkTags(family, encoders.pop())
+        print(f"source_tag_encodings_checked={checked}")
+        return names
 
     def ga102(self, pair, rows, sm, dram):
         """Reconstruct only the metric sweep for the recorded single-pass session."""

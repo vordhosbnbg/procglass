@@ -2,7 +2,7 @@
 
 2026-12-16 · Follow-up to [R-095](../ROADMAP.md#r-095--investigate-direct-windows-nvidia-counters-without-cupti) · Windows 11 Pro x64 build 26200, RTX 3080 Ti (GA102), driver 616.64
 
-**We can [build the private Windows desktop](#building-ga102-counters-without-the-nvidia-sdk) from repository sources and fixtures without an NVIDIA SDK or captured counter template. All 4,084 settings and 60 batches match the original. Portability to other boards remains unproven.** Neither a matching product name nor the right number of cores establishes which counter units are present. The [generated desktop](#profiles-for-variable-ga102-layouts) now discovers the target and adapts to other GA102 layouts. Historical results below identify the checks in each version. These experiments used the [qualified Windows program](windows-nvidia-direct.md#desktop-build) and did not program an unknown GPU.
+**We can [build the private Windows desktop](#building-ga102-counters-without-the-nvidia-sdk) from repository sources and fixtures without an NVIDIA SDK or captured counter template. All 4,084 settings and 60 batches match the original. The [shared model](#cross-architecture-metric-generation) covers selected fields for 27 chip names. Only GA102 has a verified complete program.** Neither a matching product name nor the right number of cores establishes which counter units are present. The [generated desktop](#profiles-for-variable-ga102-layouts) now discovers the target and adapts to other GA102 layouts. Historical results below identify the checks in each version. These experiments used the [qualified Windows program](windows-nvidia-direct.md#desktop-build) and did not program an unknown GPU.
 
 ## What Linux already solved
 
@@ -55,7 +55,7 @@ The diagnostic sent 110 images through a local pipe. For each of the 27 supporte
 | TU102, TU104, TU106, TU116, TU117 | 2,072 | Different DRAM layout | — | — |
 | GB202, GB203, GB205, GB206, GB207 | 1,240 | Separate execution section | — | — |
 
-The images have a `LOPC` identifier and follow the [FlatBuffers table and vector conventions](https://flatbuffers.dev/internals/). Field meanings here are inferences from this SDK version. For the 17 images with the GA102 structure, the individual metrics reproduced the respective fields of the combined schedule. The execution metric accounts for domain IDs 4 and 25 with identical candidate values, and DRAM accounts for ID 30. The TU102 group uses ID 5 for DRAM. The GB202 group uses a separate section tagged 7/7 for execution alongside the 1/2 section for DRAM, still in one SDK pass. The comparison skips translation of both alternate layouts.
+The images have a `LOPC` identifier and follow the [FlatBuffers table and vector conventions](https://flatbuffers.dev/internals/). Field meanings here are inferences from this SDK version. For the 17 images with the GA102 structure, the individual metrics reproduced the respective fields of the combined schedule. The execution metric accounts for domain IDs 4 and 25 with identical candidate values, and DRAM accounts for ID 30. The TU102 group uses ID 5 for DRAM. The GB202 group uses a separate section tagged 7/7 for execution alongside the 1/2 section for DRAM, still in one SDK pass. This earlier comparison skipped both alternate layouts. The [cross-architecture check](#cross-architecture-metric-generation) now handles their vector fields.
 
 ### What survived the driver comparison?
 
@@ -198,6 +198,36 @@ The [assembler](../../tools/windowsPmProgram.py) expands the rules over the [ref
 On Windows 11 x64 build 26200, the fresh MSVC Release build had all three external input paths and the CUPTI DLL unset. All three staged headers matched the [0.18.20 SDK build](#building-the-desktop-without-a-captured-template) byte for byte. The executable imported no CUDA, CUPTI, NVPerf or Python DLL. All four focused CTests passed. The [15 Python checks](../../tests/WindowsPmScheduleTest.py) include a separate process with an empty `PATH`, only seven first-party scripts and the two fixtures. It produced all three pinned headers without the SDK analyzer or any private build inputs.
 
 CMake rejected the new option in combination with each older input, the CUPTI backend or packaging. The previous header directory still configured separately. Only this GA102 metric pair and 100 ms session have been reconstructed. Matching the reference does not qualify another architecture, driver or board. No new live profiling, CI or sleep runs were performed.
+
+## Cross-architecture metric generation
+
+0.18.22 · Windows 11 x64 build 26200. **ProcGlass can generate the selected execution and DRAM schedule fields offline for 27 chip names across ten hardware performance monitor targets. Only GA102 has a verified complete driver program.** The [shared model](../../tools/windowsPmMetrics.py) takes an exact chip name. It has no driver access and cannot export a desktop profile. The [GA102 generator](../../tools/windowsPmGa102.py) uses the common fields with its own register layout, session setup, batching and independent reference checks.
+
+### What matches across chips
+
+We compared the model against [host-only SDK schedules](#reproduce-the-target-check) with the pinned 13.4.58 library. Across the 27 combined images the model matched all 49 routing records, all 22 values in each of 71 domain entries, and 30 additional execution records. Each combined result also agreed with the two individual metric controls. The 27 chip names still form seven distinct sets of modeled fields. The SDK comparison covers selected decoded fields, excluding serialization, padding, other metrics and opaque metadata.
+
+| Target families | What carries over | What changes |
+| --- | --- | --- |
+| GA10x and AD10x | Identical routes, domains and control words | The graphics source ID has a different prefix and group mask. |
+| GA100 and GH100 | Same three domain numbers | GA100 changes the execution selector. GH100 keeps the GA102 selectors but changes both routes. |
+| GB100, GB110 and GR100 | Same three domain numbers and common DRAM selector | Execution selection and routing differ from GA102. GR100 has a distinct memory route. |
+| TU102 and TU117 | Two execution domains and one memory domain | Memory uses domain 5 between domains 4 and 25, two selector banks and four event slots. |
+| GB202 | Domain 30 carries the DRAM controls | Execution moves to section 7/7. Its four-record and two-record vectors match. The nested execution descriptor remains uninterpreted. |
+
+### Why matching selectors cannot select the decoder
+
+The [target check](../../tools/windowsPmTarget.py) reads slot 8 from the pinned SDK target tables. We compared the programmed source IDs for every group and lane representable by the two relevant branches, including synthetic combinations outside the reference board. All 768 GA10x and 1,024 AD10x encodings matched the inspected masks, shifts and prefixes. The memory encodings agree. For graphics, AD10x uses a four-bit group where GA10x uses three.
+
+For example, lane 2 of AD10x group 8 and lane 2 of GA10x group 0 both yield `0x502`. The ID alone cannot distinguish those sources. This is a static prediction about the programmed ID. A live packet can carry additional fields. The [existing decoder](../../src/collect/Ga102Packets.hpp) and [topology checks](../../src/collect/windows/NvidiaDirectLayout.hpp) remain GA102-specific.
+
+For the pinned DLL, the two metric emitters occupy RVAs `0x1eb1e0`–`0x1eb86e` and `0x1f33d0`–`0x1f3a5e` (exclusive ends). Each disassembles to 450 instructions, with equal first 22 local offsets in the referenced tables. Static inspection also found the Ada DRAM mirror in the record handler at `0x1f2530`. These observations make AD10x the next candidate for a driver comparison. They leave the full session, packet membership, clock interval, counter scaling and recovery unverified. Before enabling it, compare an independent driver trace with the generated operations and check actual packets and rates under controlled execution and memory workloads on that chip.
+
+### Reproduce the comparison
+
+Run `python -I -B tools/windowsPmMetrics.py` without any SDK. The check hashes the sorted chip-to-target mapping and modeled integer fields against the recorded SDK digest. Expect `verified_chips=27 hwpm_targets=10`. For a fresh independent comparison, run the [optional SDK target check](#reproduce-the-target-check). Expect `metric_model_chips=27 sdk_match=1` and `source_tag_encodings_checked=1792`.
+
+The [private MSVC Release build](#building-ga102-counters-without-the-nvidia-sdk) still matched all 4,084 GA102 settings, 60 batches and three header digests. Four CTests passed, including [19 Python checks](../../tests/WindowsPmScheduleTest.py) for the catalog, malformed records, source collisions and isolated generation. No new chip was enabled. No live profiling, CI or sleep runs were performed.
 
 ## What the Windows program contains
 

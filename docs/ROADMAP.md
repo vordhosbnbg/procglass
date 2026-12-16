@@ -202,6 +202,8 @@ Establish whether the installed Windows driver can maintain two 100 ms device co
 
 **2026-12-16 · 0.18.21 · [GA102 desktop without an NVIDIA SDK](performance/nvidia-profile-portability.md#building-ga102-counters-without-the-nvidia-sdk).** The opt-in private MSVC Release build on Windows 11 x64 build 26200 generated all 4,084 settings and 60 batches from repository sources and fixtures. All three staged headers matched the SDK build byte for byte. Four focused CTests passed, including 15 Python checks with an isolated generation test. Live sampling still requires driver permission. The optional SDK diagnostics remain separate. No additional device, driver, live, CI or sleep qualification.
 
+**2026-12-17 · 0.18.22 · [Cross-architecture metric generation](performance/nvidia-profile-portability.md#cross-architecture-metric-generation).** The shared offline model matched the selected 13.4.58 SDK fields on 27 chip names across ten targets. The GA10x and AD10x schedules agree, but their graphics source IDs can alias different groups. The private GA102 desktop rebuilt with the original digests on Windows 11 x64 build 26200. Four MSVC Release CTests passed, including 19 Python checks. Other targets still need full driver programs and hardware verification. The GB20x execution descriptor remains open. No live profiling, CI or sleep runs.
+
 **Completed group · Windows NVIDIA history (R-091 and R-092) · 2026-12-16 · 0.18.0**
 
 ### R-092 · Show precise Windows NVIDIA history with independent contributors

@@ -27,7 +27,8 @@ function(configureWindowsCounters)
         set(prefix "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/pm-${token}")
     endif()
     if(PROCGLASS_WINDOWS_PM_GA102)
-        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${tools}/windowsPmGa102.py")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+            "${tools}/windowsPmGa102.py" "${tools}/windowsPmMetrics.py")
         execute_process(COMMAND "${Python3_EXECUTABLE}" -I -B "${tools}/windowsPmGa102.py"
             --desktop-inputs "${prefix}" RESULT_VARIABLE result OUTPUT_QUIET)
         if(NOT result STREQUAL "0")
