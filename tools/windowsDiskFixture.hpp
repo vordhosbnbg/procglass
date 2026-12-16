@@ -156,6 +156,18 @@ inline bool writeBlocks(HANDLE file, DiskReference& ref, unsigned char* data) {
     ref.writeEnd = ticks();
     return true;
 }
+inline bool readBlocks(HANDLE file, DiskReference& ref, unsigned char* data, unsigned char* check) {
+    ref.readBegin = ticks();
+    for (unsigned offset = 0; offset < ref.length; offset += blockBytes) {
+        DWORD done{};
+        std::memcpy(data, &offset, sizeof(offset));
+        if (!ReadFile(file, check, blockBytes, &done, nullptr) || done != blockBytes ||
+            std::memcmp(data, check, blockBytes))
+            return false;
+    }
+    ref.readEnd = ticks();
+    return true;
+}
 inline HANDLE parseHandle(std::string_view text) {
     std::uintptr_t value{};
     const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
@@ -217,7 +229,9 @@ inline bool delegateWrite(DiskReference& ref, HANDLE mapping, HANDLE file) {
     return true;
 }
 
-inline bool exerciseFile(DiskReference& ref, HANDLE mapping, char letter, unsigned length, bool cached) {
+using BurstTrial = bool (*)(HANDLE, DiskReference&, unsigned char*, unsigned char*);
+inline bool exerciseFile(DiskReference& ref, HANDLE mapping, char letter, unsigned length, bool cached,
+                         BurstTrial bursts = nullptr) {
     ref.stage = 1;
     const auto target = binding(letter);
     if (!target || *target != ref.device || (length != smallBytes && length != largeBytes))
@@ -271,15 +285,8 @@ inline bool exerciseFile(DiskReference& ref, HANDLE mapping, char letter, unsign
     if (!locate(file.get(), *target, length, ref.layout) || !SetFilePointerEx(file.get(), {}, nullptr, FILE_BEGIN))
         return false;
     ref.stage = 5;
-    ref.readBegin = ticks();
-    for (unsigned offset = 0; offset < length; offset += blockBytes) {
-        DWORD done{};
-        std::memcpy(data, &offset, sizeof(offset));
-        if (!ReadFile(file.get(), check, blockBytes, &done, nullptr) || done != blockBytes ||
-            std::memcmp(data, check, blockBytes))
-            return false;
-    }
-    ref.readEnd = ticks();
+    if (!readBlocks(file.get(), ref, data, check) || (bursts && !bursts(file.get(), ref, data, check)))
+        return false;
     ref.stage = 6;
     if (ref.writeback == Writeback::waitWithWriter || ref.writeback == Writeback::waitAfterExit) {
         for (unsigned i = 0; i < 55; ++i) {

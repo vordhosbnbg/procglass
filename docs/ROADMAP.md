@@ -1,24 +1,12 @@
 # ProcGlass roadmap
 
-Updated 2026-12-16. The Linux and Windows desktops record synchronized CPU, RAM, disk, network and supported GPU and VRAM history for the tray and Vulkan timeline. Linux uses the 100 ms BPF iterator when available and four-second procfs otherwise. Windows samples process CPU and working sets every 500 ms by default or every 100 ms on request. Both support deterministic replay. [Build and run](../README.md) · [Ownership decision](architecture/0001-history-and-presentation.md)
+Updated 2026-12-16. The Linux and Windows desktops record synchronized CPU, RAM, disk, network and supported GPU and VRAM history for the tray and Vulkan timeline. Linux uses the 100 ms BPF iterator when available and four-second procfs otherwise. Windows samples process CPU, working sets and supported disk charges every 500 ms by default or every 100 ms on request. Both support deterministic replay. [Build and run](../README.md) · [Ownership decision](architecture/0001-history-and-presentation.md)
 
 Stable IDs survive reordering. **Pending** items describe the implementation path. **Exploration** items preserve a question, its prerequisites, and the evidence needed to adopt a solution. Move an item to **In progress** when work begins and to **Done** after its acceptance checks pass. Record the date, preset, checks run, and outstanding platform limits. Keep long results in a linked report when needed. Run `python3 tools/checkRoadmap.py` after moving or adding items.
 
-**Next on Windows** [100 ms disk attribution](#r-086--attribute-windows-disk-activity-by-process-every-100-ms), [the remaining monitoring work](#pending) and [precise NVIDIA execution and memory bandwidth](#r-091--qualify-100-ms-nvidia-execution-and-dram-counters-on-windows) (R-091 and R-092).
+**Next on Windows** [100 ms network attribution](#r-087--attribute-windows-network-traffic-by-process-every-100-ms), [the remaining monitoring work](#pending) and [precise NVIDIA execution and memory bandwidth](#r-091--qualify-100-ms-nvidia-execution-and-dram-counters-on-windows) (R-091 and R-092).
 
 ## In progress
-
-### R-086 · Attribute Windows disk activity by process every 100 ms
-
-**Depends on** R-085. **Area** Windows disk counters.
-
-Probe `SYSTEM_PROCESS_INFORMATION_EXTENSION.DiskCounters` after each process's thread array. Qualify cumulative read and write bytes, operation counts and flushes by OS build. Establish what Windows charges to the writer, the flusher and other workers before naming the metric. Record separate per-lifetime deltas across all disks. Keep generic process I/O, these counters and physical ETW transfers independent.
-
-**Accept when** alternating 100 ms bursts from workers on two disks produce the expected direction, time and ranking. Repeat [direct and cached I/O](performance/windows.md#live-physical-disk-qualification) and [delayed writeback](performance/windows.md#asynchronous-writeback) with a second process flushing after writer exit. Compare with workload logs and physical completions, explain differences and test missing extensions, resets and unsupported counters. Leave unexplained bytes unattributed.
-
-**Progress 2026-12-16 · 0.16.27** In [20 disk charge trials](performance/windows.md#windows-process-disk-charges) on Windows 11 Pro x64 build 26200, all eight separate writers recorded the 4 MiB charge before exit. The holder recorded the flush. Cached readback charged zero in all 16 cached cases. The new probe ran as an ordinary user on two NTFS disks with independent physical counters. Clang headless Debug, Release and MSVC headless Release each passed 24/24 including missing extensions, unsupported builds, PID reuse and resets. No new trace was armed. Other builds, alternating 100 ms workers and live all-disk rankings remain unverified.
-
-**Recorder 2026-12-16 · 0.16.28** Both process cadences now retain [all-disk charges](WINDOWS.md) for matching lifetimes on build 26200. Job and worker views separate rate at a point from bytes over a selection. Tests cover a different physical-device winner, missing readings, measured idle, exit, PID reuse, gaps and delayed publication. Three stable scans allocated zero C++ buffers. Windows Clang Debug 34/34 and Release 35/35 passed, as did Clang headless Debug, Release and MSVC headless Release at 24/24 each. Linux was unavailable. Alternating live disk bursts remain open.
 
 **Implementation goal · Windows workload attribution and diagnostics (R-080 through R-084)**
 
@@ -203,6 +191,20 @@ Reuse the portable execution and bandwidth history, peaks, tray and inspector. B
 **Accept when** live and replayed bursts agree with the qualified counter intervals in the tray, timeline and inspector. Check distinct activity rankings where supported, missing clients, adapter changes, suspend, toggle, restart and release of a contended session. Verify five-minute retention and ordinary monitoring with profiling disabled, denied or absent from an offline build. Compare R-005 costs and board power with profiling on and off.
 
 ## Done
+
+### R-086 · Attribute Windows disk activity by process every 100 ms
+
+**Depends on** R-085. **Area** Windows disk counters.
+
+Probe `SYSTEM_PROCESS_INFORMATION_EXTENSION.DiskCounters` after each process's thread array. Qualify cumulative read and write bytes, operation counts and flushes by OS build. Establish what Windows charges to the writer, the flusher and other workers before naming the metric. Record separate per-lifetime deltas across all disks. Keep generic process I/O, these counters and physical ETW transfers independent.
+
+**Accept when** alternating 100 ms bursts from workers on two disks produce the expected direction, time and ranking. Repeat [direct and cached I/O](performance/windows.md#live-physical-disk-qualification) and [delayed writeback](performance/windows.md#asynchronous-writeback) with a second process flushing after writer exit. Compare with workload logs and physical completions, explain differences and test missing extensions, resets and unsupported counters. Leave unexplained bytes unattributed.
+
+**Progress 2026-12-16 · 0.16.27** In [20 disk charge trials](performance/windows.md#windows-process-disk-charges) on Windows 11 Pro x64 build 26200, all eight separate writers recorded the 4 MiB charge before exit. The holder recorded the flush. Cached readback charged zero in all 16 cached cases. The new probe ran as an ordinary user on two NTFS disks with independent physical counters. Clang headless Debug, Release and MSVC headless Release each passed 24/24 including missing extensions, unsupported builds, PID reuse and resets. No new trace was armed. Other builds, alternating 100 ms workers and live all-disk rankings remain unverified.
+
+**Recorder 2026-12-16 · 0.16.28** Both process cadences now retain [all-disk charges](WINDOWS.md) for matching lifetimes on build 26200. Job and worker views separate rate at a point from bytes over a selection. Tests cover a different physical-device winner, missing readings, measured idle, exit, PID reuse, gaps and delayed publication. Three stable scans allocated zero C++ buffers. Windows Clang Debug 34/34 and Release 35/35 passed, as did Clang headless Debug, Release and MSVC headless Release at 24/24 each. Linux was unavailable. Alternating live disk bursts remain open.
+
+**Done 2026-12-16 · 0.16.29** [Two 40-interval runs](performance/windows.md#alternating-disk-workers) on Windows 11 Pro x64 build 26200 matched all 80 workers, directions and 4 MiB charges within the expected intervals and after worker exit. The process list marked 37 intervals partial. Unexplained device traffic remains unattributed. Compared with physical counters and the earlier [writeback trace](performance/windows.md#asynchronous-writeback). No new trace was armed. Windows Clang headless Debug, Release and MSVC headless Release each passed 24/24. Other builds remain unsupported. The five-minute resident test belongs to R-090.
 
 ### R-085 · Collect Windows process CPU and memory in one 100 ms scan
 
