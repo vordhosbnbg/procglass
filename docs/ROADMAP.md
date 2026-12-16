@@ -24,6 +24,8 @@ Can a Windows build with only the installed driver maintain the two 100 ms devic
 
 **2026-12-16 · 0.18.5.** [Forced overflow](performance/windows-nvidia-direct.md#forced-overflow) was detected after withholding reads for 145 seconds. The shared WDDM driver code released the session and a new MSVC Release stream delivered 60/60 intervals. MSVC headless Debug and Release passed 27/27 each, Clang headless Debug and Release 26/26 each. Desktop recovery, fallback and costs remain open.
 
+**2026-12-16 · 0.18.6.** [Clocked packet decoding](performance/windows-nvidia-direct.md#mapping-triggers-to-history) passed 3,000 synthetic intervals with byte splits, clock drift and zero C++ allocations. MSVC headless Debug and Release passed 27/27 each, Clang headless Debug and Release 26/26 each. Native desktop integration and shared Linux validation remain open.
+
 **Implementation goal · Windows workload attribution and diagnostics (R-080 through R-084)**
 
 After a spike on Windows 11 x64, a user can select the recorded interval, identify the responsible jobs and workers where the evidence allows, and see which activity the recorder could not attribute. Implement R-080 through R-084 in priority order. Keep ordinary monitoring usable without elevation, tracing or a background service. Follow the [platform capture decision](architecture/0004-platform-capture.md) and keep [Event Tracing for Windows (ETW) optional](architecture/0005-windows-optional-tracing.md).

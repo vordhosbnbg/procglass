@@ -6,6 +6,7 @@
 #include "collect/windows/CpuSampler.hpp"
 #include "collect/windows/GpuSampler.hpp"
 #include "collect/windows/IoSampler.hpp"
+#include "collect/windows/NvidiaDirectRecords.hpp"
 #include "collect/windows/NvidiaPm.hpp"
 #include <winsock2.h>
 #include <ws2ipdef.h>
@@ -210,6 +211,82 @@ bool checkBusyDelivery() {
     driver.finish({2100ms, 1200ms}, epoch + 2500000); // UTC changed during query
     return !driver.cursor() && driver.readings().empty();
 }
+bool checkDirectCounters() {
+    using namespace procglass;
+    using namespace std::chrono_literals;
+    using windows::detail::Calibration;
+    using windows::detail::DirectDecoder;
+    constexpr std::uint64_t gpu = 15'000'000'000, qpc = 8'000'000'000;
+    constexpr auto tick = DirectDecoder::period;
+    constexpr Calibration origin{gpu, qpc};
+    const auto record = [](unsigned n) {
+        DirectDecoder::Record data{};
+        size_t i{};
+        for (unsigned id = 0; id < 256; ++id)
+            if (ga102::expectedIds[id / 64] & (1ull << (id % 64)))
+                data[i++] = {0, (0x0a0100u + id) << 8, 100, 0, 0, 0, n};
+        for (unsigned part = 0; part < 12; ++part)
+            data[i++] = {0, (0x0c0102u + (part / 2) * 32 + part % 2) << 8, 20, 10, 0, 0, n};
+        const auto time = gpu + n * tick - 20'000'000;
+        data[i] = {0, 0x0e00ff00, 0, 0, n, 0, static_cast<unsigned>(time), static_cast<unsigned>(time >> 32)};
+        return data;
+    };
+    const auto bytes = [](const DirectDecoder::Record& row) {
+        return std::span(reinterpret_cast<const unsigned char*>(row.data()), sizeof(row));
+    };
+    DirectDecoder stream({}, origin);
+    allocations = 0;
+    countAllocations = true;
+    bool ok = true;
+    Milliseconds last{};
+    for (unsigned i = 1; i <= 3001 && ok; ++i) {
+        const auto data = record(i);
+        // Deliver the final bytes one poll late. Keep the original edge
+        // and normalize against GPU time despite a slow QPC clock.
+        const auto split = i == 1410 ? 2752u : i % sizeof(data);
+        const auto now = Milliseconds{100 * i};
+        const Calibration stamp{gpu + tick * i, qpc + (tick - 300) * i};
+        const auto start = stream.drain({now, now}, stamp, bytes(data).first(split));
+        const auto end = stream.drain({now + 50ms, now + 50ms}, {stamp.gpuNs + tick / 2, stamp.qpcNs + tick / 2},
+                                      bytes(data).subspan(split));
+        ok = start && start->empty() && end && end->size() == (i == 1 ? 0u : 1u);
+        if (!ok || i == 1)
+            continue;
+        const auto& row = end->front();
+        ok = row.begin == (i == 2 ? 79ms : last) && row.end <= now - 20ms && row.end >= now - 22ms &&
+             std::abs(row.execution - 80 * 100 * 128 / 2'150'400'000'000.) < 1e-14 &&
+             std::abs(row.bandwidth - 12 * 30 * 128 / 91'209'600'000.) < 1e-14;
+        last = row.end;
+    }
+    countAllocations = false;
+    if (!ok || allocations)
+        return false;
+    const auto initial = record(1);
+    auto bad = initial;
+    bad[0] = bad[1];
+    if (ga102::decode(bad))
+        return false;
+    bad[0] = {0, 0x08010e00, 0, 0, 0, 0, 1};
+    if (ga102::decode(bad))
+        return false;
+    DirectDecoder fresh({}, origin);
+    const auto first = fresh.drain({100ms, 100ms}, {gpu + tick, qpc + tick}, bytes(initial));
+    if (!first || !first->empty())
+        return false;
+    const Calibration next{gpu + 2 * tick, qpc + 2 * tick};
+    const windows::ClockReading now{200ms, 200ms};
+    // Each error terminates its session. Copy only the clean baseline.
+    auto changed = record(2);
+    ++changed.back()[6];
+    auto check = [&](windows::ClockReading at, Calibration pair, const auto& data) {
+        auto copy = fresh;
+        return !copy.drain(at, pair, bytes(data));
+    };
+    return check(now, next, initial) && check(now, next, record(3)) && check(now, next, changed) &&
+           check({200ms, 100ms}, next, record(2)) && check(now, origin, record(2)) &&
+           check(now, {next.gpuNs + 1, next.qpcNs}, record(2));
+}
+
 bool checkPmHistory() {
     using namespace procglass;
     using namespace std::chrono_literals;
@@ -406,6 +483,7 @@ int main() {
         return 1;
     std::printf("Native CPU source=%u, online=%lu, logical width=%zu, warm allocations=%u\n",
                 static_cast<unsigned>(source), online, logical.size(), allocations.load());
-    if (!checkIo() || !checkBusyClock() || !checkBusyDelivery() || !checkPmHistory() || !checkGpu())
+    if (!checkIo() || !checkBusyClock() || !checkBusyDelivery() || !checkDirectCounters() || !checkPmHistory() ||
+        !checkGpu())
         return 1;
 }

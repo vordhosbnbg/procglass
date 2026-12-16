@@ -7,7 +7,7 @@
 #include <optional>
 
 namespace procglass::windows::detail {
-// Device-wide counts in consecutive CUPTI GPU-time windows. The first
+// Device-wide counts in consecutive GPU-time windows. The first
 // (potentially malformed) record supplies only a boundary to the caller.
 struct PmReading {
     std::uint64_t beginNs{}, endNs{};
@@ -23,7 +23,8 @@ class NvidiaPm {
     NvidiaPm(ClockReading anchor, std::uint64_t anchorNs)
         : anchor_(anchor), previous_(anchor), origin_(anchorNs), delivered_(anchorNs) {}
 
-    [[nodiscard]] std::optional<GpuCounterInterval> accept(ClockReading now, std::uint64_t deliveredNs, PmReading row) {
+    [[nodiscard]] std::optional<GpuCounterInterval> accept(ClockReading now, std::uint64_t deliveredNs, PmReading row,
+                                                           std::uint64_t measuredNs = 0) {
         // The profiler runs on a different clock from interrupt time. A
         // discontinuity invalidates the session, including any queued rows.
         if (!origin_ || deliveredNs < delivered_ || !remainedAwake(previous_, now) || !remainedAwake(anchor_, now) ||
@@ -47,7 +48,9 @@ class NvidiaPm {
                                (lastEnd_ - row.beginNs > 10'000 || elapsed(row.beginNs) < elapsed(lastEnd_))))
             return {};
         lastEnd_ = row.endNs;
-        const double seconds = static_cast<double>(duration) / 1e9;
+        // Direct triggers provide an exact GPU duration. The calibrated
+        // QPC duration above determines placement on the timeline.
+        const double seconds = static_cast<double>(measuredNs ? measuredNs : duration) / 1e9;
         const double execution = row.instructions / (instructionsPerSecond * seconds);
         const double bandwidth = row.bytes / (bytesPerSecond * seconds);
         if (execution > 1 || bandwidth > 1)
