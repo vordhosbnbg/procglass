@@ -135,7 +135,8 @@ bool networkHistory() {
     HoverContributors hover;
     const auto& jobs = hover.prepareNetwork(saved, *first);
     if (jobs.count != 2 || jobs.ranked[0].subject != job || jobs.ranked[0].amount != 2000 ||
-        hover.busiestMember(job.slot) != worker ||
+        !hover.networkLeader(saved, *first, job.slot) || hover.networkLeader(saved, *first, job.slot)->sent != 2000 ||
+        hover.networkLeader(saved, *second, job.slot) || hover.busiestMember(job.slot) != worker ||
         hover.prepareNetwork(saved, *first, job).ranked[0].subject.slot != worker ||
         hover.prepareNetwork(saved, *second).ranked[0].subject != other ||
         hover.prepare(saved, saved.frame(1), {.resource = Resource::network, .device = 0}).measured)
@@ -153,7 +154,9 @@ bool networkHistory() {
         return false;
     rank(saved, 53ms, 203ms);
     if (ranking.rows().size() != 2 || ranking.rows()[0].amount != 275 || ranking.rows()[1].amount != 100 ||
-        ranking.observed() != 150ms || ranking.partialTransfers() || std::isfinite(ranking.machine()))
+        ranking.busiestIoMember(job.slot) != worker || ranking.memberIo(worker).output != 100 ||
+        ranking.memberIo(other.slot).input != 275 || ranking.observed() != 150ms || ranking.partialTransfers() ||
+        std::isfinite(ranking.machine()))
         return false;
     ranking.prepare(saved, hardware, 1s, 53ms, 203ms, Resource::network, 0);
     if (!ranking.rows().empty() || ranking.observed().count())
@@ -273,6 +276,8 @@ bool windowsDiskCharges() {
         return false;
     rank(saved, 0ms, 175ms);
     if (ranking.rows().size() != 2 || ranking.rows()[0].amount != 210 || ranking.rows()[1].amount != 120 ||
+        ranking.busiestIoMember(job.slot) != worker || ranking.memberIo(worker).output != 100 ||
+        ranking.memberIo(other.slot).input != 120 || ranking.memberIo(other.slot).output != 90 ||
         ranking.observed() != 175ms || ranking.partialTransfers() || std::isfinite(ranking.machine()))
         return false;
     ranking.prepare(saved, hardware, 1s, 0ms, 175ms, Resource::disk);

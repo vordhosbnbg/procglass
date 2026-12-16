@@ -182,6 +182,16 @@ const ContributorList& HoverContributors::prepareNetwork(const WorkloadHistory& 
     return list_;
 }
 
+const NetworkCharge* HoverContributors::networkLeader(const WorkloadHistory& work, const NetworkFrame& frame,
+                                                      SubjectSlot root) const {
+    if (history_ != &work || revision_ != work.publicationId() || frameId_ != frame.id ||
+        scope_.io != IoScope::allInterfaces || root >= leaders_.size() || leaders_[root].subject == noSubject)
+        return nullptr;
+    const auto parts = work.charges(frame);
+    const auto index = leaders_[root].sample;
+    return index < parts[0].size() ? &parts[0][index] : &parts[1][index - parts[0].size()];
+}
+
 const ContributorList& HoverContributors::prepareDevice(const WorkloadHistory& work, const DeviceWorkFrame& frame,
                                                         ContributorScope scope, ClientMetric metric) {
     // The two GPU signals have the same timestamp and lifetime checks. Rank them in
@@ -274,6 +284,8 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
     attributed_ = 0;
     machine_ = noReading;
     ranked_.clear();
+    leaders_.clear();
+    members_.clear();
     if (rebuildOwners) {
         owners_.assign(work.slots(), noSubject);
         for (SubjectSlot slot = 0; slot < work.slots(); ++slot)
@@ -287,6 +299,10 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
          (resource == Resource::network ||
           (resource == Resource::disk && (device != primaryIoDevice || work.hasWindowsProcesses())))))
         return;
+    if (network || charges) {
+        leaders_.assign(work.slots(), noSubject);
+        members_.assign(work.slots(), {});
+    }
     if (network) {
         for (auto part : work.network().intervals(from, to))
             for (const auto& frame : part) {
@@ -297,8 +313,11 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
                 observed_ += overlap;
                 const auto weight = point ? 1. : overlap.count() / 1000.;
                 for (auto values : work.charges(frame))
-                    for (const auto& charge : values)
-                        totals_[owners_[charge.subject]] += charge.rate() * weight;
+                    for (const auto& charge : values) {
+                        auto& member = members_[charge.subject];
+                        member.input += charge.received * weight;
+                        member.output += charge.sent * weight;
+                    }
             }
         partial_ |= observed_ < to - from;
     }
@@ -334,9 +353,24 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
             if (lane == noSubject)
                 continue;
             const auto value = measurement(sample, resource);
-            if (std::isfinite(value))
+            if (charges && std::isfinite(value)) {
+                auto& member = members_[sample.subject];
+                member.input += sample.readRate * weight;
+                member.output += sample.writeRate * weight;
+            } else if (std::isfinite(value))
                 totals_[lane] += value * weight;
         }
+    }
+    for (SubjectSlot slot = 0; slot < members_.size(); ++slot) {
+        const auto value = members_[slot].total();
+        const auto lane = owners_[slot];
+        if (value <= 0 || lane == noSubject)
+            continue;
+        totals_[lane] += value;
+        auto& leader = leaders_[lane];
+        if (leader == noSubject ||
+            ranksBefore({work.metadata(slot).ref, value}, {work.metadata(leader).ref, members_[leader].total()}))
+            leader = slot;
     }
     for (SubjectSlot slot = 0; slot < totals_.size(); ++slot) {
         if (totals_[slot] <= 0)

@@ -1057,6 +1057,28 @@ bool transferContributors() {
     const auto charges = contributorTooltip(work, ranking, {.resource = Resource::disk, .device = 2}, 350ms);
     const auto detail = contributorTooltip(
         work, ranking, {.resource = Resource::disk, .lane = work.metadata(job).ref, .io = IoScope::allDisks}, 350ms);
+    work.metadata(net).process.pid = 188;
+    const std::array traffic{NetworkCharge{net, 1024, 4096}};
+    if (!work.recordNetwork({.begin = 307ms, .end = 409ms, .measured = 2, .denied = 3, .missing = 1}, traffic))
+        return false;
+    const auto all = contributorTooltip(work, ranking, network, 402ms);
+    const auto window = hoveredContributors(&work, network, 402ms, {0ms, 1s}, true, ranking);
+    if (!all.contains("No process attribution for this interface") || !all.contains("All interfaces") ||
+        !all.contains("includes loopback") || !all.contains("bash → sender") ||
+        !all.contains("2 measured · 3 denied · 1 missing") || !all.contains("Partial process coverage") ||
+        !all.contains("PID 188 · received 1.0 KiB/s · sent 4.0 KiB/s") || !window.highlight ||
+        window.highlight->begin != 307ms || window.highlight->end != 409ms ||
+        hoveredContributors(&work, network, 409ms, {0ms, 1s}, true, ranking).highlight)
+        return false;
+    const auto networkTip = trayCharges(ranking, work, Resource::network, 400ms);
+    if (!networkTip.list || networkTip.list->count != 1 || networkTip.list->ranked[0].amount != 5120 ||
+        networkTip.begin != 307ms || networkTip.end != 409ms || ranking.busiestMember(job) != net ||
+        trayCharges(ranking, work, Resource::network, 650ms).list || trayContributors(ranking, work, network, 400ms))
+        return false;
+    const auto diskTip = trayCharges(ranking, work, Resource::disk, 400ms);
+    if (!diskTip.list || diskTip.list->count != 1 || diskTip.list->ranked[0].amount != 3072 ||
+        ranking.busiestMember(job) != disk || trayCharges(ranking, work, Resource::disk, 650ms).list)
+        return false;
     return charges.contains("No process attribution for this physical disk") && charges.contains("all disks") &&
            charges.contains("bash → loader") && charges.contains("3.0 KiB/s") &&
            charges.contains("Partial process coverage") && !charges.contains("Block submissions") &&

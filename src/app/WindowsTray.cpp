@@ -358,9 +358,20 @@ void WindowsTray::refreshTooltips(const CpuHistory& cpu, const HardwareHistory& 
         appendTooltip(text, resourceLabel(item.row.resource));
         appendTooltip(text, " ");
         appendTooltip(text, formatValue(reading.value, reading.unit).data());
-        if (workloads && count && std::isfinite(reading.value))
-            if (const auto* ranked = trayContributors(item.ranking, *workloads,
-                                                      {.resource = item.row.resource, .device = item.row.slot}, end)) {
+        if (workloads && count && std::isfinite(reading.value)) {
+            const auto* ranked = trayContributors(item.ranking, *workloads,
+                                                  {.resource = item.row.resource, .device = item.row.slot}, end);
+            const auto charges = ranked ? TrayCharges{} : trayCharges(item.ranking, *workloads, item.row.resource, end);
+            if (charges.list && charges.list->count) {
+                ranked = charges.list;
+                std::array<char, 80> stamp{};
+                std::snprintf(stamp.data(), stamp.size(), "\n%s %.2f-%.2fs%s",
+                              item.row.resource == Resource::network ? "All interfaces incl. loopback" : "All disks",
+                              charges.begin.count() / 1000., charges.end.count() / 1000.,
+                              ranked->partial ? " (partial)" : "");
+                appendTooltip(text, stamp.data());
+            }
+            if (ranked) {
                 if (usesGpuAdapter(item.row.resource) && workloads->hasWindowsProcesses()) {
                     const auto* client = workloads->deviceObservation(item.row.resource, item.row.slot, end).reading;
                     if (client) {
@@ -378,13 +389,14 @@ void WindowsTray::refreshTooltips(const CpuHistory& cpu, const HardwareHistory& 
                     if (name.size() <= 60) {
                         appendTooltip(text, "\n");
                         appendTooltip(text, name);
-                        if (usesGpuAdapter(item.row.resource) && workloads->hasWindowsProcesses()) {
+                        if (charges.list || (usesGpuAdapter(item.row.resource) && workloads->hasWindowsProcesses())) {
                             appendTooltip(text, " ");
                             appendTooltip(text, formatValue(contributor.amount, reading.unit).data());
                         }
                     }
                 }
             }
+        }
         if (text != item.tooltip) {
             item.tooltip = text;
             item.tooltipDirty = true;

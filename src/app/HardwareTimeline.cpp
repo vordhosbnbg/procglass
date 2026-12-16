@@ -312,8 +312,10 @@ bool HardwareTimeline::updateTooltip(ChartLayer& layer, TimeRange range, const D
     const auto observation =
         hoveredContributors(input.workloads, input.scope, time, range, input.reading, hoverRanking_);
     hover.contributorRange = observation.highlight;
-    if (observation.device || observation.scan) {
-        input.scan = observation.device ? observation.device->id : observation.scan->id;
+    if (observation.device || observation.scan || observation.network) {
+        input.scan = observation.network  ? observation.network->id
+                     : observation.device ? observation.device->id
+                                          : observation.scan->id;
         input.publication = workloads->publicationId();
     } else if (input.workloads && input.reading &&
                workloads->hasClientObservations(input.scope.resource, input.scope.device)) {

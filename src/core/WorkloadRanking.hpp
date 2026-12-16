@@ -29,6 +29,8 @@ class HoverContributors {
     [[nodiscard]] SubjectSlot busiestMember(SubjectSlot root) const {
         return root < leaders_.size() && leaders_[root].subject != noSubject ? leaders_[root].subject : root;
     }
+    [[nodiscard]] const NetworkCharge* networkLeader(const WorkloadHistory& work, const NetworkFrame& frame,
+                                                     SubjectSlot root) const;
 
   private:
     struct JobLeader {
@@ -49,6 +51,12 @@ class HoverContributors {
 // RSS is a time-weighted observed sum of task RSS and can count shared pages more than once.
 class WorkloadRanking {
   public:
+    struct MemberIo {
+        double input{}, output{};
+        [[nodiscard]] double total() const {
+            return input + output;
+        }
+    };
     void prepare(const WorkloadHistory& work, const HardwareHistory& hardware, Milliseconds latest, Milliseconds from,
                  Milliseconds to, Resource resource, std::size_t device = primaryIoDevice,
                  IoScope io = IoScope::device);
@@ -79,10 +87,18 @@ class WorkloadRanking {
     [[nodiscard]] SubjectSlot owner(SubjectSlot slot) const {
         return owners_[slot];
     }
+    [[nodiscard]] SubjectSlot busiestIoMember(SubjectSlot lane) const {
+        return lane < leaders_.size() ? leaders_[lane] : noSubject;
+    }
+    [[nodiscard]] MemberIo memberIo(SubjectSlot member) const {
+        return member < members_.size() ? members_[member] : MemberIo{};
+    }
 
   private:
     std::vector<double> totals_;
     std::vector<SubjectSlot> owners_;
+    std::vector<SubjectSlot> leaders_;
+    std::vector<MemberIo> members_;
     std::vector<Contribution> ranked_;
     double attributed_{}, machine_{noReading};
     Milliseconds observed_{}, from_{}, to_{}, requestedFrom_{}, requestedTo_{}, latest_{-1};

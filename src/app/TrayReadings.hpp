@@ -50,6 +50,34 @@ inline TrayReading latestReading(const CpuHistory& cpu, const HardwareHistory& h
     return {};
 }
 
+struct TrayCharges {
+    const ContributorList* list{};
+    Milliseconds begin{}, end{};
+};
+// A separate result forces the tray to label the scope and observation window.
+inline TrayCharges trayCharges(HoverContributors& ranking, const WorkloadHistory& history, Resource resource,
+                               Milliseconds end) {
+    if (!history.hasWindowsProcesses())
+        return {};
+    const auto fresh = [end](const auto* frame) {
+        return frame && frame->end > frame->begin && end - frame->end <= 2 * (frame->end - frame->begin);
+    };
+    if (resource == Resource::network) {
+        const auto parts = history.network().intervals();
+        const auto tail = parts[1].empty() ? parts[0] : parts[1];
+        const auto* frame = !tail.empty() && tail.back().end <= end ? &tail.back() : history.network().at(end);
+        if (fresh(frame) && frame->measured)
+            return {&ranking.prepareNetwork(history, *frame), frame->begin, frame->end};
+    } else if (resource == Resource::disk) {
+        const auto& latest = history.frame(history.frameCount() - 1);
+        const auto* frame = latest.end <= end ? &latest : history.at(end);
+        if (fresh(frame) && frame->coverage.diskCharges)
+            return {&ranking.prepare(history, *frame, {.resource = resource, .io = IoScope::allDisks}), frame->begin,
+                    frame->end};
+    }
+    return {};
+}
+
 inline const ContributorList* trayContributors(HoverContributors& ranking, const WorkloadHistory& history,
                                                ContributorScope scope, Milliseconds end,
                                                ClientMetric metric = ClientMetric::primary) {

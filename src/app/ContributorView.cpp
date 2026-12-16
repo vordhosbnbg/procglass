@@ -13,32 +13,68 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
                                                   bool retain, std::size_t device) {
     if (detailResource_ != resource || detailDevice_ != device)
         detailOpen_ = false;
+    if (!dragging || !rankedRange_)
+        rankedRange_ = selection;
+    const bool network = resource == Resource::network;
+    const bool point = rankedRange_->begin == rankedRange_->end;
+    const auto chargeScope = network ? IoScope::allInterfaces : IoScope::allDisks;
     if (detailOpen_) {
         if (ImGui::SmallButton("Back to contributors") ||
             (!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) && ImGui::Shortcut(ImGuiKey_Backspace))) {
             detailOpen_ = false;
             restoreRowFocus_ = ImGui::GetIO().NavVisible;
-        } else
+        } else {
+            if (detailCharges_ && work.contains(selected_)) {
+                charges_.prepare(work, hardware, latest, rankedRange_->begin, rankedRange_->end, resource,
+                                 primaryIoDevice, chargeScope);
+                const auto leader = charges_.busiestIoMember(selected_.slot);
+                ImGui::TextWrapped("%s · %.3f to %.3f s%s", network ? "All interfaces including loopback" : "All disks",
+                                   charges_.begin().count() / 1000., charges_.end().count() / 1000.,
+                                   charges_.partialTransfers() ? " · partial" : "");
+                const auto describe = [&](const char* label, SubjectSlot slot) {
+                    if (slot == noSubject)
+                        return;
+                    const auto& member = work.metadata(slot);
+                    const auto io = charges_.memberIo(slot);
+                    const auto unit = point ? Unit::bytesPerSecond : Unit::bytes;
+                    if (io.total() > 0)
+                        ImGui::TextWrapped("%s · %.*s PID %u · %s %s · %s %s", label, int(member.name().size()),
+                                           member.name().data(), member.process.pid, network ? "received" : "read",
+                                           formatValue(io.input, unit).data(), network ? "sent" : "written",
+                                           formatValue(io.output, unit).data());
+                    else
+                        ImGui::TextWrapped("%s · PID %u · no positive charge recorded", label, member.process.pid);
+                };
+                if (leader == noSubject)
+                    ImGui::TextDisabled("No positive charge recorded for this job.");
+                describe("Busiest worker", leader);
+                const auto member = details_.member();
+                if (work.contains(member) && member.slot != leader)
+                    describe("Selected worker", member.slot);
+            }
             return details_.draw(work, viewport, selection, cursor, hover, colors, peakLabels, hoverContributors,
                                  painter, retain);
-    }
-    if (!dragging || !rankedRange_)
-        rankedRange_ = selection;
-    ranking_.prepare(work, hardware, latest, rankedRange_->begin, rankedRange_->end, resource, device);
-    bool allDisks = false;
-    if (work.hasWindowsProcesses() && resource == Resource::disk) {
-        charges_.prepare(work, hardware, latest, rankedRange_->begin, rankedRange_->end, resource, primaryIoDevice,
-                         IoScope::allDisks);
-        if (charges_.observed().count()) {
-            if (ranking_.processTransfers())
-                ImGui::Checkbox("Show process charges across all disks", &showAllDisks_);
-            else
-                ImGui::TextWrapped("No process attribution for this physical disk.");
-            allDisks = !ranking_.processTransfers() || showAllDisks_;
         }
     }
-    const auto& ranking = allDisks ? charges_ : ranking_;
-    if (!allDisks && work.hasWindowsProcesses() && !ranking.processTransfers() &&
+    ranking_.prepare(work, hardware, latest, rankedRange_->begin, rankedRange_->end, resource, device);
+    bool allDevices = false;
+    if (work.hasWindowsProcesses() && (network || resource == Resource::disk)) {
+        charges_.prepare(work, hardware, latest, rankedRange_->begin, rankedRange_->end, resource, primaryIoDevice,
+                         chargeScope);
+        if (charges_.observed().count()) {
+            auto& showAll = network ? showAllInterfaces_ : showAllDisks_;
+            if (ranking_.processTransfers())
+                ImGui::Checkbox(network ? "Show process charges across all interfaces"
+                                        : "Show process charges across all disks",
+                                &showAll);
+            else
+                ImGui::TextWrapped("%s", network ? "No process attribution for this interface."
+                                                 : "No process attribution for this physical disk.");
+            allDevices = !ranking_.processTransfers() || showAll;
+        }
+    }
+    const auto& ranking = allDevices ? charges_ : ranking_;
+    if (!allDevices && work.hasWindowsProcesses() && !ranking.processTransfers() &&
         (resource == Resource::network || resource == Resource::disk)) {
         ImGui::TextWrapped(
             "%s", resource == Resource::disk
@@ -46,14 +82,14 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
                       : "Windows recorded interface totals without identifying the sending or receiving processes.");
         return {};
     }
-    if (!allDisks && !ranking.processTransfers() &&
+    if (!allDevices && !ranking.processTransfers() &&
         (resource == Resource::network || (resource == Resource::disk && device != primaryIoDevice))) {
         ImGui::TextWrapped("Per-process activity is unavailable for this device and interval.");
         return {};
     }
-    const auto unit = resource == Resource::cpu                              ? Unit::coreSeconds
-                      : allDisks && rankedRange_->begin == rankedRange_->end ? Unit::bytesPerSecond
-                                                                             : Unit::bytes;
+    const auto unit = resource == Resource::cpu ? Unit::coreSeconds
+                      : allDevices && point     ? Unit::bytesPerSecond
+                                                : Unit::bytes;
     const auto rows = ranking.rows();
     const auto total = ranking.attributed();
     {
@@ -63,9 +99,10 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
     }
     if (dragging)
         ImGui::TextDisabled("Release to rank the selected interval.");
-    if (allDisks || ranking.processTransfers()) {
+    if (allDevices || ranking.processTransfers()) {
         ImGui::TextWrapped("%s by job · %s",
-                           allDisks                        ? "All disks · read + write charges"
+                           allDevices && network           ? "All interfaces including loopback · received + sent"
+                           : allDevices                    ? "All disks · read + write charges"
                            : resource == Resource::network ? "TCP/UDP received + sent"
                                                            : "Block submissions",
                            formatValue(total, unit).data());
@@ -120,6 +157,7 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
                     if (ImGui::Selectable("##lane", selected_ == row.subject)) {
                         selected_ = row.subject;
                         detailOpen_ = true;
+                        detailCharges_ = allDevices;
                         detailResource_ = resource;
                         detailDevice_ = device;
                         details_.open(selected_);

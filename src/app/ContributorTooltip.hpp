@@ -11,6 +11,7 @@ struct ContributorObservation {
     const DeviceWorkFrame* device{};
     std::optional<TimeRange> highlight{};
     bool allDisks{};
+    const NetworkFrame* network{};
 };
 inline ContributorObservation hoveredContributors(const WorkloadHistory* work, ContributorScope scope,
                                                   Milliseconds time, TimeRange viewport, bool hasReading,
@@ -30,6 +31,12 @@ inline ContributorObservation hoveredContributors(const WorkloadHistory* work, C
             result.allDisks = !jobTransfers(*frame, scope);
             result.scan = frame;
             result.highlight = highlight(frame->begin, frame->end);
+            return result;
+        }
+        if (scope.resource == Resource::network && work->hasWindowsProcesses()) {
+            result.network = work->network().at(time);
+            if (result.network && result.network->measured)
+                result.highlight = highlight(result.network->begin, result.network->end);
             return result;
         }
     }
@@ -89,6 +96,13 @@ inline void writeContributors(TooltipText& out, const WorkloadHistory* work, Con
     out.line(out.normal, "Contributors");
     const auto* frame = observation.scan;
     const auto* device = observation.device;
+    const auto* network = observation.network;
+    if (network) {
+        if (scope.io == IoScope::device)
+            out.line(out.muted, "No process attribution for this interface");
+        scope.device = primaryIoDevice;
+        scope.io = IoScope::allInterfaces;
+    }
     if (observation.allDisks) {
         if (scope.io == IoScope::device)
             out.line(out.muted, "No process attribution for this physical disk");
@@ -109,11 +123,16 @@ inline void writeContributors(TooltipText& out, const WorkloadHistory* work, Con
              (!device && (work->hasClientObservations(scope.resource, scope.device) ||
                           (usesGpuAdapter(scope.resource) && work->hasWindowsProcesses()))))
         out.line(out.muted, "No client observation in this interval");
-    else if (!frame && !device)
+    else if (!frame && !device && !network)
         out.line(out.muted, "No workload scan covers this time");
     else {
         out.technical = true;
-        if (device)
+        if (network) {
+            out.line(out.muted, "All interfaces · includes loopback");
+            out.line(out.muted, "Scan %.3f – %.3f s", network->begin.count() / 1000., network->end.count() / 1000.);
+            out.line(out.muted, "%u measured · %u denied · %u missing", network->measured, network->denied,
+                     network->missing);
+        } else if (device)
             out.line(out.muted, "Observed at %.3f s", device->begin.count() / 1000000.);
         else
             out.line(out.muted, "Scan %.2f – %.2f s", frame->begin.count() / 1000., frame->end.count() / 1000.);
@@ -124,7 +143,7 @@ inline void writeContributors(TooltipText& out, const WorkloadHistory* work, Con
             out.line(out.muted, "%s",
                      scope.resource == Resource::network ? "TCP/UDP · received + sent"
                                                          : "Block submissions · read + write");
-        if (unavailable && !transfers)
+        if (unavailable && !transfers && !network)
             out.line(out.normal, "%s", unavailable);
         else {
             const auto unit = scope.resource == Resource::cpu ? Unit::cores
@@ -143,13 +162,19 @@ inline void writeContributors(TooltipText& out, const WorkloadHistory* work, Con
                         const auto pidLabel = ranking.busiestMember(m.ref.slot) == m.ref.slot ? "PID" : "Job PID";
                         out.line(out.normal, "%.*s  %s %u   %s", int(name.size()), name.data(), pidLabel, m.process.pid,
                                  value.data());
+                        if (network)
+                            if (const auto* leader = ranking.networkLeader(*work, *network, m.ref.slot))
+                                out.line(out.muted, "PID %u · received %s · sent %s",
+                                         work->metadata(leader->subject).process.pid,
+                                         formatValue(leader->received, unit).data(),
+                                         formatValue(leader->sent, unit).data());
                     } else
                         out.line(out.normal, "%.*s   %s", int(name.size()), name.data(), value.data());
                 }
                 if (list.partial)
                     out.line(out.muted, "%s",
-                             transfers || scope.io == IoScope::allDisks ? "Partial process coverage"
-                                                                        : "Partial client measurement");
+                             transfers || scope.io != IoScope::device ? "Partial process coverage"
+                                                                      : "Partial client measurement");
                 if (list.unresolved)
                     out.line(out.muted, "%u clients with unresolved lifetimes", list.unresolved);
                 if (list.omitted)
@@ -158,8 +183,9 @@ inline void writeContributors(TooltipText& out, const WorkloadHistory* work, Con
                     out.line(out.muted, "%s",
                              list.measured ? "No positive contribution recorded" : "No attributed measurement");
             };
-            const auto& primary =
-                device ? ranking.prepareDevice(*work, *device, scope) : ranking.prepare(*work, *frame, scope);
+            const auto& primary = network  ? ranking.prepareNetwork(*work, *network)
+                                  : device ? ranking.prepareDevice(*work, *device, scope)
+                                           : ranking.prepare(*work, *frame, scope);
             if (scope.gpuCounters && device) {
                 out.line(out.muted, "Execution · sampled SM activity");
                 writeRows(primary);
