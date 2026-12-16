@@ -70,17 +70,21 @@ def candidate(chip, tpcs, subpartitions):
     return program
 
 
-def summarize(chip, tpcs, subpartitions):
-    _, settings, requests = candidate(chip, tpcs, subpartitions)
+def programDigest(settings, requests):
     digest = hashlib.sha256()
     for row in settings:
         digest.update(struct.pack("<III", *row))
     for batch in requests:
         digest.update(struct.pack("<II", *batch))
+    return digest.hexdigest()
+
+
+def summarize(chip, tpcs, subpartitions):
+    _, settings, requests = candidate(chip, tpcs, subpartitions)
     sms = 2 * sum(mask.bit_count() for mask in tpcs)
     memory = sum(mask.bit_count() for mask in subpartitions)
     print(f"chip={chip} sms={sms} memory_sources={memory} settings={len(settings)} batches={len(requests)} "
-          f"assumed_packets={1 + sms + memory} program_sha256={digest.hexdigest()}")
+          f"assumed_packets={1 + sms + memory} program_sha256={programDigest(settings, requests)}")
 
 
 def layoutInputs(layout):

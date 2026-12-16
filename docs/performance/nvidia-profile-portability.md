@@ -273,6 +273,23 @@ The model accepts at most 4,096 bytes. It checks up to 12 graphics groups with s
 
 On Windows 11 x64 build 26200 the MSVC Release diagnostic rejected the installed RTX 3080 Ti in Ada mode. Its ordinary read matched every saved GA102 mask and route. Full, sparse and smaller simulated layouts passed, and the 144-SM JSON example reproduced the 6,598-setting estimate. Four focused CTests passed, including 23 Python checks. Ada hardware responses, profiling and recovery remain untested.
 
+### Native Ada checks without a GPU
+
+0.18.25 · The [desktop assembler](../../src/collect/windows/NvidiaDirectAssembler.hpp) now also runs against a [test-only Ada model](../../tests/WindowsPmAdaTest.cpp). The two builds share the order of the setup, metric and reset operations, the request splitter and the credit allocator. The test substitutes the proposed system lanes and SM tag prefix, with separate storage for 12 graphics groups, 6,598 settings and 81 batches. Its output type cannot be passed to the live GA102 driver API. The test executable imports only `bcrypt.dll` and `KERNEL32.dll` in the tested MSVC Release build.
+
+The [Python comparison](../../tests/WindowsPmAdaTest.py) supplies ten synthetic layouts. They include the full AD102 case, the reference board's footprint, sparse groups across the group 7/8 boundary, the highest physical slots and populations on both sides of 124-entry request and 1,024-entry page boundaries. For every case, the C++ and Python implementations agreed on the SHA-256 of all ordered settings and batch descriptors, the positions of credit installation and start, and the per-group allocation of the 256-credit budget. The credit check exercises the existing GA102 policy as a hypothesis. The actual Ada driver policy remains unknown.
+
+The C++ test reversed the logical route order and rejected changes to the last setting, a credit marker and a graphics credit count. In the full case, reducing either storage limit by one caused generation to fail. The full numeric program alone needs 6,598 × 12 + 81 × 8 = 79,824 bytes, before credit arrays, metadata or encryption. It cannot fit in the [current 64 KiB cache](../../src/collect/windows/NvidiaDirectProfile.cpp). Any future Ada cache needs its own validated representation and size bound. The GA102 cache and desktop eligibility checks are unchanged.
+
+Use the [private GA102 build configuration](#building-ga102-counters-without-the-nvidia-sdk) with testing enabled. This check needs neither an NVIDIA SDK nor a GPU.
+
+```powershell
+cmake --build build/windows-msvc-ga102 --config Release --target procglass_windows_pm_ada_test
+ctest --test-dir build/windows-msvc-ga102 -C Release -R '^windows\.pm-ada$' --output-on-failure --no-tests=error
+```
+
+All five focused MSVC Release CTests passed on Windows 11 x64 build 26200. No live profiling, CI or sleep runs were performed. Independent Ada evidence is still required for actual requests, credit behavior, packet membership, 100 ms timing and counter accuracy.
+
 ## What the Windows program contains
 
 0.18.8 · [Offline analysis](../../tools/windowsPmTopology.py) of the digest-pinned program. The UUID appears as a separate declaration. The PCI location and video BIOS are checked in [driver code](../../src/collect/windows/NvidiaDirectDriver.hpp). These checks describe what was qualified. Removing them would provide no evidence that the program fits another card.

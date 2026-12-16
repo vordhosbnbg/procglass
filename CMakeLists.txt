@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(ProcGlass VERSION 0.18.24 LANGUAGES C CXX)
+project(ProcGlass VERSION 0.18.25 LANGUAGES C CXX)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 option(PROCGLASS_BUILD_APP "Build the executable and its desktop dependencies" ON)
@@ -379,6 +379,14 @@ if(BUILD_TESTING)
                 configureProcGlassTarget(procglass_windows_pm_profile_test)
                 add_test(NAME windows.pm-profile COMMAND procglass_windows_pm_profile_test)
                 if(PROCGLASS_WINDOWS_PM_GA102)
+                    # Compare bounded in-memory plans. This executable has no collector or driver transport.
+                    add_executable(procglass_windows_pm_ada_test tests/WindowsPmAdaTest.cpp)
+                    target_include_directories(procglass_windows_pm_ada_test PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/direct")
+                    target_compile_definitions(procglass_windows_pm_ada_test PRIVATE PROCGLASS_DIRECT_PROFILE=1)
+                    target_link_libraries(procglass_windows_pm_ada_test PRIVATE bcrypt)
+                    configureProcGlassTarget(procglass_windows_pm_ada_test)
+                    add_test(NAME windows.pm-ada COMMAND Python3::Interpreter -I -B
+                        "${PROJECT_SOURCE_DIR}/tests/WindowsPmAdaTest.py" $<TARGET_FILE:procglass_windows_pm_ada_test>)
                     add_test(NAME windows.pm-ga102 COMMAND Python3::Interpreter -I -B
                         "${PROJECT_SOURCE_DIR}/tests/WindowsPmScheduleTest.py")
                 endif()
