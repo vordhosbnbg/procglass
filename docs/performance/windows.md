@@ -889,6 +889,23 @@ Windows Clang headless Release 0.16.39, build 26200, RTX 3080 Ti driver 616.64, 
 
 Both comparison commands returned failure on the duration limit. The largest disagreement paired a 189 ms recorder interval with 200.197 ms on the independent client. The recorder preserves its own driver timestamps and a 1 ms gap in the 100 ms trial. Neither run supports a 10 Hz device busy claim. The internal timing checks cover backlog, short or repeated stamps, gaps, future data, out-of-range values, UTC adjustment and suspend. Native reset, multi-board and unsupported-driver behavior remain unverified.
 
+### GPU busy publication time
+
+The [earlier five-minute audit](#gpu-coverage-across-3000-scheduled-intervals) found two windows ending 1 ms ahead of the reader. Driver timestamps arrived before the UTC query ended, but the fixed conversion to the recorder clock can differ slightly from its current millisecond reading. In 0.16.69 the sampler checks both clocks again at query completion. If a valid end is still ahead, one pending interval waits for the next hardware poll, retaining its original boundaries and percentage. A poll can now publish that interval and all 128 new ones. A clock discontinuity, failed query, suspend or source reset discards the pending reading. The 4 ms clock tolerance and minimum 100 ms interval width bound the pending count to one.
+
+The [clock test](../../tests/WindowsCountersTest.cpp) reproduces the 1 ms lead, including a batch containing another completed interval. It checks release on an empty poll, a repeated timestamp, release alongside a new interval, suspend and a UTC jump during collection. The [live reader](../../tools/windowsGpuProbe.cpp) now checks the latest end against the capture clock on each publication during the 16-second comparison.
+
+Windows 11 Pro x64 build 26200, RTX 3080 Ti driver 616.64, Clang headless Release, 2026-12-16. The [new measurements](windows-busy-windows-0.16.69.csv) used the same [independent NVML comparison](#timestamped-device-busy-windows). No publication contained a future window.
+
+| Hardware poll | Matching percentages | Min / median / max width | Covered time | Max endpoint offset | Median / max absolute width difference |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 100 ms | 49/49 | 199 / 200 / 200 ms | 9,795 ms | 1.503 ms | 0.081 / 0.946 ms |
+| 500 ms | 50/50 | 199 / 200 / 201 ms | 9,996 ms | 5.384 ms | 0.083 / 3.816 ms |
+
+Both trials passed the endpoint and duration tolerances. The earlier duration failures remain relevant. Waiting for the recorder clock does not correct differences between NVML clients. The device still delivers about five observations per second.
+
+After the change, Clang headless Release counted zero ordinary C++ allocations in 185 and 35 stable sampling and publication intervals at 100 and 500 ms. Other intervals allocated 7,790 and 1,777 times. Both [short desktop controls](#following-an-exited-worker-through-tray-reopen) in Clang Release passed all 18 comparisons per cadence at the restored pin and its two neighbors. Each used a private Vulkan desktop with simulated shell callbacks and 32 ms pulses.
+
 ## Windows diagnostics
 
 **Queues and memory · 2026-12-15** Windows Clang Release 0.16.7 samples disk and RAM at each hardware deadline. The ready-thread gauge has a separate 601-interval history. It runs on the first hardware deadline at least 500 ms after its last scheduled poll. Pin a point for the sampled value or select a range for its peak, including an observed end value. A reading requires two valid endpoints. Late samples, suspend, a disabled source or disk rebinding leave a gap. Each diagnostic has its own coverage. None supplies the duration needed for Linux-style stall percentages.

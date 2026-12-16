@@ -166,6 +166,49 @@ bool checkBusyClock() {
     driver.reset();
     return !driver.cursor() && driver.readings().empty();
 }
+bool checkBusyDelivery() {
+    using namespace procglass;
+    using namespace std::chrono_literals;
+    constexpr std::uint64_t epoch = 1797383700000000;
+    windows::detail::BusySamples driver;
+    driver.start({0ms, 0ms}, epoch);
+    driver.start({498ms, 498ms}, epoch + 500000);
+    driver.accept(epoch + 100000, 10, epoch + 500000);
+    driver.accept(epoch + 300000, 0, epoch + 500000);
+    driver.accept(epoch + 500000, 100, epoch + 500000);
+    driver.finish({499ms, 499ms}, epoch + 500000);
+    auto batch = driver.readings();
+    if (batch.size() != 1 || batch.front().end != 300ms || batch.front().first != 0 ||
+        driver.cursor() != epoch + 500000)
+        return false;
+    driver.start({599ms, 599ms}, epoch + 600000);
+    batch = driver.readings(); // even when NVML has nothing new
+    if (batch.size() != 1 || batch.front().begin != 300ms || batch.front().end != 500ms || batch.front().first != 1)
+        return false;
+    driver.start({699ms, 699ms}, epoch + 700000);
+    driver.accept(epoch + 500000, 50, epoch + 700000); // repeated
+    driver.accept(epoch + 700000, 20, epoch + 700000);
+    driver.finish({699ms, 699ms}, epoch + 700000);
+    if (!driver.readings().empty())
+        return false;
+    driver.start({799ms, 799ms}, epoch + 800000);
+    driver.accept(epoch + 900000, 10, epoch + 901000);
+    driver.finish({900ms, 900ms}, epoch + 901000);
+    batch = driver.readings();
+    if (batch.size() != 2 || batch[0].begin != 500ms || batch[0].end != 700ms || batch[1].begin != 700ms ||
+        batch[1].end != 900ms)
+        return false;
+    driver.start({1099ms, 1099ms}, epoch + 1100000);
+    driver.accept(epoch + 1100000, 80, epoch + 1100000);
+    driver.finish({1099ms, 1099ms}, epoch + 1100000);
+    driver.start({2099ms, 1199ms}, epoch + 2100000); // suspend drops the pending sample
+    if (!driver.readings().empty())
+        return false;
+    driver.accept(epoch + 2300000, 10, epoch + 2500000);
+    driver.accept(epoch + 2500000, 20, epoch + 2500000);
+    driver.finish({2100ms, 1200ms}, epoch + 2500000); // UTC changed during query
+    return !driver.cursor() && driver.readings().empty();
+}
 bool checkGpu() {
     using namespace procglass;
     using namespace std::chrono_literals;
@@ -285,6 +328,6 @@ int main() {
         return 1;
     std::printf("Native CPU source=%u, online=%lu, logical width=%zu, warm allocations=%u\n",
                 static_cast<unsigned>(source), online, logical.size(), allocations.load());
-    if (!checkIo() || !checkBusyClock() || !checkGpu())
+    if (!checkIo() || !checkBusyClock() || !checkBusyDelivery() || !checkGpu())
         return 1;
 }

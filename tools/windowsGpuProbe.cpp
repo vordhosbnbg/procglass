@@ -150,10 +150,20 @@ int busyTrial(bool fast) {
     const auto after = utc();
     std::printf("%llu %lld %llu\n", before, static_cast<long long>(elapsed.count()), after);
     std::fflush(stdout);
-    Sleep(16000);
     CpuSnapshot snapshot;
-    if (!recorder.readLatest(snapshot, true))
-        return 1;
+    do {
+        if (WaitForSingleObject(recorder.notification(), 3000) != WAIT_OBJECT_0 || !recorder.readLatest(snapshot, true))
+            return 1;
+        const auto ready = recorder.elapsed();
+        for (std::size_t slot = 0; slot < snapshot.devices.gpus.size(); ++slot) {
+            const auto* latest = snapshot.hardware.latestBusy(slot);
+            if (latest && latest->end > ready) {
+                std::fprintf(stderr, "Busy window for slot %zu ends at %lld ms, reader at %lld ms\n", slot,
+                             latest->end.count(), ready.count());
+                return 1;
+            }
+        }
+    } while (recorder.elapsed() < 16s);
     bool found{};
     for (std::size_t slot = 0; slot < snapshot.devices.gpus.size(); ++slot) {
         const auto& history = snapshot.hardware;

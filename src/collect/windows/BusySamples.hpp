@@ -1,6 +1,7 @@
 #pragma once
 #include "collect/windows/CaptureClock.hpp"
 #include "core/HardwareHistory.hpp"
+#include <optional>
 
 namespace procglass::windows::detail {
 // NVML sample timestamps are UTC microseconds. Convert them with one fixed
@@ -10,24 +11,37 @@ class BusySamples {
     static constexpr unsigned limit = 128; // up to 10 seconds at the fastest supported hardware period
     void reset() {
         origin_ = cursor_ = last_ = spacing_ = 0;
+        pending_.reset();
         count_ = 0;
     }
     void start(ClockReading now, std::uint64_t utc) {
         count_ = 0;
-        const auto elapsed = std::chrono::duration_cast<Microseconds>(now.boot).count();
-        if (utc <= static_cast<std::uint64_t>(elapsed)) {
+        const auto origin = clockOrigin(now, utc);
+        if (!origin) {
             reset();
             return;
         }
-        const auto origin = utc - elapsed;
-        if (!origin_ || !remainedAwake(previous_, now) || previous_.boot + Milliseconds{12000} < now.boot ||
-            origin > origin_ + 4000 || origin + 4000 < origin_) {
+        if (!continuous(now, origin)) {
+            reset();
             origin_ = origin;
             cursor_ = utc;
-            last_ = 0;
-            spacing_ = 0;
+        } else if (pending_ && pending_->end <= now.boot) {
+            readings_[count_++] = *pending_;
+            pending_.reset();
         }
         previous_ = now;
+    }
+    // A fixed UTC origin can put a valid driver time just beyond the
+    // millisecond capture clock. Keep the original bounds for the next poll.
+    void finish(ClockReading now, std::uint64_t utc) {
+        if (!continuous(now, clockOrigin(now, utc))) {
+            reset();
+            return;
+        }
+        // Valid samples are at least 100 ms apart. At most one can be
+        // inside the 4 ms clock tolerance at the end of the batch.
+        if (count_ && readings_[count_ - 1].end > now.boot)
+            pending_ = readings_[--count_];
     }
     [[nodiscard]] std::uint64_t cursor() const {
         return cursor_;
@@ -70,9 +84,19 @@ class BusySamples {
     }
 
   private:
+    static std::uint64_t clockOrigin(ClockReading now, std::uint64_t utc) {
+        const auto elapsed = static_cast<std::uint64_t>(std::chrono::duration_cast<Microseconds>(now.boot).count());
+        return utc > elapsed ? utc - elapsed : 0;
+    }
+    bool continuous(ClockReading now, std::uint64_t origin) const {
+        return origin_ && origin && remainedAwake(previous_, now) && now.boot - previous_.boot <= Milliseconds{12000} &&
+               (origin > origin_ ? origin - origin_ : origin_ - origin) <= 4000;
+    }
+
     ClockReading previous_{};
     std::uint64_t origin_{}, cursor_{}, last_{}, spacing_{};
-    std::array<GaugeInterval, limit> readings_{};
+    std::optional<GaugeInterval> pending_;
+    std::array<GaugeInterval, limit + 1> readings_{}; // one deferred interval plus a full batch
     unsigned count_{};
 };
 } // namespace procglass::windows::detail

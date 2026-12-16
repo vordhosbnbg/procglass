@@ -56,6 +56,8 @@ Replace the [one-second activity and two-second memory schedule](performance/win
 
 **Stale counters 2026-12-16 · 0.16.64** [A replay](performance/windows.md#wddm-timestamp-recovery) reproduced an engine reading at tick 150 after tick 200 had already been measured. Repeated, backward and duplicate engine rows now require a fresh baseline. Dedicated memory rejects earlier batch timestamps. Windows Clang headless Release on build 26200 passed 20 focused repeats, seven live engine windows and all 50 allocation transitions. Windows Clang Debug 36/36, Release 37/37, MSVC package 36/36 and the three headless presets 26/26 each passed. Native timestamp rollback, reset, replacement, 100 ms engine resolution and Linux validation remain open.
 
+**Publication time 2026-12-16 · 0.16.69** A [clock replay](performance/windows.md#gpu-busy-publication-time) reproduces the 1 ms lead from R-090. The recorder now defers one busy interval until its end has passed. Clang headless Release on build 26200 matched all 99 percentages at 100 and 500 ms polling, without early publication. The median source interval remained 200 ms. Windows Clang Debug 36/36, Release 37/37, MSVC package 36/36 and the three headless presets 26/26 each passed. The two short Vulkan reopen controls passed 36/36. The earlier NVML clock differences, 100 ms engine resolution, native reset and replacement and Linux checks remain open.
+
 ### R-090 · Deliver and benchmark continuous 100 ms Windows monitoring
 
 **Depends on** R-005, R-085 through R-089. **Area** Recorder, Settings, tray and timeline.

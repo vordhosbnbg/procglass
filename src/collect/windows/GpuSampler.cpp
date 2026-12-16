@@ -85,8 +85,10 @@ struct GpuSampler::State {
                 return;
             if (code == nvmlSuccess && type == unsignedValue && size <= scratch.size()) {
                 const auto utc = wallTime();
+                const auto after = clock.now();
                 for (const auto& sample : std::span(scratch).first(size))
                     adapter.batch.accept(sample.timestamp, sample.percent, utc);
+                adapter.batch.finish(after, utc);
                 return;
             }
             adapter.batch.reset();
