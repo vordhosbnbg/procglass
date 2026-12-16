@@ -8,6 +8,16 @@ Stable IDs survive reordering. **Pending** items describe the implementation pat
 
 ## In progress
 
+### R-095 · Investigate direct Windows NVIDIA counters without CUPTI
+
+**Depends on** R-091 and R-092. **Area** Optional device-wide NVIDIA history.
+
+Can a Windows build with only the installed driver maintain the two 100 ms device counters? First demonstrate permission checks and a reversible profiling lease without CUPTI or NVPerf. Before integration, qualify configuration and mapping ownership on the exact board and driver, cleanup on failure, overflow and sleep recovery, all 3,000 scheduled intervals, R-005 costs and fallback. Keep R-094 process attribution separate.
+
+**2026-12-16 · 0.18.1.** On Windows 11 x64 build 26200, RTX 3080 Ti and driver 616.64, offline decoding matched both CUPTI totals for 118/118 usable intervals. Independent D3D12 mapping differed by at most 40,287 ns over 120 boundaries. Live acquisition still used elevated CUPTI. Ordinary counter access was denied. Windows Clang headless Debug and Release and MSVC headless Release each passed 26/26. Python passed 53/53 including five packet tests. [Evidence, replay and remaining checks](performance/windows-nvidia-direct.md)
+
+**2026-12-16 · 0.18.2.** [Direct profiling lease](performance/windows-nvidia-direct.md#direct-lease-experiment) verified on the same board and driver without CUDA, CUPTI or NVPerf. MSVC Release reproduced ordinary denial, partial cleanup, elevated binding, exclusion of a second process and successful reacquisition. MSVC headless Debug and Release passed 27/27 each. Buffer ownership, live counts, recovery, five-minute qualification and costs remain open.
+
 **Implementation goal · Windows workload attribution and diagnostics (R-080 through R-084)**
 
 After a spike on Windows 11 x64, a user can select the recorded interval, identify the responsible jobs and workers where the evidence allows, and see which activity the recorder could not attribute. Implement R-080 through R-084 in priority order. Keep ordinary monitoring usable without elevation, tracing or a background service. Follow the [platform capture decision](architecture/0004-platform-capture.md) and keep [Event Tracing for Windows (ETW) optional](architecture/0005-windows-optional-tracing.md).
@@ -798,14 +808,6 @@ Separate eight-second traces counted 163 to 80 `GetAll` calls live and 174 to 10
 ## Exploration
 
 **Completed 2026-12-09 · 0.12.1.** A no-argument launch used the live helper through the manual socket and through the deployment path in a private mount namespace. Each trace captured 51 BPF samples at 100 ms and services at 500 ms. With both sockets hidden, the native startup captured process and service samples at 0, 4 and 8 seconds. `--no-workloads` emitted no workload samples. The `linux.cpu-recorder` fixture covered a delayed first reply, helper timeout, procfs fallback and BPF recovery with a fresh baseline. Clang Debug and Release each passed 27/27. Raw native traces are under `build/profiles/workload-auto-0.12.1/`. [Desktop capture](BPF-COLLECTOR.md#desktop-capture)
-
-### R-095 · Investigate direct Windows NVIDIA counters without CUPTI
-
-**Depends on** R-091 and R-092. **Area** Optional device-wide NVIDIA history.
-
-Can a Windows build with only the installed driver maintain the two 100 ms device counters? First demonstrate permission checks and a reversible profiling lease without CUPTI or NVPerf. Before integration, qualify configuration and mapping ownership on the exact board and driver, cleanup on failure, overflow and sleep recovery, all 3,000 scheduled intervals, R-005 costs and fallback. Keep R-094 process attribution separate.
-
-**2026-12-16 · 0.18.1.** On Windows 11 x64 build 26200, RTX 3080 Ti and driver 616.64, offline decoding matched both CUPTI totals for 118/118 usable intervals. Independent D3D12 mapping differed by at most 40,287 ns over 120 boundaries. Live acquisition still used elevated CUPTI. Ordinary counter access was denied. Windows Clang headless Debug and Release and MSVC headless Release each passed 26/26. Python passed 53/53 including five packet tests. [Evidence, replay and remaining checks](performance/windows-nvidia-direct.md)
 
 ### R-055 · Qualify the cost and fidelity of lower-overhead 100 ms capture
 

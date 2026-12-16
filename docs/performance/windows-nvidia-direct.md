@@ -2,7 +2,7 @@
 
 2026-12-16 · R-095 · ProcGlass 0.18.1 · Windows 11 Pro x64 build 26200 · one GeForce RTX 3080 Ti (GA102) at PCI `0000:03:00.0` · WDDM driver 616.64
 
-**We can decode this board's 100 ms instruction and DRAM counters and place them on the Windows timeline without calling the NVIDIA profiler SDK. We still need CUPTI to start and manage a live session.** The next experiment is obtaining and releasing a Windows profiling session independently. The [optional Windows collector](windows.md#optional-windows-nvidia-recorder), packages, permissions and one-second process engine estimates are unchanged.
+**We can acquire a profiling lease, decode archived counters and place their timestamps on the Windows timeline without the NVIDIA profiler SDK.** The original paired captures used CUPTI for live sampling. The [optional Windows collector](windows.md#optional-windows-nvidia-recorder), packages, permissions and one-second process engine estimates are unchanged.
 
 ## What the installed driver exposes
 
@@ -64,9 +64,27 @@ Using the [independent instruction and byte reference](windows.md#independent-nv
 
 Median instructions during worker idle windows rose from zero in F to 801,546,880 in G. Individual streaming instruction deviations in G reached +199%. Both decoders counted the same device activity, including unrelated work. Keep contributor evidence independent. These packets cannot identify a PID.
 
+## Direct lease experiment
+
+2026-12-16 · 0.18.2 · Same Windows build, board and driver. **A standalone process reserved and bound both counter resources and released them without loading CUPTI or NVPerf.** Acquiring the lease does not produce measurements. The device-wide counters remain disabled in the default desktop.
+
+The [probe](../../tools/windowsPmDirect.cpp) is a test executable built by the MSVC headless presets. Run `procglass_windows_pm_direct --self-test` to exercise simulated failures without contacting the GPU. The following commands are opt-in hardware checks. They use the current token and never change access policy.
+
+| Mode | Observed on the tested board |
+| --- | --- |
+| `--lease`, ordinary | Windows returned success for the escape, but NVIDIA rejected profiler creation with `ffffffcb`. No reservations were attempted. The reference diagnostic reported CUPTI error 35 under the same token. |
+| `--partial`, elevated | Reserved the SM performance monitors, released them, freed the profiler and closed the device and adapter. |
+| `--hold`, elevated | Bound the SM and hardware performance monitors for five seconds. The driver reported 256 high-speed credits. This is a capacity query, not measured GPU activity. |
+| Concurrent elevated `--lease` | Profiler creation succeeded. The SM reservation returned driver status `ffffffed` and resource manager status `63` (hex). The contender released only its own profiler. |
+| Elevated `--lease` after the hold | Both reservations, binding, capacity query, unbinding, both releases and teardown succeeded. |
+
+The probe matches a single hardware adapter by vendor, device, subsystem, revision and driver version. It opens that LUID and creates its own [WDDM device](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dkmthk/nf-d3dkmthk-d3dkmtcreatedevice). The private [escape](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dkmthk/nf-d3dkmthk-d3dkmtescape) layout, device client selector and object lifecycle came from observing our own diagnostic at entry and return. The driver supplies the profiler handle each time. The [reservation and release controls](https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/620.85.02/src/common/sdk/nvidia/inc/ctrl/ctrlb0cc/ctrlb0ccprofiler.h) match the published NVIDIA identifiers. No power features or hardware registers were programmed by this probe.
+
+The Release executable had 58 imports across 11 DLLs and no delay imports (PE evidence `ev_4fc93df2336f7752a6f41a3ae99f54a6de54c23296689878c43889b96a052e5e`). An independent module snapshot during the hold also showed no CUDA, CUPTI, NVPerf or NVML library. The simulated transport tests each failed acquisition and release step, reverse cleanup, repeated close and partial destruction. The native tests used MSVC Release. Debug and Release each passed 27/27 headless CTests.
+
 ## Next decision
 
-First demonstrate adapter selection, permission denial and clean acquire/release from a standalone process without CUPTI or NVPerf, including a busy counter lease and partial setup failure. Then establish a version-checked configuration, mapping ownership, stream drain, overflow detection, clock recovery after sleep and reliable teardown. Require five-minute live comparisons, ordinary fallback and R-005 costs before enabling a backend. Neither the tested driver nor the packet format establishes support for any other board or driver.
+Establish a version-checked configuration, mapping ownership, stream drain, overflow detection, clock recovery after sleep and reliable teardown. Require five-minute live comparisons, ordinary fallback and R-005 costs before enabling a backend. Neither the tested driver nor the packet format establishes support for any other board or driver.
 
 ### Local evidence identifiers
 
