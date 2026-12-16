@@ -41,6 +41,9 @@ void printUsage(std::ostream& out) {
            "  --workloads-bpf-events [SOCKET]   Request experimental scheduler event accounting\n"
 #endif
            "  --show-window  Open the timeline at startup\n"
+#ifdef PROCGLASS_WINDOWS_PM_ADA_REPLAY
+           "  --ada-replay   Open a simulated Ada timeline in a separate session\n"
+#endif
            "  --tray-replay  Show deterministic hardware activity in the tray and timeline\n"
            "  --replay   Summarize four seconds of synthetic CPU history\n"
            "  --sample   Measure system CPU usage over one second\n";
@@ -160,6 +163,10 @@ int main(int argc, char** argv) {
             return desktop(procglass::DesktopSource::workloads, {.fast = true, .collectorSocket = {}});
         if (command == "--workloads-procfs-cpu-100ms")
             return desktop(procglass::DesktopSource::workloads, {.fast = true, .collectorSocket = {}, .cpuOnly = true});
+#endif
+#ifdef PROCGLASS_WINDOWS_PM_ADA_REPLAY
+        if (command == "--ada-replay")
+            return procglass::runAdaReplay();
 #endif
         if (command == "--tray-replay") {
             return desktop(procglass::DesktopSource::replay);

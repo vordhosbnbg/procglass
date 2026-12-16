@@ -96,8 +96,13 @@ TitleBarInput TitleBar::draw(WindowState window, Appearance& appearance, double 
                              {lens.x - r * .18f, lens.y - r * .45f}, {lens.x + r * .1f, lens.y + r * .43f},
                              {lens.x + r * .33f, lens.y - r * .11f}, {lens.x + r * .62f, lens.y - r * .11f}};
         draw->AddPolyline(pulse, 6, colors.accent, 1.f, ImDrawFlags_None);
+        const char* title = "ProcGlass";
+#ifdef PROCGLASS_WINDOWS_PM_ADA_REPLAY
+        if (settings.adaReplay)
+            title = "Simulated Ada · ProcGlass";
+#endif
         draw->AddText({pos.x + 2.15f * em, mid - .5f * em},
-                      ImGui::GetColorU32(window.focused ? ImGuiCol_Text : ImGuiCol_TextDisabled), "ProcGlass");
+                      ImGui::GetColorU32(window.focused ? ImGuiCol_Text : ImGuiCol_TextDisabled), title);
         draw->PopClipRect();
         const float separator = windowStart - gap * .5f;
         draw->AddLine({separator, mid - slot * .24f}, {separator, mid + slot * .24f}, colors.divider);

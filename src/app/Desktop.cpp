@@ -12,6 +12,9 @@
 #include "collect/HardwareReplay.hpp"
 #include "collect/WorkloadReplay.hpp"
 #include "core/WorkloadHistory.hpp"
+#ifdef PROCGLASS_WINDOWS_PM_ADA_REPLAY
+#include "collect/windows/AdaReplay.hpp"
+#endif
 #include <imgui_impl_sdl3.h>
 #include <imgui_internal.h>
 
@@ -130,6 +133,35 @@ class Desktop {
         return runSession(showWindow, claimDesktopInstance(tray_, source_ == DesktopSource::replay));
     }
 #ifdef _WIN32
+#ifdef PROCGLASS_WINDOWS_PM_ADA_REPLAY
+    int runSimulation(bool probe) {
+        adaReplay_ = windows::AdaReplay::create();
+        if (!adaReplay_)
+            return 1;
+        savedPreferences_.nvidiaCounters = true;
+        timeline_.enableAdaReplay(windows::AdaReplay::slot);
+        std::wstring name = windows::AdaReplay::session;
+        if (probe)
+            name += L".Test." + std::to_wstring(GetCurrentProcessId());
+        const auto result = runSession(true, tray_.claimInstance(std::move(name)));
+        if (!probe || result)
+            return result;
+        const auto pin = timeline_.view().selection();
+        if (!pin || !submittedBeforeClose_ || !renderer_ || !renderer_->submittedFrames())
+            return 1;
+        const auto& history = snapshot_.hardware;
+        const auto slot = windows::AdaReplay::slot;
+        const auto execution = history.valueAt(Metric::gpuExecution, pin->begin, slot);
+        const auto bandwidth = history.valueAt(Metric::gpuBandwidth, pin->begin, slot);
+        const auto busy = history.valueAt(Metric::gpuBusy, pin->begin, slot);
+        std::printf("simulated_ada_slot=%u pinned_ms=%" PRId64 " execution=%g bandwidth=%g busy=%g\n", slot,
+                    pin->begin.count(), execution, bandwidth, busy);
+        return history.usingGpuCounters(slot) && std::isfinite(execution) && std::isfinite(bandwidth) &&
+                       std::isfinite(busy) && !std::isfinite(history.valueAt(Metric::gpuExecution, 12500ms, slot))
+                   ? 0
+                   : 1;
+    }
+#endif
     int runProbe(bool expectReopen, WindowsDesktopProbe probe) {
         probe_ = probe;
 #ifdef PROCGLASS_WINDOWS_NVIDIA
@@ -229,7 +261,12 @@ class Desktop {
             }
 #endif
         } else {
-            replay_ = std::make_unique<CpuCapture>(replayDevices(), ReplayCpuReading::ticksPerSecond);
+#ifdef PROCGLASS_WINDOWS_PM_ADA_REPLAY
+            auto devices = adaReplay_ ? windows::AdaReplay::devices() : replayDevices();
+#else
+            auto devices = replayDevices();
+#endif
+            replay_ = std::make_unique<CpuCapture>(std::move(devices), ReplayCpuReading::ticksPerSecond);
             replayTracking_ = resolveGraphs(savedPreferences_.graphs, replay_->snapshot().devices).tracking;
             workloadReplay_ = std::make_unique<WorkloadReplay>();
             replayOriginUs_ = DesktopLoop::nowUs();
@@ -299,11 +336,18 @@ class Desktop {
     }
 
     void armReplayTimer() {
-        loop_.armReplay(replayOriginUs_ + replaySchedule_.nextDeadline().count() * 1000);
+        auto next = replaySchedule_.nextDeadline();
+#ifdef PROCGLASS_WINDOWS_PM_ADA_REPLAY
+        if (adaReplay_)
+            next = std::min(next, adaReplay_->nextDeadline());
+#endif
+        loop_.armReplay(replayOriginUs_ + next.count() * 1000);
     }
 
     void advanceReplay() {
-        const auto due = replaySchedule_.takeDue(Milliseconds{(DesktopLoop::nowUs() - replayOriginUs_) / 1000});
+        const Milliseconds now{(DesktopLoop::nowUs() - replayOriginUs_) / 1000};
+        const auto due = replaySchedule_.takeDue(now);
+        bool changed = due.hardware.has_value();
         if (due.hardware) {
             const auto cpu = replayCpuReading(*due.hardware);
             replay_->observe(*due.hardware, *due.hardware, cpu.aggregate,
@@ -315,15 +359,30 @@ class Desktop {
                                              replayTracking_, std::max(1000ms, samplingInterval_.duration()));
                 replayThermalAt_ = *due.hardware + 1s;
             }
-            replay_->snapshot().publishTo(snapshot_, visible_, tray_.needsHardware());
         }
-        if (due.workloads)
+#ifdef PROCGLASS_WINDOWS_PM_ADA_REPLAY
+        if (adaReplay_) {
+            const bool enabled = savedPreferences_.nvidiaCounters && replayTracking_.gpuBusy[windows::AdaReplay::slot];
+            changed |= adaReplay_->advance(*replay_, now, enabled);
+        }
+#endif
+        const auto previousSlot = snapshot_.hardware.activeCounterSlot();
+        if (changed)
+            replay_->snapshot().publishTo(snapshot_, visible_, tray_.needsHardware());
+        if (due.workloads) {
+            auto hardware = replayHardware(*due.workloads);
+#ifdef PROCGLASS_WINDOWS_PM_ADA_REPLAY
+            // The synthetic counter stream contains no per-client measurements.
+            if (adaReplay_)
+                hardware.gpu.percent[windows::AdaReplay::slot] = GpuPercentages::missing;
+#endif
             workloadReplay_->observe(*due.workloads,
                                      replayCpu(*due.workloads).busyTicks / (ReplayCpuReading::ticksPerSecond / 100),
-                                     replayHardware(*due.workloads), &replayTracking_);
+                                     hardware, &replayTracking_);
+        }
         armReplayTimer();
-        if (due.hardware || due.workloads)
-            updateViews(due.hardware.has_value());
+        if (changed || due.workloads)
+            updateViews(changed, previousSlot != snapshot_.hardware.activeCounterSlot());
     }
 
     const WorkloadHistory* workloadHistory() const {
@@ -372,10 +431,15 @@ class Desktop {
             if (!SDL_WasInit(SDL_INIT_VIDEO) && !SDL_Init(SDL_INIT_VIDEO))
                 return reportSdlFailure();
             const auto size = windowSize_.first();
-            window_ = SDL_CreateWindow(
-                source_ != DesktopSource::replay ? "ProcGlass — Live hardware history" : "ProcGlass — Hardware replay",
-                size.x, size.y,
-                SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_BORDERLESS | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+            const char* title =
+                source_ != DesktopSource::replay ? "ProcGlass — Live hardware history" : "ProcGlass — Hardware replay";
+#ifdef PROCGLASS_WINDOWS_PM_ADA_REPLAY
+            if (adaReplay_)
+                title = "ProcGlass — Simulated Ada replay";
+#endif
+            window_ = SDL_CreateWindow(title, size.x, size.y,
+                                       SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_BORDERLESS |
+                                           SDL_WINDOW_HIGH_PIXEL_DENSITY);
             if (!window_)
                 return reportSdlFailure();
             windowMove_ = std::make_unique<DesktopWindowMove>(window_);
@@ -666,7 +730,11 @@ class Desktop {
             loop_.quit();
             return;
         }
-        const auto captured = std::max(snapshot_.end, latestWorkload());
+        auto captured = std::max(snapshot_.end, latestWorkload());
+#ifdef PROCGLASS_WINDOWS_PM_ADA_REPLAY
+        if (adaReplay_)
+            captured = std::max(captured, windows::AdaReplay::latestCounterEnd(snapshot_.hardware));
+#endif
         constexpr unsigned dataChanges = hardwareChange | workloadChange;
         auto& context = *ImGui::GetCurrentContext();
         const auto captureStatus = [&] {
@@ -845,6 +913,9 @@ class Desktop {
     std::unique_ptr<DesktopRecorder> recorder_;
     std::unique_ptr<CpuCapture> replay_;
     std::unique_ptr<WorkloadReplay> workloadReplay_;
+#ifdef PROCGLASS_WINDOWS_PM_ADA_REPLAY
+    std::unique_ptr<windows::AdaReplay> adaReplay_;
+#endif
     SamplingInterval samplingInterval_;
     CaptureSchedule replaySchedule_{true};
     TrackingSources replayTracking_;
@@ -872,6 +943,12 @@ class Desktop {
 } // namespace
 
 #ifdef _WIN32
+#ifdef PROCGLASS_WINDOWS_PM_ADA_REPLAY
+int runAdaReplay(WindowsTray::NotifyIcon notify) {
+    return std::make_unique<Desktop>(DesktopSource::replay, WorkloadOptions{}, notify)
+        ->runSimulation(notify != nullptr);
+}
+#endif
 int runWindowsDesktopProbe(WindowsTray::NotifyIcon notify, bool expectReopen, WindowsDesktopProbe probe) {
     WorkloadOptions options{};
     options.fast = probe.fast;

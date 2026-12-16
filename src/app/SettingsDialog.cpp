@@ -252,6 +252,15 @@ void SettingsDialog::draw(float size, Appearance& appearance, double now, Worklo
             "History stays available when switching. Restart at 500 ms to release the extra capacity.");
     }
 #if defined(__linux__) || defined(PROCGLASS_WINDOWS_NVIDIA)
+#ifdef PROCGLASS_WINDOWS_PM_ADA_REPLAY
+    if (adaReplay) {
+        if (checkbox("Simulate Ada counters", preferences.nvidiaCounters))
+            preferencesChanged_ = true;
+        ImGui::SetItemTooltip("Replay execution and DRAM bandwidth on the simulated AD102. "
+                              "A simulated overflow interrupts the stream every 20 seconds.");
+        ImGui::TextDisabled("%s", nvidiaActive ? "Simulated · 100 ms" : "Simulated · Busy time only");
+    }
+#endif
     if (capture.mode != WorkloadCaptureMode::replay) {
         if (checkbox("NVIDIA performance counters", preferences.nvidiaCounters)) {
 #ifdef PROCGLASS_WINDOWS_GENERATED

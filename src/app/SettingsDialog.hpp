@@ -11,6 +11,9 @@ class SettingsDialog {
   public:
     DesktopPreferences preferences;
     bool nvidiaActive{};
+#ifdef PROCGLASS_WINDOWS_PM_ADA_REPLAY
+    bool adaReplay{};
+#endif
     bool takePreferencesChanged() {
         return std::exchange(preferencesChanged_, false);
     }

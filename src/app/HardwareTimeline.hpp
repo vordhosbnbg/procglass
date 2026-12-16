@@ -49,6 +49,12 @@ class HardwareTimeline {
     [[nodiscard]] bool plotFocused() const {
         return plotFocused_;
     }
+#ifdef PROCGLASS_WINDOWS_PM_ADA_REPLAY
+    void enableAdaReplay(unsigned slot) {
+        gpuSlot_ = slot;
+        settings_.adaReplay = true;
+    }
+#endif
     void setPreferences(const DesktopPreferences& preferences) {
         motion_.count = pinnedRows_ = 0;
         settings_.preferences = preferences;

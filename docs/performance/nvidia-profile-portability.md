@@ -304,6 +304,26 @@ The [stream reader](../../src/collect/windows/NvidiaDirectRecords.hpp) shares cl
 
 Windows 11 x64 build 26200, MSVC Release. Four focused CTests passed for hardware counters, profiles, GA102 and Ada. The [Ada test](../../tests/WindowsPmAdaTest.cpp) checked all ten populations. A full synthetic layout delivered 3,000 consecutive simulated 100 ms intervals after a boundary trigger, with alternating 20% and 80% execution, complementary bandwidth, varying packet order and split reads. The fixture and decoder made zero counted C++ allocations in this loop. Negative cases included a high group alias, missing and duplicate sources, sequence loss, an incorrect edge, a stalled clock stream, oversized input, credit exhaustion, overflow and a discontinuity in simulated awake time. This test runs in memory and makes no measurement of driver performance, accuracy or delivery latency.
 
+### Simulated Ada desktop
+
+0.18.28 · Use the [private MSVC prerequisites](#building-ga102-counters-without-the-nvidia-sdk). The optional replay build uses the same offline seed generator. The flag defaults to off and the build excludes packaging. The simulated session needs a Vulkan display and no NVIDIA profiler access.
+
+```powershell
+cmake --preset windows-msvc-package -B build/windows-ada -DPROCGLASS_WINDOWS_PACKAGE=OFF -DPROCGLASS_WINDOWS_PM_GA102=ON -DPROCGLASS_WINDOWS_PM_ADA_REPLAY=ON
+cmake --build build/windows-ada --config Release --target procglass procglass_windows_ada_replay_test procglass_windows_scrub_probe
+ctest --test-dir build/windows-ada -C Release -R '^windows\.pm-ada-replay$' --output-on-failure --no-tests=error
+.\build\windows-ada\Release\procglass_windows_scrub_probe.exe ada-smoke
+.\build\windows-ada\Release\procglass.exe --ada-replay
+```
+
+[Replay](../../src/collect/windows/AdaReplay.cpp) opens a separate desktop session with the simulated AD102 selected. It generates a full candidate in memory. It uses no live recorder, saved settings, profile file or first-run prompt. The title, GPU selector, tray tooltips and Settings identify the simulation. **Simulate Ada counters** switches the replay between the synthetic packet stream and the independent replay busy gauge. The other GPU keeps its standard readings. No per-process SM or DRAM measurements are supplied for the simulated AD102.
+
+A 20-second cycle includes a 97% execution peak over 2.9–3.0 s and an 86% bandwidth phase. At 12 s the replay injects overflow. Busy time remains available. The next valid boundary arrives at 14 s and the first recovered interval ends at 14.1 s. The missing 2.1 s stay uncovered. A late wake that misses a trigger also needs a new boundary. The 100 ms stream has its own timer, independent of the hardware graph interval.
+
+Windows 11 x64 build 26200, MSVC Release. The [desktop replay test](../../tests/WindowsAdaReplayTest.cpp) and tray session CTest passed. At both 100 ms and 500 ms hardware refresh, the peak and range mean matched, the 11–15 s selection covered 1.9 s of bandwidth, and the original snapshot stayed intact. The warmed source made zero counted C++ allocations during the test, including recovery. The [private desktop check](../../tools/windowsScrubProbe.cpp) exercised Vulkan and native tray events using a simulated shell. The final run hid and reopened the window, retained the pin at 4.849 s with 64% execution, 12% bandwidth and 12% busy time, verified the labeled tray tooltip and found no execution value at 12.5 s.
+
+**Live Ada remains disabled.** Next compare the generated program with an independent trace from the same chip and masks, including actual request order, credit grants, overflow reporting, raw packet identifiers and trigger clocks. Qualify the scale and 100 ms response under separate execution and memory workloads before connecting an Ada decoder to a live session. Synthetic replay cannot resolve these questions.
+
 ## What the Windows program contains
 
 0.18.8 · [Offline analysis](../../tools/windowsPmTopology.py) of the digest-pinned program. The UUID appears as a separate declaration. The PCI location and video BIOS are checked in [driver code](../../src/collect/windows/NvidiaDirectDriver.hpp). These checks describe what was qualified. Removing them would provide no evidence that the program fits another card.

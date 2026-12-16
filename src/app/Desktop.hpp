@@ -10,6 +10,9 @@ namespace procglass {
 enum class DesktopSource { live, workloads, replay };
 int runDesktop(DesktopSource source, WorkloadOptions options = {}, bool showWindow = false);
 #if defined(_WIN32)
+#ifdef PROCGLASS_WINDOWS_PM_ADA_REPLAY
+int runAdaReplay(WindowsTray::NotifyIcon notify = nullptr);
+#endif
 // Private session with default settings and a caller-supplied shell for desktop measurements.
 namespace windows {
 class Recorder;

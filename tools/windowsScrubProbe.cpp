@@ -39,7 +39,14 @@ class PrivateDesktop {
 };
 HWND trayWindow{};
 UINT trayMessage{}, trayIcon{};
+#ifdef PROCGLASS_WINDOWS_PM_ADA_REPLAY
+bool simulatedTip{};
+#endif
 bool notify(DWORD command, NOTIFYICONDATAW& data) {
+#ifdef PROCGLASS_WINDOWS_PM_ADA_REPLAY
+    if (command == NIM_MODIFY && std::wstring_view(data.szTip).starts_with(L"Simulated Ada · GPU execution"))
+        simulatedTip = true;
+#endif
     if (command == NIM_ADD && !trayWindow) {
         trayWindow = data.hWnd;
         trayMessage = data.uCallbackMessage;
@@ -196,6 +203,20 @@ int main(int argc, char** argv) {
         return procglass::runWindowsDesktopProbe(notify, false,
                                                  {fast, mode == "cold", measure, nullptr, costs::requireNvidia});
     }
+#ifdef PROCGLASS_WINDOWS_PM_ADA_REPLAY
+    if (argc == 2 && std::string_view(argv[1]) == "ada-smoke") {
+        if (costs::requireNvidia)
+            return 2;
+        PrivateDesktop desktop;
+        Probe probe{.reopen = true, .quick = true, .inspect = true};
+        if (!desktop.enter() || !SDL_Init(SDL_INIT_EVENTS) || !SDL_AddEventWatch(observeWindow, &probe))
+            return 1;
+        const auto result = procglass::runAdaReplay(notify);
+        std::printf("events=%u shown=%u hidden=%u simulated_tip=%d\n", probe.events.load(), probe.shown, probe.hidden,
+                    simulatedTip);
+        return result || !simulatedTip || probe.events != 2 || probe.shown < 2 || !probe.hidden ? 1 : 0;
+    }
+#endif
     const bool continuous = argc == 11 && std::string_view(argv[1]) == "--tray-bursts";
     const bool inspect = continuous || (argc == 11 && std::string_view(argv[1]) == "--inspect");
     const std::string_view mode = inspect ? argv[2] : argc == 2 ? argv[1] : "";

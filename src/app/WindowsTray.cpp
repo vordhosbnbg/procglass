@@ -2,6 +2,9 @@
 #include "app/ContributorName.hpp"
 #include "app/TrayGraph.hpp"
 #include "app/TrayReadings.hpp"
+#ifdef PROCGLASS_WINDOWS_PM_ADA_REPLAY
+#include "collect/windows/AdaReplay.hpp"
+#endif
 #include "collect/windows/NativeHandle.hpp"
 
 #include <shellapi.h>
@@ -94,6 +97,15 @@ struct WindowsTray::State {
     std::optional<Milliseconds> lostDeadline;
     bool light{}, hardware{}, ownsClass{};
 
+    [[nodiscard]] Milliseconds rowEnd([[maybe_unused]] GraphRow row, [[maybe_unused]] const HardwareHistory& hardware,
+                                      Milliseconds end) const {
+#ifdef PROCGLASS_WINDOWS_PM_ADA_REPLAY
+        if (row.resource == Resource::gpu && row.slot == windows::AdaReplay::slot &&
+            hardware.usingGpuCounters(row.slot) && sessionName.starts_with(windows::AdaReplay::session))
+            return std::max(end, windows::AdaReplay::latestCounterEnd(hardware));
+#endif
+        return end;
+    }
     [[nodiscard]] bool available() const {
         return std::ranges::any_of(items, &Item::registered);
     }
@@ -317,6 +329,10 @@ void WindowsTray::configure(const DesktopPreferences& preferences, const DeviceN
         auto& item = next.emplace_back();
         item.row = row;
         item.graph.emplace(iconExtent, row.resource, state.light);
+#ifdef PROCGLASS_WINDOWS_PM_ADA_REPLAY
+        if (state.sessionName.starts_with(windows::AdaReplay::session))
+            appendTooltip(item.tooltip, "Simulated Ada · ");
+#endif
         appendTooltip(item.tooltip, resourceLabel(row.resource));
         state.hardware |= row.resource != Resource::cpu;
     }
@@ -354,8 +370,12 @@ void WindowsTray::refreshTooltips(const CpuHistory& cpu, const HardwareHistory& 
         if (!item.graph)
             continue;
         std::array<wchar_t, 128> text{};
-        const auto reading = latestReading(cpu, hardware, item.row, end);
+        const auto reading = latestReading(cpu, hardware, item.row, state_->rowEnd(item.row, hardware, end));
         const bool counters = item.row.resource == Resource::gpu && hardware.usingGpuCounters(item.row.slot);
+#ifdef PROCGLASS_WINDOWS_PM_ADA_REPLAY
+        if (state_->sessionName.starts_with(windows::AdaReplay::session))
+            appendTooltip(text, "Simulated Ada · ");
+#endif
         appendTooltip(text, counters ? "GPU execution" : resourceLabel(item.row.resource));
         appendTooltip(text, " ");
         appendTooltip(text, formatValue(reading.value, reading.unit).data());
@@ -440,8 +460,9 @@ void WindowsTray::update(const CpuHistory& cpu, const HardwareHistory& hardware,
         state.nextRegistration = end + (state.lostDeadline ? 1s : 5s);
     for (auto& item : state.items) {
         const bool changed =
-            item.graph && (item.row.resource == Resource::cpu ? item.graph->advance(cpu, end)
-                                                              : item.graph->advance(hardware, item.row, end));
+            item.graph && (item.row.resource == Resource::cpu
+                               ? item.graph->advance(cpu, end)
+                               : item.graph->advance(hardware, item.row, state.rowEnd(item.row, hardware, end)));
         if (item.graph && (changed || item.iconDirty))
             if (auto refreshed = graphIcon(*item.graph))
                 item.icon = std::move(refreshed);
