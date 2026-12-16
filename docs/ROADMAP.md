@@ -194,6 +194,8 @@ Establish whether the installed Windows driver can maintain two 100 ms device co
 
 **2026-12-16 · 0.18.17 · [Offline schedule translation](performance/nvidia-profile-portability.md#offline-translation-of-counter-schedules).** CUPTI 13.4.58 produced seven normalized schedule groups for 27 chip names. Ten GA10x and AD10x chips share one schedule after removing two identity fields. Two complete records and 17 values per measured unit from the GA102 image, combined with the private template and recorded topology, reproduced 4,084 settings and 60 batches. The read-only selector control changed exactly 12 memory settings. Windows 11 x64 build 26200, MSVC headless Release passed two focused CTests and five synthetic Python checks passed. No live runs or CI. Other chips still need independent driver evidence. Desktop support is unchanged.
 
+**2026-12-16 · 0.18.18 · [NVPerf target translation](performance/nvidia-profile-portability.md#inside-the-windows-nvperf-target).** The offline check reconstructed all 2,579 GA102 metric operations without a private profile. The full template-assisted program matched all 4,084 settings and 60 batches. The 27 chip names use ten HWPM targets. GA10x and AD10x share a schedule but differ in SM tag encoding. The remaining 1,505 settings, other SDK versions and live Ada behavior need further work. Windows 11 x64 build 26200, MSVC headless Release passed two focused CTests. Nine Python checks passed. No live requests, CI or sleep tests. Desktop compatibility is unchanged.
+
 **Completed group · Windows NVIDIA history (R-091 and R-092) · 2026-12-16 · 0.18.0**
 
 ### R-092 · Show precise Windows NVIDIA history with independent contributors

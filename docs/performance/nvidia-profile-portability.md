@@ -80,6 +80,59 @@ python -B tools/windowsPmSchedule.py $probe --profile .\build\direct-nvidia\ga10
 
 [Five synthetic checks](../../tests/WindowsPmScheduleTest.py) passed, covering identity masking, malformed offsets and lengths, missing or duplicate controls, event fields and replacement of absent template values. The Windows MSVC headless Release lease and layout CTests passed with fake transports. No live profiling, CI or sleep runs were performed.
 
+## Inside the Windows NVPerf target
+
+0.18.18 · Windows 11 x64 build 26200, CUPTI 13.4.58 and driver 616.64. **We reproduced the entire GA102 metric phase without reading a private profile.** The [offline analyzer](../../tools/windowsPmSchedule.py) used the two-metric host image, [target tables and instruction operands](../../tools/windowsPmTarget.py) from the matching `nvperf_host.dll`, the [recorded topology](windows-nvidia-layout-0.18.10.json) and the reference session assumptions below. All 2,579 operations matched the digest of the original metric phase. The other 1,505 settings still require the existing template and generator. Desktop support is unchanged.
+
+### How the target is selected
+
+The [CUPTI diagnostic](../../tools/windowsPmSupport.cpp) supplies its configuration image to [PM sampling](https://docs.nvidia.com/cupti/13.4.0/api/group__CUPTI__PM__SAMPLING__API.html). The same SDK DLL that exposes host scheduling also contains chip-specific hardware performance monitor (HWPM) implementations. We followed the chip-code switch at relative virtual address (RVA) `0x33af70`, the constructor switch at `0x1db810` and the selected object's C++ runtime type information. The analyzer uses the numeric identity from each host image as input to those switches. The live driver also has device identity and topology information. We did not observe where it sources the switch argument at runtime.
+
+The 27 chip names map to **ten HWPM targets**. Seven normalized schedule groups cannot distinguish them. For example, TU102 and TU104 share the TU102 target, while TU116 and TU117 use TU117. GB100 and GB102 use GB100, while GB110 and GB112 use GB110. These are HWPM selections only. The separate GB20x execution section still needs analysis.
+
+| Observation | GA102, GA103, GA104, GA106, GA107 | AD102, AD103, AD104, AD106, AD107 |
+| --- | --- | --- |
+| Target class suffix | `ga102` | `ad102` |
+| Normalized two-metric image | Identical across both groups | Identical across both groups |
+| Domain assignment | SM slots start at 2 and 8, memory at 2 | Same three starting slots |
+| First 22 local offsets | Identical tables | Identical tables |
+| SM source tag | Reference encoding | Different prefix and group mask |
+
+Nine of the 21 virtual method entries point to different code between these targets. Different addresses alone say little about behavior. The SM tag difference is concrete. Slot 8 at `0x1dca30` on GA102 and `0x1f2440` on AD102 uses different constants for the graphics group. For the same first graphics group and local slot the predicted SM tags differ. The existing GA102 decoder cannot assume the same packet IDs on Ada. This is a static prediction awaiting a capture.
+
+### From the schedule to 2,579 operations
+
+The following RVAs refer to the exact x64 SDK DLL pinned by SHA-256 in the analyzer. The investigation used exports, [x64 unwind ranges](https://learn.microsoft.com/en-us/cpp/build/exception-handling-x64?view=msvc-170), runtime type information and LLVM disassembly. No private function was called.
+
+1. The shared HWPM code at `0x208bd0` dispatches global records and iterates active groups and lanes. The GA102 method in slot 14 branches to `0x1e5ff0`. It appends the DRAM operation, copies its 24 bytes, advances just the address by four bytes and appends the copy. This explains the previously unexplained third operation. The SM operation passes through once.
+2. Slot 1 at `0x1e9630` maps domains 4 and 25 to the two SM sweeps and 30 to memory. Slots 2 and 6 supply lane and address calculations. The formulas use a mapped physical group, a 16 KiB group stride and a 512-byte unit stride for these sources. The check uses the original board's saved masks, two SM packet replays and the observed order of the two SM sweeps followed by memory.
+3. The converter at `0x1daff0` reads the schedule. Slot 10 calls `0x1eb1e0` to emit the first 25 operations. These include four selector words, two packed selector controls, six pairs of control words and four event words. Inspection corrected the earlier packing hypothesis. Each event has a 12-bit low field, seven unused bits, then fields of six, four and three bits. The final three values in this step come from two constants and a target method. The schedule-only check now compares 22 values per unit.
+4. Slot 11 at `0x1e5010` completes each measured block. It uses a target constant, the source tag and a mode-dependent final word. The offline check assumes the zero mode flag and the branch without the optional extra write, consistent with the accepted single-pass capture. Other modes remain unknown.
+
+The check hashes three leading operations plus 28 for each of 80 SMs and 12 memory sources. It starts with an empty metric template and compares little-endian address, value and mask triples with the SHA-256 of settings 1,263 through 3,841 inclusive (zero-based). With the optional private profile, the full comparison matched 4,084 settings and 60 batches. Substituting the read-only DRAM selector changed exactly 12 memory operations. These comparisons test reconstruction on one recorded board. They do not measure counter accuracy on new hardware.
+
+### Where batching happens
+
+The `NVPW_GPU_PeriodicSampler_SetConfig` export at `0x1931e0` transfers control to `0x18e770`. This path creates a `RegOpPusherExec` with capacity for 1,024 entries. The append helper at `0x1ddbd0` stores 24-byte operations and flushes a full buffer. The execution path at `0x32ad50` reaches the DTA target. Its conversion loop at `0x35b3b0` advances the input by 24 bytes and output by 32 bytes. The target at `0x35c950` hands the array to a driver callback.
+
+The second split occurs in `nvcuda64.dll` 32.0.16.1664. The loop at RVA `0x2466bc` limits each request to 124 entries and passes [NVIDIA profiler register operations](https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/615.71.09/src/common/sdk/nvidia/inc/ctrl/ctrlb0cc/ctrlb0ccprofiler.h) through WDDM. This accounts for eight requests of 124 followed by 32 at a full NVPerf buffer boundary.
+
+We rechecked the [saved debugger trace](windows-nvidia-direct.md#driver-observations). All 195 register requests had the same three NVPerf return sites and two matching CUDA driver return sites. The availability query accounted for 136, configuration 52, start and stop two each, and teardown three. Excluding the [two previously rejected optional requests](windows-nvidia-direct.md#requirements-and-boundaries) left 57 register requests matching the accepted batch lengths in order. The other three batches are credit markers. The six-frame trace confirms the handoff. The earlier chip-specific calls above it were inferred statically.
+
+### Reproduce the target check
+
+Use the [standalone SDK setup](windows.md#permission-to-read-nvidia-performance-counters) and the probe built above. Pass the path to the same x64 SDK's `nvperf_host.dll`. Python checks its digest before reading any offsets. The probe still uses normal SDK host calls to create schedules. Neither step starts a device session. No profile is written.
+
+```powershell
+$probe = '.\build\windows-msvc-headless\Release\procglass_windows_pm_support.exe'
+$hostDll = '.\build\qualification-091\cuda_cupti-windows-x86_64-13.4.58-archive\lib\x64\nvperf_host.dll'
+python -B tools/windowsPmSchedule.py $probe --nvperf-host $hostDll
+```
+
+Expect `metric_operations=2579 digest_match=1`. Optionally add `--profile` with the approved private header for the full program check. Nine [synthetic tests](../../tests/WindowsPmScheduleTest.py) and the two fake-transport CTests passed in the Windows MSVC headless Release environment. No live profiling, CI or sleep runs were performed.
+
+The next independent check is a capture on an AD10x board. Compare the predicted SM tag change, packet layout, device rates and request ordering before considering runtime support. Further offline work can focus on the remaining global setup, reset, stream and group operations.
+
 ## What the Windows program contains
 
 0.18.8 · [Offline analysis](../../tools/windowsPmTopology.py) of the digest-pinned program. The UUID appears as a separate declaration. The PCI location and video BIOS are checked in [driver code](../../src/collect/windows/NvidiaDirectDriver.hpp). These checks describe what was qualified. Removing them would provide no evidence that the program fits another card.

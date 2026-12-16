@@ -10,6 +10,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from windowsPmProgram import blockBytes, compare, extract, generate, readProfile
+from windowsPmTarget import Target, checkSweep
 from windowsPmTopology import compareLayout, readLayout, verify
 
 
@@ -89,14 +90,16 @@ class Image:
             return rows
 
         selectors = slots(1, 4)
-        require(not any(self.word(row, 2) for row in selectors))
-        require(not any(self.word(row, 1) for row in selectors[1:]))
-        values = {0: self.word(selectors[0], 1)}
+        values = {i: self.word(row, 1) for i, row in enumerate(selectors)}
+        values[4], values[5] = packSelectors([self.word(row, 2) for row in selectors])
         for i, row in enumerate(slots(2, 6)):
             values[6 + 2 * i] = self.scalar(row, 2, 4)
-            values[7 + 2 * i] = self.word(row, 1)
+            controls = self.word(row, 1)
+            require(controls & 0xc0c0c0c0 == 0)
+            values[7 + 2 * i] = controls
         for i, row in enumerate(slots(3, 4)):
-            values[18 + i] = packEvent(self.scalar(row, 1), self.scalar(row, 2), self.scalar(row, 3, 4))
+            values[18 + i] = packEvent(self.scalar(row, 1), self.scalar(row, 2), self.scalar(row, 3, 4),
+                                        self.scalar(row, 4))
         return values
 
     def metricFields(self, expectedDomains, expectedRecords):
@@ -117,10 +120,21 @@ class Image:
         return rows, [self.unit(unit) for unit in units]
 
 
-def packEvent(source, mode, count):
-    # Candidate field positions inferred from the two measured unit families.
-    require(0 <= source < 128 and 0 <= mode < 64 and 0 <= count < 1 << 19)
-    return (source << 25) | (mode << 19) | count
+def packSelectors(words):
+    # The GA102 emitter at 0x1eb320 pairs selector groups 1/2 and 0/3.
+    require(len(words) == 4 and all(0 <= word <= 0xffffffff and not word & 0xf8f8f8f8 for word in words))
+
+    def pack(a, b):
+        lanes = words[a].to_bytes(4, "little") + words[b].to_bytes(4, "little")
+        return sum(lane << (4 * i) for i, lane in enumerate(lanes))
+
+    return pack(1, 2), pack(0, 3)
+
+
+def packEvent(source, mode, count, high=0):
+    # The target packs four fields. Bits 12 through 18 remain clear.
+    require(0 <= source < 16 and 0 <= mode < 64 and 0 <= count < 4096 and 0 <= high < 8)
+    return (high << 29) | (source << 25) | (mode << 19) | count
 
 
 def decodePair(images):
@@ -155,24 +169,36 @@ def compareFields(chips):
     return rows, sm, dram
 
 
-def reconstruct(seed, rows, sm, dram):
-    """Replace only the candidate fields. Addresses, masks and other phases still need the template."""
+def reconstruct(seed, rows, sm, dram, target=None, pair=None):
+    """Overlay schedule fields on a template, or construct the metric sweep from an inspected target."""
+    if target:
+        records, (smBase, smRows), (dramBase, dramRows) = target.ga102(pair, rows, sm, dram)
+        seed["constants"]["beforeMetrics"] = records
+        seed.update(smBase=smBase, sm=smRows, dramBase=dramBase, dram=dramRows)
+        return
     require(len(rows) == 2)
     seed["constants"]["beforeMetrics"][:2] = rows
     for name, values in (("sm", sm), ("dram", dram)):
-        require(set(values) == {0, *range(6, 22)})
+        require(set(values) == set(range(22)))
         for index, value in values.items():
             local, _, mask = seed[name][index]
             seed[name][index] = local, value, mask
 
 
-def audit(profile, translation):
-    reference = readProfile(profile)
-    seed = extract(*reference[:2])
+def audit(profile, translation, target, pair):
     rows, sm, dram = translation
-    reconstruct(seed, rows, sm, dram)
     layout = Path(__file__).resolve().parents[1] / "docs/performance/windows-nvidia-layout-0.18.10.json"
     units = compareLayout(readLayout(layout), verify())
+    if target:
+        # Prove the metric operations independently before opening any optional profile.
+        sweep = {"constants": {}}
+        reconstruct(sweep, rows, sm, dram, target, pair)
+        print(f"metric_operations={checkSweep(sweep, *units)} digest_match=1")
+    if not profile:
+        return
+    reference = readProfile(profile)
+    seed = extract(*reference[:2])
+    reconstruct(seed, rows, sm, dram, target, pair)
     program = generate(seed, *units)
     compare(program, reference)
 
@@ -180,14 +206,14 @@ def audit(profile, translation):
     # affect exactly one word per memory source and leave SMs untouched.
     readOnly = dict(dram)
     readOnly[0] &= 255
-    reconstruct(seed, rows, sm, readOnly)
+    reconstruct(seed, rows, sm, readOnly, target, pair)
     control = generate(seed, *units)
     changed = [a for a, b in zip(control[1], reference[1], strict=True) if a != b]
     expected = [((seed["dramBase"] + unit) * blockBytes + seed["dram"][0][0], readOnly[0], seed["dram"][0][2])
                 for unit in units[1]]
     require(changed == expected, "Read-only selector did not isolate the memory sources")
     print(f"read_only_changes={len(changed)}")
-    print(f"ga102_records={len(rows)} unit_words={len(sm)}/{len(dram)} "
+    print(f"ga102_image_records={len(rows)} unit_words={len(sm)}/{len(dram)} "
           f"nonzero={sum(map(bool, sm.values()))}/{sum(map(bool, dram.values()))} "
           f"settings_matched={len(program[1])} batches_matched={len(program[2])}")
 
@@ -236,17 +262,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("probe", type=Path, help="procglass_windows_pm_support.exe with its matching SDK on PATH")
     parser.add_argument("--profile", type=Path, help="compare privately with the approved GA102 capture")
+    parser.add_argument("--nvperf-host", type=Path, help="inspect the pinned 13.4.58 nvperf_host.dll as data")
     args = parser.parse_args()
     try:
+        target = Target(args.nvperf_host) if args.nvperf_host else None
         # The probe caps the catalog at 128 chips and each of the six possible images at 4 KiB.
         result = subprocess.run([args.probe.resolve(), "--catalog-images"], stdout=subprocess.PIPE,
                                 check=True, timeout=60)
         chips = catalog(result.stdout)
         report(chips)
+        if target:
+            target.report(chips)
         translation = compareFields(chips)
         print("ga102_metric_controls=match")
-        if args.profile:
-            audit(args.profile, translation)
+        if args.profile or target:
+            audit(args.profile, translation, target, chips["GA102"]["pair"])
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         parser.error(str(error))
 

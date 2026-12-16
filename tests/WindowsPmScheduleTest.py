@@ -6,7 +6,8 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from windowsPmSchedule import Image, catalog, packEvent, reconstruct
+from windowsPmSchedule import Image, catalog, packEvent, packSelectors, reconstruct
+from windowsPmTarget import Target, checkSweep, metricOffsets
 
 
 def sample(chip="GA102", identifier=7, marker=1):
@@ -44,16 +45,40 @@ class WindowsPmScheduleTest(unittest.TestCase):
 
     def testEventFieldsDoNotOverlap(self):
         self.assertEqual(packEvent(1, 2, 3), 0x02100003)
-        self.assertEqual(packEvent(127, 63, 524287), 0xffffffff)
-        for args in ((128, 0, 0), (0, 64, 0), (0, 0, 524288), (-1, 0, 0)):
+        self.assertEqual(packEvent(15, 63, 4095, 7), 0xfff80fff)
+        for args in ((16, 0, 0), (0, 64, 0), (0, 0, 4096), (0, 0, 0, 8), (-1, 0, 0)):
             with self.assertRaises(ValueError):
                 packEvent(*args)
+
+    def testSelectorPacking(self):
+        self.assertEqual(packSelectors([1, 0x04030201, 0x07060504, 0x03020100]), (0x76544321, 0x32100001))
+        with self.assertRaises(ValueError):
+            packSelectors([1, 2, 3, 0x08000000])
+
+    def testMetricOffsets(self):
+        table = [4 * i for i in range(22)]
+        tail = [4 * i for i in range(22, 28)]
+        indices = [0, 1, 2, 3, 10, 11, 4, 12, 5, 13, 6, 14, 7, 15, 8, 16, 9, 17, *range(18, 28)]
+        self.assertEqual(metricOffsets(table, tail), [4 * i for i in indices])
+        for bad in (0, 111, 512):
+            with self.assertRaises(ValueError):
+                metricOffsets(table, tail[:-1] + [bad])
+
+    def testUnknownTargetRejectedBeforeDecoding(self):
+        with self.assertRaisesRegex(ValueError, "pinned"):
+            Target(Path(__file__))
+
+    def testCorrectSizeAloneCannotVerifySweep(self):
+        seed = dict(constants=dict(beforeMetrics=[(1, 2, 3)] * 3), smBase=256, dramBase=512,
+                    sm=[(0, 0, 0)] * 28, dram=[(0, 0, 0)] * 28)
+        with self.assertRaisesRegex(ValueError, "differs"):
+            checkSweep(seed, range(80), range(12))
 
     def testTemplateCannotSupplyTranslatedValues(self):
         template = [(4 * i, None, 100 + i) for i in range(28)]
         seed = dict(constants=dict(beforeMetrics=[None, None, (1, 2, 3)]), sm=template.copy(), dram=template.copy())
         records = [(8, 1, 2), (12, 3, 4)]
-        sm = {i: i + 1 for i in [0, *range(6, 22)]}
+        sm = {i: i + 1 for i in range(22)}
         dram = {i: i + 31 for i in sm}
         reconstruct(seed, records, sm, dram)
         self.assertEqual(seed["constants"]["beforeMetrics"], [*records, (1, 2, 3)])
