@@ -72,6 +72,7 @@ struct Workloads {
         }
     };
     Poll activity, memory;
+    std::optional<Microseconds> activityBegin;
     Milliseconds nextActivity{};
     const Milliseconds memoryPeriod;
     TrackingSources clientSources;
@@ -98,12 +99,18 @@ struct Workloads {
         const auto before = clock.now();
         const bool continuous = activity.valid && activityRevision == generation &&
                                 remainedAwake(activity.time, before) && before.boot - activity.time.boot <= 2s;
+        if (continuous)
+            activityBegin = activity.time.boot;
+        else {
+            activityBegin.reset();
+            clientSources.gpuBusy.reset();
+        }
         clients.readActivity(scan.processes(), sources, continuous);
         activity.finish(before, clock.now());
         activityRevision = generation;
     }
 
-    // Only resolve a client after the process scan following the point observation.
+    // Wait for the process scan after the observation to confirm the lifetime.
     void publishClients(ClockReading now, bool usable, std::uint64_t generation, std::size_t count) {
         const auto publish = [&](Resource resource, const Poll& sample, const auto& enabled, const auto& lists,
                                  Milliseconds period) {
@@ -119,7 +126,8 @@ struct Workloads {
                 capture.observeClients(resource, slot, sample.time.boot,
                                        available ? std::span<const GpuClientAmount>(list.values)
                                                  : std::span<const GpuClientAmount>{},
-                                       available, available && !list.omitted, list.omitted, period);
+                                       available, available && !list.omitted, list.omitted, period,
+                                       resource == Resource::gpu ? activityBegin : std::nullopt);
             }
         };
         const auto& readings = clients.readings();

@@ -76,6 +76,7 @@ struct DeviceWorkFrame {
     std::uint64_t id{}, firstSample{};
     unsigned count{}, omitted{};
     bool available{}, complete{};
+    bool interval{};       // Engine deltas cover [begin, end). Memory snapshots remain points.
     Milliseconds period{}; // Requested cadence, independent of the actual observation time.
 };
 struct DeviceWorkObservation {
@@ -180,7 +181,8 @@ class WorkloadHistory {
     [[nodiscard]] std::array<std::span<const NetworkCharge>, 2> charges(const NetworkFrame& frame) const;
     [[nodiscard]] bool recordClients(Resource resource, std::size_t device, Microseconds time,
                                      std::span<const DeviceClientValue> values, bool available, bool complete,
-                                     unsigned omitted = 0, Milliseconds period = {});
+                                     unsigned omitted = 0, Milliseconds period = {},
+                                     std::optional<Microseconds> intervalBegin = {});
     [[nodiscard]] const DeviceWorkFrame* deviceAt(Resource resource, std::size_t device, Microseconds begin,
                                                   Microseconds end) const;
     [[nodiscard]] DeviceWorkObservation deviceObservation(Resource resource, std::size_t device,

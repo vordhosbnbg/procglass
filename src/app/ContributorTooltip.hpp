@@ -45,7 +45,9 @@ inline ContributorObservation hoveredContributors(const WorkloadHistory* work, C
         result.device = reading;
         if (reading && reading->available) {
             auto end = next ? std::chrono::ceil<Milliseconds>(next->begin) : viewport.end;
-            if (work->hasWindowsProcesses())
+            if (reading->interval)
+                end = std::chrono::ceil<Milliseconds>(reading->end);
+            else if (work->hasWindowsProcesses())
                 end = std::min(end, std::chrono::ceil<Milliseconds>(reading->begin) +
                                         clientAgeLimit(scope.resource, *reading));
             result.highlight = highlight(std::chrono::ceil<Milliseconds>(reading->begin), end);
@@ -133,7 +135,10 @@ inline void writeContributors(TooltipText& out, const WorkloadHistory* work, Con
             out.line(out.muted, "Scan %.3f – %.3f s", network->begin.count() / 1000., network->end.count() / 1000.);
             out.line(out.muted, "%u measured · %u denied · %u missing", network->measured, network->denied,
                      network->missing);
-        } else if (device && device->period.count())
+        } else if (device && device->interval)
+            out.line(out.muted, "Engine window %.3f – %.3f s", device->begin.count() / 1000000.,
+                     device->end.count() / 1000000.);
+        else if (device && device->period.count())
             out.line(out.muted, "Observed at %.3f s · %lld ms target", device->begin.count() / 1000000.,
                      static_cast<long long>(device->period.count()));
         else if (device)

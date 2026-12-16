@@ -376,10 +376,14 @@ void WindowsTray::refreshTooltips(const CpuHistory& cpu, const HardwareHistory& 
                     const auto* client = workloads->deviceObservation(item.row.resource, item.row.slot, end).reading;
                     if (client) {
                         std::array<char, 64> stamp{};
-                        std::snprintf(stamp.data(), stamp.size(), "\n%s @ %.1fs%s",
-                                      item.row.resource == Resource::gpu ? "Busiest engine" : "Dedicated memory",
-                                      client->begin.count() / 1000000.,
-                                      ranked->partial || ranked->unresolved ? " (partial)" : "");
+                        const auto* partial = ranked->partial || ranked->unresolved ? " (partial)" : "";
+                        if (client->interval)
+                            std::snprintf(stamp.data(), stamp.size(), "\nBusiest engine %.2f-%.2fs%s",
+                                          client->begin.count() / 1000000., client->end.count() / 1000000., partial);
+                        else
+                            std::snprintf(stamp.data(), stamp.size(), "\n%s @ %.2fs%s",
+                                          item.row.resource == Resource::gpu ? "Busiest engine" : "Dedicated memory",
+                                          client->begin.count() / 1000000., partial);
                         appendTooltip(text, stamp.data());
                     }
                 }

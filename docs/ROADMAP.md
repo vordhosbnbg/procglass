@@ -40,6 +40,8 @@ Replace the [one-second activity and two-second memory schedule](performance/win
 
 **Device busy 2026-12-16 · 0.16.39** The recorder drains bounded NVML batches, leaves six seconds of unstable startup timestamps uncovered and preserves windows independently of hardware polling. [Two native comparisons](performance/windows.md#timestamped-device-busy-windows) matched 49/49 and 46/46 percentages at 100 and 500 ms polling, with median 200 ms source windows. Both failed the 4 ms duration tolerance across clients. The largest error was 11.197 ms. Windows Clang Debug 35/35, Release 36/36 and Clang headless Debug, Release and MSVC headless Release 25/25 each passed, including synthetic invalid, repeated, missing, suspended and shifted timestamps and allocation checks. Linux was unavailable. Driver timing, 100 ms engine activity, native reset and multiple adapters remain open.
 
+**Engine windows 2026-12-16 · 0.16.40** [Hover and pin](WINDOWS.md) now use the interval between consecutive WDDM query midpoints. A Clang Debug run with two D3D11 workers on build 26200 returned seven active windows of 990–1,010 ms and 34 dedicated memory rows. Windows Clang Debug 35/35, Release 36/36 and Clang headless Debug, Release and MSVC headless Release 25/25 each passed, including adjacent windows, stale timestamps, engine disappearance, selection and tray expiry. Linux was unavailable. This preserves one-second evidence. The delayed 100 ms engine charges and native reset and replacement checks remain open.
+
 ### R-089 · Retain and query five minutes of 100 ms contributors
 
 **Depends on** R-050, R-080. **Area** Portable history, replay and inspection.

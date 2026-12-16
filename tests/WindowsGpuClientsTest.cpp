@@ -44,6 +44,37 @@ bool rates() {
     adapters[0] = 7;
     return scan(true, 3, 11) && !out[0].available && out[1].available;
 }
+bool engineDiscontinuities() {
+    windows::detail::Engines engines;
+    std::array<windows::detail::ClientList, 1> output;
+    auto& client = output.front();
+    AdapterLuids adapters{2};
+    const auto sample = [&](std::int64_t tick, std::int64_t running, bool copy, bool continuous = true) {
+        client.reset();
+        engines.begin(continuous);
+        if (!engines.append({{2, {9, 1}, 0}, running, tick}) ||
+            (copy && !engines.append({{2, {9, 1}, 1}, tick / 4, tick})))
+            return false;
+        engines.finish(adapters, output);
+        return true;
+    };
+    if (!sample(100, 50, false) || client.available || !sample(300, 50, false) || !client.available ||
+        !client.values.empty() || !sample(400, 150, true) || client.omitted != 1 || client.values.size() != 1 ||
+        client.values.front().amount != 1)
+        return false;
+    // Independent engines must not be summed. Losing one leaves partial coverage.
+    if (!sample(600, 250, true) || client.omitted || client.values.size() != 1 || client.values.front().amount != .5 ||
+        !sample(700, 300, false) || client.omitted != 1 || !client.available)
+        return false;
+    // A repeated timestamp invalidates the following interval as well.
+    if (!sample(700, 310, false) || client.available || !sample(800, 315, false) || client.available ||
+        !sample(900, 325, false) || !client.available || !sample(1000, 3, false) || client.available ||
+        !sample(1100, 150, false) || client.available || !sample(1200, 155, false, false) || client.available)
+        return false;
+    adapters[0] = 3;
+    return sample(1300, 160, false) && !client.available;
+}
+
 bool snapshots() {
     windows::detail::SnapshotClock stamp;
     if (stamp.accept(0) || !stamp.accept(9) || stamp.accept(9) || stamp.accept(0) || stamp.accept(9) ||
@@ -132,7 +163,7 @@ bool independent() {
 }
 } // namespace
 int main() {
-    if (!names() || !rates() || !snapshots() || !independent()) {
+    if (!names() || !rates() || !engineDiscontinuities() || !snapshots() || !independent()) {
         std::fputs("WDDM identity, engine rates or independent GPU lists failed\n", stderr);
         return 1;
     }

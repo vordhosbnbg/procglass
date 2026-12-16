@@ -1117,9 +1117,22 @@ bool windowsGpuLabels() {
         return false;
     const auto busy = contributorTooltip(work, ranking, gpu, 550ms);
     const auto bytes = contributorTooltip(work, ranking, vram, 550ms);
+    if (!work.recordClients(Resource::gpu, 0, 3010ms, activity, true, true, 0, 1s, 2010ms) ||
+        work.recordClients(Resource::gpu, 0, 4s, activity, true, true, 0, 1s, 3s) ||
+        !work.recordClients(Resource::gpu, 0, 4010ms, {}, true, true, 0, 1s, 3010ms))
+        return false;
+    const auto first = hoveredContributors(&work, gpu, 2500ms, {2s, 5s}, true, ranking);
+    const auto* second = selectedClients(work, gpu, hardware, {3010ms, 3010ms});
+    if (!first.device || !first.highlight || first.highlight->begin != 2010ms || first.highlight->end != 3010ms ||
+        first.device != selectedClients(work, gpu, hardware, {2500ms, 2500ms}) ||
+        first.device != selectedClients(work, gpu, hardware, {2500ms, 2600ms}) || !second || second->count ||
+        second->begin != 3010ms || selectedClients(work, gpu, hardware, {4010ms, 4010ms}) ||
+        !trayContributors(ranking, work, gpu, 4500ms) || trayContributors(ranking, work, gpu, 6010ms) ||
+        !contributorTooltip(work, ranking, gpu, 2500ms).contains("Engine window 2.010"))
+        return false;
     return busy.contains("busiest engine") && busy.contains("0.410 s") && !busy.contains("SM activity") &&
            bytes.contains("dedicated bytes") && bytes.contains("render.exe") && bytes.contains("100 ms target") &&
-           contributorTooltip(work, ranking, gpu, 2500ms).contains("No client observation");
+           contributorTooltip(work, ranking, gpu, 4500ms).contains("No client observation");
 }
 
 bool gpuContributorLists() {

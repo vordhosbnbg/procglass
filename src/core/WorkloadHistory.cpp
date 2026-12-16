@@ -272,8 +272,9 @@ void WorkloadHistory::advance(Milliseconds time) {
         }
     for (auto& series : deviceClients_) {
         const auto frames = series.frames.intervals()[0];
-        if (!frames.empty() && frames.front().end <= cutoff) {
+        if (!frames.empty() && frames.front().begin < cutoff) {
             expire(series, cutoff);
+            series.frames.discardBefore(cutoff);
             changed = true;
         }
     }
@@ -346,14 +347,18 @@ std::array<std::span<const NetworkCharge>, 2> WorkloadHistory::charges(const Net
 }
 bool WorkloadHistory::recordClients(Resource resource, std::size_t device, Microseconds time,
                                     std::span<const DeviceClientValue> values, bool available, bool complete,
-                                    unsigned omitted, Milliseconds period) {
+                                    unsigned omitted, Milliseconds period, std::optional<Microseconds> intervalBegin) {
+    const auto begin = intervalBegin.value_or(time);
+    if (intervalBegin &&
+        (resource != Resource::gpu || begin < Microseconds::zero() || begin >= time || time <= latest_ - retention))
+        return false;
     if (!usesGpuAdapter(resource) || device >= GpuPercentages::capacity || time < Microseconds::zero() ||
         time < latest_ - retention)
         return false;
     auto& series = deviceClients_[deviceIndex(resource, device)];
     const auto parts = series.frames.intervals();
     const auto tail = parts[1].empty() ? parts[0] : parts[1];
-    if (!tail.empty() && time < tail.back().end)
+    if (!tail.empty() && begin < tail.back().end)
         return false;
     advance(std::chrono::floor<Milliseconds>(time));
     if (!series.frames.capacity())
@@ -376,9 +381,16 @@ bool WorkloadHistory::recordClients(Resource resource, std::size_t device, Micro
     if (retained[0].size() + retained[1].size() == series.frames.capacity())
         expire(series, retained[0].front().end);
     const auto id = nextPublication();
-    const DeviceWorkFrame frame{
-        time,      time + Microseconds{1},   id,    series.nextValue, static_cast<unsigned>(count), omitted,
-        available, complete && omitted == 0, period};
+    const DeviceWorkFrame frame{std::max(begin, Microseconds{latest_ - retention}),
+                                intervalBegin ? time : time + Microseconds{1},
+                                id,
+                                series.nextValue,
+                                static_cast<unsigned>(count),
+                                omitted,
+                                available,
+                                complete && omitted == 0,
+                                intervalBegin.has_value(),
+                                period};
     if (!series.frames.append(frame))
         return false;
     std::size_t index = 0;

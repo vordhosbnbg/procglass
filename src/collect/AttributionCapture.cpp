@@ -384,7 +384,8 @@ void AttributionCapture::gpuSamples(const AttributionInput& input) {
 }
 void AttributionCapture::observeClients(Resource resource, std::size_t device, Microseconds time,
                                         std::span<const GpuClientAmount> clients, bool available, bool complete,
-                                        unsigned omitted, Milliseconds period) {
+                                        unsigned omitted, Milliseconds period,
+                                        std::optional<Microseconds> intervalBegin) {
     const auto* after = history_.at(std::chrono::floor<Milliseconds>(time));
     const auto* before = after ? history_.at(after->begin - Milliseconds{1}) : nullptr;
     if (before && before->end != after->begin)
@@ -409,7 +410,8 @@ void AttributionCapture::observeClients(Resource resource, std::size_t device, M
         }
         clientValues_.emplace_back(client.pid, subject, client.amount, client.memoryPercent);
     }
-    (void)history_.recordClients(resource, device, time, clientValues_, available, complete, omitted, period);
+    (void)history_.recordClients(resource, device, time, clientValues_, available, complete, omitted, period,
+                                 intervalBegin);
 }
 
 SubjectSlot AttributionCapture::groupIdentity(std::size_t i, unsigned depth) {

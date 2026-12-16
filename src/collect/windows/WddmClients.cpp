@@ -141,22 +141,40 @@ bool detail::Engines::append(EngineCounter reading) {
 }
 void detail::Engines::finish(const AdapterLuids& adapters, std::span<ClientList> output) {
     std::ranges::sort(current_, {}, &EngineCounter::key);
+    const auto listFor = [&](std::uint64_t luid) -> ClientList* {
+        const auto adapter = std::ranges::find(adapters, luid);
+        const auto slot = static_cast<std::size_t>(adapter - adapters.begin());
+        return luid && slot < adapters.size() && slot < output.size() ? &output[slot] : nullptr;
+    };
     auto old = previous_.begin();
-    for (const auto& sample : current_) {
+    const auto disappeared = [&] {
+        if (auto* list = listFor(old->key.luid))
+            ++list->omitted;
+        ++old;
+    };
+    for (auto& sample : current_) {
         const auto& key = sample.key;
         while (old != previous_.end() && old->key < key)
-            ++old;
-        const auto adapter = std::ranges::find(adapters, key.luid);
-        if (!key.luid || adapter == adapters.end())
+            disappeared();
+        auto* list = listFor(key.luid);
+        if (!list)
             continue;
-        auto& list = output[static_cast<std::size_t>(adapter - adapters.begin())];
-        if (old == previous_.end() || old->key != key || sample.running < old->running || sample.time <= old->time ||
-            sample.time - old->time > 20000000 || sample.running - old->running > sample.time - old->time) {
-            ++list.omitted;
+        if (old == previous_.end() || old->key != key) {
+            ++list->omitted;
             continue;
         }
-        list.add(key.process.pid, static_cast<double>(sample.running - old->running) / (sample.time - old->time));
+        const auto& prior = *old++;
+        if (sample.time <= prior.time)
+            sample.time = 0; // A stale row cannot anchor the next poll's interval.
+        if (prior.time <= 0 || sample.time <= 0 || sample.running < prior.running ||
+            sample.time - prior.time > 20000000 || sample.running - prior.running > sample.time - prior.time) {
+            ++list->omitted;
+            continue;
+        }
+        list->add(key.process.pid, static_cast<double>(sample.running - prior.running) / (sample.time - prior.time));
     }
+    while (old != previous_.end())
+        disappeared();
     current_.swap(previous_);
 }
 

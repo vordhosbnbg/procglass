@@ -204,9 +204,13 @@ int sample() {
                             client.pid == GetCurrentProcessId())
                             continue;
                         const bool gpu = resource == Resource::gpu;
-                        std::printf("slot=%zu time_ms=%lld pid=%u %s=%.5f\n", i,
-                                    static_cast<long long>(reading->begin.count() / 1000), client.pid,
-                                    gpu ? "activity" : "bytes", client.amount);
+                        if (gpu && (!reading->interval || reading->period != 1s || reading->end <= reading->begin))
+                            return 1;
+                        std::printf(
+                            "slot=%zu time_ms=%lld window_us=%lld pid=%u %s=%.5f\n", i,
+                            static_cast<long long>(reading->begin.count() / 1000),
+                            static_cast<long long>(reading->interval ? (reading->end - reading->begin).count() : 0),
+                            client.pid, gpu ? "activity" : "bytes", client.amount);
                         foundActivity |= gpu && client.amount > 0;
                         foundMemory |= !gpu && client.amount >= 256 * 1024 * 1024;
                     }

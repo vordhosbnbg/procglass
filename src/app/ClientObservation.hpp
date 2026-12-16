@@ -10,11 +10,16 @@ inline constexpr Milliseconds clientAgeLimit(Resource resource, const DeviceWork
     return Milliseconds{resource == Resource::gpu ? 2000 : 4000};
 }
 inline DeviceWorkObservation clientObservation(const WorkloadHistory& history, ContributorScope scope,
-                                               Milliseconds time) {
+                                               Milliseconds time, bool live = false) {
     auto result = history.deviceObservation(scope.resource, scope.device, time);
-    if (history.hasWindowsProcesses() && result.reading &&
-        time - result.reading->begin >= clientAgeLimit(scope.resource, *result.reading))
-        result.reading = nullptr;
+    if (history.hasWindowsProcesses() && result.reading) {
+        const auto& frame = *result.reading;
+        if (frame.interval && !live) {
+            if (time >= frame.end)
+                result.reading = nullptr;
+        } else if (time - (frame.interval ? frame.end : frame.begin) >= clientAgeLimit(scope.resource, frame))
+            result.reading = nullptr;
+    }
     return result;
 }
 } // namespace procglass
