@@ -160,8 +160,15 @@ int runGpuWorker() {
     std::fflush(stdout);
     char line[64];
     while (std::fgets(line, sizeof(line), stdin)) {
-        const auto kind = std::string_view(line).substr(0, std::string_view(line).find_first_of(" \r\n"));
-        const unsigned count = kind == "copy" ? 350 : kind == "saturate" ? 1200 : 180;
+        auto kind = std::string_view(line).substr(0, std::string_view(line).find_first_of(" \r\n"));
+        // Keep both workers inside one PM interval even when their submissions overlap.
+        const bool shorter = kind == "compute60" || kind == "copy120";
+        if (shorter)
+            kind = kind == "compute60" ? "compute" : "copy";
+        const unsigned count = shorter              ? (kind == "compute" ? 60 : 120)
+                               : kind == "copy"     ? 350
+                               : kind == "saturate" ? 1200
+                                                    : 180;
         if (!worker.burst(kind, count))
             return 3;
         std::fflush(stdout);

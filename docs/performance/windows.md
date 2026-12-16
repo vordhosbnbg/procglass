@@ -1062,7 +1062,7 @@ Device timestamp sets matched exactly. Phase 1 included an anomalous 228 µs pai
 
 ### Permission to read NVIDIA performance counters
 
-Windows 11 Pro x64 build 26200, RTX 3080 Ti at PCI `0000:03:00.0`, NVIDIA 616.64, ordinary user, 2026-12-16. The [CUPTI PM Sampling API](https://docs.nvidia.com/cupti/api/group__CUPTI__PM__SAMPLING__API.html) provides a separate way to check the device's profiling capability and access to its counter list. The [Windows diagnostic](../../tools/windowsPmSupport.cpp) initializes the profiler library and requests that list. It never enables a PM session, selects metrics, starts sampling or changes driver permissions.
+Windows 11 Pro x64 build 26200, RTX 3080 Ti at PCI `0000:03:00.0`, NVIDIA 616.64, ordinary user, 2026-12-16. The [CUPTI PM Sampling API](https://docs.nvidia.com/cupti/api/group__CUPTI__PM__SAMPLING__API.html) provides a separate way to check the device's profiling capability and access to its counter list. The [Windows diagnostic](../../tools/windowsPmSupport.cpp) initializes the profiler library and requests that list. With no arguments it never enables a PM session, selects metrics, starts sampling or changes driver permissions.
 
 The MSVC headless Debug and Release runs in 0.16.77 returned identical results. A separate call through Python's foreign function interface also reproduced the denial.
 
@@ -1083,13 +1083,44 @@ cmake --build --preset windows-msvc-headless-release --target procglass_windows_
 .\build\windows-msvc-headless\Release\procglass_windows_pm_support.exe
 ```
 
-Exit 0 requires an availability image for every enumerated CUDA device. Exit 1 indicates an unavailable device or failed counter query, including the observed permission denial. Exit 2 indicates setup or cleanup failure. No SDK files ship with ProcGlass. The [toolkit license](https://docs.nvidia.com/cuda/eula/index.html) lists CUPTI among its components. Redistribution of the exact versioned binaries and any companion libraries would require separate review.
+Without arguments, exit 0 requires an availability image for every enumerated CUDA device. Exit 1 indicates an unavailable device or failed counter query, including the observed permission denial. Exit 2 indicates setup or cleanup failure. No SDK files ship with ProcGlass. The [toolkit license](https://docs.nvidia.com/cuda/eula/index.html) lists CUPTI among its components. Redistribution of the exact versioned binaries and any companion libraries would require separate review.
 
 ### Elevated NVIDIA counter configuration
 
-2026-12-16, 0.16.80, Windows 11 Pro x64 build 26200, RTX 3080 Ti, NVIDIA 616.64, CUPTI 13.4.58. Use the [standalone target and SDK paths](#permission-to-read-nvidia-performance-counters) above. Add `--metrics` to build a host configuration from the actual availability image and check both collection scopes and the pass count. This diagnostic never reserves the device or starts sampling. It returns 1 for an unsupported or multi-pass configuration and 2 for invalid arguments.
+2026-12-16, 0.16.80, Windows 11 Pro x64 build 26200, RTX 3080 Ti, NVIDIA 616.64, CUPTI 13.4.58. Use the [standalone target and SDK paths](#permission-to-read-nvidia-performance-counters) above. Add `--metrics` to build a host configuration from the actual availability image and check both collection scopes and the pass count. The configuration check never reserves the device or starts sampling. It returns 1 for an unsupported or multi-pass configuration and 2 for invalid arguments.
 
 The ordinary MSVC headless Release probe reproduced error 35. The elevated probe read all 9,232 bytes in both Debug and Release. On GA102, CUPTI reported device scope for `sm__thread_inst_executed_pred_on_realtime.sum` and `dram__bytes.sum`, the same two metrics used in the [Linux reference](nvidia-context-counters.md#instruction-isolation). Both builds generated a 1,896-byte configuration in one pass. Neither driver permissions nor the ordinary desktop changed. Actual inclusion of unrelated graphics applications, sample boundaries and magnitude still require controlled measurements.
+
+### Timed NVIDIA counters across D3D11 workers
+
+Windows 11 Pro x64 build 26200, RTX 3080 Ti driver 616.64, 0.16.82. The standalone MSVC probe now has one explicit live mode. `--sample 0` reserves the first CUDA device for a six-second measurement with the [CUPTI PM sampling API](https://docs.nvidia.com/cupti/main/main.html#cupti-pm-sampling-api). The default and `--metrics` paths leave sampling off. Ordinary access failed with error 35. Only the diagnostic ran as administrator. The desktop has no CUDA or CUPTI imports. No driver setting changed.
+
+The [probe](../../tools/windowsPmSupport.cpp) uses the single-pass device configuration, a 100,000,000 ns GPU-time trigger, 4 MiB of hardware buffering and at most 128 decoded samples in 32 MiB. It stops before decoding, rejects overflow and incomplete decoding, then releases the counters. Each session returned 60 complete records. The first start timestamp was later than its end. Drop this record and use only its end as the baseline. Subsequent samples must have contiguous, strictly increasing endpoints. The [worker controller](../../tools/windowsPmWorkers.py) checks adapter LUID, physical node mask and three CUPTI timestamps bracketed by QPC. Both workers must start and finish inside their scheduled interval. An overlap requires intersecting worker command windows.
+
+[Raw PM and worker logs](windows-nvidia-pm-0.16.82.zip) include MSVC headless Release and Debug samplers, both with Release workers. For each sampler, 59 usable intervals spanned 99,997,722–99,997,726 ns across the two runs. Each trial issued eight repetitions of the following five conditions. Both workers were ordinary D3D11 processes independent of the sampler. Each compute action dispatched the existing shader 60 times across 2,048 × 2,048 threads. Each copy action issued 120 copies of a 16 MiB texture.
+
+| Worker A | Worker B | Thread instructions per interval, both runs | Median DRAM bytes, Release | Median DRAM bytes, Debug |
+| --- | --- | ---: | ---: | ---: |
+| Idle | Idle | 0 | 797,358,848 | 797,373,120 |
+| Compute | Idle | 45,046,824,960 | 1,810,056,768 | 1,810,054,976 |
+| Idle | Copy | 0 | 2,818,724,480 | 2,818,691,648 |
+| Compute | Copy | 45,046,824,960 | 4,130,029,248 | 4,129,905,600 |
+| Idle | Compute | 45,046,824,960 | 1,810,012,096 | 1,809,703,040 |
+
+All 80 controlled windows met the timing check. Compute produced 179 measured instructions per thread in either job, including concurrent copies. This ratio comes from the hardware reading itself. An independent instruction reference is still required. The copy payload was 2,013,265,920 bytes, while the median increase over idle was about 2.02 GB. Payload alone cannot predict off-chip reads and writes because of caching, compression and background traffic. The counts apply to the adapter. They provide no per-process engine ranking.
+
+The two earlier controls used 180 dispatches and 350 copies. Their first overlapping commands crossed the next sample boundary by about 2.7 and 32.5 ms. The verifier rejects both as ambiguous. The [replay tests](../../tests/WindowsPmWorkersTest.py) also reject missing commands, shifted timing, clock or adapter mismatches, overflow and failure to release the device.
+
+**Reproduction.** Use the [standalone SDK setup](#permission-to-read-nvidia-performance-counters) with the matching CUDA CRT 13.4.59 include directory for `cupti_activity.h`. Build both `procglass_windows_pm_support` and `procglass_windows_gpu_probe`. From the repository root, start the worker controller as an ordinary user with fresh output paths. At `ready`, run the second command from an elevated Command Prompt with the verified SDK DLLs on its path. Run replay after both commands finish.
+
+```text
+python tools/windowsPmWorkers.py build\pm.log build\workers.json
+build\windows-msvc-headless\Release\procglass_windows_pm_support.exe --sample 0 > build\pm.log
+python tools/windowsPmWorkers.py build\pm.log build\workers.json --replay
+python tests/WindowsPmWorkersTest.py
+```
+
+Use `--full` for the larger workloads or to replay the archived overrun controls. Continuous decoding, missing triggers, clock changes, wrap, contention, validated peaks, magnitude error, R-005 costs, power and redistribution review remain open. No execution or bandwidth series has been enabled in the desktop.
 
 ### Timestamped device busy windows
 
