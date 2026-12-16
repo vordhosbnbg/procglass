@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(ProcGlass VERSION 0.18.4 LANGUAGES C CXX)
+project(ProcGlass VERSION 0.18.5 LANGUAGES C CXX)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 option(PROCGLASS_BUILD_APP "Build the executable and its desktop dependencies" ON)
@@ -327,6 +327,7 @@ if(BUILD_TESTING)
 
             # Only the fake transport runs in CTest. The live lease is opt-in.
             add_executable(procglass_windows_pm_direct tools/windowsPmDirect.cpp)
+            target_include_directories(procglass_windows_pm_direct PRIVATE src)
             target_link_libraries(procglass_windows_pm_direct PRIVATE dxgi gdi32)
             configureProcGlassTarget(procglass_windows_pm_direct)
             add_test(NAME windows.pm-lease COMMAND procglass_windows_pm_direct --self-test)

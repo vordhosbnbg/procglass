@@ -1,6 +1,6 @@
 # Direct NVIDIA counters on Windows
 
-2026-12-16 · R-095 · ProcGlass 0.18.1–0.18.4 · Windows 11 Pro x64 build 26200 · one GeForce RTX 3080 Ti (GA102) at PCI `0000:03:00.0` · WDDM driver 616.64
+2026-12-16 · R-095 · ProcGlass 0.18.1–0.18.5 · Windows 11 Pro x64 build 26200 · one GeForce RTX 3080 Ti (GA102) at PCI `0000:03:00.0` · WDDM driver 616.64
 
 **The standalone Windows probe can acquire both 100 ms device counters directly, without loading CUPTI or NVPerf.** The [live results](#direct-six-second-captures) require a private, version-pinned profile prepared once from the SDK reference on this board. The [optional Windows collector](windows.md#optional-windows-nvidia-recorder), packages, permissions and one-second process engine estimates are unchanged.
 
@@ -136,9 +136,15 @@ build\pm-direct\Release\procglass_windows_pm_direct.exe --stream build\direct.bi
 
 After both exit, `python tools/windowsPmPackets.py --stream 300 build/direct` checks the raw stream and paired clocks. Rollover with a functioning reader does not exercise forced overflow. Recovery from overflow, suspend, device loss and desktop resource costs remain unqualified.
 
+## Forced overflow
+
+0.18.5 · MSVC Release with the pinned profile. The [diagnostic](../../tools/windowsPmDirect.cpp) and the [driver implementation](../../src/collect/windows/NvidiaDirectDriver.hpp) now have separate lifetimes for the program, lease, mappings and device. The ring cursor advances only after acknowledgement, independently of the size of the caller’s destination buffer.
+
+With counter access, `--overflow` left the 4,194,304-byte ring unread for 145 seconds at 29,760 bytes/s. The driver reported overflow on the first poll. No bytes were consumed. Stop, reset, unbind, detach, both resource releases and device close succeeded. A new `--stream FILE 6` run acquired 181,536 bytes. The independent Python decoder verified 61 consecutive triggers spanning exactly 6,000,000,000 GPU ns. A lost session requires a fresh baseline.
+
 ## Next decision
 
-Qualify forced overflow, sleep recovery, ordinary fallback and R-005 costs before enabling a desktop backend. The tested board and driver are the entire supported scope of this experiment.
+Qualify sleep recovery, ordinary fallback and R-005 costs before enabling a desktop backend. The tested board and driver are the entire supported scope of this experiment.
 
 ### Local evidence identifiers
 
