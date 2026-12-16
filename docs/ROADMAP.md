@@ -172,6 +172,8 @@ Establish whether the installed Windows driver can maintain two 100 ms device co
 
 **2026-12-16 · 0.18.7.** [Local desktop integration](performance/windows-nvidia-direct.md#desktop-build) passed ordinary denial, contention, toggle, isolated Vulkan reopen, 3,096 updates without reader skips and S3 with retained pins and fresh counters. The direct MSVC desktop passed 37/37 in both Debug and Release, direct MSVC headless Debug 27/27 and the CUPTI Release desktop 37/37. Standard Windows Clang desktop Debug passed 36/36, Release 37/37, MSVC package Release 37/37. The profile stays private and opt-in. See the [subsequent R-005 measurements](performance/windows-nvidia-direct.md#desktop-costs) and CI results above.
 
+**2026-12-16 · 0.18.8 · [Profile portability investigation](performance/nvidia-profile-portability.md).** Two independently timed Windows runs mapped all 80 logical SMs to the same packet IDs. Repeated structures accounted for 3,962 of the 4,084 settings on this board. A same-count substitution failed offline validation. MSVC headless Debug and Release passed 27/27 each, Clang headless Debug and Release 26/26 each, Python 60/60. Other boards and driver versions remain unqualified. The shipped monitoring paths are unchanged.
+
 **Completed group · Windows NVIDIA history (R-091 and R-092) · 2026-12-16 · 0.18.0**
 
 ### R-092 · Show precise Windows NVIDIA history with independent contributors

@@ -233,6 +233,8 @@ Timer wakes count the recorder timer. Direct profiling schedules 20 extra drain 
 
 ## Scope
 
+The [profile portability investigation](nvidia-profile-portability.md) compares Windows with Linux and maps logical SM IDs to the measured packet layout.
+
 Only the private build on this exact board, driver and Windows installation was qualified. Device removal, other hardware, driver updates and physical multi-adapter selection remain untested. This work does not change Windows process attribution, the standard desktop or release packages.
 
 ### Local evidence identifiers
