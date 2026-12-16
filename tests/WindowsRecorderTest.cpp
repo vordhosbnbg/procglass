@@ -1,5 +1,6 @@
 #include "collect/CaptureSchedule.hpp"
 #include "collect/windows/NativeHandle.hpp"
+#include "collect/windows/NetworkScan.hpp"
 #include "collect/windows/Recorder.hpp"
 
 #include <cmath>
@@ -86,6 +87,10 @@ int checkCadence(bool fast) {
     const auto oldEnd = held.end;
     const auto captureAt = heldWork.frame(heldWork.frameCount() - 1).end - 1ms;
     const auto oldId = heldWork.publicationId();
+    const auto oldNetwork = heldWork.network().intervals()[0];
+    if (windows::detail::readNetworkCounters(GetCurrentProcess()) &&
+        (oldNetwork.empty() || !oldNetwork.back().measured || oldNetwork.back().end <= oldNetwork.back().begin))
+        return 1;
     if (held.hardware.at(oldEnd - 1ms) == nullptr)
         return 1;
     recorder.setSamplingInterval(SamplingInterval{2});
@@ -101,6 +106,10 @@ int checkCadence(bool fast) {
         recorder.workloadCaptureStatus().processIntervalMs != status.processIntervalMs)
         return 1;
     const auto* oldWork = heldWork.at(captureAt);
+    if (!oldNetwork.empty() && (latestWork.network().intervals()[0].empty() ||
+                                heldWork.network().at(oldNetwork.back().begin) != &oldNetwork.back() ||
+                                latestWork.network().intervals()[0].back().end <= oldNetwork.back().end))
+        return 1;
     if (!oldWork || !findSelf(heldWork, *oldWork))
         return 1;
 

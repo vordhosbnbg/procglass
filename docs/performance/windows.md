@@ -153,6 +153,21 @@ On 2026-12-16, `windows-clang-headless-release` 0.16.30 ran `procglass_windows_n
 
 Denials include repeat observations of protected processes. Reuse skipped 11,918 and 10,905 previously denied opens respectively. The cache retries after five seconds, checks PID and creation time, drops departed processes and rejects signaled handles. It retains up to 256 handles, using one temporary handle at a time above that limit. Two sorted entry buffers plus the output buffer reserve 192 KiB for 2,048 lifetimes on x64. No rights beyond limited query and synchronization are requested. These checks cover query cost. The process counters have no adapter identity.
 
+### Windows network loopback trials
+
+On 2026-12-16, `windows-clang-headless-release` 0.16.32 ran the live Windows recorder at 100 ms on build 26200. Run `python tools/windowsNetwork.py build/windows-clang-headless-release/procglass_windows_network_probe.exe` to repeat the [80 intervals](windows-network-loopback-0.16.32.csv). The fixture creates two independent jobs with three socket workers each. The jobs alternate after each publication. On each job's turn its busiest worker alternates between sending 64 KiB to each of two peers and receiving 64 KiB from each. Each receiver validates its payload. The harness checks every endpoint's direction, the top job, its busiest worker and the job's integrated bytes in the owned publication.
+
+| Loopback | Correct job, worker and direction | Combined process charges | Physical interface received | Physical interface sent |
+| --- | ---: | ---: | ---: | ---: |
+| TCP IPv4 | 20/20 | 5 MiB | 7,406 B | 10,874 B |
+| TCP IPv6 | 20/20 | 5 MiB | 4,224 B | 2,177 B |
+| UDP IPv4 | 20/20 | 5 MiB | 12,013 B | 5,846 B |
+| UDP IPv6 | 20/20 | 5 MiB | 7,867 B | 7,277 B |
+
+Every burst began after the previous publication and finished before the next process network query. The harness compares QueryPerformanceCounter timestamps across processes and reports microseconds relative to the first warmed publication in each run. The network windows use the recorder's own millisecond clock. They lasted 88–112 ms. From the last worker completion to publication, nearest-rank p50 / p95 / p99 took 99.61 / 108.12 / 111.53 ms. The fixture starts work immediately after a publication, so most of this delay is the wait for the next deadline.
+
+Each 128 KiB loopback payload was charged to both endpoints, giving 256 KiB combined. Sockets stayed open throughout the measured intervals. The single physical interface recorded independent background traffic. None of its octets are assigned to a loopback worker. Each interval measured 152–156 process lifetimes with 98 denied and 0–6 other missing readings, so all 80 intervals are partial. Remote payload accounting, retransmissions and simultaneous traffic over two physical interfaces remain unverified. Only one physical adapter was available.
+
 ### Optional trace qualification
 
 Build `procglass_windows_trace_probe` with a Windows testing preset. It is separate from the desktop and is never installed. `--self-test` launches one local 40 ms child and one short thread. It uses a fake controller and synthetic ETW records carrying the child's real process and thread IDs. Synthetic thread trials exercise reordered events, missing and duplicate boundaries, overlapping lifetimes, TID reuse, interval cutoffs and local overflow. No arguments or an unknown option prints usage and returns 2 without starting a trace.

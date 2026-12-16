@@ -6,6 +6,7 @@
 #include "collect/windows/GpuSampler.hpp"
 #include "collect/windows/IoSampler.hpp"
 #include "collect/windows/NativeHandle.hpp"
+#include "collect/windows/NetworkScan.hpp"
 #include "collect/windows/ProcessScan.hpp"
 #include "collect/windows/WddmClients.hpp"
 
@@ -58,6 +59,7 @@ class ProcessPaths {
 };
 struct Workloads {
     ProcessScan scan{ProcessReader::snapshot};
+    NetworkScan network;
     ProcessPaths paths;
     AttributionCapture capture;
     WddmClients clients;
@@ -233,6 +235,17 @@ struct Recorder::State {
         if (usable) {
             input.exits = work->scan.exits();
             input.diskCharges = work->scan.diskCharges();
+        }
+        // The per-handle query follows the process snapshot. Keep its midpoint
+        // independent, including when both reads serve the same deadline.
+        const auto networkBegin = clock.now();
+        const auto totals =
+            work->network.read(usable ? input.processes : std::span<const ProcessObservation>{}, networkBegin.boot);
+        const auto networkEnd = clock.now();
+        const auto network = work->network.coverage();
+        if (usable && network.supported && remainedAwake(after, networkEnd)) {
+            const auto time = midpoint(networkBegin, networkEnd);
+            input.network = NetworkObservation{time.boot, time.awake, totals, network.denied, network.missing};
         }
         input.resolvedInvocations = work->paths.update(clock, work->scan.discoveries());
         input.period = period;

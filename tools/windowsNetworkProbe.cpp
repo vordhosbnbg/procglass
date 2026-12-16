@@ -1,11 +1,17 @@
 #include "collect/windows/CaptureClock.hpp"
+#include "collect/windows/IoSampler.hpp"
 #include "collect/windows/NativeHandle.hpp"
 #include "collect/windows/NetworkScan.hpp"
 #include "collect/windows/ProcessScan.hpp"
 #include "collect/windows/ProcessSnapshot.hpp"
+#include "collect/windows/Recorder.hpp"
+#include "core/WorkloadRanking.hpp"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <charconv>
+#include <cmath>
 #include <cstdio>
 #include <thread>
 
@@ -109,9 +115,119 @@ bool measure(Milliseconds period) {
     reused.report("reuse", seconds);
     return fresh.measured && reused.measured && reused.peak <= NetworkScan::handleLimit;
 }
+
+std::atomic<LONGLONG> beforeNetwork{};
+LONGLONG stamp() {
+    LARGE_INTEGER value{};
+    QueryPerformanceCounter(&value);
+    return value.QuadPart;
+}
+
+// The companion drives two independent jobs with three endpoints each. Report
+// the published history, never sample the sockets from this process.
+bool bursts(char** roles) {
+    std::array<unsigned, 8> pids{};
+    for (unsigned i = 0; i < pids.size(); ++i) {
+        const std::string_view text = roles[i];
+        const auto result = std::from_chars(text.data(), text.data() + text.size(), pids[i]);
+        if (result.ec != std::errc{} || result.ptr != text.data() + text.size() || !pids[i])
+            return false;
+    }
+    DeviceNames names;
+    IoSampler io(names);
+    TrackingSources sources;
+    for (std::size_t i = 0; i < names.interfaces.size(); ++i)
+        if (names.interfaces[i].kind == DeviceKind::interface)
+            sources.interfaces.set(i);
+    IoCounters disks, current, previous;
+    auto starting = Recorder::start(true, {}, {}, true, [](const ProcessCoverage&) { beforeNetwork = stamp(); });
+    if (!starting)
+        return false;
+    auto& recorder = **starting;
+    WorkloadHistory work;
+    CpuSnapshot snapshot;
+    HoverContributors hover;
+    WorkloadRanking ranking;
+    std::array<SubjectRef, 8> subjects;
+    Milliseconds last{-1};
+    for (unsigned step = 0; step <= 20; ++step) {
+        const NetworkFrame* window{};
+        const auto deadline = GetTickCount64() + 5000;
+        do {
+            if (GetTickCount64() > deadline || WaitForSingleObject(recorder.notification(), 1000) != WAIT_OBJECT_0 ||
+                !recorder.readLatest(snapshot, true, &work))
+                return false;
+            const auto parts = work.network().intervals();
+            const auto tail = parts[1].empty() ? parts[0] : parts[1];
+            if (!tail.empty() && work.frameCount() > 3 && tail.back().end > last)
+                window = &tail.back();
+        } while (!window);
+        const auto published = stamp();
+        const auto lowerBound = beforeNetwork.load();
+        if (lowerBound >= published || (step && window->begin != last))
+            return false;
+        last = window->end;
+        io.read(sources, disks, current);
+        if (!step) {
+            const auto& frame = work.frame(work.frameCount() - 1);
+            for (unsigned i = 0; i < pids.size(); ++i) {
+                for (const auto& sample : frame.liveSamples()) {
+                    const auto& m = work.metadata(sample.subject);
+                    if (m.process.pid == pids[i])
+                        subjects[i] = m.ref;
+                }
+                if (!work.contains(subjects[i]) || work.metadata(subjects[i].slot).lane != subjects[i / 4 * 4].slot)
+                    return false;
+            }
+            std::printf("%lld\n", published);
+        } else {
+            std::uint64_t received{}, sent{};
+            unsigned adapters{};
+            for (std::size_t i = 0; i < current.size(); ++i) {
+                if (!previous[i] && !current[i])
+                    continue;
+                if (!previous[i] || !current[i] || previous[i]->identity != current[i]->identity ||
+                    current[i]->read < previous[i]->read || current[i]->written < previous[i]->written)
+                    return false;
+                received += current[i]->read - previous[i]->read;
+                sent += current[i]->written - previous[i]->written;
+                ++adapters;
+            }
+            const auto& jobs = hover.prepareNetwork(work, *window);
+            const auto active = ((step - 1) % 2) * 4;
+            const auto job = subjects[active];
+            if (!jobs.count || jobs.ranked[0].subject != job ||
+                hover.busiestMember(job.slot) != subjects[active + 1].slot)
+                return false;
+            ranking.prepare(work, snapshot.hardware, snapshot.end, window->begin, window->end, Resource::network,
+                            primaryIoDevice, IoScope::allInterfaces);
+            if (ranking.rows().empty() || ranking.rows().front().subject != job)
+                return false;
+            std::array<NetworkCounters, 8> measured{};
+            const auto seconds = (window->end - window->begin).count() / 1000.;
+            for (auto part : work.charges(*window))
+                for (const auto& charge : part)
+                    for (unsigned i = 0; i < subjects.size(); ++i)
+                        if (charge.subject == subjects[i].slot)
+                            measured[i] = {static_cast<std::uint64_t>(std::llround(charge.received * seconds)),
+                                           static_cast<std::uint64_t>(std::llround(charge.sent * seconds))};
+            std::printf("%lld %lld %lld %lld %u %u %u %u %llu %llu %lld", lowerBound, published, window->begin.count(),
+                        window->end.count(), window->measured, window->denied, window->missing, adapters, received,
+                        sent, std::llround(ranking.rows().front().amount));
+            for (auto row : measured)
+                std::printf(" %llu %llu", row.received, row.sent);
+            std::putchar('\n');
+        }
+        std::fflush(stdout);
+        previous = current;
+    }
+    return true;
+}
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 10 && std::string_view(argv[1]) == "--bursts")
+        return bursts(argv + 2) ? 0 : 1;
     if (argc == 2 && std::string_view(argv[1]) == "--self-test")
         return selfTest() ? 0 : 1;
     if (argc == 3 && std::string_view(argv[1]) == "--measure") {
