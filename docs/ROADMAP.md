@@ -106,6 +106,8 @@ Expose 100 ms attribution in Settings and retain the economical 500 ms option. K
 
 **CPU job ties 2026-12-16 · 0.16.61** Windows selections now accumulate full-scan work in 100 ns units before converting to core-seconds. Hover restores each job’s integral count before comparing rates. The tray, tooltip and list flag equal leaders. A 499 ms replay split three equal quanta across one versus two workers. It failed before the fix and now preserves both the tie and a one-tick lead. Windows Clang Debug 36/36, Release 37/37, MSVC package 36/36 and all three Windows headless suites 26/26 each passed. Linux was unavailable.
 
+**Native tie verification 2026-12-16 · 0.16.61** [Five-minute repeats](performance/windows.md#job-ranking-after-the-cpu-tie-fix) preserved 27 and 46 job ties at 100 and 500 ms with no false leads. All 3,000 and 600 independent time and cycle pairs matched. Cycles, working sets, disk and TCP identified the controlled job and worker every time. One 100 ms write had 4,096 unexplained bytes. Both short Vulkan reopen checks passed. The full Windows test results above apply. R-087 remote, multi-adapter and older-build qualification, R-088 engine resolution and native reset and replacement, and Linux validation remain open. R-091 and R-092 remain optional.
+
 ### R-091 · Qualify 100 ms NVIDIA execution and DRAM counters on Windows
 
 **Depends on** R-073. **Area** Windows GPU counter qualification.

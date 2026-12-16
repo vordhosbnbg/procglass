@@ -368,6 +368,41 @@ An independent sum of the 100 ns counts caught a rounding error. At 500 ms the o
 
 Both recordings bracketed every pulse and retained 300,000 ms. Process delivery p50 / p95 / p99 was 9 / 18 / 20 ms at 100 ms and 12 / 20 / 22 ms at 500 ms. There were 21 and 15 partial CPU and cycle scans, 123 and 58 partial working-set and disk scans, and partial network coverage throughout. No hardware or process deadlines were missed. Every controlled dedicated-memory difference matched. After worker exit, all 2,996 and 598 surviving process frames passed the comparisons. Device busy time still used about 200 ms per observation and all 300 one-second engine observations in each trial were partial.
 
+### Job ranking after the CPU tie fix
+
+Windows 11 Pro x64 build 26200, Windows Clang headless Release 0.16.61. Repeat the [whole-process comparison](#whole-process-cpu-time-and-controlled-jobs) with the [500 ms](windows-mixed-500ms-0.16.61.csv.gz) trial first and [100 ms](windows-mixed-100ms-0.16.61.csv.gz) second. The revised ranking restores 100 ns units before summing process time for selections. Hover compares job rates at the same precision. A regression test compares one worker with three quanta against two workers with one and two quanta in a 499 ms scan. It also checks a one-tick lead.
+
+Both process CPU-time and cycle deltas matched every independent whole-process reference pair. Neither run produced a false lead on either side of a job tie. The table counts a CPU-time win only when the expected job and worker both led uniquely. Counts for the two pulse workers alone exclude their siblings and parent. At 500 ms the expected job is the one with three of the five pulses.
+
+| Check | 100 ms | 500 ms |
+| --- | ---: | ---: |
+| Pulse worker alone higher by CPU time | 2,998/3,000 | 579/600 |
+| CPU time, expected job and worker | 2,966/3,000 | 537/600 |
+| CPU time, equal job totals | 27 | 46 |
+| CPU time, other job higher | 0 | 17 |
+| CPU time, workers tied inside winning job | 7 | 0 |
+| CPU cycles, expected job and worker | 3,000/3,000 | 600/600 |
+| Working set, disk and TCP, expected job and worker per stream | 3,000/3,000 | 600/600 |
+| Exact disk bytes in both directions for both workers | 2,999/3,000 | 600/600 |
+| Exact TCP hub bytes in both directions for both jobs | 3,000/3,000 | 600/600 |
+| Expected dedicated-memory leader | 3,000/3,000 | 600/600 |
+
+At the first 100 ms deadline after warm-up, the scan from 10,016 to 10,105 ms recorded 266,240 bytes written by A. The fixture logged 262,144 bytes. The worker and direction agreed. The extra 4,096 bytes are unexplained. The process counter covers all disks and cannot identify the responsible file or device. At 500 ms, timed pulse logs and whole-process CPU time differed in direction at 194,000 and 287,500 ms. At both deadlines the independently queried CPU-time counters agreed with the recorder. Timed pulses exclude work outside the pulse. Cycle counts remain a separate measurement.
+
+All 3,000 hardware deadlines after warm-up were met in each run, as were all 3,000 and 600 process deadlines. Entries below give p50 / p95 / p99 in milliseconds. Delivery measures the delay from the scheduled deadline to the reader’s own publication. Pulse latency starts at the end of the relevant worker operation. The [report script](../../tools/windowsHistoryReport.py) also prints the observation offsets, absolute errors and machine-wide winners.
+
+| Stream | Partial at 100 / 500 ms | Delivery at 100 ms | Delivery at 500 ms | Pulse latency at 100 ms | Pulse latency at 500 ms |
+| --- | ---: | --- | --- | --- | --- |
+| CPU, RAM, disk, interface and VRAM hardware totals | 0 / 0 | 9 / 18 / 20 | 7 / 15 / 20 | — | — |
+| Process CPU time and cycles, each | 20 / 14 | 9 / 18 / 20 | 12 / 20 / 22 | 67.7 / 76.9 / 80.8 | 273.3 / 469.2 / 475.9 |
+| Working set | 93 / 43 | 9 / 18 / 20 | 12 / 20 / 22 | 167.6 / 176.9 / 179.9 | 573.1 / 581.6 / 585.6 |
+| All-disk charges | 93 / 43 | 9 / 18 / 20 | 12 / 20 / 22 | 67.7 / 76.9 / 80.8 | 273.3 / 469.2 / 475.9 |
+| All-interface charges | 3,000 / 600 | 9 / 18 / 20 | 12 / 20 / 22 | 99.3 / 108.6 / 112.5 | 304.9 / 500.8 / 507.6 |
+| Dedicated memory | 0 / 0 | 109 / 118 / 120 | 512 / 520 / 522 | 187.3 / 197.6 / 201.6 | 596.8 / 605.3 / 607.5 |
+| One-second engines | 300 / 300 | 109 / 117 / 119 | 512 / 519 / 522 | — | — |
+
+All dedicated-memory snapshots arrived one process scan late. The 1,495 and 1,496 device busy windows covered 298,704 and 298,895 ms. Their median duration was 200 ms. Each recording retained 300,000 ms of process history. All 2,997 and 598 overlapping frames agreed after exit. The [short Vulkan controls](#following-an-exited-worker-through-tray-reopen) at 32 ms passed all six checks at the restored pins of 4,761 and 4,756 ms and both adjacent scans. The full-duration reopen and R-005 costs above were measured on 0.16.59 before the tie fix.
+
 ## Device attribution
 
 R-082 source check on Windows 11 x64, 2026-12-15. The local `typeperf -q` inventory included Process V2 I/O byte rates, physical disk rates and network interface counters. None of those counters identifies both a process lifetime and a physical disk or interface. The live monitor leaves the contributor lists unavailable.
