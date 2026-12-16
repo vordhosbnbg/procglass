@@ -14,9 +14,28 @@ namespace fs = std::filesystem;
 // Each enabled physical TPC supplies two SMs and one auxiliary setup block.
 class Assembler {
   public:
-    Assembler(const topology::Layout& layout, Profile& output) : layout_(layout), output_(output) {}
+    explicit Assembler(const topology::Layout& layout) : layout_(layout) {}
 
+    bool generate(Profile& output) {
+        output_ = &output;
+        if (!build())
+            return false;
+        std::fill(output.operations.begin() + plan_.used, output.operations.end(), Setting{});
+        output.plan = plan_;
+        return output.wellFormed() && (layout_ != topology::expectedLayout || output.matchesReference());
+    }
+
+    // Stream each trusted setting past the cached array. Never follow a
+    // file-supplied offset, batch size or credit marker while validating it.
+    bool verify(const Profile& cached) {
+        cached_ = &cached;
+        return cached.wellFormed() && build() && plan_ == cached.plan &&
+               (layout_ != topology::expectedLayout || cached.matchesReference());
+    }
+
+  private:
     bool build() {
+        distributeCredits();
         sweep(0);
         credit();
         auto setup = std::span<const Setting>(seed::setup);
@@ -33,45 +52,88 @@ class Assembler {
         credit();
         phase(seed::beforeCredits);
         sweep(3);
+        plan_.install = count_;
         credit();
 
         phase(seed::beforeMetrics);
         for (Word half : {0u, 6u})
             graphics(half, [&](Word unit) { metric(seed::smBase, unit, seed::sm); });
         memory([&](Word unit) { metric(seed::dramBase, unit, seed::dram); });
+        plan_.start = count_;
         for (auto row : seed::startStop)
             phase({&row, 1});
         common(std::span(seed::common).subspan<5>());
         phase(seed::cleanup);
-        return ok_ && setup.empty() && used_ == output_.operations.size() && count_ == output_.requests.size();
+        plan_.used = used_;
+        plan_.count = count_;
+        // Independent population check on the completed program. Each active
+        // TPC contributes two metrics and a single auxiliary block.
+        const Word gpcs = std::popcount(layout_.gpcs), fbps = std::popcount(layout_.fbps);
+        Word units = layout_.smCount;
+        for (auto mask : layout_.subpartitions)
+            units += std::popcount(mask);
+        const Word blocks = 11 + 4 * gpcs + 10 * fbps + units + layout_.smCount / 2;
+        const Word expected = 66 + 4 * (1 + gpcs + fbps) + 6 * blocks + 28 * units;
+        return ok_ && setup.empty() && used_ == expected;
     }
 
-  private:
+    // A credit allocation is a capacity budget. Reserve the proportional
+    // whole share of each memory group, then distribute the balance across
+    // active GPCs by SM count using largest remainders (physical ID breaks ties).
+    void distributeCredits() {
+        constexpr Word budget = requiredCredits;
+        Word units = layout_.smCount;
+        for (auto mask : layout_.subpartitions)
+            units += std::popcount(mask);
+        Word remaining = budget;
+        for (Word i = 0; i < plan_.memory.size(); ++i) {
+            plan_.memory[i] = budget * std::popcount(layout_.subpartitions[i]) / units;
+            remaining -= plan_.memory[i];
+        }
+        const auto graphicsBudget = remaining;
+        std::array<Word, topology::maxGpcs> remainder{};
+        for (Word i = 0; i < plan_.graphics.size(); ++i) {
+            const Word share = graphicsBudget * topology::smsPerTpc * std::popcount(layout_.tpcs[i]);
+            plan_.graphics[i] = share / layout_.smCount;
+            remainder[i] = share % layout_.smCount;
+            remaining -= plan_.graphics[i];
+        }
+        for (; remaining; --remaining) {
+            auto winner = std::ranges::max_element(remainder);
+            ++plan_.graphics[winner - remainder.begin()];
+            *winner = 0;
+        }
+    }
+
     void credit() {
-        if (count_ == output_.requests.size()) {
+        if (count_ == plan_.requests.size()) {
             ok_ = false;
             return;
         }
-        output_.requests[count_++] = {};
+        plan_.requests[count_++] = {};
     }
 
     // Start a fresh request at every phase, every 1,024-operation page
     // within that phase and after 124 entries in a single request.
     void append(Setting row, Word block = 0) {
-        if (!ok_ || used_ == output_.operations.size()) {
+        if (!ok_ || used_ == Profile::capacity) {
             ok_ = false;
             return;
         }
-        if (position_ % 1024 == 0 || output_.requests[count_ - 1].count == 124) {
-            if (count_ == output_.requests.size()) {
+        if (position_ % 1024 == 0 || plan_.requests[count_ - 1].count == 124) {
+            if (count_ == plan_.requests.size()) {
                 ok_ = false;
                 return;
             }
-            output_.requests[count_++] = {used_, 0};
+            plan_.requests[count_++] = {used_, 0};
         }
         row.offset += block * 512;
-        output_.operations[used_++] = row;
-        ++output_.requests[count_ - 1].count;
+        if (cached_)
+            ok_ = cached_->operations[used_] == row;
+        else
+            output_->operations[used_] = row;
+        ++used_;
+        ++plan_.requests[count_ - 1].count;
         ++position_;
     }
     void phase(std::span<const Setting> rows) {
@@ -84,9 +146,11 @@ class Assembler {
         const auto row = seed::group[index];
         append(row, seed::groupBases[0]);
         for (Word i = 0; i < topology::maxFbps; ++i)
-            append(row, seed::groupBases[1] + i);
+            if (layout_.fbps & (1u << i))
+                append(row, seed::groupBases[1] + i);
         for (Word i = 0; i < topology::maxGpcs; ++i)
-            append(row, seed::groupBases[2] + i);
+            if (layout_.gpcs & (1u << i))
+                append(row, seed::groupBases[2] + i);
     }
     void graphics(Word shift, auto visit) const {
         for (Word g = 0; g < layout_.tpcs.size(); ++g)
@@ -106,8 +170,14 @@ class Assembler {
             for (auto row : rows)
                 append(row, id);
         };
-        const auto sm = [&](Word unit) { block(seed::smBase + unit); };
-        const auto dram = [&](Word unit) { block(seed::dramBase + unit); };
+        const auto sm = [&](Word unit) {
+            if (layout_.gpcs & (1u << (unit / 32)))
+                block(seed::smBase + unit);
+        };
+        const auto dram = [&](Word unit) {
+            if (layout_.fbps & (1u << (unit / 32)))
+                block(seed::dramBase + unit);
+        };
         for (Word lane : {0u, 1u})
             for (Word g = 0; g < topology::maxGpcs; ++g)
                 sm(g * 32 + lane);
@@ -141,7 +211,9 @@ class Assembler {
     }
 
     const topology::Layout& layout_;
-    Profile& output_;
+    Profile* output_{};
+    const Profile* cached_{};
+    Schedule plan_{};
     Word used_{}, count_{}, position_{};
     bool ok_{true};
 };
@@ -150,10 +222,10 @@ class Assembler {
 // and layout, never to a transient LUID. The session checks both again on every open.
 constexpr DWORD cacheLimit = 64 * 1024;
 static_assert(std::has_unique_object_representations_v<Profile> && std::is_trivially_copyable_v<Profile> &&
-              sizeof(Profile) == 49488 && std::has_unique_object_representations_v<topology::Layout>);
+              sizeof(Profile) < cacheLimit - 4096 && std::has_unique_object_representations_v<topology::Layout>);
 
 std::string cacheKey(const Target& target) {
-    std::string key("ProcGlass/GA102/v2/");
+    std::string key("ProcGlass/GA102/v3/");
     // Serialize the fields individually so that neither ABI padding nor a
     // transient OS identifier participates in the key.
     const auto add = [&](const auto& value) {
@@ -224,16 +296,19 @@ bool restore(const Target& target, const fs::path& path, Profile& result) {
     if (plain.cbData != sizeof(result))
         return false;
     std::memcpy(&result, plain.pbData, sizeof(result));
-    return result.approved();
+    return Assembler(target.layout).verify(result);
 }
 } // namespace
 
 bool compatible(const Target& target) {
+    Word partitions{};
+    for (auto mask : target.layout.subpartitions)
+        partitions += std::popcount(mask);
     return target.driver && target.device && target.uuid.back() == 0 &&
            std::string_view(target.uuid.data()).starts_with("GPU-") && target.bios.front() && target.bios.back() == 0 &&
-           target.architecture == 0x170 && target.implementation == 2 && target.smMHz && target.memoryMHz &&
-           target.cores == target.layout.smCount * 128 && target.busWidth == 384 &&
-           target.layout == topology::expectedLayout;
+           topology::supportedChip(target.architecture, target.implementation) && target.smMHz && target.memoryMHz &&
+           topology::valid(target.layout) && target.cores == target.layout.smCount * 128 &&
+           target.busWidth == 32 * partitions;
 }
 
 bool identify(Device& device, std::uint64_t luid, std::string_view adapterId, Target& target) {
@@ -251,14 +326,9 @@ bool identify(Device& device, std::uint64_t luid, std::string_view adapterId, Ta
                      pci.FunctionNumber};
     if (!readManagement(candidate) || !adapterId.starts_with("nvml:") || adapterId.substr(5) != candidate.uuid.data())
         return false;
-    // NV2080_CTRL_CMD_MC_GET_ARCH_INFO. Ampere includes incompatible
-    // implementations. Identify the chip before any layout-specific requests.
-    auto chip = topology::query(0x20801701, 16);
-    if (!topology::read(device, chip) || chip.payload[0] != 0x170 || chip.payload[1] != 2)
-        return false;
-    candidate.architecture = chip.payload[0];
-    candidate.implementation = chip.payload[1];
-    if (!topology::discover(device, candidate.layout) || !compatible(candidate))
+    if (!topology::readChip(device, candidate.architecture, candidate.implementation) ||
+        !topology::supportedChip(candidate.architecture, candidate.implementation) ||
+        !topology::discover(device, candidate.layout) || !compatible(candidate))
         return false;
     target = candidate;
     return true;
@@ -269,13 +339,13 @@ ProfileSource resolveProfile(const Target& target, const fs::path& path, Profile
         return ProfileSource::rejected;
     if (!path.empty() && restore(target, path, result))
         return ProfileSource::cached;
-    if (!Assembler(target.layout, result).build() || !result.approved())
+    if (!Assembler(target.layout).generate(result))
         return ProfileSource::rejected;
     return ProfileSource::generated;
 }
 
 bool saveProfile(const Target& target, const fs::path& path, const Profile& profile) {
-    if (path.empty() || !compatible(target) || !profile.approved())
+    if (path.empty() || !compatible(target) || !Assembler(target.layout).verify(profile))
         return false;
     auto key = cacheKey(target);
     DATA_BLOB entropy{static_cast<DWORD>(key.size()), reinterpret_cast<BYTE*>(key.data())};

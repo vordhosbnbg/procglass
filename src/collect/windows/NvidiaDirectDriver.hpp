@@ -27,6 +27,7 @@ constexpr Word create = 0x01000165, destroy = 0x01000166, control = 0x0500002b;
 constexpr Word reserveSm = 0xb0cc0103, reserveHw = 0xb0cc0101, bindPm = 0xb0cc0107;
 constexpr Word releaseSm = 0xb0cc0104, releaseHw = 0xb0cc0102, unbindPm = 0xb0cc0108;
 constexpr Word getCredits = 0xb0cc010d;
+constexpr Word requiredCredits = 256;
 constexpr Word profilerClass = 0xb2cc;
 constexpr Word deviceClient = 0xff020010; // Device-scoped selector observed on 616.64.
 constexpr Word headerBytes = 12 * sizeof(Word);
@@ -400,16 +401,58 @@ struct Batch {
 #include "WindowsCounterProfile.inc"
 // Two optional batches rejected by the reference driver are absent.
 static_assert(std::size(settings) == 4084 && std::size(batches) == 60);
-constexpr size_t startIndex = 53, stopIndex = 55, resetIndex = 57;
+constexpr size_t startIndex = 53;
+
+struct Schedule {
+    // At most 84 SMs and 12 memory sources. Keep resets distinct from the
+    // final credit installation, whose index depends on the setup length.
+    std::array<Batch, 64> requests{};
+    std::array<Word, 7> graphics{};
+    std::array<Word, 6> memory{};
+    Word count{}, used{}, start{}, install{};
+    bool operator==(const Schedule&) const = default;
+};
 
 struct Profile {
-    std::array<Setting, std::size(settings)> operations{};
-    std::array<Batch, std::size(batches)> requests{};
+    // Two more TPCs than the reference, each with 2 x 34 metric settings
+    // and six auxiliary operations. No growth after discovery.
+    static constexpr Word capacity = 4232;
+    std::array<Setting, capacity> operations{};
+    Schedule plan{};
 
-    // The independently pinned build-time reference is the authority even for a
-    // locally encrypted cache. Never trust a checksum supplied by the file.
-    bool approved() const {
-        return std::ranges::equal(operations, settings) && std::ranges::equal(requests, batches);
+    bool wellFormed() const {
+        if (!plan.start || plan.count > plan.requests.size() || plan.start >= plan.count ||
+            plan.count - plan.start < 6 || !plan.install || plan.install >= plan.start || plan.used > operations.size())
+            return false;
+        Word next{}, markers{};
+        std::uint64_t credits{};
+        for (auto amount : plan.graphics)
+            credits += amount;
+        for (auto amount : plan.memory)
+            credits += amount;
+        if (credits != requiredCredits)
+            return false;
+        for (Word i = 0; i < plan.count; ++i) {
+            const auto [first, count] = plan.requests[i];
+            if (!count) {
+                ++markers;
+                if (first || i > plan.install || (i == plan.install && markers != 3))
+                    return false;
+            } else {
+                if (i == plan.install || first != next || count > 124 ||
+                    (i >= plan.start && i < plan.start + 4 && count != 1))
+                    return false;
+                next += count;
+            }
+        }
+        return markers == 3 && next == plan.used;
+    }
+    bool matchesReference() const {
+        return plan.used == std::size(settings) && plan.count == std::size(batches) && plan.start == startIndex &&
+               plan.install == 29 && std::ranges::equal(std::span(operations).first(plan.used), settings) &&
+               std::ranges::equal(std::span(plan.requests).first(plan.count), batches) &&
+               plan.graphics == std::array{28u, 28u, 34u, 34u, 34u, 34u, 34u} &&
+               plan.memory == std::array{5u, 5u, 5u, 5u, 5u, 5u};
     }
 };
 
@@ -441,31 +484,36 @@ inline bool matchesCard() {
 // Only the pinned, two-metric, single-pass program. No user-supplied
 // operations. The driver's PM reservation and all-or-none validation apply.
 inline bool configureBatch(Stream& stream, size_t index, const Profile* profile) {
-    const auto [first, count] = profile ? profile->requests[index] : batches[index];
+    const auto [first, count] = profile ? profile->plan.requests[index] : batches[index];
     if (count == 0) {
         Request credits{
             .bytes = 324, .operation = control, .fields = {deviceClient, stream.profiler(), 0xb0cc010e, 256}};
         auto& payload = credits.payload;
         Word n = 0;
         auto add = [&](Word kind, Word id, Word amount) { payload[++n] = kind | (id << 8) | (amount << 16); };
-        if (index == 29) {
+        const bool install = index == (profile ? profile->plan.install : 29);
+        constexpr std::array referenceGraphics{28u, 28u, 34u, 34u, 34u, 34u, 34u};
+        constexpr std::array referenceMemory{5u, 5u, 5u, 5u, 5u, 5u};
+        const auto group = [&](Word kind, const auto& amounts) {
+            for (Word i = 0; i < amounts.size(); ++i)
+                if (amounts[i])
+                    add(kind, i, install ? amounts[i] : 0);
+        };
+        const auto& memory = profile ? profile->plan.memory : referenceMemory;
+        const auto& graphics = profile ? profile->plan.graphics : referenceGraphics;
+        if (install) {
             add(3, 0, 0);
-            for (Word i = 0; i < 6; ++i)
-                add(1, i, 5);
-            for (Word i = 0; i < 7; ++i)
-                add(2, i, i < 2 ? 28 : 34);
-        } else if (index == 1 || index == 26) {
-            for (Word i = 0; i < 7; ++i)
-                add(2, i, 0);
-            for (Word i = 0; i < 6; ++i)
-                add(1, i, 0);
+            group(1, memory);
+            group(2, graphics);
+        } else {
+            group(2, graphics);
+            group(1, memory);
             add(3, 0, 0);
-        } else
-            return false;
+        }
         payload[0] = n << 8;
         return stream.exchange(credits) && !(payload[0] & 0xff0000u);
     }
-    if (count > 124 || first + count > std::size(settings))
+    if (count > 124 || first + count > (profile ? profile->plan.used : std::size(settings)))
         return false;
     Request batch{.bytes = 4048, .operation = control, .fields = {deviceClient, stream.profiler(), 0xb0cc010a, 3980}};
     batch.payload[0] = count;
@@ -496,10 +544,10 @@ class Program {
         reset();
     }
     bool prepare() {
-        if (profile_ && !profile_->approved())
+        if (profile_ && !profile_->wellFormed())
             return false;
         configured_ = true;
-        for (size_t i = 0; i < startIndex; ++i)
+        for (size_t i = 0; i < startAt(); ++i)
             if (!apply(i))
                 return false;
         return true;
@@ -508,25 +556,28 @@ class Program {
         if (!configured_)
             return false;
         armed_ = true;
-        return apply(startIndex) && apply(startIndex + 1);
+        return apply(startAt()) && apply(startAt() + 1);
     }
     bool stop() {
         if (!std::exchange(armed_, false))
             return true;
-        bool ok = apply(stopIndex);
+        bool ok = apply(startAt() + 2);
         Sleep(1);
-        ok &= apply(stopIndex + 1);
+        ok &= apply(startAt() + 3);
         return ok;
     }
     bool reset() {
         bool ok = stop();
         if (std::exchange(configured_, false))
-            for (size_t i = resetIndex; i < std::size(batches); ++i)
+            for (size_t i = startAt() + 4; i < (profile_ ? profile_->plan.count : std::size(batches)); ++i)
                 ok &= apply(i);
         return ok;
     }
 
   private:
+    size_t startAt() const {
+        return profile_ ? profile_->plan.start : startIndex;
+    }
     bool apply(size_t index) {
         return configureBatch(stream_, index, profile_);
     }
@@ -562,7 +613,7 @@ template <class Transport> class Lease {
             return false;
         if (!(bound_ = command(bindPm)))
             return false;
-        return command(getCredits, 4, &credits_) && credits_ == 256;
+        return command(getCredits, 4, &credits_) && credits_ >= requiredCredits && credits_ <= UINT16_MAX;
     }
     Word credits() const {
         return credits_;

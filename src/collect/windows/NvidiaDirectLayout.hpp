@@ -4,8 +4,8 @@
 #include <bit>
 
 namespace procglass::windows::detail::direct::topology {
-// NV2080 GET controls and inline parameter sizes from ctrl2080gr.h and
-// ctrl2080fb.h. The WDDM subdevice selector is specific to this driver.
+// NV2080 GET controls and inline parameter sizes from ctrl2080mc.h,
+// ctrl2080gr.h and ctrl2080fb.h. The WDDM envelope must be compatible.
 constexpr Word subdevice = 0xff030000;
 constexpr Word grInfo = 0x20801228, gpcMask = 0x2080122a, tpcMask = 0x2080122b, smMap = 0x2080120f;
 constexpr Word fbInfo = 0x20801303, fbLayout = 0x20801346;
@@ -34,6 +34,20 @@ template <class Transport> bool read(Transport& device, Query& q) {
            q.fields == fields; // Also checks the RM result in fields[4].
 }
 
+// Only this implementation has a reviewed template and packet format.
+constexpr Word ampere = 0x170, ga102Implementation = 2;
+inline bool supportedChip(Word architecture, Word implementation) {
+    return architecture == ampere && implementation == ga102Implementation;
+}
+template <class Transport> bool readChip(Transport& device, Word& architecture, Word& implementation) {
+    auto chip = query(0x20801701, 16); // NV2080_CTRL_CMD_MC_GET_ARCH_INFO
+    if (!read(device, chip))
+        return false;
+    architecture = chip.payload[0];
+    implementation = chip.payload[1];
+    return true;
+}
+
 template <class Transport, size_t N> bool info(Transport& device, Query& q, const std::array<Word, N>& keys) {
     q.payload[0] = static_cast<Word>(N);
     for (size_t i = 0; i < N; ++i)
@@ -47,17 +61,19 @@ template <class Transport, size_t N> bool info(Transport& device, Query& q, cons
 }
 
 template <class Transport> bool graphics(Transport& device, Layout& layout) {
-    // Limit interpretation to the observed GA102 geometry with all GPCs present.
+    // The template fixes the chip geometry. Fused-off groups have no requests.
     auto gr = query(grInfo, 528);
     if (!info(device, gr, std::array{0x14u, 0x17u, 0x20u}) || gr.payload[2] != maxGpcs || gr.payload[4] != maxTpcs ||
         gr.payload[6] != smsPerTpc)
         return false;
     auto gpc = query(gpcMask, 24);
-    if (!read(device, gpc) || gpc.payload[4] != (1u << maxGpcs) - 1)
+    if (!read(device, gpc) || !gpc.payload[4] || gpc.payload[4] >= (1u << maxGpcs))
         return false;
     layout.gpcs = gpc.payload[4];
     Word count{};
     for (Word i = 0; i < maxGpcs; ++i) {
+        if (!(layout.gpcs & (1u << i)))
+            continue;
         auto tpc = query(tpcMask, 24);
         tpc.payload[4] = i;
         if (!read(device, tpc) || tpc.payload[4] != i || !tpc.payload[5] || tpc.payload[5] >= (1u << maxTpcs))
@@ -69,61 +85,78 @@ template <class Transport> bool graphics(Transport& device, Layout& layout) {
     if (!read(device, map) || map.payload[1024] != count)
         return false;
     layout.smCount = count;
-    // The returned TPC number is an ordinal among the enabled bits of this GPC.
-    std::array<Word, maxGpcs> seen{};
-    for (Word i = 0; i < count; ++i) {
-        const Word group = map.payload[2 * i], ordinal = map.payload[2 * i + 1];
-        if (group >= maxGpcs || ordinal >= static_cast<Word>(std::popcount(layout.tpcs[group])))
-            return false;
-        layout.mapping[i] = {group, ordinal};
-        if (i % 2 == 0) {
-            if (seen[group] & (1u << ordinal))
-                return false;
-            seen[group] |= 1u << ordinal;
-        } else if (layout.mapping[i] != layout.mapping[i - 1])
-            return false;
-    }
+    for (Word i = 0; i < count; ++i)
+        layout.mapping[i] = {map.payload[2 * i], map.payload[2 * i + 1]};
     return true;
 }
 
 template <class Transport> bool memory(Transport& device, Layout& layout) {
     auto fb = query(fbInfo, 1028);
-    if (!info(device, fb, std::array{0x19u, 0x1au, 4u, 0x14u}) || fb.payload[2] != maxFbps ||
-        fb.payload[4] != (1u << maxFbps) - 1 || fb.payload[6] != maxFbps || fb.payload[8] != fb.payload[4])
+    if (!info(device, fb, std::array{0x19u, 0x1au, 4u, 0x14u}) || !fb.payload[4] || fb.payload[4] >= (1u << maxFbps) ||
+        fb.payload[8] != fb.payload[4] || fb.payload[2] != static_cast<Word>(std::popcount(fb.payload[4])) ||
+        fb.payload[6] != fb.payload[2])
         return false;
     layout.fbps = fb.payload[4];
-    // FB_GET_FS_INFO has a separate status in every 32-byte query. A successful
-    // escape and RM status alone do not guarantee that any data was returned.
+    // The FS_INFO table has status per row. Its dense row order must
+    // preserve the physical (possibly sparse) FBP IDs sent in each request.
     auto fs = query(fbLayout, 3848);
-    constexpr Word entries = maxFbps * 2;
-    fs.payload[0] = entries;
-    for (Word i = 0; i < entries; ++i) {
-        auto* row = &fs.payload[2 + 8 * i];
-        row[0] = i % 2 ? subpartitionQuery : fbpaQuery;
-        row[2] = i / 2;
+    Word entries{};
+    std::array<Word, maxFbps * 2> groups{};
+    for (Word group = 0; group < maxFbps; ++group) {
+        if (!(layout.fbps & (1u << group)))
+            continue;
+        for (auto type : {fbpaQuery, subpartitionQuery}) {
+            auto* row = &fs.payload[2 + 8 * entries];
+            row[0] = type;
+            row[2] = group;
+            groups[entries++] = group;
+        }
     }
+    fs.payload[0] = entries;
     if (!read(device, fs) || fs.payload[0] != entries)
         return false;
     for (Word i = 0; i < entries; ++i) {
         const auto* row = &fs.payload[2 + 8 * i];
-        if (row[0] != (i % 2 ? subpartitionQuery : fbpaQuery) || row[1] || row[2] != i / 2)
+        if (row[0] != (i % 2 ? subpartitionQuery : fbpaQuery) || row[1] || row[2] != groups[i])
             return false;
-        if (i % 2) {
-            if (!row[3] || row[3] > 3)
-                return false;
-            layout.subpartitions[i / 2] = row[3];
-        } else {
-            if (row[3] != 1)
-                return false;
-            layout.fbpas[i / 2] = row[3];
-        }
+        (i % 2 ? layout.subpartitions : layout.fbpas)[groups[i]] = row[3];
+    }
+    return true;
+}
+
+inline bool valid(const Layout& layout) {
+    if (!layout.gpcs || layout.gpcs >= (1u << maxGpcs) || !layout.fbps || layout.fbps >= (1u << maxFbps))
+        return false;
+    Word count{};
+    for (Word g = 0; g < maxGpcs; ++g) {
+        const Word mask = layout.tpcs[g];
+        if (mask >= (1u << maxTpcs) || bool(mask) != bool(layout.gpcs & (1u << g)))
+            return false;
+        count += static_cast<Word>(std::popcount(mask)) * smsPerTpc;
+    }
+    if (layout.smCount != count)
+        return false;
+    // Each logical pair must occupy a distinct ordinal among the enabled
+    // TPCs of its own GPC. Counts alone cannot validate a route table.
+    std::array<Word, maxGpcs> seen{};
+    for (Word i = 0; i < count; i += smsPerTpc) {
+        const auto [group, ordinal] = layout.mapping[i];
+        if (group >= maxGpcs || ordinal >= static_cast<Word>(std::popcount(layout.tpcs[group])) ||
+            layout.mapping[i] != layout.mapping[i + 1] || (seen[group] & (1u << ordinal)))
+            return false;
+        seen[group] |= 1u << ordinal;
+    }
+    for (Word g = 0; g < maxFbps; ++g) {
+        const bool active = layout.fbps & (1u << g);
+        if (layout.fbpas[g] != Word(active) || layout.subpartitions[g] > 3 || bool(layout.subpartitions[g]) != active)
+            return false;
     }
     return true;
 }
 
 template <class Transport> bool discover(Transport& device, Layout& result) {
     Layout layout{};
-    if (!graphics(device, layout) || !memory(device, layout))
+    if (!graphics(device, layout) || !memory(device, layout) || !valid(layout))
         return false;
     result = layout;
     return true;

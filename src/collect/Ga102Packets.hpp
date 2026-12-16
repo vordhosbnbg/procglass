@@ -3,12 +3,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 
 namespace procglass::ga102 {
 using std::uint32_t;
 using std::uint64_t;
-// One validated GA102 configuration, 80 SMs and 12 memory partitions.
-// Windows uses 93 packets. Linux also requires one reference packet.
+// Each enabled SM and memory partition contributes a packet. The static
+// Windows and Linux recordings have 80 SMs and 12 partitions.
 // Arrival order can vary within a trigger.
 using Packet = std::array<uint32_t, 8>;
 struct Reading {
@@ -30,9 +31,16 @@ constexpr auto expectedIds = [] {
     }
     return mask;
 }();
-template <std::size_t N>
-    requires(N == 93 || N == 94)
-inline std::optional<Reading> decode(const std::array<Packet, N>& record) {
+struct Sources {
+    std::array<uint64_t, 4> ids{};
+    unsigned partitions{};
+    unsigned packets{}; // Includes the timestamp.
+};
+constexpr Sources referenceSources{expectedIds, 4095, 93};
+
+inline std::optional<Reading> decode(std::span<const Packet> record, const Sources& expected, bool reference = false) {
+    if (!expected.partitions || record.size() != expected.packets + unsigned(reference))
+        return {};
     std::array<uint64_t, 4> seen{};
     Reading result{};
     unsigned partitions = 0;
@@ -85,10 +93,17 @@ inline std::optional<Reading> decode(const std::array<Packet, N>& record) {
         mask |= bit;
         result.instructions += uint64_t(p[2]) * 128;
     }
-    if (partitions != 4095 || !hadTime || hadReference != (N == 94) || !result.endNs || seen != expectedIds)
+    if (partitions != expected.partitions || !hadTime || hadReference != reference || !result.endNs ||
+        seen != expected.ids)
         return {};
     result.sequence = seq;
     return result;
 }
 
+// Retain the original fixed-layout contract for Linux and static replay.
+template <std::size_t N>
+    requires(N == 93 || N == 94)
+inline std::optional<Reading> decode(const std::array<Packet, N>& record) {
+    return decode(record, referenceSources, N == 94);
+}
 } // namespace procglass::ga102

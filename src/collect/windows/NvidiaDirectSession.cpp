@@ -75,11 +75,13 @@ bool runNvidiaSession(const CaptureClock& clock, PmAdapter adapter,
         return false;
     bool pending = source == direct::ProfileSource::generated && !profileCache.empty();
     direct::Program program(stream, &profile);
+    const auto sources = target.sources();
     const NvidiaPm::Rates rates{target.executionRate(), target.bandwidthRate()};
 #else
     if (!adapter.luid || !direct::matchesCard() || !device.open(adapter.luid))
         return false;
     direct::Program program(stream);
+    constexpr auto sources = ga102::referenceSources;
     constexpr auto rates = NvidiaPm::reference;
 #endif
     if (!lease.acquire(false, &stream) || !calibration.open(device.adapter()) || !program.prepare() || !publish({}))
@@ -88,11 +90,11 @@ bool runNvidiaSession(const CaptureClock& clock, PmAdapter adapter,
     const auto first = calibration.read();
     if (!first)
         return false;
-    DirectDecoder decoder(clock.now(), *first, rates);
+    DirectDecoder decoder(clock.now(), *first, rates, sources);
     if (!program.start())
         return false;
     static_assert(sizeof(DirectDecoder::Record) == direct::triggerBytes);
-    std::array<unsigned char, 4 * direct::triggerBytes> bytes;
+    std::array<unsigned char, 4 * DirectDecoder::maxPackets * sizeof(ga102::Packet)> bytes;
     // Keep clock pairs within one trigger period even with timer jitter.
     // The second poll normally follows a boundary by about 15 ms.
     auto next = steady_clock::now() + 65ms;

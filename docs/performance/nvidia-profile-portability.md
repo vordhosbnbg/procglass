@@ -2,7 +2,7 @@
 
 2026-12-16 · Follow-up to [R-095](../ROADMAP.md#r-095--investigate-direct-windows-nvidia-counters-without-cupti) · Windows 11 Pro x64 build 26200, RTX 3080 Ti (GA102), driver 616.64
 
-**We can regenerate the approved Windows configuration byte for byte from the measured layout and a compact private template. Portability to other boards remains unproven.** Neither a matching product name nor the right number of cores establishes which counter units are present. The [generated desktop](#adapter-discovery-and-driver-changes) now discovers the target. Historical results below identify the checks in each version. These experiments used the [qualified Windows program](windows-nvidia-direct.md#desktop-build) and did not program an unknown GPU.
+**We can regenerate the approved Windows configuration byte for byte from the measured layout and a compact private template. Portability to other boards remains unproven.** Neither a matching product name nor the right number of cores establishes which counter units are present. The [generated desktop](#profiles-for-variable-ga102-layouts) now discovers the target and adapts to other GA102 layouts. Historical results below identify the checks in each version. These experiments used the [qualified Windows program](windows-nvidia-direct.md#desktop-build) and did not program an unknown GPU.
 
 ## What Linux already solved
 
@@ -243,8 +243,42 @@ The [probe](../../src/collect/windows/NvidiaDirectProfile.cpp) checks the NVML a
 
 The first increment retained the original layout check. The focused MSVC Release test verified that simulated changes of driver, UUID, board, PCI location, video BIOS and clocks cause fresh generation. The original static profile and raw capture diagnostic keep their exact identity checks. One tested Windows private transport remains available. A different driver must accept its request and reply formats. A successful discovery alone cannot establish compatibility.
 
+## Profiles for variable GA102 layouts
+
+0.18.16 · The private generated desktop now uses the original layout as a regression fixture. It can generate profiles for other GA102 boards and try other driver versions. **Only the original RTX 3080 Ti on 616.64 has live evidence.** The new layouts and driver changes below are synthetic.
+
+### Read-only check on a new machine
+
+The [layout diagnostic](../../tools/windowsPmLayout.cpp) needs the Windows SDK and x64 MSVC. It requires no template, profiling lease, CUDA toolkit or elevation. In a configured MSVC build, run the following commands. Replace the build directory as appropriate and substitute the DXGI index printed by the first command for `0`.
+
+```powershell
+cmake --build build/windows-msvc-generated --config Release --target procglass_windows_pm_layout
+.\build\windows-msvc-generated\Release\procglass_windows_pm_layout.exe --list
+.\build\windows-msvc-generated\Release\procglass_windows_pm_layout.exe --read 0
+```
+
+The list includes the device ID, driver version encoded by DXGI, architecture, implementation, layout read status and SM count. `layout=1` means the diagnostic could read a consistent GA102 layout. It does not check profiling permission or counter accuracy. The JSON reader accepts an omitted index when exactly one matching layout is present. No UUID or counter settings are printed. The earlier offline Python comparison still expects the original reference.
+
+### How the program changes
+
+* [Discovery](../../src/collect/windows/NvidiaDirectLayout.hpp) uses NVIDIA's [GPC and TPC masks](https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/main/src/common/sdk/nvidia/inc/ctrl/ctrl2080/ctrl2080gr.h) and [framebuffer queries](https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/main/src/common/sdk/nvidia/inc/ctrl/ctrl2080/ctrl2080fb.h) to retain physical group IDs, including holes. Each enabled TPC must have two distinct logical SMs paired on the same route. Each enabled memory group must have one controller and one or two active subpartitions. Cross-check NVML core and bus counts at 128 cores per SM and 32 bits per subpartition.
+* The [assembler](../../src/collect/windows/NvidiaDirectProfile.cpp) visits active units in the template's phase order. It recalculates request boundaries, start, stop and cleanup indices. The fixed arrays allow 4,232 settings and 64 requests. A separate count check covers the fixed phases, group sweeps, setup and reset blocks, and metric operations. A cache hit must match every operation computed from the trusted template and live masks, plus every batch and credit assignment. The reference layout additionally requires the full original program. The new cache format still fits within 64 KiB.
+* The [driver](../../src/collect/windows/NvidiaDirectDriver.hpp) requires at least 256 stream credits. Give active memory groups their proportional whole shares based on packet count. Apportion the rest among graphics groups by SM count using largest remainders. This policy reproduces the measured distribution on the original card. Its behavior on other configurations needs hardware validation.
+* The [decoder](../../src/collect/windows/NvidiaDirectRecords.hpp) expects the exact active packet IDs and one time packet per trigger, up to 97 packets. It retains a split record across reads. The existing sequence, 100 ms timing, calibration and range checks still apply. Only a complete interval can activate counters and allow a cache write. Linux and the original static program retain their fixed packet contracts.
+
+### Focused checks
+
+Windows 11 x64 build 26200, MSVC Release. Four CTests passed for hardware counters, lease cleanup, layout discovery and profiles. The ordinary read-only list identified one GA102 with 80 SMs. The [short live probe](../../tests/WindowsPmProfileTest.cpp) on driver 616.64 published intervals in two independent recorders on the selected named adapter and reused the same temporary encrypted cache. The existing Linux 94-packet test passed using Windows Clang and the stub collector. Native Linux, other GPUs, other drivers, long runs and sleep were not exercised.
+
+| Input | Observation |
+| --- | --- |
+| Original layout | All 4,084 settings, 60 requests, 93 packets and credit assignments matched the reference |
+| Same SM count with one moved TPC | 74 settings changed and the previous profile was rejected |
+| 84 SMs and 12 memory sources | 4,232 settings and 97 packets fit the fixed bounds |
+| 72 SMs and nine memory sources | 82 packets, a shifted start index and no credits for disabled groups. Split samples decoded at the supplied rates |
+| Missing SM pair, inconsistent core count or bus width, different chip, changed cached operation | Rejected by the relevant layout, compatibility or cache check |
+
 ## Next qualification
 
-* **Separate identity from compatibility.** Bind the selected adapter by its current identifier and resolve its PCI location at discovery. Keep the current board restrictions for live programming until independently validated. NVML reported 10,240 cores, maximum SM and memory clocks of 2,100 and 9,501 MHz and a 384-bit bus under an ordinary token. These reproduce the [reference rates](windows.md#independent-nvidia-counter-calibration) for this board. They cannot establish its active unit IDs.
-* **Check the layout on other hardware.** Compare read-only discovery against independent captures on another board. A different missing TPC or a partially enabled memory group would test the slot formulas. Treat changes in active GPCs, FBP geometry or request layout as unsupported until verified.
-* **Change one variable at a time.** Compare an independently generated reference on a second GA102 card with the same driver, then repeat on the original card with a different driver. Compare the full ordered program, batches, resource requirements, exact packet masks, metric scales and trigger times. Only relax a check after confirming the corresponding difference. Require controlled loads, 3,000 intervals, overflow, sleep, cleanup, costs and fallback for each new supported combination. Leave mismatches on ordinary GPU readings.
+* Compare the generated program with an independent capture on another GA102 card and repeat on the original card with a different driver. Check the physical slot formulas, credit allocation, request format, packet IDs and reference rates. Verify controlled loads, 3,000 intervals, overflow, sleep, cleanup, costs and fallback before claiming a new combination is qualified.
+* Additional chip implementations require independent templates and evidence of their driver controls, resource requirements, metric units, packet format and trigger support. Discovery cannot derive those from a board name or SM count. Keep ordinary GPU readings available on any mismatch.

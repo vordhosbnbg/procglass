@@ -190,6 +190,8 @@ Establish whether the installed Windows driver can maintain two 100 ms device co
 
 **2026-12-16 · 0.18.15 · [Adapter discovery and driver changes](performance/nvidia-profile-portability.md#adapter-discovery-and-driver-changes).** The generated desktop matches GA102 by chip identity and selected hardware node. The exact board and driver now identify cache entries. MSVC Release built and the focused profile CTest passed simulated identity changes. Ordinary discovery read 0x170 and implementation 2 on Windows 11 build 26200. Alternate hardware and driver versions remain untested.
 
+**2026-12-16 · 0.18.16 · [Variable GA102 profiles](performance/nvidia-profile-portability.md#profiles-for-variable-ga102-layouts).** The generated desktop adapts requests, credits, rates and packet membership to enabled units. The read-only diagnostic lists NVIDIA devices and accepts a DXGI index. Four focused MSVC Release CTests passed including synthetic full, sparse and moved-unit layouts. On Windows 11 build 26200 the original RTX 3080 Ti and driver 616.64 passed a short live capture and reuse check. The Linux packet test passed on Windows Clang with the stub. Other boards, drivers and native Linux are unverified. Other chips need independent templates. CI, long runs and sleep were omitted.
+
 **Completed group · Windows NVIDIA history (R-091 and R-092) · 2026-12-16 · 0.18.0**
 
 ### R-092 · Show precise Windows NVIDIA history with independent contributors
