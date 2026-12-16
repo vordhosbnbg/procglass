@@ -347,7 +347,8 @@ bool WorkloadHistory::recordNetwork(NetworkFrame frame, std::span<const NetworkC
     const auto tail = parts[1].empty() ? parts[0] : parts[1];
     frame.begin = std::max(frame.begin, latest_ - retention);
     if (frame.begin < Milliseconds::zero() || frame.end <= frame.begin ||
-        (!tail.empty() && frame.begin < tail.back().end) || charges.size() > frame.measured)
+        (!tail.empty() && frame.begin < tail.back().end) || charges.size() > frame.measured ||
+        frame.exited > frame.measured)
         return false;
     // Validate before expiring old frames. The process samples own these slots
     // until the new interval acquires its own references.

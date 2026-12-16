@@ -184,6 +184,101 @@ bool networkHistory() {
            saved.charges(*first)[0][0].sent == 2000;
 }
 
+bool networkExit(Milliseconds period) {
+    AttributionCapture capture(10000000, 4, ProcessGrouping::explicitBoundaries);
+    std::array tasks{proc(1, 0, "job"), proc(2, 1, "worker")};
+    const auto key = tasks[1].key;
+    std::array totals{NetworkTotal{tasks[0].key, {}}, NetworkTotal{key, {10, 20}}};
+    AttributionInput input{tasks, {.processScan = true, .source = WorkloadCounterSource::windows}, {}, {}, period};
+    const auto observe = [&](int tick, std::span<const NetworkTotal> live, std::span<const NetworkTotal> exits = {},
+                             bool suspended = false) {
+        const auto time = tick * period;
+        const auto awake = time - (suspended ? 50ms : 0ms);
+        input.network = NetworkObservation{time + 3ms, awake + 3ms, live, 0, 0, exits};
+        capture.observe(time, awake, input);
+    };
+    const auto& work = capture.history();
+    observe(0, totals);
+    // The CPU scan has no exit row and the worker is gone. Keep its
+    // network delta on the original lifetime and on the network clock.
+    input.processes = std::span(tasks).first(1);
+    const auto root = std::span(totals).first(1);
+    NetworkTotal exit{key, {60, 170}};
+    observe(1, root, std::span(&exit, 1));
+    const auto* first = work.network().at(period);
+    if (!first || first->begin != 3ms || first->end != period + 3ms || first->exited != 1 || first->measured != 2 ||
+        first->missing || !first->partial() || first->count != 1 || work.frame(1).samples.size() != 1)
+        return false;
+    WorkloadHistory saved;
+    work.publishTo(saved);
+    const auto* held = saved.network().at(period);
+    const auto job = work.metadata(find(work, 1, 1)->subject).ref;
+    HoverContributors hover;
+    const auto& list = hover.prepareNetwork(work, *first);
+    const auto worker = hover.busiestMember(job.slot);
+    if (!held || !list.partial || list.count != 1 || list.ranked.front().subject != job || worker == noSubject ||
+        work.metadata(worker).process != key || list.ranked.front().amount != 200000. / period.count())
+        return false;
+    const auto original = work.metadata(worker).ref;
+    HardwareHistory hardware(8);
+    WorkloadRanking ranking;
+    const auto rank = [&](const WorkloadHistory& source, Milliseconds begin, Milliseconds end) {
+        ranking.prepare(source, hardware, end + period, begin, end, Resource::network, primaryIoDevice,
+                        IoScope::allInterfaces);
+    };
+    rank(saved, period, period);
+    if (!ranking.partial() || ranking.memberIo(worker).output != 150000. / period.count())
+        return false;
+    rank(saved, 3ms, period + 3ms);
+    if (ranking.busiestMember(job.slot) != worker || ranking.memberIo(worker).input != 50 ||
+        ranking.memberIo(worker).output != 150 || ranking.observed() != period || !ranking.partial())
+        return false;
+    // An old exit is never a new baseline. A signaled process can still
+    // appear in the earlier process snapshot.
+    observe(2, root, std::span(&exit, 1));
+    const auto* after = work.network().at(2 * period);
+    if (!after || after->count || after->partial() || after->exited || after->measured != 1)
+        return false;
+    input.processes = tasks;
+    ++tasks[1].key.started;
+    totals[1].key = tasks[1].key;
+    observe(3, totals);
+    exit = {tasks[1].key, {10, 120}};
+    observe(4, root, std::span(&exit, 1));
+    const auto* raced = work.network().at(4 * period);
+    if (!raced || raced->exited != 1 || raced->missing || raced->count != 1 ||
+        work.metadata(work.charges(*raced)[0][0].subject).process != exit.key)
+        return false;
+    // Reuse the PID in the very scan reporting the old exit. The new
+    // lifetime lacks a baseline. A regressing counter stays missing.
+    ++tasks[1].key.started;
+    totals[1].key = tasks[1].key;
+    observe(5, totals);
+    exit = {tasks[1].key, {70, 20}};
+    ++tasks[1].key.started;
+    totals[1].key = tasks[1].key;
+    observe(6, totals, std::span(&exit, 1));
+    const auto* reused = work.network().at(6 * period);
+    if (!reused || reused->measured != 2 || reused->exited != 1 || reused->missing != 1 || reused->count != 1 ||
+        work.metadata(work.charges(*reused)[0][0].subject).process != exit.key)
+        return false;
+    exit = {tasks[1].key, {9, 400}};
+    input.processes = std::span(tasks).first(1);
+    observe(7, root, std::span(&exit, 1));
+    const auto* reset = work.network().at(7 * period);
+    if (!reset || reset->exited || reset->missing != 1 || reset->count)
+        return false;
+    input.processes = tasks;
+    observe(8, totals);
+    exit = {tasks[1].key, {70, 120}};
+    observe(9, root, std::span(&exit, 1), true);
+    if (work.network().at(9 * period) || !work.contains(original))
+        return false;
+    capture.advance(310s);
+    return !work.contains(original) && saved.contains(original) && saved.network().at(period) == held &&
+           saved.charges(*held)[0][0].subject == worker && saved.metadata(worker).lane == job.slot;
+}
+
 bool networkWrap() {
     WorkloadHistory work(1), delayed;
     work.beginFrame(0ms, 1ms);
@@ -715,7 +810,7 @@ bool schedulerContinuity() {
 }
 } // namespace
 int main() {
-    if (!networkHistory() || !networkWrap()) {
+    if (!networkHistory() || !networkWrap() || !networkExit(100ms) || !networkExit(500ms)) {
         std::fputs("Network charges lost their independent timing, scope, coverage, or owner\n", stderr);
         return 1;
     }

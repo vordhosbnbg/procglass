@@ -221,8 +221,8 @@ struct Recorder::State {
         const auto network = work->network.coverage();
         if (usable && network.supported && remainedAwake(after, networkEnd)) {
             const auto time = midpoint(networkBegin, networkEnd);
-            input.network = NetworkObservation{time.boot, time.awake, totals, network.denied,
-                                               network.missing + network.exitedDuringScan};
+            input.network = NetworkObservation{time.boot,      time.awake,      totals,
+                                               network.denied, network.missing, work->network.exits()};
         }
         input.resolvedInvocations = work->paths.update(clock, work->scan.discoveries());
         // A transition from 500 to 100 ms can finish a legitimate slower

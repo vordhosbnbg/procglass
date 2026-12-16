@@ -113,7 +113,7 @@ def report(path, period, seconds):
                  (name == "ram" and r["no_memory"]) or (name == "disk" and r["no_disk"]))
     coverage("network", schedule, process, period, "net_end",
              lambda d, r: r["net_end"] >= r["end"] and r["net_begin"] < r["net_end"] and r["measured"],
-             lambda r: r["denied"] + r["missing"])
+             lambda r: r["denied"] + r["missing"] + r.get("net_exited", 0) + r.get("net_omitted", 0))
     coverage("vram", schedule, delayed, period, "vram_time",
              lambda d, r: r["vram_ok"] and process[d]["end"] <= r["vram_time"] <= r["end"]
              and r["vramA"] >= 0 and r["vramB"] >= 0, lambda r: r["vram_omitted"])
@@ -127,6 +127,9 @@ def report(path, period, seconds):
         result = gpuCoverage(hardware.values(), stream, first, last)
         print(f"{stream} 100ms grid", *(f"{key}={value}" for key, value in result.items()))
     print("network denied per observation", quantiles(r["denied"] for d, r in process.items() if d in schedule))
+
+    if "net_exited" in next(iter(hardware.values())):
+        print("network post-exit observations", sum(r["net_exited"] for d, r in process.items() if d in schedule))
 
     # Process memory is held from the left endpoint. VRAM is joined on the
     # next scan. Both describe the state established by the last burst.

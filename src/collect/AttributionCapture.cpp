@@ -254,7 +254,8 @@ void AttributionCapture::processSamples(const AttributionInput& input, double se
 
 void AttributionCapture::networkSamples(const AttributionInput& input, bool contiguous) {
     using namespace std::chrono_literals;
-    if (!input.network || !input.coverage.processScan || input.network->totals.size() > ProcessObservation::limit) {
+    if (!input.network || !input.coverage.processScan || input.network->totals.size() > ProcessObservation::limit ||
+        input.network->exits.size() > ProcessObservation::limit) {
         priorNetwork_.clear();
         networkBoot_ = -1ms;
         return;
@@ -274,8 +275,23 @@ void AttributionCapture::networkSamples(const AttributionInput& input, bool cont
                            .omitted = history_.coverage().omitted};
         const auto seconds = elapsed.count() / 1000.;
         charges_.clear();
+        const auto charge = [&](const NetworkCounters& prior, const NetworkCounters& current, SubjectSlot slot,
+                                bool exited) {
+            if (current.received < prior.received || current.sent < prior.sent) {
+                ++frame.missing;
+                return;
+            }
+            ++frame.measured;
+            frame.exited += exited;
+            const auto received = current.received - prior.received;
+            const auto sent = current.sent - prior.sent;
+            if (received || sent)
+                charges_.push_back(
+                    {slot, static_cast<double>(received) / seconds, static_cast<double>(sent) / seconds});
+        };
         auto prior = priorNetwork_.begin();
-        // processSamples has already swapped in the current lifetime catalogue.
+        // processSamples has swapped the buffers. The old process states
+        // still identify workers that have no live row in this scan.
         auto live = previousProcesses_.begin();
         for (const auto& total : now.totals) {
             while (prior != priorNetwork_.end() && prior->key < total.key)
@@ -283,26 +299,31 @@ void AttributionCapture::networkSamples(const AttributionInput& input, bool cont
             while (live != previousProcesses_.end() && live->key < total.key)
                 ++live;
             if (prior == priorNetwork_.end() || prior->key != total.key || live == previousProcesses_.end() ||
-                live->key != total.key || total.bytes.received < prior->bytes.received ||
-                total.bytes.sent < prior->bytes.sent) {
+                live->key != total.key) {
                 ++frame.missing;
                 continue;
             }
-            ++frame.measured;
-            const auto received = total.bytes.received - prior->bytes.received;
-            const auto sent = total.bytes.sent - prior->bytes.sent;
-            if (received || sent)
-                charges_.push_back(
-                    {live->ref.slot, static_cast<double>(received) / seconds, static_cast<double>(sent) / seconds});
+            charge(prior->bytes, total.bytes, live->ref.slot, false);
         }
-        // A disappearing lifetime has no final network reading. Do not count
-        // a still-live but denied process a second time as a disappearance.
+        // A signaled handle can outlast the process snapshot, even when
+        // the CPU sampler has no exit row. Only a prior live baseline can
+        // supply a delta. Never attribute old traffic to a reused PID.
         live = previousProcesses_.begin();
+        auto exit = now.exits.begin();
         for (const auto& previous : priorNetwork_) {
             while (live != previousProcesses_.end() && live->key < previous.key)
                 ++live;
-            if (live == previousProcesses_.end() || live->key != previous.key)
-                ++frame.missing;
+            while (exit != now.exits.end() && exit->key < previous.key)
+                ++exit;
+            if (exit != now.exits.end() && exit->key == previous.key) {
+                const auto old = std::ranges::lower_bound(currentProcesses_, previous.key, {}, &ProcessState::key);
+                if (old == currentProcesses_.end() || old->key != previous.key || !history_.contains(old->ref) ||
+                    std::ranges::binary_search(now.totals, previous.key, {}, &NetworkTotal::key))
+                    ++frame.missing;
+                else
+                    charge(previous.bytes, exit->bytes, old->ref.slot, true);
+            } else if (live == previousProcesses_.end() || live->key != previous.key)
+                ++frame.missing; // A live but denied worker is counted separately.
         }
         (void)history_.recordNetwork(frame, charges_);
     }

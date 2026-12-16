@@ -32,6 +32,8 @@ Probe `ProcessNetworkIoCounters` through [per-process queries](https://learn.mic
 
 **Exit readings 2026-12-16 · 0.16.66** The Windows network scan separates [post-exit observations](performance/windows.md#windows-network-counters-after-exit) from live baselines. On build 26200 the original handle remained readable after TCP and UDP workers exited. The live test checked a signaled worker present and absent in the process snapshot, one-time delivery, handle release and zero scan allocations. Windows Clang headless Debug, Release and MSVC headless Release each passed 26/26. History integration and controlled publication checks follow. Remote, retransmission, multiple interfaces and older builds remain open.
 
+**Exit history 2026-12-16 · 0.16.67** [Network history](architecture/0004-platform-capture.md) now reports post-exit charges against the original job even without a CPU exit row. Hover identifies the number of post-exit observations. Replay at 100 and 500 ms covers exit during a scan, PID reuse, reappearing totals, counter reset, suspension, point and range queries and delayed readers. The live Clang headless Release control on build 26200 matched 60/60 TCP intervals while workers remained active. Windows Clang Debug 36/36, Release 37/37, MSVC package 36/36 and the three headless presets 26/26 each passed. Four Python report tests passed. Linux was unavailable. Controlled transfers followed by exit and remote qualification remain open.
+
 ### R-088 · Measure GPU engine activity and dedicated memory at 100 ms
 
 **Depends on** R-083. **Area** Windows GPU collection.

@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from windowsNetwork import read, send
 
 columns = ("hardware_due process_due ready qpc hw_begin hw_end hw_mask begin end missed no_memory no_disk "
-           "net_begin net_end measured denied missing vram_time vram_ok vram_omitted engine_begin engine_end "
+           "net_begin net_end measured denied missing net_exited net_omitted vram_time vram_ok vram_omitted engine_begin engine_end "
            "engine_ok engine_omitted busy_begin busy_end no_cpu no_cycles omitted").split()
 for suffix in "AB":
     columns += [name + suffix for name in

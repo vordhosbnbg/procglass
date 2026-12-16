@@ -135,6 +135,8 @@ inline void writeContributors(TooltipText& out, const WorkloadHistory* work, Con
             out.line(out.muted, "Scan %.3f – %.3f s", network->begin.count() / 1000., network->end.count() / 1000.);
             out.line(out.muted, "%u measured · %u denied · %u missing", network->measured, network->denied,
                      network->missing);
+            if (network->exited)
+                out.line(out.muted, "%u read after exit · later charges may be missing", network->exited);
         } else if (device && device->interval)
             out.line(out.muted, "Engine window %.3f – %.3f s", device->begin.count() / 1000000.,
                      device->end.count() / 1000000.);

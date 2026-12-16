@@ -209,16 +209,17 @@ struct Inspection {
             }
             return bits;
         };
-        std::printf("%lld %lld %lld %lld %lld %lld %u %lld %lld %u %u %u %lld %lld %u %u %u %lld %u %u %lld %lld %u %u "
-                    "%lld %lld",
-                    due.hardware.count(), due.processes.count(), ready.count(), qpc, hw ? hw->begin.count() : -1LL,
-                    snapshot.end.count(), mask(), scan.begin.count(), scan.end.count(), scan.coverage.missedProcesses,
-                    scan.coverage.missingTaskMemory, scan.coverage.missingTaskIo, net ? net->begin.count() : -1LL,
-                    net ? net->end.count() : -1LL, net ? net->measured : 0, net ? net->denied : 0,
-                    net ? net->missing : 0, vram ? vram->begin.count() / 1000 : -1LL, vram && vram->available,
-                    vram ? vram->omitted : 0, gpu ? gpu->begin.count() / 1000 : -1LL,
-                    gpu ? gpu->end.count() / 1000 : -1LL, gpu && gpu->available, gpu ? gpu->omitted : 0,
-                    busy ? busy->begin.count() : -1LL, busy ? busy->end.count() : -1LL);
+        std::printf(
+            "%lld %lld %lld %lld %lld %lld %u %lld %lld %u %u %u %lld %lld %u %u %u %u %u %lld %u %u %lld %lld %u %u "
+            "%lld %lld",
+            due.hardware.count(), due.processes.count(), ready.count(), qpc, hw ? hw->begin.count() : -1LL,
+            snapshot.end.count(), mask(), scan.begin.count(), scan.end.count(), scan.coverage.missedProcesses,
+            scan.coverage.missingTaskMemory, scan.coverage.missingTaskIo, net ? net->begin.count() : -1LL,
+            net ? net->end.count() : -1LL, net ? net->measured : 0, net ? net->denied : 0, net ? net->missing : 0,
+            net ? net->exited : 0, net ? net->omitted : 0, vram ? vram->begin.count() / 1000 : -1LL,
+            vram && vram->available, vram ? vram->omitted : 0, gpu ? gpu->begin.count() / 1000 : -1LL,
+            gpu ? gpu->end.count() / 1000 : -1LL, gpu && gpu->available, gpu ? gpu->omitted : 0,
+            busy ? busy->begin.count() : -1LL, busy ? busy->end.count() : -1LL);
         const auto amount = [&](Resource resource, const DeviceWorkFrame* frame, SubjectRef ref) {
             if (frame && frame->available && work.contains(ref))
                 for (auto values : work.clients(resource, 0, *frame))

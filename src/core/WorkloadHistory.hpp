@@ -124,9 +124,10 @@ struct NetworkFrame {
     Milliseconds begin{}, end{};
     std::uint64_t id{}, firstSample{};
     unsigned count{}, measured{}, denied{}, missing{}, omitted{};
+    unsigned exited{}; // Subset of measured. Later charges may go unobserved.
     bool operator==(const NetworkFrame&) const = default;
     [[nodiscard]] bool partial() const {
-        return denied || missing || omitted;
+        return denied || missing || omitted || exited;
     }
 };
 enum class WorkloadCounterSource { procfs, bpf, missing, scheduler, windows };

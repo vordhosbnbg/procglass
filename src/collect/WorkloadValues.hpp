@@ -26,6 +26,9 @@ struct NetworkObservation {
     Milliseconds boot{}, awake{};
     std::span<const NetworkTotal> totals; // Sorted by lifetime, including measured zeroes.
     unsigned denied{}, missing{};
+    // Signaled handles observed during this read, sorted by lifetime and
+    // disjoint from totals. Never carry them into the next baseline.
+    std::span<const NetworkTotal> exits{};
 };
 struct ProcessObservation {
     static constexpr unsigned limit = 2048;
