@@ -148,6 +148,10 @@ DesktopPreferences loadPreferences(const fs::path& path) {
             else if (key == "NvidiaProfilePrompted")
                 readBool(value, preferences.nvidiaProfilePrompted);
 #endif
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+            else if (key == "AskNvidiaElevationAtStartup")
+                readBool(value, preferences.askNvidiaElevationAtStartup);
+#endif
             else if (key == "FastWorkloads")
                 readBool(value, preferences.fastWindowsWorkloads);
         } else if (section == "Graphs") {
@@ -168,6 +172,10 @@ DesktopPreferences loadPreferences(const fs::path& path) {
     // A previous direct-driver opt-in predates automatic disk caching.
     if (!preferences.nvidiaProfilePrompted)
         preferences.nvidiaCounters = false;
+#endif
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+    if (!preferences.nvidiaCounters)
+        preferences.askNvidiaElevationAtStartup = false;
 #endif
     return preferences;
 }
@@ -194,6 +202,10 @@ bool savePreferences(const fs::path& path, const DesktopPreferences& preferences
 #ifdef PROCGLASS_WINDOWS_GENERATED
     if (preferences.nvidiaProfilePrompted)
         data += "\nNvidiaProfilePrompted=true";
+#endif
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+    if (preferences.nvidiaCounters && preferences.askNvidiaElevationAtStartup)
+        data += "\nAskNvidiaElevationAtStartup=true";
 #endif
     data += "\nFastWorkloads=";
     data += preferences.fastWindowsWorkloads ? "true" : "false";

@@ -50,7 +50,9 @@ Profiling requires driver permission and exclusive access to the counters. It ca
 
 If Settings shows **NVIDIA denied counter access**, click **Start elevated sampler** and approve the Windows prompt for ProcGlass. The same executable opens a temporary background process that samples only the selected GPU. The desktop keeps recording as your ordinary user, including while the timeline is in the tray. Look for **Active at 100 ms · Elevated sampler**. ProcGlass leaves [NVIDIA’s permissions](https://developer.nvidia.com/nvidia-development-tools-solutions-ERR_NVGPUCTRPERM-permission-issue-performance-counters) unchanged.
 
-Cancelling the prompt keeps standard readings and the current timeline. You can try again from Settings. Turn counters off to end the session. Changing the selected GPU, suspending Windows or exiting ProcGlass also ends it. The saved checkbox only requests ordinary access. Starting another elevated session always requires a new click.
+To skip Settings on future launches, turn on **Ask for elevation at startup** once under **NVIDIA performance counters**. This option starts off, including on upgrade. ProcGlass tries ordinary access first. Only if the driver denies it does Windows ask for approval, once per launch, even when starting in the tray. The preference remembers the request. Windows still handles approval each time.
+
+Cancelling the prompt keeps standard readings and the current timeline. You can retry from Settings. Reopening the timeline, changing GPUs or waking Windows won't trigger another automatic prompt. Changing the selected GPU, suspending Windows or exiting ProcGlass ends the elevated session. Turn off **Ask for elevation at startup** to keep the current session and skip future prompts. Turning off **NVIDIA performance counters** ends the session and clears the startup choice.
 
 If another profiler holds the counters, close it and toggle counters off and on. Disabling counters releases the profiler. On unsupported hardware, failed validation, denied access or interrupted sampling, standard readings continue where available. Missing counter intervals stay blank.
 

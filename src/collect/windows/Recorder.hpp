@@ -50,7 +50,9 @@ class Recorder {
     void setSamplingInterval(SamplingInterval interval);
     void setFastWorkloads(bool fast);
 #ifdef PROCGLASS_WINDOWS_NVIDIA
-    void setNvidiaCounters(bool enabled);
+    // Permission to ask applies only to this initial attempt. A later
+    // graph change, resume or manual toggle starts with ordinary access.
+    void setNvidiaCounters(bool enabled, bool askOnDenial = false);
 #ifdef PROCGLASS_WINDOWS_SAMPLER
     // One explicit user action, valid only for the current failed selection.
     [[nodiscard]] bool requestNvidiaElevation();

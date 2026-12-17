@@ -232,6 +232,8 @@ Establish whether the installed Windows driver can maintain two 100 ms device co
 
 **2026-12-17 · 0.18.36 · [Start elevated sampler](WINDOWS.md).** Settings offers an explicit one-session action after NVIDIA denies access. Approval stays separate from saved preferences. On Windows 11 x64 build 26200 the desktop built with both toolchains. Focused CTests passed 4/4 with `windows-clang-release` and 2/2 with `windows-msvc-package`. ImGui exercised the action, cancellation, retry and active status at nine UI and font scale combinations. The live UAC check above used the recorder diagnostic. No second interactive elevation, installer rebuild or sleep trial.
 
+**2026-12-17 · 0.18.37 · [Optional startup elevation](WINDOWS.md).** Added a per-user choice to request the temporary sampler once at startup after ordinary access is denied. On Windows 11 x64 build 26200 the Clang Release build in a separate directory passed 4/4 focused CTests. MSVC package Release passed 3/3. The recorder diagnostic used the same startup path on the RTX 3080 Ti with 616.64 and received a complete 100 ms interval after one UAC prompt. Changing from a missing adapter to the real GPU retained ordinary fallback without a prompt. The running tray instance was left open. No sign-in, sleep, Linux or installer run.
+
 **Completed group · Windows NVIDIA history (R-091 and R-092) · 2026-12-16 · 0.18.0**
 
 ### R-092 · Show precise Windows NVIDIA history with independent contributors

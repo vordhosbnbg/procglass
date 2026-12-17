@@ -268,6 +268,14 @@ bool closeSettingsAtScale(int uiScale, int fontScale) {
     auto* settings = ImGui::FindWindowByName("Settings###Settings dialog");
     if (!settings)
         return false;
+    constexpr auto ask = "Ask for elevation at startup";
+    if (!message.contains(ask) || dialog.preferences.askNvidiaElevationAtStartup)
+        return false;
+    ImGui::ActivateItemByID(ImHashStr("##Enabled", 0, settings->GetID(ask)));
+    frame(false, &message);
+    if (!dialog.preferences.askNvidiaElevationAtStartup || !dialog.takePreferencesChanged() ||
+        dialog.takeNvidiaElevationRequest())
+        return false;
     ImGui::ActivateItemByID(settings->GetID(launch));
     frame(false, &message);
     if (!dialog.takeNvidiaElevationRequest() || dialog.takeNvidiaElevationRequest() || dialog.takePreferencesChanged())
@@ -286,13 +294,19 @@ bool closeSettingsAtScale(int uiScale, int fontScale) {
     capture.nvidiaHelper = false;
     capture.nvidiaIssue = procglass::windows::NvidiaIssue::elevationCancelled;
     frame(false, &message);
-    if (!message.contains("cancelled") || !message.contains(launch) || dialog.takeNvidiaElevationRequest())
+    if (!message.contains("cancelled") || !message.contains(launch) || dialog.takeNvidiaElevationRequest() ||
+        !dialog.preferences.askNvidiaElevationAtStartup)
         return false;
     capture.nvidiaIssue = procglass::windows::NvidiaIssue::inUse;
     frame(false, &message);
     if (message.contains(launch))
         return false;
     capture.nvidiaIssue = procglass::windows::NvidiaIssue::accessDenied;
+    ImGui::ActivateItemByID(ImHashStr("##Enabled", 0, settings->GetID("NVIDIA performance counters")));
+    frame(false, &message);
+    if (dialog.preferences.nvidiaCounters || dialog.preferences.askNvidiaElevationAtStartup ||
+        !dialog.takePreferencesChanged() || message.contains(ask))
+        return false;
 #else
     if (!message.contains("NVIDIA App"))
         return false;

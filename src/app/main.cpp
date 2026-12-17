@@ -85,7 +85,7 @@ int replayHistory() {
 #ifdef PROCGLASS_WINDOWS_GENERATED
 // Use the desktop recorder with no settings path. The package check never
 // reserves the profiler. Only an explicit sample request can start a session.
-int checkNvidia(bool sample, [[maybe_unused]] bool allowElevation = false) {
+int checkNvidia(bool sample, bool allowElevation = false) {
     using namespace procglass;
     auto owner = windows::Recorder::start(false);
     if (!owner) {
@@ -109,7 +109,7 @@ int checkNvidia(bool sample, [[maybe_unused]] bool allowElevation = false) {
         return 2;
     }
     recorder.setGraphLayout(GraphLayout{std::vector<GraphSpec>{{Resource::gpu, gpus[selected].id}}});
-    recorder.setNvidiaCounters(true);
+    recorder.setNvidiaCounters(true, allowElevation);
     CpuSnapshot snapshot;
     auto deadline = std::chrono::steady_clock::now() + 3s;
     while (std::chrono::steady_clock::now() < deadline) {
@@ -124,15 +124,15 @@ int checkNvidia(bool sample, [[maybe_unused]] bool allowElevation = false) {
                       << "%\n";
             return 0;
         }
-        const auto issue = recorder.workloadCaptureStatus().nvidiaIssue;
+        const auto status = recorder.workloadCaptureStatus();
 #ifdef PROCGLASS_WINDOWS_SAMPLER
-        if (allowElevation && issue == windows::NvidiaIssue::accessDenied && recorder.requestNvidiaElevation()) {
+        if (allowElevation && status.nvidiaHelper) {
             std::cout << "Requesting administrator approval for the sampler.\n" << std::flush;
             allowElevation = false;
             deadline = std::chrono::steady_clock::now() + 60s;
-            continue;
         }
 #endif
+        const auto issue = status.nvidiaIssue;
         if (issue != windows::NvidiaIssue::none) {
             std::cout << "Standard readings. " << nvidiaStatusText(issue) << ".\n";
             if (issue == windows::NvidiaIssue::accessDenied)

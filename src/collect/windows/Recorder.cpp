@@ -123,7 +123,8 @@ struct Recorder::State {
     std::filesystem::path profileCache;
     std::atomic<NvidiaIssue> nvidiaIssue{};
 #ifdef PROCGLASS_WINDOWS_SAMPLER
-    std::atomic<bool> useHelper{};
+    enum class Access { ordinary, askOnDenial, helper };
+    std::atomic<Access> access{};
 #endif
     bool profileRequested{}, sessionRunning{}, suspended{}, settling{};
     std::uint64_t revision{};
@@ -132,7 +133,7 @@ struct Recorder::State {
         settling = afterWake;
 #ifdef PROCGLASS_WINDOWS_SAMPLER
         // A graph change, suspend or ordinary retry never repeats a UAC prompt.
-        useHelper = false;
+        access = Access::ordinary;
 #endif
         nvidiaIssue =
             profileRequested && requested.gpuBusy.count() != 1 ? NvidiaIssue::selectAdapter : NvidiaIssue::none;
@@ -141,6 +142,12 @@ struct Recorder::State {
         SetEvent(ready.get());
         profileChanged.notify_all();
     }
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+    void startHelper() {
+        changeProfile();
+        access = Access::helper;
+    }
+#endif
     static ULONG CALLBACK power(void* context, ULONG event, void*) {
         auto& self = *static_cast<State*>(context);
         std::unique_lock lock(self.mutex);
@@ -198,7 +205,7 @@ struct Recorder::State {
                 ++slot;
             const auto* clients = work ? &work->clients : nullptr;
 #ifdef PROCGLASS_WINDOWS_SAMPLER
-            const bool elevate = useHelper.load();
+            const auto request = access.load();
 #endif
             lock.unlock();
             try {
@@ -217,7 +224,7 @@ struct Recorder::State {
                     };
                     const detail::PmAdapter adapter{luid, catalog.gpus[slot].id};
 #ifdef PROCGLASS_WINDOWS_SAMPLER
-                    if (elevate)
+                    if (request == Access::helper)
                         issue = detail::sampler::receive(clock, adapter, publish);
                     else
 #endif
@@ -232,7 +239,13 @@ struct Recorder::State {
             if (cancelled())
                 continue;
 #ifdef PROCGLASS_WINDOWS_SAMPLER
-            useHelper = false;
+            // Only the original request can consume the startup opt-in. The
+            // helper gets its own revision and cannot trigger another prompt.
+            if (request == Access::askOnDenial && issue == NvidiaIssue::accessDenied) {
+                startHelper();
+                continue;
+            }
+            access = Access::ordinary;
 #endif
             nvidiaIssue = issue;
             capture.observeGpuCounters(GpuPercentages::capacity, {});
@@ -503,7 +516,7 @@ WorkloadCaptureStatus Recorder::workloadCaptureStatus() const {
 #ifdef PROCGLASS_WINDOWS_NVIDIA
     status.nvidiaIssue = state_->nvidiaIssue.load();
 #ifdef PROCGLASS_WINDOWS_SAMPLER
-    status.nvidiaHelper = state_->useHelper.load();
+    status.nvidiaHelper = state_->access.load() == State::Access::helper;
 #endif
 #endif
     return status;
@@ -523,8 +536,7 @@ bool Recorder::requestNvidiaElevation() {
     if (state_->suspended || !state_->profileRequested || state_->requested.gpuBusy.count() != 1 ||
         !canRequestElevation(state_->nvidiaIssue.load()))
         return false;
-    state_->changeProfile();
-    state_->useHelper = true;
+    state_->startHelper();
     return true;
 }
 #endif
@@ -539,7 +551,7 @@ std::bitset<GpuPercentages::capacity> Recorder::compatibleNvidiaAdapters() const
     return compatible;
 }
 #endif
-void Recorder::setNvidiaCounters(bool enabled) {
+void Recorder::setNvidiaCounters(bool enabled, [[maybe_unused]] bool askOnDenial) {
     std::lock_guard lock(state_->mutex);
     if (enabled == state_->profileRequested && (enabled || state_->nvidiaIssue == NvidiaIssue::none))
         return;
@@ -554,6 +566,10 @@ void Recorder::setNvidiaCounters(bool enabled) {
     }
     state_->profileRequested = enabled;
     state_->changeProfile();
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+    if (enabled && askOnDenial)
+        state_->access = State::Access::askOnDenial;
+#endif
 }
 #endif
 void Recorder::setGraphLayout(const GraphLayout& layout) {

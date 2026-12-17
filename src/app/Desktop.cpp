@@ -241,8 +241,7 @@ class Desktop {
         if (source_ != DesktopSource::replay) {
             if (source_ == DesktopSource::workloads)
                 workloads_ = std::make_unique<WorkloadHistory>(processFrameCapacity(workloadOptions_));
-            auto result = startDesktopRecorder(bool(workloads_), savedPreferences_.graphs, workloadOptions_,
-                                               savedPreferences_.nvidiaCounters, settingsPath_);
+            auto result = startDesktopRecorder(bool(workloads_), savedPreferences_, workloadOptions_, settingsPath_);
             if (!result) {
                 std::fprintf(stderr, "ProcGlass recorder: %s\n", result.error().c_str());
                 return 1;
@@ -832,7 +831,7 @@ class Desktop {
             }
         }
 #ifdef PROCGLASS_WINDOWS_SAMPLER
-        // Consume once after any layout pass. Approval is never a saved preference.
+        // A manual retry is separate from the next-launch preference.
         if (timeline_.takeNvidiaElevationRequest() && recorder_)
             (void)recorder_->requestNvidiaElevation();
 #endif

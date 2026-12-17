@@ -60,6 +60,21 @@ int main() {
 #ifdef PROCGLASS_WINDOWS_NVIDIA
     custom.nvidiaCounters = true;
 #endif
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+    // A previous opt-in to ordinary counters never implies a UAC request.
+    for (auto extra : {"", "AskNvidiaElevationAtStartup=bad\n", "AskNvidiaElevationAtStartup=false\n"}) {
+        std::ofstream(path) << "[Desktop]\nNvidiaDirectCounters=true\nNvidiaProfilePrompted=true\n" << extra;
+        const auto loaded = loadPreferences(path);
+        if (!loaded.nvidiaCounters || loaded.askNvidiaElevationAtStartup)
+            return 1;
+    }
+    for (auto missing : {"NvidiaProfilePrompted=true\n", "NvidiaDirectCounters=true\n"}) {
+        std::ofstream(path) << "[Desktop]\nAskNvidiaElevationAtStartup=true\n" << missing;
+        if (loadPreferences(path).askNvidiaElevationAtStartup)
+            return 1;
+    }
+    custom.askNvidiaElevationAtStartup = true;
+#endif
     custom.fastWindowsWorkloads = true;
     if (!savePreferences(path, custom) || loadPreferences(path) != custom)
         return 1;

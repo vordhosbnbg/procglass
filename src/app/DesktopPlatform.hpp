@@ -1,4 +1,5 @@
 #pragma once
+#include "app/DesktopPreferences.hpp"
 #include "collect/linux/WorkloadOptions.hpp"
 #include "core/WorkloadHistory.hpp"
 #include <filesystem>
@@ -32,17 +33,19 @@ inline bool initializeDesktopEvents() {
 inline DesktopInstance claimDesktopInstance(DesktopTray& tray, bool replay) {
     return tray.claimInstance(replay ? L"org.procglass.ProcGlass.Replay" : L"org.procglass.ProcGlass.Live");
 }
-inline auto startDesktopRecorder(bool workloads, const GraphLayout& graphs, WorkloadOptions options,
-                                 [[maybe_unused]] bool counters,
+inline auto startDesktopRecorder(bool workloads, const DesktopPreferences& preferences, WorkloadOptions options,
                                  [[maybe_unused]] const std::filesystem::path& settings) {
     std::filesystem::path cache;
 #ifdef PROCGLASS_WINDOWS_GENERATED
     if (!settings.empty())
         cache = settings.parent_path() / L"nvidia-profile.bin";
 #endif
-    auto result = DesktopRecorder::start(workloads, graphs, {}, options.fast, nullptr, std::move(cache));
-#ifdef PROCGLASS_WINDOWS_NVIDIA
-    if (result && counters)
+    auto result = DesktopRecorder::start(workloads, preferences.graphs, {}, options.fast, nullptr, std::move(cache));
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+    if (result && preferences.nvidiaCounters)
+        (*result)->setNvidiaCounters(true, !settings.empty() && preferences.askNvidiaElevationAtStartup);
+#elif defined(PROCGLASS_WINDOWS_NVIDIA)
+    if (result && preferences.nvidiaCounters)
         (*result)->setNvidiaCounters(true);
 #endif
     return result;
@@ -75,9 +78,9 @@ inline bool initializeDesktopEvents() {
 inline DesktopInstance claimDesktopInstance(DesktopTray&, bool) {
     return DesktopInstance::primary;
 }
-inline auto startDesktopRecorder(bool workloads, const GraphLayout& graphs, WorkloadOptions options,
-                                 bool nvidiaCounters, const std::filesystem::path&) {
-    return DesktopRecorder::start(workloads, graphs, options, nvidiaCounters);
+inline auto startDesktopRecorder(bool workloads, const DesktopPreferences& preferences, WorkloadOptions options,
+                                 const std::filesystem::path&) {
+    return DesktopRecorder::start(workloads, preferences.graphs, options, preferences.nvidiaCounters);
 }
 inline std::intptr_t recorderNotification(const DesktopRecorder& recorder) {
     return recorder.notificationFd();

@@ -269,6 +269,10 @@ void SettingsDialog::draw(float size, Appearance& appearance, double now, Worklo
 #ifdef PROCGLASS_WINDOWS_GENERATED
             preferences.nvidiaProfilePrompted = true;
 #endif
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+            if (!preferences.nvidiaCounters)
+                preferences.askNvidiaElevationAtStartup = false;
+#endif
             preferencesChanged_ = true;
         }
 #ifdef PROCGLASS_WINDOWS_GENERATED
@@ -327,6 +331,13 @@ void SettingsDialog::draw(float size, Appearance& appearance, double now, Worklo
                 elevateSampler_ = true;
             ImGui::SetItemTooltip("Windows will ask for approval. ProcGlass stays open and keeps your history. "
                                   "This leaves NVIDIA permissions unchanged.");
+        }
+        if (preferences.nvidiaCounters) {
+            if (checkbox("Ask for elevation at startup", preferences.askNvidiaElevationAtStartup))
+                preferencesChanged_ = true;
+            ImGui::SetItemTooltip(
+                "If NVIDIA denies counter access, ask Windows to start the elevated sampler once "
+                "at launch, including when ProcGlass starts in the tray. Cancelling keeps standard readings.");
         }
 #endif
     }

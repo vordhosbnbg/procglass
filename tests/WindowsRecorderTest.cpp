@@ -217,7 +217,9 @@ int checkProfiler(bool expectActive, bool full) {
         return 1;
     // A missing adapter must never substitute the only installed GPU.
     recorder.setGraphLayout(GraphLayout{std::vector<GraphSpec>{{Resource::gpu, "missing-adapter"}}});
-    recorder.setNvidiaCounters(true);
+    // The automatic request must expire with this selection. Selecting a
+    // real adapter later may only retry ordinary access.
+    recorder.setNvidiaCounters(true, true);
     Sleep(500);
 #ifdef PROCGLASS_WINDOWS_SAMPLER
     if (recorder.requestNvidiaElevation() || recorder.workloadCaptureStatus().nvidiaHelper)

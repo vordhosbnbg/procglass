@@ -18,6 +18,9 @@ struct DesktopPreferences {
     bool nvidiaCounters{true};
 #endif
     bool fastWindowsWorkloads{};
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+    bool askNvidiaElevationAtStartup{};
+#endif
 #ifdef PROCGLASS_WINDOWS_GENERATED
     bool nvidiaProfilePrompted{};
     // Only an explicit answer completes first-run setup. An unavailable
