@@ -594,7 +594,9 @@ R-075 and R-076 complete the Windows installer group in 0.15.0. On 2026-12-12 th
 
 At 0.15.0 the local `windows-clang-package` preset passed 27/27, both ZIP launch checks, all four installer cycles and the separate running upgrade from 0.14.8 with startup both off and on. All three publication fixtures passed. A real Windows sign-out, public signing and publication were not performed.
 
-**2026-12-17 · 0.18.40** The [0.18.39 Windows package check](https://github.com/vordhosbnbg/procglass/actions/runs/49950873363/job/153962187521) stopped before installation when PowerShell could not find a ProcGlass sign-in value on the clean runner. The installer test now reads the machine Run key with `Registry.GetValue`. A missing value is expected before installation, with startup off and after removal. With startup on, the test still requires the quoted executable path. Linux Clang Debug and Release each passed 32/32 CTests and all three release fixtures passed. Native MSI cycles require the Windows runner.
+**2026-12-17 · 0.18.40** The [0.18.39 Windows package check](https://github.com/vordhosbnbg/procglass/actions/runs/49950873363/job/153962187521) stopped before installation when PowerShell could not find a ProcGlass sign-in value on the clean runner. The installer test now reads the machine Run key with `Registry.GetValue`. A missing value is expected before installation, with startup off and after removal. With startup on, the test still requires the quoted executable path.
+
+The [0.18.40 Windows package job](https://github.com/vordhosbnbg/procglass/actions/runs/49954597969/job/153974559897) passed 43/43 MSVC CTests and all four install and upgrade cycles. A [fresh runner](https://github.com/vordhosbnbg/procglass/actions/runs/49954597969/job/153977216599) ran the ZIP and verified MSI installation and removal with each startup choice. The checks did not exercise an interactive Windows sign-in. On Arch Linux, Clang Debug and Release each passed 32/32 CTests, the package preset passed 33/33 and all three release fixtures passed.
 
 ### R-075 · Install and upgrade ProcGlass per user on Windows
 
