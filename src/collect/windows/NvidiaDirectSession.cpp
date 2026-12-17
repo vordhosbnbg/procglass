@@ -53,8 +53,8 @@ class DeviceClock {
 };
 } // namespace
 
-bool runNvidiaSession(const CaptureClock& clock, PmAdapter adapter,
-                      [[maybe_unused]] const std::filesystem::path& profileCache, const PmPublish& publish) {
+NvidiaIssue runNvidiaSession(const CaptureClock& clock, PmAdapter adapter,
+                             [[maybe_unused]] const std::filesystem::path& profileCache, const PmPublish& publish) {
     using namespace std::chrono;
 #ifdef PROCGLASS_WINDOWS_GENERATED
     // The writer joins after releasing the lease and before destroying its
@@ -69,30 +69,32 @@ bool runNvidiaSession(const CaptureClock& clock, PmAdapter adapter,
     DeviceClock calibration;
 #ifdef PROCGLASS_WINDOWS_GENERATED
     if (!direct::identify(device, adapter.luid, adapter.id, target))
-        return false;
+        return NvidiaIssue::adapterUnavailable;
     const auto source = direct::resolveProfile(target, profileCache, profile);
     if (source == direct::ProfileSource::rejected)
-        return false;
+        return NvidiaIssue::profileRejected;
     bool pending = source == direct::ProfileSource::generated && !profileCache.empty();
     direct::Program program(stream, &profile);
     const auto sources = target.sources();
     const NvidiaPm::Rates rates{target.executionRate(), target.bandwidthRate()};
 #else
     if (!adapter.luid || !direct::matchesCard() || !device.open(adapter.luid))
-        return false;
+        return NvidiaIssue::adapterUnavailable;
     direct::Program program(stream);
     constexpr auto sources = ga102::referenceSources;
     constexpr auto rates = NvidiaPm::reference;
 #endif
-    if (!lease.acquire(false, &stream) || !calibration.open(device.adapter()) || !program.prepare() || !publish({}))
-        return false;
+    if (!lease.acquire(false, &stream))
+        return lease.failure();
+    if (!calibration.open(device.adapter()) || !program.prepare() || !publish({}))
+        return NvidiaIssue::startupFailed;
 
     const auto first = calibration.read();
     if (!first)
-        return false;
+        return NvidiaIssue::startupFailed;
     DirectDecoder decoder(clock.now(), *first, rates, sources);
     if (!program.start())
-        return false;
+        return NvidiaIssue::startupFailed;
     static_assert(sizeof(DirectDecoder::Record) == direct::triggerBytes);
     std::array<unsigned char, 4 * DirectDecoder::maxPackets * sizeof(ga102::Packet)> bytes;
     // Keep clock pairs within one trigger period even with timer jitter.
@@ -129,6 +131,6 @@ bool runNvidiaSession(const CaptureClock& clock, PmAdapter adapter,
 #endif
         next += (1 + (steady_clock::now() - next) / 50ms) * 50ms;
     }
-    return true;
+    return NvidiaIssue::interrupted;
 }
 } // namespace procglass::windows::detail

@@ -6,6 +6,7 @@
 #include <winternl.h>
 
 #include "collect/windows/DirectKmt.hpp"
+#include "collect/windows/NvidiaIssue.hpp"
 #include <dxgi1_4.h>
 #include <wrl/client.h>
 
@@ -613,6 +614,7 @@ template <class Transport> class Lease {
         close();
     }
     bool acquire(bool partial = false, Stream* stream = nullptr) {
+        failure_ = NvidiaIssue::startupFailed;
         Request object{.bytes = 68, .operation = create, .fields = {0, profilerClass}};
         if (profiler_ || !send(object) || !object.fields[4])
             return false;
@@ -629,6 +631,9 @@ template <class Transport> class Lease {
         if (!(bound_ = command(bindPm)))
             return false;
         return command(getCredits, 4, &credits_) && credits_ >= requiredCredits && credits_ <= UINT16_MAX;
+    }
+    NvidiaIssue failure() const {
+        return failure_;
     }
     Word credits() const {
         return credits_;
@@ -654,7 +659,16 @@ template <class Transport> class Lease {
   private:
     bool send(Request& request) {
         const auto size = request.operation == control ? request.bytes : headerBytes;
-        return device_.submit(request) && request.received == 1 && request.status == 1 && request.bytes == size;
+        const auto command = request.operation == control ? request.fields[2] : request.operation;
+        if (!device_.submit(request))
+            return false;
+        // Only classify the specific driver responses observed on 616.64.
+        // A failed WDDM call or an unrelated RM error gives no permission evidence.
+        if (command == create && request.status == 0xffffffcb)
+            failure_ = NvidiaIssue::accessDenied;
+        else if (command == reserveSm && request.status == 0xffffffed && request.fields[4] == 0x63)
+            failure_ = NvidiaIssue::inUse;
+        return request.received == 1 && request.status == 1 && request.bytes == size;
     }
     bool command(Word code, Word length = 0, Word* value = nullptr) {
         Request request{.bytes = 68 + length, .operation = control, .fields = {deviceClient, profiler_, code, length}};
@@ -665,6 +679,7 @@ template <class Transport> class Lease {
         return true;
     }
     Transport& device_;
+    NvidiaIssue failure_{NvidiaIssue::startupFailed};
     Stream* stream_{};
     Word profiler_{}, credits_{};
     bool sm_{}, hw_{}, bound_{};

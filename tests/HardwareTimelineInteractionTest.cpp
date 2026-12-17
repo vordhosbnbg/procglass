@@ -232,19 +232,40 @@ bool closeSettingsAtScale(int uiScale, int fontScale) {
     appearance.setScales(uiScale, fontScale);
     appearance.apply(true);
     auto& io = ImGui::GetIO();
-    auto frame = [&](bool open = false) {
+    auto frame = [&](bool open = false, std::string* text = nullptr) {
         appearance.apply();
         ImGui::NewFrame();
         ImGui::Begin("Settings test host");
         if (open)
             ImGui::OpenPopup("Settings###Settings dialog");
+        if (text)
+            ImGui::LogToBuffer();
         dialog.draw(ImGui::GetFrameHeight(), appearance, ImGui::GetTime(), capture);
+        if (text) {
+            *text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+            ImGui::LogFinish();
+        }
         ImGui::Dummy({0, 0});
         ImGui::End();
         ImGui::Render();
     };
     frame(true);
     frame();
+#ifdef PROCGLASS_WINDOWS_NVIDIA
+    dialog.preferences.nvidiaCounters = true;
+    capture.nvidiaIssue = procglass::windows::NvidiaIssue::accessDenied;
+    if (!dialog.captureChanged(capture))
+        return false;
+    std::string message;
+    frame(false, &message);
+    if (!message.contains("NVIDIA denied counter access") || !message.contains("Standard GPU readings") ||
+        !message.contains("NVIDIA App") || message.contains("Active at 100 ms"))
+        return false;
+    dialog.preferences.nvidiaCounters = false;
+    frame(false, &message);
+    if (message.contains("denied") || !message.contains("Off · Standard GPU readings"))
+        return false;
+#endif
     capture = {procglass::WorkloadCaptureMode::bpf, procglass::CollectorIssue::none, 100};
     if (!dialog.captureChanged(capture))
         return false;

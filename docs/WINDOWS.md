@@ -46,7 +46,14 @@ On the first live launch with a compatible layout, select **Enable counters** or
 
 To change your choice, open **Settings → NVIDIA performance counters**. Select one GPU chart. With multiple GPUs, select a single named adapter. Wait for **Active at 100 ms**. The tray displays execution. Pin the GPU chart to compare the actual windows for **Execution**, **DRAM BW** and busy time, or select a range for coverage. Execution and bandwidth cover the entire adapter. The separate **Busiest engine** ranking spans about one second and cannot identify the worker responsible for a single 100 ms GPU spike.
 
-Profiling requires driver permission and exclusive access to the counters. It can increase idle power and memory use. An [earlier direct-driver tray trial](performance/windows-nvidia-direct.md#desktop-costs) used about 84 MiB more private memory. ProcGlass never requests elevation. With **Inactive**, check the selected chart, driver permissions and other profilers. Toggle off and on to retry. Disabling counters releases the profiler. On unsupported hardware, failed validation, denied access or interrupted sampling, standard readings continue where available. Missing counter intervals stay blank.
+Profiling requires driver permission and exclusive access to the counters. It can increase idle power and memory use. An [earlier direct-driver tray trial](performance/windows-nvidia-direct.md#desktop-costs) used about 84 MiB more private memory. ProcGlass never requests elevation. The checkbox records your preference. **Automatic profile** describes how ProcGlass configures the GPU. Only **Active at 100 ms** confirms a complete sample.
+
+If Settings shows **NVIDIA denied counter access**, choose one of [NVIDIA’s permission options](https://developer.nvidia.com/nvidia-development-tools-solutions-ERR_NVGPUCTRPERM-permission-issue-performance-counters).
+
+* For one session, exit ProcGlass from the tray and use **Run as administrator**. Exiting clears the in-memory timeline.
+* To keep using an ordinary account, open **NVIDIA App → System → Advanced → Developer → Manage GPU Performance Counters**. Allowing access for all users affects every account on the PC. After applying the change, toggle counters off and on in ProcGlass to retry without losing history.
+
+If another profiler holds the counters, close it and toggle counters off and on. Disabling counters releases the profiler. On unsupported hardware, failed validation, denied access or interrupted sampling, standard readings continue where available. Missing counter intervals stay blank.
 
 No NVIDIA SDK, Python, service or CUDA toolkit is needed to run the app. ProcGlass checks the installed driver, NVML identity and live layout before each session, including after resume. After the first complete sample it saves an [encrypted profile](performance/nvidia-profile-portability.md#native-generation-and-local-cache) in `%LOCALAPPDATA%\ProcGlass\nvidia-profile.bin`. It validates the contents before reuse and regenerates after changes to the board, driver or layout. A missing or unreadable cache does not prevent monitoring.
 

@@ -7,6 +7,7 @@
 #include <memory>
 
 using namespace procglass::windows::detail::direct;
+using procglass::windows::NvidiaIssue;
 namespace {
 #ifdef PROCGLASS_DIRECT_PROFILE
 constexpr Word sampleBytes = 60 * triggerBytes;
@@ -65,6 +66,8 @@ bool record(Stream& stream, std::span<unsigned char> output, Word seconds, bool 
 
 struct TestDevice {
     Word fail;
+    Word driverStatus{1}, rmStatus{1};
+    bool submitted{true};
     std::array<Word, 9> calls{};
     size_t count{};
     bool submit(Request& r) {
@@ -77,8 +80,10 @@ struct TestDevice {
         if (r.operation == control) {
             if (r.fields[1] != 42 || r.bytes != 68 + r.fields[3])
                 return false;
-            if (op == fail)
-                r.fields[4] = 1;
+            if (op == fail) {
+                r.status = driverStatus;
+                r.fields[4] = rmStatus;
+            }
             if (op == getCredits)
                 r.payload[0] = 256;
         } else {
@@ -92,7 +97,7 @@ struct TestDevice {
                 r.status = 0xffffffcb;
             r.bytes = headerBytes;
         }
-        return true;
+        return op != fail || submitted;
     }
 };
 
@@ -109,7 +114,9 @@ bool selfTest() {
     for (size_t fail = 0; fail <= sequence.size(); ++fail) {
         TestDevice fake{fail < sequence.size() ? sequence[fail] : 0};
         Lease lease(fake);
-        if (lease.acquire() != (fail > 4) || lease.close() != (fail < 5 || fail == sequence.size()) || !lease.close())
+        if (lease.acquire() != (fail > 4) ||
+            (fail <= 4 && lease.failure() != (fail == 0 ? NvidiaIssue::accessDenied : NvidiaIssue::startupFailed)) ||
+            lease.close() != (fail < 5 || fail == sequence.size()) || !lease.close())
             return false;
         size_t pos = 0;
         for (size_t i = 0; i < sequence.size(); ++i) {
@@ -121,6 +128,15 @@ bool selfTest() {
         if (pos != fake.count)
             return false;
     }
+    const auto rejected = [](TestDevice device, NvidiaIssue expected) {
+        Lease lease(device);
+        return !lease.acquire() && lease.failure() == expected && lease.close();
+    };
+    if (!rejected({reserveSm, 0xffffffed, 0x63}, NvidiaIssue::inUse) ||
+        !rejected({reserveSm, 0xffffffed, 0x62}, NvidiaIssue::startupFailed) ||
+        !rejected({reserveHw, 0xffffffed, 0x63}, NvidiaIssue::startupFailed) ||
+        !rejected({.fail = create, .submitted = false}, NvidiaIssue::startupFailed))
+        return false;
     TestDevice fake{0};
     {
         Lease partial(fake);

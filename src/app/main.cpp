@@ -2,6 +2,7 @@
 #ifdef _WIN32
 #include "collect/windows/CpuSampler.hpp"
 #ifdef PROCGLASS_WINDOWS_GENERATED
+#include "app/NvidiaStatus.hpp"
 #include "collect/windows/Recorder.hpp"
 #endif
 #else
@@ -117,8 +118,15 @@ int checkNvidia(bool sample) {
                       << "%\n";
             return 0;
         }
+        const auto issue = recorder.workloadCaptureStatus().nvidiaIssue;
+        if (issue != windows::NvidiaIssue::none) {
+            std::cout << "Standard readings. " << nvidiaStatusText(issue) << ".\n";
+            if (issue == windows::NvidiaIssue::accessDenied)
+                std::cout << nvidiaAccessHelp << '\n';
+            return 2;
+        }
     }
-    std::cout << "Standard readings. No complete interval. Check driver access and other profilers.\n";
+    std::cout << "Standard readings. No complete interval within three seconds.\n";
     return 2;
 }
 #endif

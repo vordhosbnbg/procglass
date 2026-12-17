@@ -1,5 +1,8 @@
 #pragma once
 
+#ifdef PROCGLASS_WINDOWS_NVIDIA
+#include "collect/windows/NvidiaIssue.hpp"
+#endif
 #include <cstdint>
 
 namespace procglass {
@@ -21,6 +24,9 @@ struct WorkloadCaptureStatus {
     CollectorIssue issue{};
     std::uint16_t processIntervalMs{};
     int systemError{};
+#ifdef PROCGLASS_WINDOWS_NVIDIA
+    windows::NvidiaIssue nvidiaIssue{};
+#endif
     bool operator==(const WorkloadCaptureStatus&) const = default;
 };
 } // namespace procglass

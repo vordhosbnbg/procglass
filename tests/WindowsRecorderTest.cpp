@@ -219,7 +219,8 @@ int checkProfiler(bool expectActive, bool full) {
     recorder.setGraphLayout(GraphLayout{std::vector<GraphSpec>{{Resource::gpu, "missing-adapter"}}});
     recorder.setNvidiaCounters(true);
     Sleep(500);
-    if (recorder.statistics().nvidiaAttempts || recorder.statistics().nvidiaActive)
+    if (recorder.statistics().nvidiaAttempts || recorder.statistics().nvidiaActive ||
+        recorder.workloadCaptureStatus().nvidiaIssue != windows::NvidiaIssue::selectAdapter)
         return 1;
     recorder.setGraphLayout({});
     const auto runs = expectActive ? 2 : 1;
@@ -271,12 +272,15 @@ int checkProfiler(bool expectActive, bool full) {
         std::printf("pass=%d active=%d lost=%d changes=%u reader_skips=%u retained=%u held=%u scans=%llu\n", pass,
                     active, lost, changes, gaps, retained, readings(held.hardware), recorder.statistics().scans);
         std::fflush(stdout);
-        if (recorder.statistics().nvidiaAttempts != static_cast<unsigned>(pass + 1) || !work.frameCount() ||
+        const auto issue = recorder.workloadCaptureStatus().nvidiaIssue;
+        if ((issue == windows::NvidiaIssue::none) != expectActive || issue == windows::NvidiaIssue::selectAdapter ||
+            recorder.statistics().nvidiaAttempts != static_cast<unsigned>(pass + 1) || !work.frameCount() ||
             !latest.end.count() || active != expectActive || lost ||
             (active && (retained < (duration > 4s ? 3000u : 12u) || !readings(held.hardware))))
             return 1;
         recorder.setNvidiaCounters(false);
-        if (!recorder.readLatest(latest) || latest.hardware.usingGpuCounters(0) ||
+        if (recorder.workloadCaptureStatus().nvidiaIssue != windows::NvidiaIssue::none ||
+            !recorder.readLatest(latest) || latest.hardware.usingGpuCounters(0) ||
             (active && (!retained || !held.hardware.usingGpuCounters(0) || !readings(latest.hardware))))
             return 1;
         Sleep(500);

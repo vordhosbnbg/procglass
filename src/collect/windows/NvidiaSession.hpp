@@ -1,5 +1,6 @@
 #pragma once
 #include "collect/windows/CaptureClock.hpp"
+#include "collect/windows/NvidiaIssue.hpp"
 #include "core/HardwareHistory.hpp"
 
 #include <filesystem>
@@ -18,7 +19,8 @@ struct PmAdapter {
 #ifdef PROCGLASS_WINDOWS_GENERATED
 [[nodiscard]] bool canGenerateProfile(PmAdapter adapter);
 #endif
-// Returns true if the driver started a session before collection ended.
-[[nodiscard]] bool runNvidiaSession(const CaptureClock& clock, PmAdapter adapter,
-                                    const std::filesystem::path& profileCache, const PmPublish& publish);
+// Only interrupted sessions got past startup. The recorder discards the
+// result if a settings change or shutdown cancelled this request.
+[[nodiscard]] NvidiaIssue runNvidiaSession(const CaptureClock& clock, PmAdapter adapter,
+                                           const std::filesystem::path& profileCache, const PmPublish& publish);
 } // namespace procglass::windows::detail

@@ -226,6 +226,8 @@ Establish whether the installed Windows driver can maintain two 100 ms device co
 
 **2026-12-17 · 0.18.33 · [Native reference generation](performance/nvidia-profile-portability.md#native-reference-generation).** Fixed fresh Windows configuration without Python while keeping Ampere counters enabled. On Windows 11 x64 the affected LLVM-MinGW Clang Release desktop built and passed 7/7 focused checks. Read-only discovery found the RTX 3080 Ti. A fresh `windows-msvc-package` configuration with Python discovery disabled passed 5/5 native counter tests in Release. Both toolchains produced the three pinned headers byte for byte. The verifier rejected an incorrect digest before writing output. Two independent model and pin checks passed. No live profiling or installer rebuild for this build-only change.
 
+**2026-12-17 · 0.18.34 · [Counter access diagnostics](performance/nvidia-profile-portability.md#counter-access-diagnostics).** Settings and `--sample-nvidia` now explain fallback. On Windows 11 x64 build 26200 with an RTX 3080 Ti and driver 616.64, the ordinary account matched the layout and received a driver access denial. The `windows-clang-release` build passed 4/4 focused CTests and the live recorder fallback check. Contention used a recorded response. No new elevated, CUPTI, sleep or other GPU trials.
+
 **Completed group · Windows NVIDIA history (R-091 and R-092) · 2026-12-16 · 0.18.0**
 
 ### R-092 · Show precise Windows NVIDIA history with independent contributors

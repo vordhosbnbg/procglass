@@ -118,11 +118,14 @@ struct Recorder::State {
     std::condition_variable profileChanged;
     std::thread profiler;
     std::filesystem::path profileCache;
+    std::atomic<NvidiaIssue> nvidiaIssue{};
     bool profileRequested{}, sessionRunning{}, suspended{}, settling{};
     std::uint64_t revision{};
     std::optional<ClockReading> lastProfileCheck;
     void changeProfile(bool afterWake = false) {
         settling = afterWake;
+        nvidiaIssue =
+            profileRequested && requested.gpuBusy.count() != 1 ? NvidiaIssue::selectAdapter : NvidiaIssue::none;
         ++revision;
         capture.observeGpuCounters(GpuPercentages::capacity, {});
         SetEvent(ready.get());
@@ -177,7 +180,7 @@ struct Recorder::State {
             if (settling && profileChanged.wait_for(lock, 1s, cancelled))
                 continue;
             const auto start = clock.now().awake;
-            bool started{};
+            auto issue = NvidiaIssue::adapterUnavailable;
             ++stats.nvidiaAttempts;
             sessionRunning = true;
             std::size_t slot{};
@@ -199,23 +202,25 @@ struct Recorder::State {
                         }
                         return true;
                     };
-                    started = detail::runNvidiaSession(clock, {luid, catalog.gpus[slot].id}, profileCache, publish);
+                    issue = detail::runNvidiaSession(clock, {luid, catalog.gpus[slot].id}, profileCache, publish);
                 }
             } catch (const std::bad_alloc&) {
-                // Optional profiler startup can fail without ending capture.
+                issue = NvidiaIssue::startupFailed;
             }
             lock.lock();
             sessionRunning = false;
             profileChanged.notify_all();
             if (cancelled())
                 continue;
+            nvidiaIssue = issue;
             capture.observeGpuCounters(GpuPercentages::capacity, {});
             SetEvent(ready.get());
             // A session can start after S3 and then deliver invalid timestamps.
             // Keep the gap and try a fresh anchor once after 15 seconds.
             // Never repeat a denied or unavailable startup.
             const auto remaining = start + 15s - clock.now().awake;
-            if (settling && started && remaining > 0ms && !profileChanged.wait_for(lock, remaining, cancelled))
+            if (settling && issue == NvidiaIssue::interrupted && remaining > 0ms &&
+                !profileChanged.wait_for(lock, remaining, cancelled))
                 changeProfile();
         }
     }
@@ -468,10 +473,15 @@ Milliseconds Recorder::elapsed() const {
     return state_->clock.now().boot;
 }
 WorkloadCaptureStatus Recorder::workloadCaptureStatus() const {
-    return state_->work
-               ? WorkloadCaptureStatus{WorkloadCaptureMode::windows, CollectorIssue::none,
-                                       static_cast<std::uint16_t>(processPeriod(state_->fastWorkloads.load()).count())}
-               : WorkloadCaptureStatus{};
+    WorkloadCaptureStatus status;
+    if (state_->work) {
+        status.mode = WorkloadCaptureMode::windows;
+        status.processIntervalMs = static_cast<std::uint16_t>(processPeriod(state_->fastWorkloads.load()).count());
+    }
+#ifdef PROCGLASS_WINDOWS_NVIDIA
+    status.nvidiaIssue = state_->nvidiaIssue.load();
+#endif
+    return status;
 }
 void Recorder::setSamplingInterval(SamplingInterval interval) {
     if (state_->step.exchange(interval.step()) != interval.step())
@@ -495,12 +505,14 @@ std::bitset<GpuPercentages::capacity> Recorder::compatibleNvidiaAdapters() const
 #endif
 void Recorder::setNvidiaCounters(bool enabled) {
     std::lock_guard lock(state_->mutex);
-    if (enabled == state_->profileRequested)
+    if (enabled == state_->profileRequested && (enabled || state_->nvidiaIssue == NvidiaIssue::none))
         return;
     if (enabled && !state_->profiler.joinable()) {
         try {
             state_->profiler = std::thread(&State::profile, state_.get());
         } catch (const std::system_error&) {
+            state_->nvidiaIssue = NvidiaIssue::startupFailed;
+            SetEvent(state_->ready.get());
             return;
         }
     }
@@ -516,16 +528,17 @@ void Recorder::setGraphLayout(const GraphLayout& layout) {
     state_->capture.retainSources(sources);
     if (state_->inFlight)
         state_->inFlight->intersect(sources);
-    if (sources.gpuBusy != state_->requested.gpuBusy || sources.vram != state_->requested.vram) {
+    const bool gpuChanged = sources.gpuBusy != state_->requested.gpuBusy;
+    if (gpuChanged || sources.vram != state_->requested.vram) {
         ++state_->gpuGeneration;
         if (state_->work)
             state_->work->capture.endClientGeneration(state_->clock.now().boot);
     }
+    state_->requested = sources;
 #ifdef PROCGLASS_WINDOWS_NVIDIA
-    if (state_->profileRequested && state_->requested.gpuBusy != sources.gpuBusy)
+    if (state_->profileRequested && gpuChanged)
         state_->changeProfile();
 #endif
-    state_->requested = sources;
 }
 bool Recorder::readLatest(CpuSnapshot& destination, bool includeHardware, WorkloadHistory* workloads,
                           bool includeTrayHardware, RecorderDeadlines* deadlines) {

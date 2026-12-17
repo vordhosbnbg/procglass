@@ -20,6 +20,12 @@ Windows 11 Pro x64 build 26200, RTX 3080 Ti, NVIDIA 616.64. The MSVC Release pac
 * With counter permission, the extracted MSVC executable and the Clang package executable each published a complete execution and DRAM interval at 100 ms. The MSVC profile probe started two independent recorders on the named adapter, confirmed the encrypted cache and reused it without rewriting. Each session used 80 SMs, 93 packets, 4,084 settings and 60 requests.
 * These were short checks. The [earlier five-minute results](#five-minute-continuity-and-delivery) apply to the original board. No additional GPU, driver, installation, sleep trial or CI run was used for this packaging change.
 
+### Counter access diagnostics
+
+0.18.34 · Windows 11 Pro x64 build 26200, RTX 3080 Ti, driver 616.64, LLVM-MinGW Clang Release. Under an ordinary account, `--sample-nvidia` found one compatible layout and returned 2 with **NVIDIA denied counter access**. The [driver probe](windows-nvidia-direct.md#direct-lease-experiment) reproduced `ffffffcb` at profiler creation with a successful Windows call and no reservations. The recorder fallback check completed 46 process scans, retained zero counter intervals and cleared the issue on disable.
+
+The [Windows guide](../WINDOWS.md) covers permission options. Settings calls the generator **Automatic profile** even before a sample is available. The driver test replays the separate busy response from the SM reservation (`ffffffed`, RM `63` hex). A failed Windows call, a different command or an unknown status leaves the cause unspecified. This check did not require a second live profiler or a permission change.
+
 ## What Linux already solved
 
 The [Linux backend](../../src/collect/linux/NvidiaSession.cpp) obtains the device profiling resources through the installed driver and uses no profiling SDK at runtime. Its [build](../../cmake/NvidiaCounters.cmake) pins a local program by digest. Startup requires a single matching device at the expected PCI location, GPU UUID, video BIOS, firmware and driver 620.85.02. We had already solved SDK-free sampling on one board. The Linux private program was unavailable in this Windows checkout, so this comparison covers the checked-in source and documented behavior.

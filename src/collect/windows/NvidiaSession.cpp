@@ -336,23 +336,23 @@ struct Session {
 };
 } // namespace
 
-bool runNvidiaSession(const CaptureClock& clock, PmAdapter adapter, const std::filesystem::path&,
-                      const PmPublish& publish) {
+NvidiaIssue runNvidiaSession(const CaptureClock& clock, PmAdapter adapter, const std::filesystem::path&,
+                             const PmPublish& publish) {
     const auto luid = adapter.luid;
     using namespace std::chrono;
     Session session;
     if (!session.open(luid))
-        return false;
+        return NvidiaIssue::startupFailed;
     std::uint64_t start{};
     if (session.cuptiGetTimestamp(&start) != CUPTI_SUCCESS)
-        return true;
+        return NvidiaIssue::interrupted;
     const auto anchor = clock.now();
     NvidiaPm mapper(anchor, start);
     auto next = steady_clock::now() + 115ms;
     for (;;) {
         std::this_thread::sleep_until(next);
         if (!session.drain(clock, mapper, publish))
-            return true;
+            return NvidiaIssue::interrupted;
         next += (1 + (steady_clock::now() - next) / 100ms) * 100ms;
     }
 }

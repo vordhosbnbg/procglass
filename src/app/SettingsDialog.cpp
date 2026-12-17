@@ -1,5 +1,8 @@
 #include "app/SettingsDialog.hpp"
 #include "app/IconButton.hpp"
+#ifdef PROCGLASS_WINDOWS_NVIDIA
+#include "app/NvidiaStatus.hpp"
+#endif
 #include "app/Typography.hpp"
 #include <algorithm>
 #include <array>
@@ -280,18 +283,33 @@ void SettingsDialog::draw(float size, Appearance& appearance, double now, Worklo
                               "Reserves the profiler and can increase idle power. Turn off to release it.");
 #endif
 #ifdef PROCGLASS_WINDOWS_GENERATED
-        ImGui::TextDisabled("Direct driver · Generated profile");
+        ImGui::TextDisabled("Direct driver · Automatic profile");
         ImGui::SetItemTooltip("GA102, GA104, GA106 and GA107. Experimental outside the tested RTX 3080 Ti. ProcGlass "
                               "validates the layout and "
                               "reuses an encrypted local profile after the first valid sample.");
 #elif defined(PROCGLASS_WINDOWS_DIRECT)
         ImGui::TextDisabled("Direct driver · RTX 3080 Ti · 616.64");
 #endif
-        const char* status = !preferences.nvidiaCounters ? "Off · Standard GPU readings"
-                             : nvidiaActive              ? "Active at 100 ms · Higher idle power"
-                                                         : "Inactive · Standard GPU readings";
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-        ImGui::TextWrapped("%s", status);
+        if (!preferences.nvidiaCounters)
+            ImGui::TextWrapped("Off · Standard GPU readings");
+#ifdef PROCGLASS_WINDOWS_NVIDIA
+        else if (capture.nvidiaIssue != windows::NvidiaIssue::none) {
+            ImGui::TextWrapped("%s · Standard GPU readings", nvidiaStatusText(capture.nvidiaIssue));
+            if (capture.nvidiaIssue == windows::NvidiaIssue::accessDenied)
+                ImGui::TextWrapped("%s Toggle counters off and on to retry.", nvidiaAccessHelp);
+            else
+                ImGui::SetItemTooltip("Toggle counters off and on to retry.");
+        }
+#endif
+        else if (nvidiaActive)
+            ImGui::TextWrapped("Active at 100 ms · Higher idle power");
+        else
+#ifdef PROCGLASS_WINDOWS_NVIDIA
+            ImGui::TextWrapped("%s", nvidiaStatusText(capture.nvidiaIssue));
+#else
+            ImGui::TextWrapped("Inactive · Standard GPU readings");
+#endif
         ImGui::PopStyleColor();
     }
 #endif
