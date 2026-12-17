@@ -594,6 +594,8 @@ R-075 and R-076 complete the Windows installer group in 0.15.0. On 2026-12-12 th
 
 At 0.15.0 the local `windows-clang-package` preset passed 27/27, both ZIP launch checks, all four installer cycles and the separate running upgrade from 0.14.8 with startup both off and on. All three publication fixtures passed. A real Windows sign-out, public signing and publication were not performed.
 
+**2026-12-17 · 0.18.40** The [0.18.39 Windows package check](https://github.com/vordhosbnbg/procglass/actions/runs/49950873363/job/153962187521) stopped before installation when PowerShell could not find a ProcGlass sign-in value on the clean runner. The installer test now reads the machine Run key with `Registry.GetValue`. A missing value is expected before installation, with startup off and after removal. With startup on, the test still requires the quoted executable path. Linux Clang Debug and Release each passed 32/32 CTests and all three release fixtures passed. Native MSI cycles require the Windows runner.
+
 ### R-075 · Install and upgrade ProcGlass per user on Windows
 
 **Depends on** R-074. Build a WiX MSI from the versioned Windows desktop payload with a Start menu shortcut and optional launch at sign-in.

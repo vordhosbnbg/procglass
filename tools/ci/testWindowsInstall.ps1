@@ -17,7 +17,7 @@ $upgradeCode = '{54AFBBAC-86DA-40E9-9677-DA4AD0F91576}'
 $folder = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'ProcGlass'
 $exe = Join-Path $folder 'procglass.exe'
 $menu = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'ProcGlass.lnk'
-$startup = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run'
+$startup = 'HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Run'
 $owned = @($folder, $menu)
 $settingsDir = Join-Path $env:LOCALAPPDATA 'ProcGlass'
 $settings = Join-Path $settingsDir 'settings.ini'
@@ -26,7 +26,7 @@ if ($PreviousMsi -and (Test-Path -LiteralPath $settingsDir)) { throw "Expected a
 
 function Assert-CleanProfile {
     if ($installer.RelatedProducts($upgradeCode).Count() -ne 0) { throw 'ProcGlass is already registered' }
-    if ($null -ne (Get-ItemPropertyValue -LiteralPath $startup -Name ProcGlass -ErrorAction SilentlyContinue)) {
+    if ($null -ne [Microsoft.Win32.Registry]::GetValue($startup, 'ProcGlass', $null)) {
         throw 'Found an existing ProcGlass sign-in entry'
     }
     foreach ($path in $owned) {
@@ -72,7 +72,7 @@ function Assert-Installation([bool]$autostart) {
     if ($target.StringData(1) -ne $code -or $installer.ComponentPath($code, $target.StringData(3)) -ne $exe) {
         throw 'Incorrect Start menu shortcut'
     }
-    $entry = Get-ItemPropertyValue -LiteralPath $startup -Name ProcGlass -ErrorAction SilentlyContinue
+    $entry = [Microsoft.Win32.Registry]::GetValue($startup, 'ProcGlass', $null)
     if (($null -ne $entry) -ne $autostart -or ($autostart -and $entry -ne "`"$exe`"")) {
         throw 'Incorrect sign-in entry'
     }
