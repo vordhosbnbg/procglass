@@ -6,9 +6,9 @@ ProcGlass is a process and system monitor for Linux and Windows 11 x64. See the 
 
 [Build and try ProcGlass](#try-it)
 
-![Live ProcGlass overview on Plasma showing CPU, RAM, GPU, VRAM, disk, and network activity](docs/design/procglass-overview.webp)
+![Live ProcGlass timeline showing CPU, RAM, GPU execution and DRAM bandwidth, VRAM, disk, and network activity](docs/design/procglass-overview.webp)
 
-*A live 30-second capture on Arch Linux with KDE Plasma.*
+*A live 30-second capture on Arch Linux with KDE Plasma. The RTX 3080 Ti graph uses [optional NVIDIA performance counters](docs/USER-GUIDE.md#nvidia-performance-counters).*
 
 ## What you can do
 
@@ -16,7 +16,7 @@ ProcGlass is a process and system monitor for Linux and Windows 11 x64. See the 
 - **Look back across your hardware.** Zoom and pan through five minutes of synchronized CPU, RAM, GPU, VRAM, disk, and network history. Choose which devices to track and arrange their charts.
 - **Investigate a spike.** Hover over a sample or drag across an interval to see what happened. When contributor data is available, open a process or job to follow its workers and resource use on the same timeline.
 
-![Six live ProcGlass graphs in the KDE Plasma tray with a throughput tooltip open](docs/design/procglass-plasma-tray.webp)
+![Six live ProcGlass graphs in the KDE Plasma tray. The CPU tooltip shows a Clang build using 92.1% of the machine’s CPU capacity.](docs/design/procglass-plasma-tray.webp)
 
 ## Try it
 
