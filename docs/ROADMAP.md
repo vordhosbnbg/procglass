@@ -236,6 +236,8 @@ Establish whether the installed Windows driver can maintain two 100 ms device co
 
 **2026-12-17 · 0.18.38 · [Program Files installation](architecture/0006-windows-packaging.md).** Moved the MSI to machine scope for a protected sampler path. Windows 11 x64 `windows-msvc-package` Release passed the preferences CTest. WiX built the MSI, and the package checks verified machine scope, directory, version, ZIP, replay, discovery and CPU sampling. No installation or upgrade trial for this increment.
 
+**2026-12-17 · 0.18.39 · [On-demand scheduled sampler](performance/nvidia-profile-portability.md#on-demand-scheduled-sampler).** Added a per-account Task Scheduler option for the installed desktop. Both executables install under 64-bit Program Files. On Windows 11 Pro x64 build 26200, `windows-clang-release` passed 5/5 focused CTests in a separate build directory and `windows-msvc-package` passed 3/3. Local MSI and ZIP checks passed. Two ordinary launches on an RTX 3080 Ti with 616.64 received 100 ms execution and bandwidth from the task without a second approval. Verified MSI cleanup and explicit task removal. Settings interactions used ImGui tests and the live checks used the installed recorder diagnostic. No upgrade, sign-in, sleep, signed build, CI or Linux run for this increment.
+
 **Completed group · Windows NVIDIA history (R-091 and R-092) · 2026-12-16 · 0.18.0**
 
 ### R-092 · Show precise Windows NVIDIA history with independent contributors

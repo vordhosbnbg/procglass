@@ -28,6 +28,9 @@ struct WorkloadCaptureStatus {
     windows::NvidiaIssue nvidiaIssue{};
 #ifdef PROCGLASS_WINDOWS_SAMPLER
     bool nvidiaHelper{};
+    bool nvidiaScheduled{};
+    windows::NvidiaTask nvidiaTask{};
+    windows::NvidiaTaskResult nvidiaTaskResult{};
 #endif
 #endif
     bool operator==(const WorkloadCaptureStatus&) const = default;

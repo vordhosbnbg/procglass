@@ -35,26 +35,36 @@ $view = $database.OpenView("SELECT ``Directory_Parent`` FROM ``Directory`` WHERE
 $view.Execute()
 if ($view.Fetch().StringData(1) -ne 'ProgramFiles64Folder') { throw 'Expected Program Files installation' }
 $view.Close()
+foreach ($key in @('Monitor', 'Sampler')) {
+    $view = $database.OpenView("SELECT ``Directory_`` FROM ``Component`` WHERE ``KeyPath`` = '$key'")
+    $view.Execute()
+    if ($view.Fetch().StringData(1) -ne 'ProcGlassFolder') { throw "Wrong MSI destination for $key" }
+    $view.Close()
+}
 $tempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
 $fixture = Join-Path $tempRoot "ProcGlass package $([guid]::NewGuid())"
 try {
     Expand-Archive -LiteralPath $archive -DestinationPath $fixture
     $tree = Join-Path $fixture $package
     $exe = Join-Path $tree 'procglass.exe'
-    Assert-ProcGlassSignature $exe
-    if ((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -ne $Version) {
-        throw 'Archived executable version does not match the ZIP'
+    $helper = Start-Process -FilePath (Join-Path $tree 'procglass-nvidia-sampler.exe') -ArgumentList '--invalid' -WindowStyle Hidden -PassThru -Wait
+    if ($helper.ExitCode -ne 2) { throw 'The scheduled sampler must reject arguments' }
+    foreach ($binary in @($exe, (Join-Path $tree 'procglass-nvidia-sampler.exe'))) {
+        Assert-ProcGlassSignature $binary
+        if ((Get-Item -LiteralPath $binary).VersionInfo.ProductVersion -ne $Version) {
+            throw "Archived executable version does not match the ZIP for $binary"
+        }
+        if (Get-Command dumpbin.exe -ErrorAction SilentlyContinue) {
+            $imports = & dumpbin.exe /DEPENDENTS $binary
+            if ($LASTEXITCODE -or $imports -match '(?i)\b(?:VCRUNTIME|MSVCP|vulkan-1|SDL3|nvml|nvcuda|cupti|nvperf)[^ ]*\.dll') {
+                throw "Unexpected runtime import in $binary"
+            }
+        }
     }
     foreach ($file in @('Readme.md', 'licenses/LICENSE', 'licenses/inter.txt', 'licenses/hack.txt',
                         'licenses/SDL.txt', 'licenses/imgui.txt', 'licenses/volk.md', 'licenses/zstd.txt')) {
         if (!(Test-Path -LiteralPath (Join-Path $tree $file) -PathType Leaf)) {
             throw "ZIP is missing $file"
-        }
-    }
-    if (Get-Command dumpbin.exe -ErrorAction SilentlyContinue) {
-        $imports = & dumpbin.exe /DEPENDENTS $exe
-        if ($LASTEXITCODE -or $imports -match '(?i)\b(?:VCRUNTIME|MSVCP|vulkan-1|SDL3|nvml|nvcuda|cupti|nvperf)[^ ]*\.dll') {
-            throw "Unexpected runtime import in the archived executable: $imports"
         }
     }
     $expected = @{

@@ -834,6 +834,9 @@ class Desktop {
         // A manual retry is separate from the next-launch preference.
         if (timeline_.takeNvidiaElevationRequest() && recorder_)
             (void)recorder_->requestNvidiaElevation();
+        if (const auto action = timeline_.takeNvidiaTaskAction();
+            recorder_ && action != windows::NvidiaTaskAction::none)
+            (void)recorder_->configureNvidiaTask(action);
 #endif
         tray_.setLightTheme(timeline_.appearance().light());
         if (trayChanged)

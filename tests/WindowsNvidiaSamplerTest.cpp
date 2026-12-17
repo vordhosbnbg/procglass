@@ -1,7 +1,9 @@
 #include "collect/windows/NvidiaSampler.hpp"
+#include "collect/windows/NvidiaTask.hpp"
 #include <chrono>
 #include <cstdio>
 #include <limits>
+#include <sddl.h>
 #include <string>
 #include <thread>
 
@@ -13,6 +15,28 @@ using namespace procglass::windows::detail::sampler;
 using namespace std::chrono_literals;
 
 constexpr PmAdapter adapter{42, "nvml:GPU-01234567-abcd-0123-abcd-0123456789ab"};
+
+bool safeRegistration() {
+    const auto trusted = [](const wchar_t* text) {
+        PSECURITY_DESCRIPTOR descriptor{};
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(text, SDDL_REVISION_1, &descriptor, nullptr))
+            return false;
+        const std::unique_ptr<void, decltype(&LocalFree)> storage(descriptor, LocalFree);
+        PSID owner{};
+        PACL acl{};
+        BOOL present{}, defaulted{};
+        return GetSecurityDescriptorOwner(descriptor, &owner, &defaulted) &&
+               GetSecurityDescriptorDacl(descriptor, &present, &acl, &defaulted) && present &&
+               task::protectedAcl(owner, acl);
+    };
+    const auto id = task::identity();
+    return id.sid.starts_with(L"S-1-") && id.sampler == id.folder + L"\\procglass-nvidia-sampler.exe" &&
+           !task::peer(GetCurrentProcess(), id, false) && !task::peer(GetCurrentProcess(), id, true) &&
+           task::inspect() == NvidiaTask::unavailable && !task::run() &&
+           trusted(L"O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FRFX;;;BU)") && !trusted(L"O:BUG:BAD:P(A;;FRFX;;;BU)") &&
+           !trusted(L"O:BAG:BAD:P(A;;FW;;;BU)") && !trusted(L"O:SYG:BAD:P(A;;WD;;;WD)") &&
+           !trusted(L"O:BAG:BAD:P(A;;GA;;;AU)");
+}
 
 bool validate() {
     unsigned accepted{};
@@ -145,5 +169,5 @@ bool transfer() {
 int main(int argc, char** argv) {
     if (argc == 4 && std::string_view(argv[1]) == "--nvidia-sampler")
         return serve(argv[2], argv[3], simulate) == 0 && observedClose ? 0 : 1;
-    return argc == 1 && validate() && transfer() ? 0 : 1;
+    return argc == 1 && safeRegistration() && validate() && transfer() ? 0 : 1;
 }

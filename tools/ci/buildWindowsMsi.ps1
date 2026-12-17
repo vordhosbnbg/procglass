@@ -32,6 +32,7 @@ if ($UpgradeFixture) {
     $msi = Join-Path $DistDir 'upgrade-fixture.msi'
 } else {
     Set-ProcGlassSignature $exe
+    Set-ProcGlassSignature (Join-Path $payloadPath 'procglass-nvidia-sampler.exe')
 }
 $license = Get-Content -LiteralPath (Join-Path $payloadPath 'licenses/LICENSE') -Raw
 $rtf = $license.Replace('\', '\\').Replace('{', '\{').Replace('}', '\}') -replace '\r?\n', '\par '

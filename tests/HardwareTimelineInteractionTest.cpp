@@ -302,11 +302,51 @@ bool closeSettingsAtScale(int uiScale, int fontScale) {
     if (message.contains(launch))
         return false;
     capture.nvidiaIssue = procglass::windows::NvidiaIssue::accessDenied;
+    using procglass::windows::NvidiaTask;
+    using procglass::windows::NvidiaTaskAction;
+    constexpr auto install = "Set up scheduled sampler";
+    constexpr auto remove = "Remove scheduled sampler";
+    capture.nvidiaTask = NvidiaTask::invalid;
+    frame(false, &message);
+    if (!message.contains("Check Task Scheduler") || !message.contains(launch) || message.contains(install) ||
+        message.contains(remove) || message.contains(ask))
+        return false;
+    capture.nvidiaTask = NvidiaTask::missing;
+    capture.nvidiaTaskResult = procglass::windows::NvidiaTaskResult::cancelled;
+    frame(false, &message);
+    if (!message.contains("change cancelled") || !message.contains(install) || message.contains(remove))
+        return false;
+    capture.nvidiaTaskResult = procglass::windows::NvidiaTaskResult::none;
+    ImGui::ActivateItemByID(settings->GetID(install));
+    frame(false, &message);
+    if (dialog.takeNvidiaTaskAction() != NvidiaTaskAction::install ||
+        dialog.takeNvidiaTaskAction() != NvidiaTaskAction::none || dialog.takeNvidiaElevationRequest())
+        return false;
+    capture.nvidiaTask = NvidiaTask::configuring;
+    frame(false, &message);
+    if (!message.contains("Updating scheduled sampler") || message.contains(launch) || message.contains(install))
+        return false;
+    capture.nvidiaTask = NvidiaTask::ready;
+    capture.nvidiaIssue = procglass::windows::NvidiaIssue::none;
+    capture.nvidiaScheduled = capture.nvidiaHelper = true;
+    dialog.nvidiaActive = true;
+    frame(false, &message);
+    if (!message.contains("Active at 100 ms · Scheduled sampler") || !message.contains(remove) ||
+        message.contains(ask) || message.contains(launch))
+        return false;
+    dialog.nvidiaActive = capture.nvidiaScheduled = capture.nvidiaHelper = false;
+    capture.nvidiaIssue = procglass::windows::NvidiaIssue::accessDenied;
     ImGui::ActivateItemByID(ImHashStr("##Enabled", 0, settings->GetID("NVIDIA performance counters")));
     frame(false, &message);
     if (dialog.preferences.nvidiaCounters || dialog.preferences.askNvidiaElevationAtStartup ||
         !dialog.takePreferencesChanged() || message.contains(ask))
         return false;
+    ImGui::ActivateItemByID(settings->GetID(remove));
+    frame(false, &message);
+    if (!message.contains(remove) || dialog.takeNvidiaTaskAction() != NvidiaTaskAction::remove ||
+        dialog.takeNvidiaTaskAction() != NvidiaTaskAction::none)
+        return false;
+    capture.nvidiaTask = NvidiaTask::missing;
 #else
     if (!message.contains("NVIDIA App"))
         return false;

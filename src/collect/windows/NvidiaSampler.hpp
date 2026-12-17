@@ -41,6 +41,8 @@ using Launch = LaunchResult (*)(const wchar_t* executable, const wchar_t* parame
 [[nodiscard]] LaunchResult elevate(const wchar_t* executable, const wchar_t* parameters);
 [[nodiscard]] NvidiaIssue receive(const CaptureClock& clock, PmAdapter adapter, const PmPublish& publish,
                                   Launch launch = elevate);
+[[nodiscard]] NvidiaIssue receiveScheduled(const CaptureClock& clock, PmAdapter adapter, const PmPublish& publish);
+[[nodiscard]] int serveScheduled();
 // Only the dedicated command mode calls this in the application. Tests use
 // their own executable and provider, without requesting privilege.
 using Provider = decltype(&runNvidiaSession);

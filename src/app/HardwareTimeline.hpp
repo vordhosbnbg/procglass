@@ -66,6 +66,9 @@ class HardwareTimeline {
     bool takeNvidiaElevationRequest() {
         return settings_.takeNvidiaElevationRequest();
     }
+    windows::NvidiaTaskAction takeNvidiaTaskAction() {
+        return settings_.takeNvidiaTaskAction();
+    }
 #endif
     [[nodiscard]] bool animating() const {
         return titleBar_.moving() || view_.zooming() || appearance_.moving() || settings_.moving() ||

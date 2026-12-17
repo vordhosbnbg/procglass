@@ -312,6 +312,9 @@ void SettingsDialog::draw(float size, Appearance& appearance, double now, Worklo
         }
 #endif
 #ifdef PROCGLASS_WINDOWS_SAMPLER
+        else if (capture.nvidiaScheduled)
+            ImGui::TextWrapped("%s",
+                               nvidiaActive ? "Active at 100 ms · Scheduled sampler" : "Starting scheduled sampler…");
         else if (capture.nvidiaHelper)
             ImGui::TextWrapped("%s",
                                nvidiaActive ? "Active at 100 ms · Elevated sampler" : "Starting elevated sampler…");
@@ -326,19 +329,44 @@ void SettingsDialog::draw(float size, Appearance& appearance, double now, Worklo
 #endif
         ImGui::PopStyleColor();
 #ifdef PROCGLASS_WINDOWS_SAMPLER
-        if (preferences.nvidiaCounters && windows::canRequestElevation(capture.nvidiaIssue)) {
+        using windows::NvidiaTask;
+        using windows::NvidiaTaskAction;
+        if (preferences.nvidiaCounters && windows::canRequestElevation(capture.nvidiaIssue) &&
+            capture.nvidiaTask != NvidiaTask::configuring) {
             if (ImGui::Button("Start elevated sampler"))
                 elevateSampler_ = true;
             ImGui::SetItemTooltip("Windows will ask for approval. ProcGlass stays open and keeps your history. "
                                   "This leaves NVIDIA permissions unchanged.");
         }
-        if (preferences.nvidiaCounters) {
+        if (capture.nvidiaTask == NvidiaTask::ready) {
+            if (ImGui::Button("Remove scheduled sampler"))
+                taskAction_ = NvidiaTaskAction::remove;
+            ImGui::SetItemTooltip("Remove this account's on-demand task with administrator approval.");
+        } else if (capture.nvidiaTask == NvidiaTask::configuring) {
+            ImGui::TextWrapped("Updating scheduled sampler…");
+        } else if (preferences.nvidiaCounters && capture.nvidiaTask == NvidiaTask::invalid) {
+            ImGui::TextWrapped("Scheduled sampler unavailable. Check Task Scheduler.");
+        } else if (preferences.nvidiaCounters) {
+            if (capture.nvidiaTask == NvidiaTask::missing) {
+                ImGui::TextWrapped("Approve once to avoid prompts on future launches.");
+                if (ImGui::Button("Set up scheduled sampler"))
+                    taskAction_ = NvidiaTaskAction::install;
+                ImGui::SetItemTooltip("Approve once to start only the installed sampler as administrator when NVIDIA "
+                                      "denies access. No password is saved. Turn counters off to stop sampling.");
+            } else if (windows::canRequestElevation(capture.nvidiaIssue)) {
+                ImGui::TextWrapped(
+                    "Scheduled sampling requires the Program Files installation and an administrator account.");
+            }
             if (checkbox("Ask for elevation at startup", preferences.askNvidiaElevationAtStartup))
                 preferencesChanged_ = true;
             ImGui::SetItemTooltip(
                 "If NVIDIA denies counter access, ask Windows to start the elevated sampler once "
                 "at launch, including when ProcGlass starts in the tray. Cancelling keeps standard readings.");
         }
+        if (capture.nvidiaTaskResult == windows::NvidiaTaskResult::cancelled)
+            ImGui::TextWrapped("Scheduled sampler change cancelled.");
+        else if (capture.nvidiaTaskResult == windows::NvidiaTaskResult::failed)
+            ImGui::TextWrapped("Could not change the scheduled sampler.");
 #endif
     }
 #endif

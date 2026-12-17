@@ -16,10 +16,16 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
+#ifdef PROCGLASS_SAMPLER_RESOURCE
+            VALUE "FileDescription", "ProcGlass NVIDIA sampler"
+            VALUE "InternalName", "procglass-nvidia-sampler"
+            VALUE "OriginalFilename", "procglass-nvidia-sampler.exe"
+#else
             VALUE "FileDescription", "ProcGlass"
-            VALUE "FileVersion", "@PROJECT_VERSION@"
             VALUE "InternalName", "procglass"
             VALUE "OriginalFilename", "procglass.exe"
+#endif
+            VALUE "FileVersion", "@PROJECT_VERSION@"
             VALUE "ProductName", "ProcGlass"
             VALUE "ProductVersion", "@PROJECT_VERSION@"
         END

@@ -54,6 +54,10 @@ class Recorder {
     // graph change, resume or manual toggle starts with ordinary access.
     void setNvidiaCounters(bool enabled, bool askOnDenial = false);
 #ifdef PROCGLASS_WINDOWS_SAMPLER
+    // Only installed live desktops and the explicit scheduled diagnostic
+    // opt into task discovery. Headless probes keep ordinary access.
+    void discoverNvidiaTask();
+    void configureNvidiaTask(NvidiaTaskAction action);
     // One explicit user action, valid only for the current failed selection.
     [[nodiscard]] bool requestNvidiaElevation();
 #endif

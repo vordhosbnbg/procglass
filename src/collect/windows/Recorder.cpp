@@ -15,6 +15,7 @@
 #include "collect/windows/NvidiaSession.hpp"
 #ifdef PROCGLASS_WINDOWS_SAMPLER
 #include "collect/windows/NvidiaSampler.hpp"
+#include "collect/windows/NvidiaTask.hpp"
 #endif
 #include <condition_variable>
 #include <powrprof.h>
@@ -123,8 +124,11 @@ struct Recorder::State {
     std::filesystem::path profileCache;
     std::atomic<NvidiaIssue> nvidiaIssue{};
 #ifdef PROCGLASS_WINDOWS_SAMPLER
-    enum class Access { ordinary, askOnDenial, helper };
+    enum class Access { ordinary, askOnDenial, helper, scheduled };
     std::atomic<Access> access{};
+    std::atomic<NvidiaTask> task{};
+    std::atomic<NvidiaTaskResult> taskResult{};
+    NvidiaTaskAction taskAction{};
 #endif
     bool profileRequested{}, sessionRunning{}, suspended{}, settling{};
     std::uint64_t revision{};
@@ -143,11 +147,23 @@ struct Recorder::State {
         profileChanged.notify_all();
     }
 #ifdef PROCGLASS_WINDOWS_SAMPLER
-    void startHelper() {
+    void startHelper(Access mode = Access::helper) {
         changeProfile();
-        access = Access::helper;
+        access = mode;
     }
 #endif
+    bool startProfiler() {
+        if (profiler.joinable())
+            return true;
+        try {
+            profiler = std::thread(&State::profile, this);
+            return true;
+        } catch (const std::system_error&) {
+            nvidiaIssue = NvidiaIssue::startupFailed;
+            SetEvent(ready.get());
+            return false;
+        }
+    }
     static ULONG CALLBACK power(void* context, ULONG event, void*) {
         auto& self = *static_cast<State*>(context);
         std::unique_lock lock(self.mutex);
@@ -190,6 +206,23 @@ struct Recorder::State {
             if (!step.load())
                 return;
             seen = revision;
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+            const auto action = std::exchange(taskAction, NvidiaTaskAction::none);
+            if (action != NvidiaTaskAction::none) {
+                lock.unlock();
+                try {
+                    taskResult = detail::task::configure(action);
+                    task = detail::task::inspect();
+                } catch (const std::bad_alloc&) {
+                    taskResult = NvidiaTaskResult::failed;
+                    task = NvidiaTask::invalid;
+                }
+                lock.lock();
+                SetEvent(ready.get());
+                if (cancelled())
+                    continue;
+            }
+#endif
             if (suspended || !profileRequested || requested.gpuBusy.count() != 1)
                 continue;
             // Allow the display driver to resume. A settings change or
@@ -224,7 +257,9 @@ struct Recorder::State {
                     };
                     const detail::PmAdapter adapter{luid, catalog.gpus[slot].id};
 #ifdef PROCGLASS_WINDOWS_SAMPLER
-                    if (request == Access::helper)
+                    if (request == Access::scheduled)
+                        issue = detail::sampler::receiveScheduled(clock, adapter, publish);
+                    else if (request == Access::helper)
                         issue = detail::sampler::receive(clock, adapter, publish);
                     else
 #endif
@@ -241,9 +276,15 @@ struct Recorder::State {
 #ifdef PROCGLASS_WINDOWS_SAMPLER
             // Only the original request can consume the startup opt-in. The
             // helper gets its own revision and cannot trigger another prompt.
-            if (request == Access::askOnDenial && issue == NvidiaIssue::accessDenied) {
-                startHelper();
-                continue;
+            if ((request == Access::ordinary || request == Access::askOnDenial) && issue == NvidiaIssue::accessDenied) {
+                if (task == NvidiaTask::ready) {
+                    startHelper(Access::scheduled);
+                    continue;
+                }
+                if (request == Access::askOnDenial && task != NvidiaTask::invalid) {
+                    startHelper();
+                    continue;
+                }
             }
             access = Access::ordinary;
 #endif
@@ -516,7 +557,11 @@ WorkloadCaptureStatus Recorder::workloadCaptureStatus() const {
 #ifdef PROCGLASS_WINDOWS_NVIDIA
     status.nvidiaIssue = state_->nvidiaIssue.load();
 #ifdef PROCGLASS_WINDOWS_SAMPLER
-    status.nvidiaHelper = state_->access.load() == State::Access::helper;
+    const auto access = state_->access.load();
+    status.nvidiaScheduled = access == State::Access::scheduled;
+    status.nvidiaHelper = status.nvidiaScheduled || access == State::Access::helper;
+    status.nvidiaTask = state_->task.load();
+    status.nvidiaTaskResult = state_->taskResult.load();
 #endif
 #endif
     return status;
@@ -531,6 +576,21 @@ void Recorder::setFastWorkloads(bool fast) {
 }
 #ifdef PROCGLASS_WINDOWS_NVIDIA
 #ifdef PROCGLASS_WINDOWS_SAMPLER
+void Recorder::discoverNvidiaTask() {
+    state_->task = detail::task::inspect();
+}
+void Recorder::configureNvidiaTask(NvidiaTaskAction action) {
+    std::lock_guard lock(state_->mutex);
+    const auto current = state_->task.load();
+    const bool install = action == NvidiaTaskAction::install && current == NvidiaTask::missing;
+    const bool remove = action == NvidiaTaskAction::remove && current == NvidiaTask::ready;
+    if (state_->suspended || (!install && !remove) || !state_->startProfiler())
+        return;
+    state_->task = NvidiaTask::configuring;
+    state_->taskResult = NvidiaTaskResult::none;
+    state_->taskAction = action;
+    state_->changeProfile();
+}
 bool Recorder::requestNvidiaElevation() {
     std::lock_guard lock(state_->mutex);
     if (state_->suspended || !state_->profileRequested || state_->requested.gpuBusy.count() != 1 ||
@@ -555,15 +615,8 @@ void Recorder::setNvidiaCounters(bool enabled, [[maybe_unused]] bool askOnDenial
     std::lock_guard lock(state_->mutex);
     if (enabled == state_->profileRequested && (enabled || state_->nvidiaIssue == NvidiaIssue::none))
         return;
-    if (enabled && !state_->profiler.joinable()) {
-        try {
-            state_->profiler = std::thread(&State::profile, state_.get());
-        } catch (const std::system_error&) {
-            state_->nvidiaIssue = NvidiaIssue::startupFailed;
-            SetEvent(state_->ready.get());
-            return;
-        }
-    }
+    if (enabled && !state_->startProfiler())
+        return;
     state_->profileRequested = enabled;
     state_->changeProfile();
 #ifdef PROCGLASS_WINDOWS_SAMPLER

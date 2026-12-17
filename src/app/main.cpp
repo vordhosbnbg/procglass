@@ -6,6 +6,7 @@
 #include "collect/windows/Recorder.hpp"
 #ifdef PROCGLASS_WINDOWS_SAMPLER
 #include "collect/windows/NvidiaSampler.hpp"
+#include "collect/windows/NvidiaTask.hpp"
 #endif
 #endif
 #else
@@ -39,6 +40,10 @@ void printUsage(std::ostream& out) {
            "  --sample-nvidia   Try 100 ms counters on one compatible GPU without saving settings\n"
 #ifdef PROCGLASS_WINDOWS_SAMPLER
            "  --sample-nvidia-elevated   Request a temporary sampler through UAC if access is denied\n"
+           "  --sample-nvidia-scheduled   Test the installed on-demand sampler without requesting elevation\n"
+           "  --nvidia-task-status        Check the installed sampler registration\n"
+           "  --install-nvidia-task       Register the installed sampler for this account (UAC)\n"
+           "  --remove-nvidia-task        Remove this account's sampler registration (UAC)\n"
 #endif
 #endif
            "  --no-workloads   Record hardware history only\n"
@@ -85,7 +90,7 @@ int replayHistory() {
 #ifdef PROCGLASS_WINDOWS_GENERATED
 // Use the desktop recorder with no settings path. The package check never
 // reserves the profiler. Only an explicit sample request can start a session.
-int checkNvidia(bool sample, bool allowElevation = false) {
+int checkNvidia(bool sample, bool allowElevation = false, bool scheduled = false) {
     using namespace procglass;
     auto owner = windows::Recorder::start(false);
     if (!owner) {
@@ -109,9 +114,18 @@ int checkNvidia(bool sample, bool allowElevation = false) {
         return 2;
     }
     recorder.setGraphLayout(GraphLayout{std::vector<GraphSpec>{{Resource::gpu, gpus[selected].id}}});
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+    if (scheduled) {
+        recorder.discoverNvidiaTask();
+        if (recorder.workloadCaptureStatus().nvidiaTask != windows::NvidiaTask::ready) {
+            std::cout << "Scheduled sampler unavailable.\n";
+            return 2;
+        }
+    }
+#endif
     recorder.setNvidiaCounters(true, allowElevation);
     CpuSnapshot snapshot;
-    auto deadline = std::chrono::steady_clock::now() + 3s;
+    auto deadline = std::chrono::steady_clock::now() + (scheduled ? 10s : 3s);
     while (std::chrono::steady_clock::now() < deadline) {
         std::this_thread::sleep_for(50ms);
         if (!recorder.readLatest(snapshot))
@@ -120,6 +134,11 @@ int checkNvidia(bool sample, bool allowElevation = false) {
         const auto execution = history.liveCounter(Metric::gpuExecution, selected, snapshot.end);
         const auto bandwidth = history.liveCounter(Metric::gpuBandwidth, selected, snapshot.end);
         if (execution >= 0 && bandwidth >= 0) {
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+            if (scheduled)
+                std::cout << (recorder.workloadCaptureStatus().nvidiaScheduled ? "Scheduled sampler. "
+                                                                               : "Ordinary access. ");
+#endif
             std::cout << "Active at 100 ms. Execution " << execution * 100 << "%, DRAM bandwidth " << bandwidth * 100
                       << "%\n";
             return 0;
@@ -184,6 +203,41 @@ int sampleCpu() {
 
 int main(int argc, char** argv) {
 #ifdef PROCGLASS_WINDOWS_SAMPLER
+    if (argc > 1) {
+        using namespace procglass::windows;
+        const std::string_view command(argv[1]);
+        if (argc == 3 && (command == "--register-nvidia-task" || command == "--unregister-nvidia-task")) {
+            if (!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32))
+                return 2;
+            return detail::task::apply(
+                command == "--register-nvidia-task" ? NvidiaTaskAction::install : NvidiaTaskAction::remove, argv[2]);
+        }
+        if (argc == 2 && command == "--cleanup-nvidia-tasks") {
+            if (!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32))
+                return 2;
+            return detail::task::uninstall();
+        }
+        if (argc == 2 && command == "--nvidia-task-status") {
+            const auto state = detail::task::inspect();
+            std::cout << "NVIDIA sampler task: "
+                      << (state == NvidiaTask::ready     ? "ready"
+                          : state == NvidiaTask::missing ? "not registered"
+                          : state == NvidiaTask::invalid ? "registration invalid"
+                                                         : "unavailable")
+                      << '\n';
+            return state == NvidiaTask::ready ? 0 : 2;
+        }
+        if (argc == 2 && (command == "--install-nvidia-task" || command == "--remove-nvidia-task")) {
+            const auto result = detail::task::configure(command == "--install-nvidia-task" ? NvidiaTaskAction::install
+                                                                                           : NvidiaTaskAction::remove);
+            if (result != NvidiaTaskResult::none)
+                std::cerr
+                    << (result == NvidiaTaskResult::cancelled
+                            ? "Cancelled.\n"
+                            : "Task setup failed. Use the Program Files installation with an administrator account.\n");
+            return result == NvidiaTaskResult::none ? 0 : 2;
+        }
+    }
     if (argc > 1 && std::string_view(argv[1]) == "--nvidia-sampler") {
         using namespace procglass::windows::detail;
         if (argc != 4 || !SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) || !sampler::isElevated())
@@ -265,6 +319,8 @@ int main(int argc, char** argv) {
         }
 #ifdef PROCGLASS_WINDOWS_GENERATED
 #ifdef PROCGLASS_WINDOWS_SAMPLER
+        if (command == "--sample-nvidia-scheduled")
+            return checkNvidia(true, false, true);
         if (command == "--sample-nvidia-elevated")
             return checkNvidia(true, true);
 #endif

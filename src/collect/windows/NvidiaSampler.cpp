@@ -1,4 +1,5 @@
 #include "collect/windows/NvidiaSampler.hpp"
+#include "collect/windows/NvidiaTask.hpp"
 #include <objbase.h>
 #include <sddl.h>
 #include <shellapi.h>
@@ -156,6 +157,24 @@ LaunchResult elevate(const wchar_t* executable, const wchar_t* parameters) {
     return ownHandle(info.hProcess);
 }
 
+static NvidiaIssue stream(Pipe& pipe, const CaptureClock& clock, PmAdapter adapter, const PmPublish& publish) {
+    Request request{.luid = adapter.luid, .origin = clock.origin()};
+    std::ranges::copy(adapter.id, request.id.begin());
+    Receiver receiver(adapter.luid, clock.now().boot);
+    if (!pipe.transfer(request, true, handshakeMs, &publish))
+        return failed;
+    DWORD timeout = handshakeMs;
+    for (;;) {
+        Packet packet{};
+        if (!pipe.transfer(packet, false, timeout, &publish))
+            return stopped;
+        const auto issue = receiver.accept(packet, clock.now().boot, publish);
+        if (issue != NvidiaIssue::none)
+            return issue;
+        timeout = 1000;
+    }
+}
+
 NvidiaIssue receive(const CaptureClock& clock, PmAdapter adapter, const PmPublish& publish, Launch launch) {
     if (!adapter.luid || !validId(adapter.id))
         return NvidiaIssue::adapterUnavailable;
@@ -175,44 +194,46 @@ NvidiaIssue receive(const CaptureClock& clock, PmAdapter adapter, const PmPublis
     if (!publish({}) || !pipe.connect(publish) || !GetNamedPipeClientProcessId(pipe.get(), &pid) || !pid ||
         pid != GetProcessId(child->get()) || WaitForSingleObject(child->get(), 0) != WAIT_TIMEOUT)
         return failed;
-    Request request{.luid = adapter.luid, .origin = clock.origin()};
-    std::ranges::copy(adapter.id, request.id.begin());
-    Receiver receiver(adapter.luid, clock.now().boot);
-    if (!pipe.transfer(request, true, handshakeMs, &publish))
-        return failed;
-    DWORD timeout = handshakeMs;
-    for (;;) {
-        Packet packet{};
-        if (!pipe.transfer(packet, false, timeout, &publish))
-            return stopped;
-        const auto issue = receiver.accept(packet, clock.now().boot, publish);
-        if (issue != NvidiaIssue::none)
-            return issue;
-        timeout = 1000;
-    }
+    return stream(pipe, clock, adapter, publish);
 }
 
-int serve(std::string_view parent, std::string_view nonce, Provider provider) {
-    DWORD pid{};
-    const auto parsed = std::from_chars(parent.data(), parent.data() + parent.size(), pid);
-    if (parsed.ec != std::errc{} || parsed.ptr != parent.data() + parent.size() || !pid || nonce.size() != 38 ||
-        nonce.front() != '{' || nonce.back() != '}' ||
-        nonce.substr(1, 36).find_first_not_of("0123456789abcdefABCDEF-") != std::string_view::npos)
-        return 2;
-    const auto owner = ownHandle(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid));
-    const auto exe = image(GetCurrentProcess());
-    if (!owner || exe.empty() || image(owner.get()) != exe)
-        return 2;
-    std::wstring name(prefix);
-    name.append(nonce.begin(), nonce.end());
+NvidiaIssue receiveScheduled(const CaptureClock& clock, PmAdapter adapter, const PmPublish& publish) {
+    if (!adapter.luid || !validId(adapter.id))
+        return NvidiaIssue::adapterUnavailable;
+    const auto id = task::identity();
+    if (id.pipe.empty())
+        return NvidiaIssue::taskFailed;
+    Pipe pipe(listen(id.pipe));
+    ULONG pid{};
+    if (!pipe || !publish({}) || !task::run() || !pipe.connect(publish) ||
+        !GetNamedPipeClientProcessId(pipe.get(), &pid))
+        return NvidiaIssue::taskFailed;
+    const auto child = ownHandle(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid));
+    if (!child || !task::peer(child.get(), id, true) || WaitForSingleObject(child.get(), 0) != WAIT_TIMEOUT)
+        return NvidiaIssue::taskFailed;
+    return stream(pipe, clock, adapter, publish);
+}
+
+static int servePipe(const std::wstring& name, DWORD pid, const task::Identity* scheduled, Provider provider) {
     // An ordinary server may verify the peer but must never impersonate it.
     Pipe pipe(ownHandle(CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
                                     FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr)));
     ULONG server{};
     DWORD mode = PIPE_READMODE_MESSAGE;
-    if (!pipe || !GetNamedPipeServerProcessId(pipe.get(), &server) || server != pid ||
+    if (!pipe || !GetNamedPipeServerProcessId(pipe.get(), &server) || !server || (pid && server != pid) ||
         !SetNamedPipeHandleState(pipe.get(), &mode, nullptr, nullptr))
         return 2;
+    const auto owner = ownHandle(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, server));
+    if (!owner)
+        return 2;
+    if (scheduled) {
+        if (!task::peer(owner.get(), *scheduled, false))
+            return 2;
+    } else {
+        const auto exe = image(GetCurrentProcess());
+        if (exe.empty() || image(owner.get()) != exe)
+            return 2;
+    }
     Request request{};
     if (!pipe.transfer(request, false, handshakeMs) || request.version != magic || request.reserved || !request.luid ||
         request.id.back() || !validId(request.id.data()))
@@ -243,5 +264,24 @@ int serve(std::string_view parent, std::string_view nonce, Provider provider) {
     Packet end{.luid = request.luid, .sequence = sequence, .issue = static_cast<unsigned>(issue)};
     (void)pipe.transfer(end, true, 250);
     return 0;
+}
+
+int serve(std::string_view parent, std::string_view nonce, Provider provider) {
+    DWORD pid{};
+    const auto parsed = std::from_chars(parent.data(), parent.data() + parent.size(), pid);
+    if (parsed.ec != std::errc{} || parsed.ptr != parent.data() + parent.size() || !pid || nonce.size() != 38 ||
+        nonce.front() != '{' || nonce.back() != '}' ||
+        nonce.substr(1, 36).find_first_not_of("0123456789abcdefABCDEF-") != std::string_view::npos)
+        return 2;
+    std::wstring name(prefix);
+    name.append(nonce.begin(), nonce.end());
+    return servePipe(name, pid, nullptr, provider);
+}
+
+int serveScheduled() {
+    const auto id = task::identity();
+    if (!isElevated() || !task::peer(GetCurrentProcess(), id, true) || !task::trustedFiles(id))
+        return 2;
+    return servePipe(id.pipe, 0, &id, runNvidiaSession);
 }
 } // namespace procglass::windows::detail::sampler

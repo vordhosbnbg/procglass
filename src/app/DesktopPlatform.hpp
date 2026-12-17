@@ -42,6 +42,8 @@ inline auto startDesktopRecorder(bool workloads, const DesktopPreferences& prefe
 #endif
     auto result = DesktopRecorder::start(workloads, preferences.graphs, {}, options.fast, nullptr, std::move(cache));
 #ifdef PROCGLASS_WINDOWS_SAMPLER
+    if (result && !settings.empty())
+        (*result)->discoverNvidiaTask();
     if (result && preferences.nvidiaCounters)
         (*result)->setNvidiaCounters(true, !settings.empty() && preferences.askNvidiaElevationAtStartup);
 #elif defined(PROCGLASS_WINDOWS_NVIDIA)

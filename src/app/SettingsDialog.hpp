@@ -21,6 +21,9 @@ class SettingsDialog {
     bool takeNvidiaElevationRequest() {
         return std::exchange(elevateSampler_, false);
     }
+    windows::NvidiaTaskAction takeNvidiaTaskAction() {
+        return std::exchange(taskAction_, windows::NvidiaTaskAction::none);
+    }
 #endif
     void draw(float buttonSize, Appearance& appearance, double now, WorkloadCaptureStatus capture);
     [[nodiscard]] SamplingInterval samplingInterval() const {
@@ -58,6 +61,7 @@ class SettingsDialog {
     WorkloadCaptureStatus capture_;
 #ifdef PROCGLASS_WINDOWS_SAMPLER
     bool elevateSampler_{};
+    windows::NvidiaTaskAction taskAction_{};
 #endif
     SamplingInterval samplingInterval_;
     EasedValue opacity_, gearHighlight_;

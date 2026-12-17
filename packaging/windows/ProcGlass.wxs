@@ -29,6 +29,9 @@
           </File>
           <File Source="$(var.Payload)\Readme.md" />
         </Component>
+        <Component Id="NvidiaSampler" Guid="FC813594-E177-472B-9148-C7C1AFD73766">
+          <File Id="Sampler" Source="$(var.Payload)\procglass-nvidia-sampler.exe" KeyPath="yes" />
+        </Component>
         <Component Id="StartupLink" Guid="2D761EC0-CFCF-4988-9103-BC55DD25BA13">
           <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="ProcGlass"
                          Type="string" Value="&quot;[#Monitor]&quot;" KeyPath="yes" />
@@ -49,9 +52,17 @@
 
     <StandardDirectory Id="ProgramMenuFolder" />
 
+    <CustomAction Id="RemoveSamplerTasks" FileRef="Monitor" ExeCommand="--cleanup-nvidia-tasks"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="RemoveSamplerTasks" Before="RemoveFiles"
+              Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+
     <Feature Id="Monitor" Title="ProcGlass" Description="System monitor and Start menu shortcut."
              Level="1" AllowAbsent="no" AllowAdvertise="no">
       <ComponentRef Id="Desktop" />
+      <ComponentRef Id="NvidiaSampler" />
       <ComponentRef Id="Licenses" />
     </Feature>
     <Feature Id="Startup" Title="Launch at sign-in for all users" Level="2" AllowAdvertise="no"

@@ -32,6 +32,14 @@ The [Windows guide](../WINDOWS.md) covers permission options. Settings calls the
 
 The two-process test uses a synthetic source and ordinary tokens. It checks clock alignment after delayed launch, interval validation, simulated cancellation, a disconnected reader and child exit. A separate denied-access recorder check retained zero device intervals during 46 process scans. No driver policy changes, service installation or sleep cycle.
 
+### On-demand scheduled sampler
+
+0.18.39 · Windows 11 Pro x64 build 26200, RTX 3080 Ti, NVIDIA 616.64. Installed the MSVC Release MSI under 64-bit Program Files. The ordinary desktop reported an unregistered task. After one approved registration, Task Scheduler showed a single argument-free action with the interactive account, highest run level and zero triggers. The account had read and execute access. Only SYSTEM and administrators had full control.
+
+Two independent ordinary invocations of `--sample-nvidia-scheduled` used the [scheduled sampler](../architecture/0007-windows-nvidia-sessions.md#on-demand-scheduled-sampler) without further prompts. Each returned 0 after a complete 100 ms interval. Execution and DRAM bandwidth were 0.222435% and 1.13765% on the first launch, 0.132026% and 0.656366% on the second. Both task results were 0 and the sampler had exited at each 400 ms check. Removing the test MSI removed the task. After a fresh installation, the explicit registration and removal commands also returned 0 and the task was absent. An existing development desktop kept running throughout.
+
+These are short checks of access, interval delivery and teardown. They do not measure sustained coverage, resource costs, startup at sign-in or recovery from sleep.
+
 ## What Linux already solved
 
 The [Linux backend](../../src/collect/linux/NvidiaSession.cpp) obtains the device profiling resources through the installed driver and uses no profiling SDK at runtime. Its [build](../../cmake/NvidiaCounters.cmake) pins a local program by digest. Startup requires a single matching device at the expected PCI location, GPU UUID, video BIOS, firmware and driver 620.85.02. We had already solved SDK-free sampling on one board. The Linux private program was unavailable in this Windows checkout, so this comparison covers the checked-in source and documented behavior.

@@ -28,6 +28,8 @@ constexpr const char* nvidiaStatusText(windows::NvidiaIssue issue) {
         return "Could not start the elevated sampler";
     case helperStopped:
         return "Elevated sampler stopped";
+    case taskFailed:
+        return "Scheduled sampler unavailable";
     }
     return "Counters unavailable";
 }
