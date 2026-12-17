@@ -285,8 +285,8 @@ void SettingsDialog::draw(float size, Appearance& appearance, double now, Worklo
 #ifdef PROCGLASS_WINDOWS_GENERATED
         ImGui::TextDisabled("Direct driver · Automatic profile");
         ImGui::SetItemTooltip("GA102, GA104, GA106 and GA107. Experimental outside the tested RTX 3080 Ti. ProcGlass "
-                              "validates the layout and "
-                              "reuses an encrypted local profile after the first valid sample.");
+                              "validates the layout before sampling. The desktop can reuse an encrypted local "
+                              "profile.");
 #elif defined(PROCGLASS_WINDOWS_DIRECT)
         ImGui::TextDisabled("Direct driver · RTX 3080 Ti · 616.64");
 #endif
@@ -296,11 +296,21 @@ void SettingsDialog::draw(float size, Appearance& appearance, double now, Worklo
 #ifdef PROCGLASS_WINDOWS_NVIDIA
         else if (capture.nvidiaIssue != windows::NvidiaIssue::none) {
             ImGui::TextWrapped("%s · Standard GPU readings", nvidiaStatusText(capture.nvidiaIssue));
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+            if (windows::canRequestElevation(capture.nvidiaIssue))
+                ImGui::TextWrapped("Only the sampler runs as administrator. Turn counters off to end the session.");
+#else
             if (capture.nvidiaIssue == windows::NvidiaIssue::accessDenied)
                 ImGui::TextWrapped("%s Toggle counters off and on to retry.", nvidiaAccessHelp);
+#endif
             else
                 ImGui::SetItemTooltip("Toggle counters off and on to retry.");
         }
+#endif
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+        else if (capture.nvidiaHelper)
+            ImGui::TextWrapped("%s",
+                               nvidiaActive ? "Active at 100 ms · Elevated sampler" : "Starting elevated sampler…");
 #endif
         else if (nvidiaActive)
             ImGui::TextWrapped("Active at 100 ms · Higher idle power");
@@ -311,6 +321,14 @@ void SettingsDialog::draw(float size, Appearance& appearance, double now, Worklo
             ImGui::TextWrapped("Inactive · Standard GPU readings");
 #endif
         ImGui::PopStyleColor();
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+        if (preferences.nvidiaCounters && windows::canRequestElevation(capture.nvidiaIssue)) {
+            if (ImGui::Button("Start elevated sampler"))
+                elevateSampler_ = true;
+            ImGui::SetItemTooltip("Windows will ask for approval. ProcGlass stays open and keeps your history. "
+                                  "This leaves NVIDIA permissions unchanged.");
+        }
+#endif
     }
 #endif
     ImGui::Separator();

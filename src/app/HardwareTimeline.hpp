@@ -62,6 +62,11 @@ class HardwareTimeline {
     [[nodiscard]] const SettingsDialog& settings() const {
         return settings_;
     }
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+    bool takeNvidiaElevationRequest() {
+        return settings_.takeNvidiaElevationRequest();
+    }
+#endif
     [[nodiscard]] bool animating() const {
         return titleBar_.moving() || view_.zooming() || appearance_.moving() || settings_.moving() ||
                inspectorOpacity_.moving() || reservedLines_.moving() || stackMix_.moving() || editor_.moving() ||

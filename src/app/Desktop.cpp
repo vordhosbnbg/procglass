@@ -80,10 +80,13 @@ std::optional<bool> askNvidiaProfile(SDL_Window* parent) {
         "ProcGlass · NVIDIA performance counters",
         "Measure GPU execution and memory bandwidth every 100 ms on a compatible NVIDIA GPU?\n\n"
         "Experimental outside the tested RTX 3080 Ti and driver 616.64. "
-        "ProcGlass will generate and validate a profile, then save an encrypted copy on this PC for future runs.\n\n"
+        "ProcGlass generates and validates a profile for your GPU.\n\n"
         "Select one compatible GPU chart. Counters require driver permission, reserve the profiler and increase idle "
         "power. "
         "If access is unavailable, standard readings continue.\n\n"
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+        "If the driver denies access, you can start a temporary elevated sampler in Settings.\n\n"
+#endif
         "You can change this later in Settings under NVIDIA performance counters.",
         2,
         buttons,
@@ -828,6 +831,11 @@ class Desktop {
                 std::fprintf(stderr, "ProcGlass could not save %s\n", reinterpret_cast<const char*>(utf8Path.c_str()));
             }
         }
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+        // Consume once after any layout pass. Approval is never a saved preference.
+        if (timeline_.takeNvidiaElevationRequest() && recorder_)
+            (void)recorder_->requestNvidiaElevation();
+#endif
         tray_.setLightTheme(timeline_.appearance().light());
         if (trayChanged)
             configureTray();

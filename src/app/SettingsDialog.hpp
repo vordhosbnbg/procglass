@@ -17,6 +17,11 @@ class SettingsDialog {
     bool takePreferencesChanged() {
         return std::exchange(preferencesChanged_, false);
     }
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+    bool takeNvidiaElevationRequest() {
+        return std::exchange(elevateSampler_, false);
+    }
+#endif
     void draw(float buttonSize, Appearance& appearance, double now, WorkloadCaptureStatus capture);
     [[nodiscard]] SamplingInterval samplingInterval() const {
         return samplingInterval_;
@@ -51,6 +56,9 @@ class SettingsDialog {
     };
     std::optional<ScaleDrag> scaleDrag_;
     WorkloadCaptureStatus capture_;
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+    bool elevateSampler_{};
+#endif
     SamplingInterval samplingInterval_;
     EasedValue opacity_, gearHighlight_;
     bool stackCpuByCore_{}, closing_{}, preferencesChanged_{};

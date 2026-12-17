@@ -259,11 +259,48 @@ bool closeSettingsAtScale(int uiScale, int fontScale) {
     std::string message;
     frame(false, &message);
     if (!message.contains("NVIDIA denied counter access") || !message.contains("Standard GPU readings") ||
-        !message.contains("NVIDIA App") || message.contains("Active at 100 ms"))
+        message.contains("Active at 100 ms"))
         return false;
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+    constexpr auto launch = "Start elevated sampler";
+    if (!message.contains(launch) || dialog.takeNvidiaElevationRequest())
+        return false;
+    auto* settings = ImGui::FindWindowByName("Settings###Settings dialog");
+    if (!settings)
+        return false;
+    ImGui::ActivateItemByID(settings->GetID(launch));
+    frame(false, &message);
+    if (!dialog.takeNvidiaElevationRequest() || dialog.takeNvidiaElevationRequest() || dialog.takePreferencesChanged())
+        return false;
+    capture.nvidiaIssue = procglass::windows::NvidiaIssue::none;
+    capture.nvidiaHelper = true;
+    frame(false, &message);
+    if (!message.contains("Starting elevated sampler") || message.contains("Active at 100 ms") ||
+        message.contains(launch))
+        return false;
+    dialog.nvidiaActive = true;
+    frame(false, &message);
+    if (!message.contains("Active at 100 ms · Elevated sampler") || message.contains(launch))
+        return false;
+    dialog.nvidiaActive = false;
+    capture.nvidiaHelper = false;
+    capture.nvidiaIssue = procglass::windows::NvidiaIssue::elevationCancelled;
+    frame(false, &message);
+    if (!message.contains("cancelled") || !message.contains(launch) || dialog.takeNvidiaElevationRequest())
+        return false;
+    capture.nvidiaIssue = procglass::windows::NvidiaIssue::inUse;
+    frame(false, &message);
+    if (message.contains(launch))
+        return false;
+    capture.nvidiaIssue = procglass::windows::NvidiaIssue::accessDenied;
+#else
+    if (!message.contains("NVIDIA App"))
+        return false;
+#endif
     dialog.preferences.nvidiaCounters = false;
     frame(false, &message);
-    if (message.contains("denied") || !message.contains("Off · Standard GPU readings"))
+    if (message.contains("denied") || message.contains("Start elevated sampler") ||
+        !message.contains("Off · Standard GPU readings"))
         return false;
 #endif
     capture = {procglass::WorkloadCaptureMode::bpf, procglass::CollectorIssue::none, 100};

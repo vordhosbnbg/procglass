@@ -230,6 +230,8 @@ Establish whether the installed Windows driver can maintain two 100 ms device co
 
 **2026-12-17 · 0.18.35 · [Session-only sampler](performance/nvidia-profile-portability.md#session-only-sampler).** Added a temporary Windows helper and explicit `--sample-nvidia-elevated` diagnostic. On Windows 11 x64 build 26200, RTX 3080 Ti and 616.64, ordinary access was denied. The elevated child delivered a complete interval to the ordinary recorder and exited. The `windows-clang-release` build passed 3/3 focused CTests and live fallback. UAC cancellation used a test double. No extended hardware or sleep run.
 
+**2026-12-17 · 0.18.36 · [Start elevated sampler](WINDOWS.md).** Settings offers an explicit one-session action after NVIDIA denies access. Approval stays separate from saved preferences. On Windows 11 x64 build 26200 the desktop built with both toolchains. Focused CTests passed 4/4 with `windows-clang-release` and 2/2 with `windows-msvc-package`. ImGui exercised the action, cancellation, retry and active status at nine UI and font scale combinations. The live UAC check above used the recorder diagnostic. No second interactive elevation, installer rebuild or sleep trial.
+
 **Completed group · Windows NVIDIA history (R-091 and R-092) · 2026-12-16 · 0.18.0**
 
 ### R-092 · Show precise Windows NVIDIA history with independent contributors
