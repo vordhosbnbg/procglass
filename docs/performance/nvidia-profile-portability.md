@@ -26,6 +26,12 @@ Windows 11 Pro x64 build 26200, RTX 3080 Ti, NVIDIA 616.64. The MSVC Release pac
 
 The [Windows guide](../WINDOWS.md) covers permission options. Settings calls the generator **Automatic profile** even before a sample is available. The driver test replays the separate busy response from the SM reservation (`ffffffed`, RM `63` hex). A failed Windows call, a different command or an unknown status leaves the cause unspecified. This check did not require a second live profiler or a permission change.
 
+### Session-only sampler
+
+0.18.35 · On the same Windows 11 Pro x64 build 26200, RTX 3080 Ti and driver 616.64, the Clang Release desktop’s ordinary sample command returned 2 with access denied. With `--sample-nvidia-elevated`, the ordinary parent requested UAC and received a complete 100 ms interval from the [temporary sampler](../architecture/0007-windows-nvidia-sessions.md#session-only-elevation). Execution was 0.104013% and DRAM bandwidth was 1.20738%. The command returned 0 and no ProcGlass process remained at the half-second check. This was a single-interval access and transport check. The earlier five-minute and power results cover in-process capture.
+
+The two-process test uses a synthetic source and ordinary tokens. It checks clock alignment after delayed launch, interval validation, simulated cancellation, a disconnected reader and child exit. A separate denied-access recorder check retained zero device intervals during 46 process scans. No driver policy changes, service installation or sleep cycle.
+
 ## What Linux already solved
 
 The [Linux backend](../../src/collect/linux/NvidiaSession.cpp) obtains the device profiling resources through the installed driver and uses no profiling SDK at runtime. Its [build](../../cmake/NvidiaCounters.cmake) pins a local program by digest. Startup requires a single matching device at the expected PCI location, GPU UUID, video BIOS, firmware and driver 620.85.02. We had already solved SDK-free sampling on one board. The Linux private program was unavailable in this Windows checkout, so this comparison covers the checked-in source and documented behavior.

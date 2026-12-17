@@ -9,3 +9,11 @@ For generated profiles, select one source at configure time. The [built-in GA102
 A session must match the one selected adapter LUID. It alone owns its profiling lease, device resources and clock calibration. It lends a bounded batch of complete, timed execution and DRAM intervals to a synchronous callback. The recorder copies it into the selected slot only while the request is current. The first trigger supplies a boundary. Loss of clock continuity or stream integrity ends the session. Previously published intervals survive, uncovered time stays empty and ordinary busy time remains independently usable.
 
 The tray and timeline consume the same reader-owned history for both providers. Process rankings continue to use separate Windows observations. A device counter cannot identify which process issued the work.
+
+## Session-only elevation
+
+The standard Windows build first tries the ordinary token. After a denial, a separate user action can launch the same executable in sampler mode through Windows UAC. Only that process runs elevated. It starts before desktop initialization, verifies its token, independently identifies the selected adapter and generates a profile in memory. It never accepts a path, cache entry, driver command or executable from the desktop. It installs no service and makes no driver policy changes.
+
+As with the Linux workload collector, the recorder consumes bounded, versioned data from another process. Windows uses a fresh local named pipe per request. The desktop checks the client against the process returned by Windows. The helper checks the server PID and executable, limits impersonation and watches the parent. The request names one LUID and NVML UUID and supplies the recorder’s interrupt clock origins. The reply contains at most four complete intervals or a terminal status. The receiver checks the adapter, sequence, timestamps and values before publishing any part of a batch.
+
+The recorder owns cancellation. Closing the pipe releases the helper’s lease. A stalled stream, lost peer or invalid batch ends that session and preserves earlier observations. Changing the selected GPU, disabling counters, suspending or quitting cancels the request. An automatic retry can only use ordinary access.

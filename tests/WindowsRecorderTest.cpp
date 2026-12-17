@@ -219,6 +219,10 @@ int checkProfiler(bool expectActive, bool full) {
     recorder.setGraphLayout(GraphLayout{std::vector<GraphSpec>{{Resource::gpu, "missing-adapter"}}});
     recorder.setNvidiaCounters(true);
     Sleep(500);
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+    if (recorder.requestNvidiaElevation() || recorder.workloadCaptureStatus().nvidiaHelper)
+        return 1;
+#endif
     if (recorder.statistics().nvidiaAttempts || recorder.statistics().nvidiaActive ||
         recorder.workloadCaptureStatus().nvidiaIssue != windows::NvidiaIssue::selectAdapter)
         return 1;
@@ -279,6 +283,10 @@ int checkProfiler(bool expectActive, bool full) {
             (active && (retained < (duration > 4s ? 3000u : 12u) || !readings(held.hardware))))
             return 1;
         recorder.setNvidiaCounters(false);
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+        if (recorder.requestNvidiaElevation() || recorder.workloadCaptureStatus().nvidiaHelper)
+            return 1;
+#endif
         if (recorder.workloadCaptureStatus().nvidiaIssue != windows::NvidiaIssue::none ||
             !recorder.readLatest(latest) || latest.hardware.usingGpuCounters(0) ||
             (active && (!retained || !held.hardware.usingGpuCounters(0) || !readings(latest.hardware))))

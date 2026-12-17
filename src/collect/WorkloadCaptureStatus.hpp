@@ -26,6 +26,9 @@ struct WorkloadCaptureStatus {
     int systemError{};
 #ifdef PROCGLASS_WINDOWS_NVIDIA
     windows::NvidiaIssue nvidiaIssue{};
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+    bool nvidiaHelper{};
+#endif
 #endif
     bool operator==(const WorkloadCaptureStatus&) const = default;
 };

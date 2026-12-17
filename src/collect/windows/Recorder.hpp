@@ -51,6 +51,10 @@ class Recorder {
     void setFastWorkloads(bool fast);
 #ifdef PROCGLASS_WINDOWS_NVIDIA
     void setNvidiaCounters(bool enabled);
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+    // One explicit user action, valid only for the current failed selection.
+    [[nodiscard]] bool requestNvidiaElevation();
+#endif
 #ifdef PROCGLASS_WINDOWS_GENERATED
     // Read-only compatibility check. Never reserves the profiler or loads a profile.
     [[nodiscard]] std::bitset<GpuPercentages::capacity> compatibleNvidiaAdapters() const;

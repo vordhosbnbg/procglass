@@ -22,6 +22,12 @@ constexpr const char* nvidiaStatusText(windows::NvidiaIssue issue) {
         return "Counter startup failed";
     case interrupted:
         return "Counter sampling stopped";
+    case elevationCancelled:
+        return "Administrator approval cancelled";
+    case elevationFailed:
+        return "Could not start the elevated sampler";
+    case helperStopped:
+        return "Elevated sampler stopped";
     }
     return "Counters unavailable";
 }

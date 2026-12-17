@@ -8,10 +8,18 @@ struct ClockReading {
 [[nodiscard]] bool remainedAwake(ClockReading begin, ClockReading end);
 class CaptureClock {
   public:
+    struct Origin {
+        std::uint64_t boot, awake;
+    };
     CaptureClock();
+    [[nodiscard]] Origin origin() const {
+        return origin_;
+    }
+    // Both processes read the same system clocks in 100 ns units.
+    [[nodiscard]] bool alignTo(Origin origin);
     [[nodiscard]] ClockReading now() const;
 
   private:
-    std::uint64_t bootOrigin_{}, awakeOrigin_{};
+    Origin origin_{};
 };
 } // namespace procglass::windows

@@ -4,6 +4,9 @@
 #ifdef PROCGLASS_WINDOWS_GENERATED
 #include "app/NvidiaStatus.hpp"
 #include "collect/windows/Recorder.hpp"
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+#include "collect/windows/NvidiaSampler.hpp"
+#endif
 #endif
 #else
 #include "collect/linux/CollectorProtocol.hpp"
@@ -34,6 +37,9 @@ void printUsage(std::ostream& out) {
 #ifdef PROCGLASS_WINDOWS_GENERATED
            "  --check-nvidia   Check Ampere layouts without reserving counters\n"
            "  --sample-nvidia   Try 100 ms counters on one compatible GPU without saving settings\n"
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+           "  --sample-nvidia-elevated   Request a temporary sampler through UAC if access is denied\n"
+#endif
 #endif
            "  --no-workloads   Record hardware history only\n"
            "  --workloads   Record hardware and process history\n"
@@ -79,7 +85,7 @@ int replayHistory() {
 #ifdef PROCGLASS_WINDOWS_GENERATED
 // Use the desktop recorder with no settings path. The package check never
 // reserves the profiler. Only an explicit sample request can start a session.
-int checkNvidia(bool sample) {
+int checkNvidia(bool sample, [[maybe_unused]] bool allowElevation = false) {
     using namespace procglass;
     auto owner = windows::Recorder::start(false);
     if (!owner) {
@@ -105,7 +111,7 @@ int checkNvidia(bool sample) {
     recorder.setGraphLayout(GraphLayout{std::vector<GraphSpec>{{Resource::gpu, gpus[selected].id}}});
     recorder.setNvidiaCounters(true);
     CpuSnapshot snapshot;
-    const auto deadline = std::chrono::steady_clock::now() + 3s;
+    auto deadline = std::chrono::steady_clock::now() + 3s;
     while (std::chrono::steady_clock::now() < deadline) {
         std::this_thread::sleep_for(50ms);
         if (!recorder.readLatest(snapshot))
@@ -119,6 +125,14 @@ int checkNvidia(bool sample) {
             return 0;
         }
         const auto issue = recorder.workloadCaptureStatus().nvidiaIssue;
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+        if (allowElevation && issue == windows::NvidiaIssue::accessDenied && recorder.requestNvidiaElevation()) {
+            std::cout << "Requesting administrator approval for the sampler.\n" << std::flush;
+            allowElevation = false;
+            deadline = std::chrono::steady_clock::now() + 60s;
+            continue;
+        }
+#endif
         if (issue != windows::NvidiaIssue::none) {
             std::cout << "Standard readings. " << nvidiaStatusText(issue) << ".\n";
             if (issue == windows::NvidiaIssue::accessDenied)
@@ -126,7 +140,7 @@ int checkNvidia(bool sample) {
             return 2;
         }
     }
-    std::cout << "Standard readings. No complete interval within three seconds.\n";
+    std::cout << "Standard readings. No complete interval before timeout.\n";
     return 2;
 }
 #endif
@@ -169,6 +183,18 @@ int sampleCpu() {
 } // namespace
 
 int main(int argc, char** argv) {
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+    if (argc > 1 && std::string_view(argv[1]) == "--nvidia-sampler") {
+        using namespace procglass::windows::detail;
+        if (argc != 4 || !SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) || !sampler::isElevated())
+            return 2;
+        try {
+            return sampler::serve(argv[2], argv[3], runNvidiaSession);
+        } catch (const std::exception&) {
+            return 1;
+        }
+    }
+#endif
     const bool showWindow = argc > 1 && std::string_view(argv[1]) == "--show-window";
     if (showWindow) {
         --argc;
@@ -238,6 +264,10 @@ int main(int argc, char** argv) {
             return replayHistory();
         }
 #ifdef PROCGLASS_WINDOWS_GENERATED
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+        if (command == "--sample-nvidia-elevated")
+            return checkNvidia(true, true);
+#endif
         if (command == "--check-nvidia" || command == "--sample-nvidia")
             return checkNvidia(command == "--sample-nvidia");
 #endif

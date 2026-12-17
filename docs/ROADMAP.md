@@ -228,6 +228,8 @@ Establish whether the installed Windows driver can maintain two 100 ms device co
 
 **2026-12-17 · 0.18.34 · [Counter access diagnostics](performance/nvidia-profile-portability.md#counter-access-diagnostics).** Settings and `--sample-nvidia` now explain fallback. On Windows 11 x64 build 26200 with an RTX 3080 Ti and driver 616.64, the ordinary account matched the layout and received a driver access denial. The `windows-clang-release` build passed 4/4 focused CTests and the live recorder fallback check. Contention used a recorded response. No new elevated, CUPTI, sleep or other GPU trials.
 
+**2026-12-17 · 0.18.35 · [Session-only sampler](performance/nvidia-profile-portability.md#session-only-sampler).** Added a temporary Windows helper and explicit `--sample-nvidia-elevated` diagnostic. On Windows 11 x64 build 26200, RTX 3080 Ti and 616.64, ordinary access was denied. The elevated child delivered a complete interval to the ordinary recorder and exited. The `windows-clang-release` build passed 3/3 focused CTests and live fallback. UAC cancellation used a test double. No extended hardware or sleep run.
+
 **Completed group · Windows NVIDIA history (R-091 and R-092) · 2026-12-16 · 0.18.0**
 
 ### R-092 · Show precise Windows NVIDIA history with independent contributors

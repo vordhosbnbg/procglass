@@ -14,5 +14,12 @@ enum class NvidiaIssue : std::uint8_t {
     inUse,
     startupFailed,
     interrupted,
+    elevationCancelled,
+    elevationFailed,
+    helperStopped,
 };
+constexpr bool canRequestElevation(NvidiaIssue issue) {
+    return issue == NvidiaIssue::accessDenied || issue == NvidiaIssue::elevationCancelled ||
+           issue == NvidiaIssue::elevationFailed || issue == NvidiaIssue::helperStopped;
+}
 } // namespace procglass::windows

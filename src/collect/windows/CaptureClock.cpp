@@ -8,10 +8,7 @@
 
 namespace procglass::windows {
 namespace {
-struct NativeClock {
-    ULONGLONG boot, awake;
-};
-NativeClock readClock() {
+CaptureClock::Origin readClock() {
     ULONGLONG first{}, awake{}, last{};
     QueryInterruptTimePrecise(&first);
     QueryUnbiasedInterruptTimePrecise(&awake);
@@ -23,14 +20,16 @@ bool remainedAwake(ClockReading begin, ClockReading end) {
     return end.boot >= begin.boot && end.awake >= begin.awake &&
            std::abs(((end.boot - begin.boot) - (end.awake - begin.awake)).count()) <= 2;
 }
-CaptureClock::CaptureClock() {
-    const auto origin = readClock();
-    bootOrigin_ = origin.boot;
-    awakeOrigin_ = origin.awake;
+CaptureClock::CaptureClock() : origin_(readClock()) {}
+bool CaptureClock::alignTo(Origin origin) {
+    if (!origin.boot || !origin.awake || origin.boot > origin_.boot || origin.awake > origin_.awake)
+        return false;
+    origin_ = origin;
+    return true;
 }
 ClockReading CaptureClock::now() const {
     const auto current = readClock();
-    return {Milliseconds{static_cast<Milliseconds::rep>((current.boot - bootOrigin_) / 10000)},
-            Milliseconds{static_cast<Milliseconds::rep>((current.awake - awakeOrigin_) / 10000)}};
+    return {Milliseconds{static_cast<Milliseconds::rep>((current.boot - origin_.boot) / 10000)},
+            Milliseconds{static_cast<Milliseconds::rep>((current.awake - origin_.awake) / 10000)}};
 }
 } // namespace procglass::windows

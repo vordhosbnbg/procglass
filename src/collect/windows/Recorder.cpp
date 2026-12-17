@@ -13,6 +13,9 @@
 
 #ifdef PROCGLASS_WINDOWS_NVIDIA
 #include "collect/windows/NvidiaSession.hpp"
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+#include "collect/windows/NvidiaSampler.hpp"
+#endif
 #include <condition_variable>
 #include <powrprof.h>
 #include <type_traits>
@@ -119,11 +122,18 @@ struct Recorder::State {
     std::thread profiler;
     std::filesystem::path profileCache;
     std::atomic<NvidiaIssue> nvidiaIssue{};
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+    std::atomic<bool> useHelper{};
+#endif
     bool profileRequested{}, sessionRunning{}, suspended{}, settling{};
     std::uint64_t revision{};
     std::optional<ClockReading> lastProfileCheck;
     void changeProfile(bool afterWake = false) {
         settling = afterWake;
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+        // A graph change, suspend or ordinary retry never repeats a UAC prompt.
+        useHelper = false;
+#endif
         nvidiaIssue =
             profileRequested && requested.gpuBusy.count() != 1 ? NvidiaIssue::selectAdapter : NvidiaIssue::none;
         ++revision;
@@ -187,6 +197,9 @@ struct Recorder::State {
             while (!requested.gpuBusy.test(slot))
                 ++slot;
             const auto* clients = work ? &work->clients : nullptr;
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+            const bool elevate = useHelper.load();
+#endif
             lock.unlock();
             try {
                 const auto ids = clients ? clients->adapters() : WddmClients(gpu).adapters();
@@ -202,7 +215,13 @@ struct Recorder::State {
                         }
                         return true;
                     };
-                    issue = detail::runNvidiaSession(clock, {luid, catalog.gpus[slot].id}, profileCache, publish);
+                    const detail::PmAdapter adapter{luid, catalog.gpus[slot].id};
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+                    if (elevate)
+                        issue = detail::sampler::receive(clock, adapter, publish);
+                    else
+#endif
+                        issue = detail::runNvidiaSession(clock, adapter, profileCache, publish);
                 }
             } catch (const std::bad_alloc&) {
                 issue = NvidiaIssue::startupFailed;
@@ -212,6 +231,9 @@ struct Recorder::State {
             profileChanged.notify_all();
             if (cancelled())
                 continue;
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+            useHelper = false;
+#endif
             nvidiaIssue = issue;
             capture.observeGpuCounters(GpuPercentages::capacity, {});
             SetEvent(ready.get());
@@ -480,6 +502,9 @@ WorkloadCaptureStatus Recorder::workloadCaptureStatus() const {
     }
 #ifdef PROCGLASS_WINDOWS_NVIDIA
     status.nvidiaIssue = state_->nvidiaIssue.load();
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+    status.nvidiaHelper = state_->useHelper.load();
+#endif
 #endif
     return status;
 }
@@ -492,6 +517,17 @@ void Recorder::setFastWorkloads(bool fast) {
         SetEvent(state_->control.get());
 }
 #ifdef PROCGLASS_WINDOWS_NVIDIA
+#ifdef PROCGLASS_WINDOWS_SAMPLER
+bool Recorder::requestNvidiaElevation() {
+    std::lock_guard lock(state_->mutex);
+    if (state_->suspended || !state_->profileRequested || state_->requested.gpuBusy.count() != 1 ||
+        !canRequestElevation(state_->nvidiaIssue.load()))
+        return false;
+    state_->changeProfile();
+    state_->useHelper = true;
+    return true;
+}
+#endif
 #ifdef PROCGLASS_WINDOWS_GENERATED
 std::bitset<GpuPercentages::capacity> Recorder::compatibleNvidiaAdapters() const {
     std::bitset<GpuPercentages::capacity> compatible;
