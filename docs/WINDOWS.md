@@ -1,6 +1,8 @@
 # ProcGlass on Windows
 
-On Windows 11 x64, run the MSI to install ProcGlass for your account. Open ProcGlass from the Start menu. Setup places the files under `%LOCALAPPDATA%\Programs\ProcGlass`. The optional **Launch at sign-in** feature is off by default. To remove the installation, use Windows Settings → Apps → Installed apps.
+On Windows 11 x64, run the MSI and approve installation under `%ProgramFiles%\ProcGlass`. Open ProcGlass from the Start menu. The optional **Launch at sign-in for all users** feature is off by default. Each user has separate settings. To remove the installation, use Windows Settings → Apps → Installed apps.
+
+If you installed an earlier per-user MSI under `%LOCALAPPDATA%\Programs\ProcGlass`, uninstall it before switching to the machine-wide MSI. Windows Installer cannot migrate between these scopes. The uninstall preserves your preferences.
 
 For portable use, extract the ZIP and open `procglass.exe`. Both versions use a Vulkan-capable graphics driver for the timeline. ProcGlass runs as your user and starts recording as soon as it launches.
 

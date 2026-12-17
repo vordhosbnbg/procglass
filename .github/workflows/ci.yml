@@ -160,7 +160,7 @@ jobs:
         with:
           name: windows-release
           path: ${{ runner.temp }}/windows-release
-      - name: Check both packages, replay, live sampling and per-user installation
+      - name: Check both packages, replay, live sampling and Program Files installation
         shell: pwsh
         env:
           PROCGLASS_SIGNING_THUMBPRINT: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.PROCGLASS_SIGNING_THUMBPRINT || '' }}

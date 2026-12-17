@@ -81,9 +81,9 @@ CI passes `-TestUpgrade` to `buildWindowsPackage.ps1` on a disposable Windows ru
 
 CI downloads both files and their manifest onto a fresh runner without compiler or SDK setup. It limits PATH to Windows system directories, verifies the packages and tests installation with and without launch at sign-in. To check a downloaded `windows-release` artifact locally without installing, run `./tools/ci/testWindowsPackage.ps1 -DistDir PATH -Version VERSION` on the directory containing both packages and the manifest. Use the numeric version without a leading `v`.
 
-In a disposable Windows profile, add `-TestInstall` to test installation and removal. For upgrades extract the ZIP, then run `./tools/ci/testWindowsInstall.ps1 -Msi $msi -Payload $payload -PreviousMsi $older` with the paths to both installers and the directory containing the extracted `procglass.exe`. The test requires unused installation, shortcut and preferences paths. On an interactive desktop with Explorer, also pass `-RunTray` to exercise Restart Manager with the older application running.
+In an elevated shell on a disposable Windows machine, add `-TestInstall` to test installation and removal. For upgrades extract the ZIP, then run `./tools/ci/testWindowsInstall.ps1 -Msi $msi -Payload $payload -PreviousMsi $older` with the paths to both installers and the directory containing the extracted `procglass.exe`. The test requires unused installation, shortcut and preferences paths. On an interactive desktop with Explorer, also pass `-RunTray` to exercise Restart Manager with the older application running.
 
-For unattended installation, use `msiexec /i "PATH.msi" /qn /norestart` as the intended user. Append `ADDLOCAL=Monitor,Startup` for a new installation with automatic startup. Use the same install command without feature overrides to upgrade, or `msiexec /x "PATH.msi" /qn /norestart` to remove it.
+For unattended installation, use `msiexec /i "PATH.msi" /qn /norestart` from an elevated shell. All executable files install to `%ProgramFiles%\ProcGlass`. Append `ADDLOCAL=Monitor,Startup` for a new installation with automatic startup for all users. Use the same install command without feature overrides to upgrade, or `msiexec /x "PATH.msi" /qn /norestart` to remove it.
 
 ## Rebuild the Arch CI image
 

@@ -1,11 +1,16 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
   <Package Name="ProcGlass" Manufacturer="Boris Lazarov" Version="$(var.Version)"
-           Scope="perUser" UpgradeCode="54AFBBAC-86DA-40E9-9677-DA4AD0F91576">
+           Scope="perMachine" UpgradeCode="54AFBBAC-86DA-40E9-9677-DA4AD0F91576">
     <SummaryInformation Description="ProcGlass system and process monitor" />
     <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes"
                   DowngradeErrorMessage="A newer version of ProcGlass is already installed." />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
-    <Launch Condition="NOT ALLUSERS" Message="Install ProcGlass for the current user." />
+    <Property Id="LEGACYUSERINSTALL">
+      <RegistrySearch Id="PreviousUserInstall" Root="HKCU" Key="Software\ProcGlass\Installer"
+                      Name="Desktop" Type="raw" Bitness="always64" />
+    </Property>
+    <Launch Condition="Installed OR NOT LEGACYUSERINSTALL"
+            Message="Uninstall the earlier per-user copy of ProcGlass first. Your settings will be kept." />
     <Icon Id="ProcGlass.ico" SourceFile="$(var.Icon)" />
     <Property Id="ARPPRODUCTICON" Value="ProcGlass.ico" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/vordhosbnbg/procglass" />
@@ -15,53 +20,42 @@
     <WixVariable Id="WixUIBannerBmp" Value="$(var.Banner)" />
     <WixVariable Id="WixUIDialogBmp" Value="$(var.Dialog)" />
 
-    <StandardDirectory Id="LocalAppDataFolder">
-      <Directory Id="UserPrograms" Name="Programs">
-        <Directory Id="INSTALLFOLDER" Name="ProcGlass">
-          <Component Id="Desktop" Guid="98F33408-797C-4CB2-8D1B-F76E042DA051">
-            <RegistryValue Root="HKCU" Key="Software\ProcGlass\Installer" Name="Desktop"
-                           Type="integer" Value="1" KeyPath="yes" />
-            <File Id="Monitor" Source="$(var.Payload)\procglass.exe" />
-            <File Source="$(var.Payload)\Readme.md" />
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="ProcGlassFolder" Name="ProcGlass">
+        <Component Id="Desktop" Guid="3F270D25-A657-43C2-A708-0B47A3A58F67">
+          <File Id="Monitor" Source="$(var.Payload)\procglass.exe" KeyPath="yes">
             <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="ProcGlass"
-                      Target="[#Monitor]" WorkingDirectory="INSTALLFOLDER" />
-            <RemoveFolder Id="RemoveDesktop" On="uninstall" />
+                      Advertise="yes" WorkingDirectory="ProcGlassFolder" />
+          </File>
+          <File Source="$(var.Payload)\Readme.md" />
+        </Component>
+        <Component Id="StartupLink" Guid="2D761EC0-CFCF-4988-9103-BC55DD25BA13">
+          <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="ProcGlass"
+                         Type="string" Value="&quot;[#Monitor]&quot;" KeyPath="yes" />
+        </Component>
+        <Directory Id="Notices" Name="licenses">
+          <Component Id="Licenses" Guid="DC33495E-7DF3-44F5-A0B7-0702F010A8AB">
+            <File Source="$(var.Payload)\licenses\LICENSE" KeyPath="yes" />
+            <File Source="$(var.Payload)\licenses\hack.txt" />
+            <File Source="$(var.Payload)\licenses\imgui.txt" />
+            <File Source="$(var.Payload)\licenses\inter.txt" />
+            <File Source="$(var.Payload)\licenses\SDL.txt" />
+            <File Source="$(var.Payload)\licenses\volk.md" />
+            <File Source="$(var.Payload)\licenses\zstd.txt" />
           </Component>
-          <Directory Id="Notices" Name="licenses">
-            <Component Id="Licenses" Guid="C33498A3-3BF1-4ADC-9E38-D44C31D367A8">
-              <RegistryValue Root="HKCU" Key="Software\ProcGlass\Installer" Name="Licenses"
-                             Type="integer" Value="1" KeyPath="yes" />
-              <File Source="$(var.Payload)\licenses\LICENSE" />
-              <File Source="$(var.Payload)\licenses\hack.txt" />
-              <File Source="$(var.Payload)\licenses\imgui.txt" />
-              <File Source="$(var.Payload)\licenses\inter.txt" />
-              <File Source="$(var.Payload)\licenses\SDL.txt" />
-              <File Source="$(var.Payload)\licenses\volk.md" />
-              <File Source="$(var.Payload)\licenses\zstd.txt" />
-              <RemoveFolder Id="RemoveLicenses" On="uninstall" />
-            </Component>
-          </Directory>
         </Directory>
       </Directory>
     </StandardDirectory>
 
     <StandardDirectory Id="ProgramMenuFolder" />
-    <StandardDirectory Id="StartupFolder">
-      <Component Id="StartupLink" Guid="8E463ABD-89B2-4C05-BB62-913E5BB289EC">
-        <RegistryValue Root="HKCU" Key="Software\ProcGlass\Installer" Name="Startup"
-                       Type="integer" Value="1" KeyPath="yes" />
-        <Shortcut Id="SignIn" Name="ProcGlass" Target="[INSTALLFOLDER]procglass.exe"
-                  WorkingDirectory="INSTALLFOLDER" />
-      </Component>
-    </StandardDirectory>
 
     <Feature Id="Monitor" Title="ProcGlass" Description="System monitor and Start menu shortcut."
              Level="1" AllowAbsent="no" AllowAdvertise="no">
       <ComponentRef Id="Desktop" />
       <ComponentRef Id="Licenses" />
     </Feature>
-    <Feature Id="Startup" Title="Launch at sign-in" Level="2" AllowAdvertise="no"
-             Description="Start ProcGlass when you sign in to Windows.">
+    <Feature Id="Startup" Title="Launch at sign-in for all users" Level="2" AllowAdvertise="no"
+             Description="Start ProcGlass as each user when they sign in to Windows.">
       <ComponentRef Id="StartupLink" />
     </Feature>
   </Package>

@@ -1,4 +1,4 @@
-# Run in a disposable Windows profile. Only remove products installed by this test.
+# Run elevated on a disposable Windows machine. Only remove products installed by this test.
 param(
     [Parameter(Mandatory)][string]$Msi,
     [Parameter(Mandatory)][string]$Payload,
@@ -14,12 +14,11 @@ if ($RunTray -and (!$PreviousMsi -or (Get-Process procglass -ErrorAction Silentl
 }
 $installer = New-Object -ComObject WindowsInstaller.Installer
 $upgradeCode = '{54AFBBAC-86DA-40E9-9677-DA4AD0F91576}'
-$folder = Join-Path $env:LOCALAPPDATA 'Programs/ProcGlass'
+$folder = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'ProcGlass'
 $exe = Join-Path $folder 'procglass.exe'
-$menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'ProcGlass.lnk'
-$startup = Join-Path ([Environment]::GetFolderPath('Startup')) 'ProcGlass.lnk'
-$registry = 'HKCU:\Software\ProcGlass\Installer'
-$owned = @($folder, $menu, $startup, $registry)
+$menu = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'ProcGlass.lnk'
+$startup = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run'
+$owned = @($folder, $menu)
 $settingsDir = Join-Path $env:LOCALAPPDATA 'ProcGlass'
 $settings = Join-Path $settingsDir 'settings.ini'
 $fixture = "[Desktop]`nStartMinimizedInTray=true`n[Graphs]`nPeakLabels=2`n"
@@ -27,6 +26,9 @@ if ($PreviousMsi -and (Test-Path -LiteralPath $settingsDir)) { throw "Expected a
 
 function Assert-CleanProfile {
     if ($installer.RelatedProducts($upgradeCode).Count() -ne 0) { throw 'ProcGlass is already registered' }
+    if ($null -ne (Get-ItemPropertyValue -LiteralPath $startup -Name ProcGlass -ErrorAction SilentlyContinue)) {
+        throw 'Found an existing ProcGlass sign-in entry'
+    }
     foreach ($path in $owned) {
         if (Test-Path -LiteralPath $path) { throw "Expected an unused path at $path" }
     }
@@ -50,10 +52,10 @@ function Assert-Installation([bool]$autostart) {
     $products = $installer.RelatedProducts($upgradeCode)
     if ($products.Count() -ne 1) { throw 'Expected one installed ProcGlass product' }
     $code = $products.Item(0)
-    if ($installer.ProductInfo($code, 'AssignmentType') -ne '0' -or
+    if ($installer.ProductInfo($code, 'AssignmentType') -ne '1' -or
         $installer.ProductInfo($code, 'InstalledProductName') -ne 'ProcGlass' -or
         $installer.ProductInfo($code, 'VersionString') -ne (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion) {
-        throw 'Incorrect per-user registration or version'
+        throw 'Incorrect machine registration or version'
     }
     $root = (Resolve-Path -LiteralPath $Payload).Path
     $files = Get-ChildItem -LiteralPath $root -File -Recurse
@@ -66,11 +68,13 @@ function Assert-Installation([bool]$autostart) {
             throw "Installed $path differs from the portable package"
         }
     }
-    $shell = New-Object -ComObject WScript.Shell
-    if ($shell.CreateShortcut($menu).TargetPath -ne $exe) { throw 'Incorrect Start menu shortcut' }
-    if ((Test-Path -LiteralPath $startup) -ne $autostart -or
-        ($autostart -and $shell.CreateShortcut($startup).TargetPath -ne $exe)) {
-        throw 'Incorrect sign-in shortcut'
+    $target = $installer.ShortcutTarget($menu)
+    if ($target.StringData(1) -ne $code -or $installer.ComponentPath($code, $target.StringData(3)) -ne $exe) {
+        throw 'Incorrect Start menu shortcut'
+    }
+    $entry = Get-ItemPropertyValue -LiteralPath $startup -Name ProcGlass -ErrorAction SilentlyContinue
+    if (($null -ne $entry) -ne $autostart -or ($autostart -and $entry -ne "`"$exe`"")) {
+        throw 'Incorrect sign-in entry'
     }
 }
 
@@ -101,7 +105,7 @@ function Test-InstallCycle([bool]$autostart, [bool]$upgrade) {
         if ($products.Count() -eq 1) { Invoke-Installer '/x' $products.Item(0) }
     }
     Assert-CleanProfile
-    Write-Output "Verified per-user installation and removal (startup=$autostart, upgrade=$upgrade)"
+    Write-Output "Verified Program Files installation and removal (startup=$autostart, upgrade=$upgrade)"
 }
 
 Test-InstallCycle $false $false

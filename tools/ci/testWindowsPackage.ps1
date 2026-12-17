@@ -27,6 +27,14 @@ if ($view.Fetch().StringData(1) -cne $Version -or $database.SummaryInformation(0
     throw 'Incorrect MSI version or architecture'
 }
 $view.Close()
+$view = $database.OpenView("SELECT ``Value`` FROM ``Property`` WHERE ``Property`` = 'ALLUSERS'")
+$view.Execute()
+if ($view.Fetch().StringData(1) -ne '1') { throw 'Expected a per-machine installer' }
+$view.Close()
+$view = $database.OpenView("SELECT ``Directory_Parent`` FROM ``Directory`` WHERE ``Directory`` = 'ProcGlassFolder'")
+$view.Execute()
+if ($view.Fetch().StringData(1) -ne 'ProgramFiles64Folder') { throw 'Expected Program Files installation' }
+$view.Close()
 $tempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
 $fixture = Join-Path $tempRoot "ProcGlass package $([guid]::NewGuid())"
 try {
