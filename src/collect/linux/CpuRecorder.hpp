@@ -47,18 +47,28 @@ class CpuRecorder {
     struct WorkloadSampler;
     CpuRecorder(bool workloads, const GraphLayout& layout, WorkloadOptions options);
     void collect();
+    void applyLayout(TrackingSources* inFlight = nullptr);
+    void publish();
+    void releasePublication(std::unique_lock<std::mutex>& lock);
     int timer_{-1};
     int control_{-1};
     std::atomic<int> requestedStep_{SamplingInterval{}.step()};
     std::atomic<bool> nvidiaCounters_{}, countersChanged_{};
     int ready_{-1};
-    std::mutex mutex_;
     HardwareSampler sampler_;
-    TrackingSources requestedTracking_, continuousWorkSources_, continuousServiceSources_;
-    std::optional<TrackingSources> inFlight_, workInFlight_, serviceInFlight_;
+    std::mutex layoutMutex_;
+    TrackingSources requestedTracking_;
+    std::optional<TrackingSources> retained_;
+
+    // Only the collector writes live history. The desktop can hold the published copy
+    // across a page fault without delaying another observation.
+    TrackingSources activeTracking_, continuousWorkSources_, continuousServiceSources_;
     CpuCapture capture_;
     std::unique_ptr<WorkloadSampler> workloads_;
-    bool failed_{};
+    std::mutex publicationMutex_;
+    CpuSnapshot published_;
+    std::unique_ptr<WorkloadHistory> publishedWorkloads_;
+    std::atomic<bool> publicationPending_{}, failed_{};
     std::thread worker_;
 };
 

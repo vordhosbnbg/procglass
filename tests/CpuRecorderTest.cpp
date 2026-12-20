@@ -274,6 +274,25 @@ bool asynchronousWorkloads() {
     for (unsigned sample = 1; sample <= 4; ++sample)
         if (!respond(sample))
             return false;
+    // Hold a desktop inspection across several *completed* requests. A producer waiting
+    // for the reader would never send the next one. Its published view must stay frozen.
+    struct Inspection {
+        decltype(respond)& reply;
+        std::uint64_t publication{};
+        std::size_t frames{};
+        bool stable{};
+    } inspection{respond};
+    (*recorder)->inspectWorkloads(&inspection, [](void* context, const WorkloadHistory& view) {
+        auto& check = *static_cast<Inspection*>(context);
+        check.publication = view.publicationId();
+        check.frames = view.frameCount();
+        for (unsigned sample = 5; sample <= 8; ++sample)
+            if (!check.reply(sample))
+                return;
+        check.stable = view.publicationId() == check.publication && view.frameCount() == check.frames;
+    });
+    if (!inspection.stable)
+        return false;
     // Leave the next request unanswered while hardware capture keeps running.
     if (!readable(endpoint.peer, 1000) || !receiveRequest(endpoint.peer))
         return false;
@@ -283,6 +302,14 @@ bool asynchronousWorkloads() {
         return false;
     CpuSnapshot hardware;
     WorkloadHistory history{WorkloadHistory::fastFrameLimit};
+    // Coalescing display updates must retain the intervening workload and hardware frames.
+    if (!(*recorder)->readLatest(hardware, true, &history) || history.publicationId() == inspection.publication ||
+        history.frameCount() < inspection.frames + 3)
+        return false;
+    const auto earlier = history.frame(inspection.frames).end;
+    const auto later = history.frame(history.frameCount() - 1).end;
+    if (hardware.history.summarize(earlier, later).covered <= 0ms)
+        return false;
     Milliseconds latestBpf{};
     bool startupFallback = false, hadCpu = false, hadResident = false, missingResident = false, gap = false,
          fallback = false;
@@ -347,7 +374,7 @@ bool asynchronousWorkloads() {
     if (!readable(endpoint.listenFd, 1000))
         return false;
     endpoint.peer = accept4(endpoint.listenFd, nullptr, nullptr, SOCK_CLOEXEC | SOCK_NONBLOCK);
-    if (endpoint.peer < 0 || !respond(5, false))
+    if (endpoint.peer < 0 || !respond(9, false))
         return false;
     const auto retryEnd = std::chrono::steady_clock::now() + 1s;
     bool recovered = false;

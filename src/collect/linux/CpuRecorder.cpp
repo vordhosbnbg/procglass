@@ -208,7 +208,7 @@ struct CpuRecorder::WorkloadSampler {
     Milliseconds requestedSlot{}, helperDeadline{}, helperRequestAt{}, fallbackAt{}, metadataAt{};
     Milliseconds topologyAt{};
     bool hadHelper{}, gap{}, failureReported{};
-    std::atomic<bool> trackTransfers{};
+    bool trackTransfers{};
     std::uint16_t unsupported{}, requestedFields{};
 
     explicit WorkloadSampler(WorkloadOptions options)
@@ -318,7 +318,7 @@ struct CpuRecorder::WorkloadSampler {
         if (pendingFd() >= 0 || elapsed < helperRequestAt)
             return;
         requestedFields = collectorFields & ~unsupported;
-        if (!trackTransfers.load(std::memory_order_relaxed))
+        if (!trackTransfers)
             requestedFields &= ~collector::deviceIo;
         if (const auto sent = client->request(requestedFields); sent) {
             requestedSlot = elapsed - elapsed % period;
@@ -645,10 +645,12 @@ struct CpuRecorder::WorkloadSampler {
     }
 };
 CpuRecorder::CpuRecorder(bool workloads, const GraphLayout& layout, WorkloadOptions options)
-    : requestedTracking_(resolveGraphs(layout, sampler_.devices()).tracking),
+    : requestedTracking_(resolveGraphs(layout, sampler_.devices()).tracking), activeTracking_(requestedTracking_),
       capture_(sampler_.devices(), sysconf(_SC_CLK_TCK)) {
+    capture_.snapshot().publishTo(published_, true);
     if (workloads) {
         workloads_ = std::make_unique<WorkloadSampler>(options);
+        publishedWorkloads_ = std::make_unique<WorkloadHistory>(workloads_->capture.history().frameCapacity());
         workloads_->trackTransfers = requestedTracking_.disks.any() || requestedTracking_.interfaces.any();
     }
 }
@@ -699,26 +701,60 @@ void CpuRecorder::setNvidiaCounters(bool enabled) {
 
 void CpuRecorder::setGraphLayout(const GraphLayout& layout) {
     const auto next = resolveGraphs(layout, sampler_.devices()).tracking;
-    std::lock_guard lock(mutex_);
-    if (requestedTracking_ == next)
-        return;
-    capture_.retainSources(next);
-    sampler_.thermals().retainDisks(next);
-    continuousWorkSources_.intersect(next);
-    continuousServiceSources_.intersect(next);
-    if (workInFlight_)
-        workInFlight_->intersect(next);
-    if (serviceInFlight_)
-        serviceInFlight_->intersect(next);
-    if (inFlight_)
-        inFlight_->intersect(next);
-    if (requestedTracking_.gpuBusy != next.gpuBusy) {
-        countersChanged_ = true;
-        notify(control_);
+    {
+        std::lock_guard lock(layoutMutex_);
+        if (requestedTracking_ == next)
+            return;
+        // A remove and re-add between samples must still break the old baseline.
+        if (retained_)
+            retained_->intersect(next);
+        else
+            retained_ = next;
+        requestedTracking_ = next;
     }
+    notify(control_);
+}
+
+void CpuRecorder::applyLayout(TrackingSources* inFlight) {
+    std::unique_lock lock(layoutMutex_, std::try_to_lock);
+    if (!lock || !retained_)
+        return;
+    const auto retained = *retained_;
+    const auto next = requestedTracking_;
+    retained_.reset();
+    lock.unlock();
+
+    capture_.retainSources(retained);
+    sampler_.thermals().retainDisks(retained);
+    continuousWorkSources_.intersect(retained);
+    continuousServiceSources_.intersect(retained);
+    if (inFlight)
+        inFlight->intersect(retained);
+    if (activeTracking_.gpuBusy != next.gpuBusy)
+        countersChanged_ = true;
     if (workloads_)
         workloads_->trackTransfers = next.disks.any() || next.interfaces.any();
-    requestedTracking_ = next;
+    activeTracking_ = next;
+}
+
+void CpuRecorder::publish() {
+    // Set this before trying the lock so the last reader cannot miss a deferred refresh.
+    publicationPending_ = true;
+    std::unique_lock lock(publicationMutex_, std::try_to_lock);
+    if (!lock)
+        return;
+    publicationPending_ = false;
+    capture_.snapshot().publishTo(published_, true);
+    if (workloads_ && publishedWorkloads_->publicationId() != workloads_->capture.history().publicationId())
+        workloads_->capture.history().publishTo(*publishedWorkloads_);
+    lock.unlock();
+    notify(ready_);
+}
+
+void CpuRecorder::releasePublication(std::unique_lock<std::mutex>& lock) {
+    lock.unlock();
+    if (publicationPending_)
+        notify(control_);
 }
 
 void CpuRecorder::collect() {
@@ -739,6 +775,7 @@ void CpuRecorder::collect() {
         const int step = requestedStep_.load();
         if (step == 0)
             return;
+        applyLayout();
         const SamplingInterval interval{step};
         const auto elapsed = clockTime(CLOCK_BOOTTIME) - bootOrigin;
         schedule.setInterval(interval, elapsed);
@@ -754,24 +791,17 @@ void CpuRecorder::collect() {
         const bool changed = countersChanged_.exchange(false);
         const bool pollCounters = changed || elapsed >= drainAt || (due.hardware && nvidiaCounters_);
         if (!pollCounters && !due.hardware && !due.services && !due.gpuUsage && !due.gpuMemory && !snapshot && !scan &&
-            !gap)
+            !gap) {
+            if (publicationPending_)
+                publish();
             continue;
+        }
         HardwareReading hardware;
         Temperatures temperatures;
         std::optional<CpuCounters> cpu;
-        TrackingSources sources;
-        {
-            std::lock_guard lock(mutex_);
-            sources = requestedTracking_;
-            if (due.hardware)
-                inFlight_ = sources;
-            if (scan || snapshot || gap)
-                workInFlight_ = sources;
-            if (due.services)
-                serviceInFlight_ = sources;
-            if (due.gpuUsage || due.gpuMemory)
-                workloads_->publishDeviceClients(bootOrigin, due.gpuUsage.has_value(), due.gpuMemory.has_value());
-        }
+        const auto sources = activeTracking_;
+        if (due.gpuUsage || due.gpuMemory)
+            workloads_->publishDeviceClients(bootOrigin, due.gpuUsage.has_value(), due.gpuMemory.has_value());
         std::span<const GpuCounterInterval> samples;
         if (pollCounters) {
             const bool enabled = nvidiaCounters_.load();
@@ -841,46 +871,42 @@ void CpuRecorder::collect() {
         }
         if (due.gpuUsage || due.gpuMemory)
             workloads_->readDeviceClients(sampler_, sources, due.gpuUsage.has_value(), due.gpuMemory.has_value());
-        {
-            std::lock_guard lock(mutex_);
-            if (work) {
-                continuousWorkSources_.intersect(*workInFlight_);
-                work->continuous = &continuousWorkSources_;
-                workloads_->capture.observe(workBoot, workAwake, *work);
-                continuousWorkSources_ = *workInFlight_;
-                workInFlight_.reset();
-            }
-            if (services) {
-                continuousServiceSources_.intersect(*serviceInFlight_);
-                services->input.continuous = &continuousServiceSources_;
-                workloads_->capture.observeServices(services->boot - bootOrigin, services->awake - awakeOrigin,
-                                                    services->input);
-                continuousServiceSources_ = *serviceInFlight_;
-                serviceInFlight_.reset();
-            }
-            if (pollCounters) {
-                const bool tracked = counterSlot < GpuPercentages::capacity &&
-                                     requestedTracking_.gpuBusy[counterSlot] && nvidiaCounters_;
-                capture_.observeGpuCounters(tracked ? counterSlot : GpuPercentages::capacity, samples);
-            }
-            if (due.hardware) {
-                if (*inFlight_ != sources) {
-                    capture_.retainSources(*inFlight_, &hardware);
-                    if (!inFlight_->cpuDetails)
-                        logical.clear();
-                }
-                capture_.observe(boot, awake, cpu, hardware, interval, logical);
-                capture_.observeTemperatures(boot, awake, temperatures, *inFlight_, interval.duration(), false);
-                for (const auto& disk : sampler_.thermals().pollDisks(*inFlight_, hardware.disks, interval.duration()))
-                    capture_.observeDiskTemperature(disk.slot, disk.boot - bootOrigin, disk.awake - awakeOrigin,
-                                                    disk.value, disk.period);
-                inFlight_.reset();
-                if (workloads_)
-                    workloads_->capture.advance(boot);
-            }
-            if (workloads_)
-                workloads_->publishDeviceClients(bootOrigin);
+        auto retained = sources;
+        applyLayout(&retained);
+        if (work) {
+            continuousWorkSources_.intersect(retained);
+            work->continuous = &continuousWorkSources_;
+            workloads_->capture.observe(workBoot, workAwake, *work);
+            continuousWorkSources_ = retained;
         }
+        if (services) {
+            continuousServiceSources_.intersect(retained);
+            services->input.continuous = &continuousServiceSources_;
+            workloads_->capture.observeServices(services->boot - bootOrigin, services->awake - awakeOrigin,
+                                                services->input);
+            continuousServiceSources_ = retained;
+        }
+        if (pollCounters) {
+            const bool tracked =
+                counterSlot < GpuPercentages::capacity && activeTracking_.gpuBusy[counterSlot] && nvidiaCounters_;
+            capture_.observeGpuCounters(tracked ? counterSlot : GpuPercentages::capacity, samples);
+        }
+        if (due.hardware) {
+            if (retained != sources) {
+                capture_.retainSources(retained, &hardware);
+                if (!retained.cpuDetails)
+                    logical.clear();
+            }
+            capture_.observe(boot, awake, cpu, hardware, interval, logical);
+            capture_.observeTemperatures(boot, awake, temperatures, retained, interval.duration(), false);
+            for (const auto& disk : sampler_.thermals().pollDisks(retained, hardware.disks, interval.duration()))
+                capture_.observeDiskTemperature(disk.slot, disk.boot - bootOrigin, disk.awake - awakeOrigin, disk.value,
+                                                disk.period);
+            if (workloads_)
+                workloads_->capture.advance(boot);
+        }
+        if (workloads_)
+            workloads_->publishDeviceClients(bootOrigin);
         if (traceWork && work) {
             const auto helperRead = snapshot ? (snapshot->awakeEndNs - snapshot->awakeBeginNs) / 1000 : 0;
             const auto completion = clockTime(CLOCK_BOOTTIME) - bootOrigin;
@@ -902,23 +928,21 @@ void CpuRecorder::collect() {
                          awakeOrigin.count(), (services->boot - bootOrigin).count(), due.services->count(),
                          services->input.coverage.groupScan, services->input.groups.size(),
                          services->input.coverage.missedGroups, services->input.coverage.omitted);
-        notify(ready_);
+        publish();
     } while (waitForDeadline(
         timer_, control_,
         bootOrigin + std::min(drainAt, bpf ? std::min(schedule.nextDeadline(), workloads_->nextHelperDeadline())
                                            : schedule.nextDeadline()),
         bpf ? workloads_->pendingFd() : -1));
-    {
-        std::lock_guard lock(mutex_);
-        failed_ = true;
-    }
+    failed_ = true;
     notify(ready_);
 }
 
 void CpuRecorder::inspectWorkloads(void* context, void (*inspect)(void*, const WorkloadHistory&)) {
-    std::lock_guard lock(mutex_);
-    if (workloads_)
-        inspect(context, workloads_->capture.history());
+    std::unique_lock lock(publicationMutex_);
+    if (publishedWorkloads_)
+        inspect(context, *publishedWorkloads_);
+    releasePublication(lock);
 }
 
 bool CpuRecorder::readLatest(CpuSnapshot& destination, bool includeHardware, WorkloadHistory* workloads,
@@ -926,10 +950,11 @@ bool CpuRecorder::readLatest(CpuSnapshot& destination, bool includeHardware, Wor
     eventfd_t count{};
     while (eventfd_read(ready_, &count) < 0 && errno == EINTR) {
     }
-    std::lock_guard lock(mutex_);
-    capture_.snapshot().publishTo(destination, includeHardware, includeTrayHardware);
-    if (workloads && workloads_ && workloads->publicationId() != workloads_->capture.history().publicationId())
-        workloads_->capture.history().publishTo(*workloads);
+    std::unique_lock lock(publicationMutex_);
+    published_.publishTo(destination, includeHardware, includeTrayHardware);
+    if (workloads && publishedWorkloads_ && workloads->publicationId() != publishedWorkloads_->publicationId())
+        publishedWorkloads_->publishTo(*workloads);
+    releasePublication(lock);
     return !failed_;
 }
 } // namespace procglass
