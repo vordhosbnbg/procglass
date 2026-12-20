@@ -288,27 +288,16 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
     }
     void observeTemperatures(const Temperatures& readings, TemperatureTiming fast,
                              std::optional<TemperatureTiming> disk) {
-        const auto append = [&](std::size_t slot, float value, TemperatureTiming timing, std::size_t capacity) {
-            auto& track = temperatures_[slot];
-            if (!std::isfinite(value) && !std::isfinite(track.latest.value))
-                return;
-            const auto prior = std::exchange(track.latest, TemperatureReading{timing.time, timing.until, value});
-            if (!std::isfinite(prior.value) || timing.time <= prior.time ||
-                timing.time - prior.time >= std::chrono::minutes(5))
-                return;
-            const bool pair = timing.continuous && std::isfinite(value);
-            if (!track.history)
-                track.history.emplace(capacity);
-            // Keep the leading observation when a completed interval would cross a gap.
-            (void)track.history->append({prior.time, pair ? timing.time : prior.time + Milliseconds{1}, prior.value,
-                                         pair ? value : prior.value});
-        };
-        append(0, readings.cpu, fast, capacity_);
+        appendTemperature(0, readings.cpu, fast, capacity_);
         for (std::size_t i = 0; i < readings.gpus.size(); ++i)
-            append(1 + i, readings.gpus[i], fast, capacity_);
+            appendTemperature(1 + i, readings.gpus[i], fast, capacity_);
         if (disk)
             for (std::size_t i = 0; i < readings.disks.size(); ++i)
-                append(1 + readings.gpus.size() + i, readings.disks[i], *disk, 301);
+                observeDiskTemperature(i, readings.disks[i], *disk);
+    }
+    void observeDiskTemperature(std::size_t slot, float value, TemperatureTiming timing) {
+        if (slot < DeviceNames::maxIoDevices)
+            appendTemperature(1 + GpuPercentages::capacity + slot, value, timing, 301);
     }
     void invalidateTemperature(Metric metric, std::size_t slot) {
         if (const auto index = temperatureSlot(metric, slot, slot))
@@ -417,6 +406,21 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
         if (metric == Metric::diskTemperature && slot < DeviceNames::maxIoDevices)
             return 1 + GpuPercentages::capacity + slot;
         return std::nullopt;
+    }
+    void appendTemperature(std::size_t slot, float value, TemperatureTiming timing, std::size_t capacity) {
+        auto& track = temperatures_[slot];
+        if (!std::isfinite(value) && !std::isfinite(track.latest.value))
+            return;
+        const auto prior = std::exchange(track.latest, TemperatureReading{timing.time, timing.until, value});
+        if (!std::isfinite(prior.value) || timing.time <= prior.time ||
+            timing.time - prior.time >= std::chrono::minutes(5))
+            return;
+        const bool pair = timing.continuous && std::isfinite(value);
+        if (!track.history)
+            track.history.emplace(capacity);
+        // Keep the leading observation when a completed interval would cross a gap.
+        (void)track.history->append(
+            {prior.time, pair ? timing.time : prior.time + Milliseconds{1}, prior.value, pair ? value : prior.value});
     }
     struct TemperatureTrack {
         std::optional<IntervalRing<GaugeInterval>> history;

@@ -23,7 +23,9 @@ class HardwareSampler {
         return io_.disk(slot);
     }
     [[nodiscard]] HardwareReading read(Temperatures* temperatures = nullptr);
-    void readDiskTemperatures(const HardwareReading& hardware, Temperatures& temperatures);
+    ThermalSampler& thermals() {
+        return thermal_;
+    }
     void readGpuClientUsage(const TrackingSources& sources, GpuUsageBatches& out) {
         gpus_.readClientUsage(sources, out);
     }

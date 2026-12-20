@@ -138,6 +138,24 @@ bool mixedThermalCadence() {
            !std::isfinite(history.valueAt(Metric::cpuTemperature, 500ms, 0));
 }
 
+bool independentDiskClocks() {
+    CpuCapture capture;
+    capture.observeDiskTemperature(0, 10ms, 10ms, 42, 1s);
+    capture.observeDiskTemperature(1, 150ms, 150ms, 44, 1s);
+    capture.observeDiskTemperature(0, 1020ms, 1020ms, 45, 1s);
+    capture.observeDiskTemperature(1, 1210ms, 1210ms, 46, 1s);
+    const auto& history = capture.snapshot().hardware;
+    if (history.latestTemperatureReading(Metric::diskTemperature, 0, 0).time != 1020ms ||
+        history.valueAt(Metric::diskTemperature, 50ms, 0, 0) != 42 ||
+        std::isfinite(history.valueAt(Metric::diskTemperature, 50ms, 0, 1)) ||
+        history.valueAt(Metric::diskTemperature, 1100ms, 0, 1) != 44)
+        return false;
+    capture.observeDiskTemperature(0, 3021ms, 3021ms, 52, 1s);
+    capture.observeDiskTemperature(1, 2210ms, 1400ms, 51, 1s);
+    return !std::isfinite(history.valueAt(Metric::diskTemperature, 2s, 0, 0)) &&
+           !std::isfinite(history.valueAt(Metric::diskTemperature, 2s, 0, 1));
+}
+
 bool partialMemory() {
     HardwareReading before, after;
     before.memory = MemoryReading{8192, 4096, {}};
@@ -159,7 +177,7 @@ bool partialMemory() {
 int main() {
     if (!partialMemory())
         return 1;
-    if (!thermalHistory() || !mixedThermalCadence())
+    if (!thermalHistory() || !mixedThermalCadence() || !independentDiskClocks())
         return 1;
     if (!replayDistributions() || !replayVram() || !independentDevices() || !removeAndReaddBetweenSamples())
         return 1;

@@ -98,10 +98,16 @@ void CpuCapture::observeReadyThreads(Milliseconds boot, Milliseconds awake, std:
 void CpuCapture::observeTemperatures(Milliseconds boot, Milliseconds awake, Temperatures readings,
                                      const TrackingSources& sources, Milliseconds period, bool disksDue) {
     retainTemperatures(readings, sources);
-    std::optional<TemperatureTiming> disk;
+    snapshot_.hardware.observeTemperatures(readings, fastThermals_.advance(boot, awake, period), {});
     if (disksDue)
-        disk = diskThermals_.advance(boot, awake, std::max(period, 1000ms));
-    snapshot_.hardware.observeTemperatures(readings, fastThermals_.advance(boot, awake, period), disk);
+        for (std::size_t i = 0; i < readings.disks.size(); ++i)
+            observeDiskTemperature(i, boot, awake, readings.disks[i], period);
+}
+void CpuCapture::observeDiskTemperature(std::size_t slot, Milliseconds boot, Milliseconds awake, float value,
+                                        Milliseconds period) {
+    if (slot < diskThermals_.size())
+        snapshot_.hardware.observeDiskTemperature(slot, value,
+                                                  diskThermals_[slot].advance(boot, awake, std::max(period, 1000ms)));
 }
 void CpuCapture::observe(Milliseconds bootTime, Milliseconds awakeTime, std::optional<CpuCounters> counters,
                          const HardwareReading& hardware, SamplingInterval interval,

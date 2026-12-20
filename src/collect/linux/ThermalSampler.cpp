@@ -1,4 +1,5 @@
 #include "collect/linux/ThermalSampler.hpp"
+#include "collect/linux/Clock.hpp"
 #include "collect/linux/ProcFiles.hpp"
 #include <utility>
 
@@ -75,6 +76,9 @@ std::filesystem::path findTemperature(const std::filesystem::path& device, std::
 }
 
 void ThermalSampler::bind(const DeviceNames& devices, const std::filesystem::path& sysClass) {
+    worker_.reset();
+    eligible_.reset();
+    requestedPeriod_ = {};
     packages_.clear();
     cpu_.clear();
     disks_ = {};
@@ -117,6 +121,8 @@ void ThermalSampler::bind(const DeviceNames& devices, const std::filesystem::pat
             disk.input = findTemperature(device, "drivetemp");
             disk.ata = !disk.input.empty();
         }
+        if (!disk.input.empty() && !worker_)
+            worker_.emplace(readDisk);
     }
 }
 
@@ -142,28 +148,82 @@ float ThermalSampler::readCpu() const {
     return hottest;
 }
 
-void ThermalSampler::readDisks(const TrackingSources& sources, const IoCounters& disks, Temperatures& result) {
-    for (std::size_t i = 0; i < disks_.size(); ++i) {
-        auto& sensor = disks_[i];
-        if (sensor.input.empty() || !sources.disks[i] || !disks[i]) {
-            sensor.previous.reset();
-            continue;
-        }
-        const auto& now = *disks[i];
-        const auto& old = sensor.previous;
-        // ATA health queries can reset a drive's spin-down timer. Poll after observed I/O.
-        const bool active = old && old->identity == now.identity && old->generation == now.generation &&
-                            (now.read > old->read || now.written > old->written);
-        sensor.previous = now;
-        if (sensor.ata && !active)
-            continue;
+void ThermalSampler::readDisk(Request request, DiskReading& result) {
+    result = {.slot = request.slot};
+    if (request.sensor) {
+        const auto& sensor = *request.sensor;
+        bool read = !sensor.ata || request.active;
         if (!sensor.power.empty()) {
             std::array<char, 32> buffer;
             const auto state = sensorText(sensor.power, buffer);
-            if (state == "suspended" || state == "suspending" || state == "resuming")
-                continue;
+            read = state != "suspended" && state != "suspending" && state != "resuming";
         }
-        result.disks[i] = readTemperature(sensor.input);
+        if (read)
+            result.value = readTemperature(sensor.input);
     }
+    result.boot = clockTime(CLOCK_BOOTTIME);
+    result.awake = clockTime(CLOCK_MONOTONIC);
+}
+
+void ThermalSampler::retainDisks(const TrackingSources& sources) {
+    eligible_ &= sources.disks;
+    for (std::size_t i = 0; i < disks_.size(); ++i)
+        if (!sources.disks[i])
+            disks_[i].previous.reset();
+}
+
+std::span<const ThermalSampler::DiskReading> ThermalSampler::pollDisks(const TrackingSources& sources,
+                                                                       const IoCounters& disks, Milliseconds period) {
+    using namespace std::chrono_literals;
+    if (!worker_)
+        return {};
+    const auto count = worker_->receive(completed_);
+    auto readings = std::span(completed_).first(count);
+    const auto now = clockTime(CLOCK_BOOTTIME);
+    for (auto& reading : readings) {
+        const auto slot = reading.slot;
+        const auto& previous = disks_[slot].previous;
+        const auto elapsed = reading.boot - requestedBoot_;
+        reading.period = requestedPeriod_;
+        if (!eligible_[slot] || !sources.disks[slot] || !disks[slot] || !previous ||
+            previous->identity != disks[slot]->identity || previous->generation != disks[slot]->generation ||
+            elapsed > requestedPeriod_ || now - reading.boot > 2 * requestedPeriod_ ||
+            std::abs((elapsed - (reading.awake - requestedAwake_)).count()) > 2)
+            reading.value = noReading;
+    }
+    if (count)
+        eligible_.reset();
+    if (eligible_.any() || !sources.disks.any() || (requestedPeriod_ != 0ms && now - requestedBoot_ < 1s))
+        return readings;
+
+    std::array<Request, limit> batch;
+    std::size_t size = 0;
+    for (std::size_t i = 0; i < disks_.size(); ++i) {
+        auto& sensor = disks_[i];
+        if (sensor.input.empty() || !sources.disks[i])
+            continue;
+        if (!disks[i]) {
+            // Break the temperature series without touching an unavailable or replaced disk.
+            batch[size++] = {nullptr, i, false};
+            continue;
+        }
+        // ATA health queries can reset a drive's spin-down timer. Poll after observed I/O.
+        const auto& old = sensor.previous;
+        const auto& current = *disks[i];
+        const bool active = old && old->identity == current.identity && old->generation == current.generation &&
+                            (current.read > old->read || current.written > old->written);
+        batch[size++] = {&sensor, i, active};
+    }
+    const auto awake = clockTime(CLOCK_MONOTONIC);
+    if (size && worker_->submit(std::span(batch).first(size))) {
+        requestedBoot_ = now;
+        requestedAwake_ = awake;
+        requestedPeriod_ = std::max(period, 1000ms);
+        for (const auto& request : std::span(batch).first(size)) {
+            eligible_.set(request.slot);
+            disks_[request.slot].previous = disks[request.slot];
+        }
+    }
+    return readings;
 }
 } // namespace procglass

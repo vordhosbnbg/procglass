@@ -2,6 +2,7 @@
 #include "collect/BackgroundReads.hpp"
 #include "collect/CaptureSchedule.hpp"
 #include "collect/linux/CgroupScan.hpp"
+#include "collect/linux/Clock.hpp"
 #include "collect/linux/CollectorClient.hpp"
 #include "collect/linux/NvidiaCounters.hpp"
 #include "collect/linux/ProcessScan.hpp"
@@ -24,12 +25,6 @@
 namespace procglass {
 using namespace std::chrono_literals;
 namespace {
-template <typename Duration = Milliseconds> Duration clockTime(clockid_t id) {
-    timespec ts{};
-    clock_gettime(id, &ts);
-    return std::chrono::duration_cast<Duration>(std::chrono::seconds(ts.tv_sec) + std::chrono::nanoseconds(ts.tv_nsec));
-}
-
 void notify(int fd) {
     while (eventfd_write(fd, 1) < 0 && errno == EINTR) {
     }
@@ -708,6 +703,7 @@ void CpuRecorder::setGraphLayout(const GraphLayout& layout) {
     if (requestedTracking_ == next)
         return;
     capture_.retainSources(next);
+    sampler_.thermals().retainDisks(next);
     continuousWorkSources_.intersect(next);
     continuousServiceSources_.intersect(next);
     if (workInFlight_)
@@ -735,7 +731,6 @@ void CpuRecorder::collect() {
     const char* trace = std::getenv("PROCGLASS_TRACE_FRAMES");
     const bool traceWork = trace && std::string_view(trace) == "1";
     LogicalCpuCounters logical;
-    Milliseconds diskTemperaturesAt{};
     NvidiaCounters counters;
     std::size_t counterSlot = GpuPercentages::capacity;
     std::bitset<GpuPercentages::capacity> attempted;
@@ -763,7 +758,6 @@ void CpuRecorder::collect() {
             continue;
         HardwareReading hardware;
         Temperatures temperatures;
-        bool disksDue = false;
         std::optional<CpuCounters> cpu;
         TrackingSources sources;
         {
@@ -809,11 +803,6 @@ void CpuRecorder::collect() {
             if (const auto value = readSystemCpu(sources.cpuDetails ? &logical : nullptr))
                 cpu = *value;
             hardware = sampler_.read(&temperatures);
-            if (elapsed >= diskTemperaturesAt) {
-                sampler_.readDiskTemperatures(hardware, temperatures);
-                diskTemperaturesAt = elapsed + 1s;
-                disksDue = true;
-            }
         }
         const auto boot = clockTime(CLOCK_BOOTTIME) - bootOrigin;
         const auto awake = clockTime(CLOCK_MONOTONIC) - awakeOrigin;
@@ -881,7 +870,10 @@ void CpuRecorder::collect() {
                         logical.clear();
                 }
                 capture_.observe(boot, awake, cpu, hardware, interval, logical);
-                capture_.observeTemperatures(boot, awake, temperatures, *inFlight_, interval.duration(), disksDue);
+                capture_.observeTemperatures(boot, awake, temperatures, *inFlight_, interval.duration(), false);
+                for (const auto& disk : sampler_.thermals().pollDisks(*inFlight_, hardware.disks, interval.duration()))
+                    capture_.observeDiskTemperature(disk.slot, disk.boot - bootOrigin, disk.awake - awakeOrigin,
+                                                    disk.value, disk.period);
                 inFlight_.reset();
                 if (workloads_)
                     workloads_->capture.advance(boot);

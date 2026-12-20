@@ -110,8 +110,4 @@ HardwareReading HardwareSampler::read(Temperatures* temperatures) {
     return reading;
 }
 
-void HardwareSampler::readDiskTemperatures(const HardwareReading& hardware, Temperatures& temperatures) {
-    thermal_.readDisks(tracking_, hardware.disks, temperatures);
-}
-
 } // namespace procglass
