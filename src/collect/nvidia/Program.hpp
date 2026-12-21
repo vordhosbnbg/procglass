@@ -49,6 +49,26 @@ struct Schedule {
     bool operator==(const Schedule&) const = default;
 };
 
+// Reset active groups before setup, then install memory and graphics
+// credits in the opposite order. The unmeasured reference gets zero.
+inline void visitCredits(bool install, const std::array<Word, 6>& memory, const std::array<Word, 7>& graphics,
+                         auto add) {
+    const auto group = [&](Word kind, const auto& amounts) {
+        for (Word i = 0; i < amounts.size(); ++i)
+            if (amounts[i])
+                add(kind, i, install ? amounts[i] : 0);
+    };
+    if (install) {
+        add(3, 0, 0);
+        group(1, memory);
+        group(2, graphics);
+    } else {
+        group(2, graphics);
+        group(1, memory);
+        add(3, 0, 0);
+    }
+}
+
 struct Profile {
     // Two more TPCs than the reference, each with 2 x 34 metric settings
     // and six auxiliary operations. No growth after discovery.

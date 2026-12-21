@@ -10,11 +10,34 @@ using namespace procglass::nvidia;
 namespace {
 using Circular = assembly::Assembler<assembly::Ampere, assembly::StreamMode::circular>;
 
+bool credits(const topology::Layout& layout, const Schedule& plan, bool install) {
+    Word sum{}, memory{}, graphics{}, reference{}, previous{};
+    bool ok = true;
+    visitCredits(install, plan.memory, plan.graphics, [&](Word type, Word index, Word amount) {
+        if (type == 3) {
+            ok &= !index && !amount;
+            ++reference;
+        } else {
+            ok &= bool(amount) == install;
+            auto& seen = type == 1 ? memory : graphics;
+            ok &= !(seen & (1u << index));
+            seen |= 1u << index;
+            sum += amount;
+        }
+        const Word order = install ? (type == 3 ? 1 : type + 1) : (type == 3 ? 3 : 3 - type);
+        ok &= order >= previous;
+        previous = order;
+    });
+    return ok && reference == 1 && sum == (install ? requiredCredits : 0) && memory == layout.fbps &&
+           graphics == layout.gpcs;
+}
+
 bool check(const Target& target) {
     Profile normal, circular;
     if (!target.validHardware() || !assembly::Assembler<assembly::Ampere>(target.layout).generate(normal) ||
         !Circular(target.layout).generate(circular) || !Circular(target.layout).verify(circular) ||
-        normal.plan != circular.plan || Circular(target.layout).verify(normal))
+        normal.plan != circular.plan || Circular(target.layout).verify(normal) ||
+        !credits(target.layout, circular.plan, true) || !credits(target.layout, circular.plan, false))
         return false;
     unsigned differences{};
     for (Word i = 0; i < normal.plan.used; ++i) {

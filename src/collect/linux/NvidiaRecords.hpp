@@ -5,7 +5,6 @@
 #include <array>
 #include <atomic>
 #include <chrono>
-#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <optional>
@@ -47,14 +46,14 @@ class CounterRing {
     static constexpr std::size_t capacity = 65536, maxPackets = 84 + 12 + 1;
     static constexpr std::size_t maxPending = capacity / (maxPackets * sizeof(Packet)) - 1;
 
-    CounterRing(Time start, Sources sources, double executionRate, double bandwidthRate, bool reference = false)
-        : start_(start), sources_(sources), reference_(reference), decoder_(start, executionRate, bandwidthRate) {}
+    CounterRing(Time start, Sources sources, double executionRate, double bandwidthRate)
+        : start_(start), sources_(sources), decoder_(start, executionRate, bandwidthRate) {}
 
     // Empty span means the producer has no new interval yet. A missing
     // result ends the lease. A successful span is borrowed until the next poll.
     [[nodiscard]] std::optional<Batch> drain(Time now, std::span<const std::byte> ring) {
         const auto due = (now - start_) / Decoder::period;
-        const auto packets = sources_.packets + std::size_t(reference_);
+        const auto packets = sources_.packets;
         if (ring.size() != capacity || sources_.packets < 4 || packets > maxPackets || due >= UINT32_MAX ||
             due - next_ >= static_cast<std::int64_t>(maxPending))
             return {};
@@ -65,7 +64,7 @@ class CounterRing {
             snapshot(ring, record);
             std::atomic_thread_fence(std::memory_order_acquire);
             snapshot(ring, std::span(second).first(packets));
-            const auto reading = decode(record, sources_, reference_);
+            const auto reading = decode(record, sources_);
             if (!reading || reading->sequence != next_ || !std::equal(record.begin(), record.end(), second.begin())) {
                 if (next_ == due)
                     break; // DMA can still be writing this trigger. Retry on the next poll.
@@ -96,7 +95,6 @@ class CounterRing {
 
     Time start_;
     Sources sources_;
-    bool reference_;
     Decoder decoder_;
     std::array<GpuCounterInterval, maxPending> batch_{};
     std::size_t offset_{};

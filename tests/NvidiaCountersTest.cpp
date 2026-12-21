@@ -1,13 +1,42 @@
 #include "collect/linux/NvidiaCounters.hpp"
 #include "AllocationCounter.hpp"
 #include "collect/linux/NvidiaRecords.hpp"
+#ifdef PROCGLASS_LINUX_AMPERE
+#include "collect/linux/NvidiaRm.hpp"
+#endif
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <thread>
+#include <time.h>
 
 using namespace procglass;
 using namespace procglass::ga102;
 
 namespace {
+#ifdef PROCGLASS_LINUX_AMPERE
+bool selection() {
+    using namespace procglass::nvidia::rm;
+    std::array<Card, 4> cards{};
+    cards[0] = Card{.valid = 1, .bus = 26, .slot = 2, .function = 3, .vendor = 0x10de, .minor = 1};
+    cards[3] = cards[0];
+    cards[3].domain = 2;
+    cards[3].minor = 7;
+    constexpr auto address = "0002:1a:02.3";
+    if (selectCard(cards, address) != &cards[3] || selectCard(cards, "0002:1a:02.0") ||
+        selectCard(cards, "0002:1a:02.3/") || selectCard(cards, "0002:1a:03.3"))
+        return false;
+    cards[1] = cards[3];
+    if (selectCard(cards, address))
+        return false;
+    cards[1].vendor = 0x8086;
+    cards[3].valid = 0;
+    return !selectCard(cards, address) && matchesField("Video BIOS: \t 01.af", "Video BIOS:", "01.AF") &&
+           matchesField("GPU UUID: GPU-test", "GPU UUID:", "GPU-test") &&
+           !matchesField("GPU UUID: GPU-test", "GPU UUID:", "test") &&
+           !matchesField("GPU UUID: GPU-test", "GPU UUID:", "GPU-other");
+}
+#endif
 using Record = std::array<Packet, 94>;
 Record makeRecord() {
     Record packets{};
@@ -68,9 +97,64 @@ bool replay(bool extra) {
     }
     return !reader.drain(310s, ring);
 }
+// Explicit hardware check only. No driver access during the ordinary CTest.
+bool live(std::string_view bus, unsigned triggers) {
+    using namespace std::chrono;
+    const auto boot = [] {
+        timespec t{};
+        clock_gettime(CLOCK_BOOTTIME, &t);
+        return duration_cast<milliseconds>(seconds(t.tv_sec) + nanoseconds(t.tv_nsec));
+    };
+    NvidiaCounters session, contender;
+    const auto origin = boot();
+    for (unsigned length : {triggers, 35u}) {
+        if (!session.start(bus, origin) || contender.start(bus, origin))
+            return false;
+        const auto start = steady_clock::now();
+        milliseconds last{};
+        unsigned count{};
+        double execution{}, bandwidth{};
+        for (unsigned i = 1; i <= length; ++i) {
+            std::this_thread::sleep_until(start + i * 100ms + 15ms);
+            counting = true;
+            const auto intervals = session.read(boot() - origin);
+            counting = false;
+            if (!session.running() || allocations)
+                return false;
+            for (const auto& interval : intervals) {
+                if (interval.end - interval.begin != 100ms || (count && interval.begin != last) ||
+                    !std::isfinite(interval.execution) || !std::isfinite(interval.bandwidth))
+                    return false;
+                last = interval.end;
+                ++count;
+                execution = std::max(execution, interval.execution);
+                bandwidth = std::max(bandwidth, interval.bandwidth);
+            }
+            if (i % 100 == 0 || i == length) {
+                std::printf("%u intervals, peak execution %.3f%%, peak DRAM BW %.3f%%\n", count, execution * 100,
+                            bandwidth * 100);
+                std::fflush(stdout);
+            }
+        }
+        session.stop();
+        if (count < length - 1)
+            return false;
+    }
+    return true;
+}
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc == 3 && std::string_view(argv[1]) == "--live")
+        return !live(argv[2], 35);
+    if (argc == 3 && std::string_view(argv[1]) == "--sustained")
+        return !live(argv[2], 3001);
+    if (argc != 1)
+        return 2;
+#ifdef PROCGLASS_LINUX_AMPERE
+    if (!selection())
+        return 1;
+#endif
     const auto packets = makeRecord();
     const auto first = decode(packets);
     if (!first || first->instructions != 80 * 100 * 128 || first->dramBytes != 12 * 30 * 128)

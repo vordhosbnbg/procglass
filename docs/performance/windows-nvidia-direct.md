@@ -19,7 +19,7 @@ We launched only our own MSVC Release diagnostic under LLDB 23.1.4 with `--sampl
 
 A focused run showed two locks returning to `nvcuda64.dll` during configuration, with mapped regions of 4 MiB and 4 KiB and corresponding unlocks. At entry to `nvperf_host.dll!NVPW_GPU_PeriodicSampler_DecodeCounters_V3` after stop, the smaller mapping reported 178,560 bytes. We copied that prefix of the larger mapping before the SDK decoded it. The offline result below confirms that those bytes contain the measurements. We never submitted private driver commands or replayed a register program.
 
-This resembles the [Linux session](../../src/collect/linux/NvidiaSession.cpp). Its file descriptors, ioctl wrappers, memory mappings and [private profile pinned to 620.85.02](../../cmake/NvidiaCounters.cmake) are platform specific. [Windows escapes](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dkmthk/ns-d3dkmthk-_d3dkmt_escape) can carry driver-private data. Matching command identifiers alone cannot establish the Windows request layouts or ownership rules.
+This resembles the [Linux session](../../src/collect/linux/NvidiaSession.cpp). Its file descriptors, ioctl wrappers and memory mappings are platform specific. The [Linux generator](nvidia-profile-portability.md#linux-ampere-desktop-profiles) replaced the original private profile in 0.18.45. [Windows escapes](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dkmthk/ns-d3dkmthk-_d3dkmt_escape) can carry driver-private data. Matching command identifiers alone cannot establish the Windows request layouts or ownership rules.
 
 ## Reproduce the two paired captures
 
@@ -32,7 +32,7 @@ python tests/WindowsPmPacketsTest.py
 
 The [archive](windows-nvidia-packets-0.18.1.zip) contains two six-second captures, F and G. Each includes raw measurements (`.bin`), the diagnostic output (`-pm.txt`), independent D3D12 clock pairs (`-d3d.log`) and a CUDA workload record (`-worker.json`). It excludes driver binaries, configuration images and debugger logs. The [decoder](../../tools/windowsPmPackets.py) works from the packets alone. It uses the SDK output for comparison.
 
-* Each trigger contains 93 little-endian 32-byte packets. The [Linux decoder](../../src/collect/linux/NvidiaRecords.hpp) expects an additional reference packet. This Windows configuration contains one timestamp, 80 distinct SMs and 12 distinct memory partitions. Packet order within a trigger varies.
+* Each trigger contains 93 little-endian 32-byte packets. The original Linux profile included an additional reference packet. This Windows configuration contains one timestamp, 80 distinct SMs and 12 distinct memory partitions. Packet order within a trigger varies.
 * The time packet gives a sequence and a 64-bit end time. The sum of the SM counts times 128 gives predicated thread instructions. Both fields across the memory partitions sum to DRAM traffic in units of 128 bytes. These relationships apply only to this counter configuration.
 * The first trigger supplies an end boundary. Its beginning is unusable. Compare the next 59 complete intervals and reject incomplete membership, repeated sequences, missing triggers and irregular GPU spacing. Every adjacent GPU boundary was exactly 100,000,000 ns apart.
 
@@ -144,7 +144,7 @@ With counter access, `--overflow` left the 4,194,304-byte ring unread for 145 se
 
 ## Mapping triggers to history
 
-0.18.6 · The [GA102 parser](../../src/collect/Ga102Packets.hpp) checks the expected 80 SMs, 12 DRAM partitions and time packet. Only the Linux profile has the additional reference packet. The [Windows decoder](../../src/collect/windows/NvidiaDirectRecords.hpp) retains one incomplete 2,976-byte trigger, eight clock pairs and four output rows. It interpolates each GPU timestamp once between adjacent calibration points at most 100 ms apart. The measured GPU duration determines the rate. The mapped Windows times place both counters on the timeline.
+0.18.6 · The [GA102 parser](../../src/collect/Ga102Packets.hpp) checks the expected 80 SMs, 12 DRAM partitions and time packet. At this stage only the Linux profile had the additional reference packet. The [Windows decoder](../../src/collect/windows/NvidiaDirectRecords.hpp) retains one incomplete 2,976-byte trigger, eight clock pairs and four output rows. It interpolates each GPU timestamp once between adjacent calibration points at most 100 ms apart. The measured GPU duration determines the rate. The mapped Windows times place both counters on the timeline.
 
 The [fixture](../../tests/WindowsCountersTest.cpp) split 3,001 triggers at varying byte offsets, including 2,752 + 224, and delayed each tail by 50 ms. All 3,000 intervals shared their correct edges with zero first-party C++ allocations. Duplicate or unexpected packets, skipped triggers, time jumps, sleep and excessive bracket width invalidated the session.
 

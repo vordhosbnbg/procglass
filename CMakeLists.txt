@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(ProcGlass VERSION 0.18.44 LANGUAGES C CXX)
+project(ProcGlass VERSION 0.18.45 LANGUAGES C CXX)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 option(PROCGLASS_BUILD_APP "Build the executable and its desktop dependencies" ON)
@@ -591,6 +591,9 @@ if(BUILD_TESTING)
             -P "${PROJECT_SOURCE_DIR}/cmake/WindowsCounterReference.cmake")
         add_executable(procglass_nvidia_test tests/NvidiaCountersTest.cpp)
         target_link_libraries(procglass_nvidia_test PRIVATE procglass_linux)
+        if(TARGET procglass_nvidia)
+            target_compile_definitions(procglass_nvidia_test PRIVATE PROCGLASS_LINUX_AMPERE)
+        endif()
         configureProcGlassTarget(procglass_nvidia_test)
         add_test(NAME linux.nvidia-counters COMMAND procglass_nvidia_test)
 

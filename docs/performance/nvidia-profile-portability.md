@@ -40,11 +40,27 @@ Two independent ordinary invocations of `--sample-nvidia-scheduled` used the [sc
 
 These are short checks of access, interval delivery and teardown. They do not measure sustained coverage, resource costs, startup at sign-in or recovery from sleep.
 
+## Linux Ampere desktop profiles
+
+0.18.45 · The [Linux x86-64 collector](../../src/collect/linux/NvidiaSession.cpp) builds an in-memory program at each session start. It uses the [same generator as Windows](../architecture/0008-ampere-counters.md) for GA102, GA104, GA106 and GA107. The Linux backend has no disk cache. [Build and native checks](../BUILDING.md#linux-nvidia-performance-counters)
+
+The full PCI address selects one entry in the driver’s card table. Its device minor selects the file to open and its GPU ID resolves the RM device and subdevice instances. NVML must agree on the minor, Ampere architecture, enabled core count and bus width. The live UUID and video BIOS must agree with procfs. The driver supplies the active masks and SM mapping. Unsupported or inconsistent replies stop discovery before counter reservation. Each session requires existing profiling access and checks the allocated stream channel, address and total credits.
+
+For each complete 100 ms interval, the execution denominator is core count times maximum SM clock in Hz times 0.1 s. The bandwidth denominator is bus width in bytes times twice the maximum memory clock in Hz times 0.1 s. Each active SM and DRAM partition supplies one packet, with one timestamp per trigger. A complete trigger on the RTX 3080 Ti has 93 packets. The recorder consumes up to 20 unread triggers and releases the session on overrun or persistent failure.
+
+The 64 KiB Linux ring needs circular mode. In a direct trial without Windows-style acknowledgements, the unmodified Windows program stopped after 21 intervals. Setting the Linux circular bit on the same program delivered 34/34 intervals twice across wrap. The offline checks verify that this is the only setting difference and that all request boundaries and credit allocations agree.
+
+### Linux verification
+
+2026-12-21 · Arch Linux x86-64, RTX 3080 Ti, NVIDIA 620.85.02. The Release collector discovered 80 SMs and 12 memory partitions. NVML reported 10,240 cores, a 384-bit bus and maximum SM and memory clocks of 2,100 and 9,501 MHz. These reproduce the original denominators of 21.504 trillion thread instructions per second and 912.096 GB/s.
+
+The generated program delivered 3,000 consecutive 100 ms intervals after the initial boundary, then 34/34 after reopening. The live test counted zero C++ allocations during reads and rejected a second reservation. The five-minute run included 240 arithmetic bursts and a three-second streaming kernel. Execution peaked at 34.656% and DRAM bandwidth at 87.826%. The streaming worker reported 794.425 GB/s of requested traffic. This exercises the two signals without isolating the worker from other GPU activity.
+
+A separate recorder started during the reservation retained 1,571 ms each of ordinary GPU busy and VRAM history and no execution intervals. With direct counters compiled out, the same check retained 1,596 ms of each. A local compile-time comparison of the Linux RM declarations against the installed 620.85.02 headers passed 176 size, offset and constant checks. Other physical chips, driver versions, multi-GPU operation and sleep recovery remain unverified.
+
 ## What Linux already solved
 
-The [Linux backend](../../src/collect/linux/NvidiaSession.cpp) obtains the device profiling resources through the installed driver and uses no profiling SDK at runtime. Its [build](../../cmake/NvidiaCounters.cmake) pins a local program by digest. Startup requires a single matching device at the expected PCI location, GPU UUID, video BIOS, firmware and driver 620.85.02. We had already solved SDK-free sampling on one board. The Linux private program was unavailable in this Windows checkout, so this comparison covers the checked-in source and documented behavior.
-
-The [shared parser](../../src/collect/Ga102Packets.hpp) validates 80 streaming multiprocessors (SMs), 12 memory partitions and a timestamp per trigger. Linux also requires one reference packet, giving 94 packets versus 93 on Windows. The two collectors distribute the same 256 stream credits differently. Linux assigns two to the reference source and Windows assigns none. Resource ownership, clock calibration and driver calls remain platform-specific.
+The original 0.15.9 [Linux session](../ROADMAP.md#r-012--establish-which-allocation-dram-and-gpu-tracks-are-defensible) obtained profiling resources through the installed driver without an SDK. Its build pinned a local program by digest. Startup required a single matching device at the expected PCI location, GPU UUID, video BIOS, firmware and driver 620.85.02. On that board the old program included a reference packet in addition to the 80 SMs, 12 memory partitions and timestamp. It used two of the 256 credits for the extra source. The [shared parser](../../src/collect/Ga102Packets.hpp) still supports those historical recordings.
 
 ## Chip schedules and device programs
 
@@ -621,7 +637,7 @@ The list includes the device ID, driver version encoded by DXGI, architecture, i
 * [Discovery](../../src/collect/nvidia/Topology.hpp) uses NVIDIA's [GPC and TPC masks](https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/main/src/common/sdk/nvidia/inc/ctrl/ctrl2080/ctrl2080gr.h) and [framebuffer queries](https://raw.githubusercontent.com/NVIDIA/open-gpu-kernel-modules/main/src/common/sdk/nvidia/inc/ctrl/ctrl2080/ctrl2080fb.h) to retain physical group IDs, including holes. Each enabled TPC must have two distinct logical SMs paired on the same route. Each enabled memory group must have one controller and one or two active subpartitions. Cross-check NVML core and bus counts at 128 cores per SM and 32 bits per subpartition.
 * The [assembler](../../src/collect/windows/NvidiaDirectProfile.cpp) visits active units in the template's phase order. It recalculates request boundaries, start, stop and cleanup indices. The fixed arrays allow 4,232 settings and 64 requests. A separate count check covers the fixed phases, group sweeps, setup and reset blocks, and metric operations. A cache hit must match every operation computed from the trusted template and live masks, plus every batch and credit assignment. The reference layout additionally requires the full original program. The new cache format still fits within 64 KiB.
 * The [driver](../../src/collect/windows/NvidiaDirectDriver.hpp) requires at least 256 stream credits. Give active memory groups their proportional whole shares based on packet count. Apportion the rest among graphics groups by SM count using largest remainders. This policy reproduces the measured distribution on the original card. Its behavior on other configurations needs hardware validation.
-* The [decoder](../../src/collect/windows/NvidiaDirectRecords.hpp) expects the exact active packet IDs and one time packet per trigger, up to 97 packets. It retains a split record across reads. The existing sequence, 100 ms timing, calibration and range checks still apply. Only a complete interval can activate counters and allow a cache write. Linux and the original static program retain their fixed packet contracts.
+* The [decoder](../../src/collect/windows/NvidiaDirectRecords.hpp) expects the exact active packet IDs and one time packet per trigger, up to 97 packets. It retains a split record across reads. The existing sequence, 100 ms timing, calibration and range checks still apply. Only a complete interval can activate counters and allow a cache write. At this stage Linux and the original static program retained their fixed packet contracts.
 
 ### Focused checks
 

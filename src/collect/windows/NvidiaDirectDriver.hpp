@@ -475,22 +475,8 @@ inline bool configureBatch(Stream& stream, size_t index, const Profile* profile)
         const bool install = index == (profile ? profile->plan.install : 29);
         constexpr std::array referenceGraphics{28u, 28u, 34u, 34u, 34u, 34u, 34u};
         constexpr std::array referenceMemory{5u, 5u, 5u, 5u, 5u, 5u};
-        const auto group = [&](Word kind, const auto& amounts) {
-            for (Word i = 0; i < amounts.size(); ++i)
-                if (amounts[i])
-                    add(kind, i, install ? amounts[i] : 0);
-        };
-        const auto& memory = profile ? profile->plan.memory : referenceMemory;
-        const auto& graphics = profile ? profile->plan.graphics : referenceGraphics;
-        if (install) {
-            add(3, 0, 0);
-            group(1, memory);
-            group(2, graphics);
-        } else {
-            group(2, graphics);
-            group(1, memory);
-            add(3, 0, 0);
-        }
+        nvidia::visitCredits(install, profile ? profile->plan.memory : referenceMemory,
+                             profile ? profile->plan.graphics : referenceGraphics, add);
         payload[0] = n << 8;
         return stream.exchange(credits) && !(payload[0] & 0xff0000u);
     }

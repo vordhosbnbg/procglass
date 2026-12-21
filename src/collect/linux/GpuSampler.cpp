@@ -1,10 +1,9 @@
 #include "collect/linux/GpuSampler.hpp"
-#include "collect/NvmlTypes.hpp"
+#include "collect/linux/NvmlLibrary.hpp"
 #include "collect/linux/ProcFiles.hpp"
 #include "collect/linux/ThermalSampler.hpp"
 #include <bit>
 #include <cmath>
-#include <dlfcn.h>
 #include <time.h>
 #include <tuple>
 #include <utility>
@@ -40,7 +39,7 @@ struct Directory {
 
 // These stable C entry points come from the installed driver. The collector does
 // not link the CUDA SDK or launch a command for each sample.
-struct GpuSampler::Nvidia {
+struct GpuSampler::Nvidia : nvml::Library {
     using DeviceHandle = nvml::DeviceHandle;
     using Utilization = nvml::Utilization;
     using Memory = nvml::Memory;
@@ -66,13 +65,6 @@ struct GpuSampler::Nvidia {
         std::array<ClientSample, 4096> utilization;
     };
     std::unique_ptr<Scratch> scratch;
-    void* library = dlopen("libnvidia-ml.so.1", RTLD_LOCAL | RTLD_LAZY);
-    template <class T> T symbol(const char* name) const {
-        return library ? reinterpret_cast<T>(dlsym(library, name)) : nullptr;
-    }
-    int (*init)() = symbol<decltype(init)>("nvmlInit_v2");
-    int (*shutdown)() = symbol<decltype(shutdown)>("nvmlShutdown");
-    int (*byBus)(const char*, DeviceHandle**) = symbol<decltype(byBus)>("nvmlDeviceGetHandleByPciBusId_v2");
     int (*name)(DeviceHandle*, char*, unsigned) = symbol<decltype(name)>("nvmlDeviceGetName");
     int (*rates)(DeviceHandle*, Utilization*) = symbol<decltype(rates)>("nvmlDeviceGetUtilizationRates");
     int (*memory)(DeviceHandle*, Memory*) = symbol<decltype(memory)>("nvmlDeviceGetMemoryInfo_v2");
@@ -83,13 +75,6 @@ struct GpuSampler::Nvidia {
     Clients compute = symbol<Clients>("nvmlDeviceGetComputeRunningProcesses_v3");
     int (*utilization)(DeviceHandle*, ClientSample*, unsigned*,
                        unsigned long long) = symbol<decltype(utilization)>("nvmlDeviceGetProcessUtilization");
-    bool ready = init && shutdown && byBus && init() == 0;
-    ~Nvidia() {
-        if (ready)
-            shutdown();
-        if (library)
-            dlclose(library);
-    }
 };
 struct GpuSampler::Device {
     Directory directory;

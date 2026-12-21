@@ -1,11 +1,12 @@
 #include "collect/linux/NvidiaCounters.hpp"
 #include "collect/linux/NvidiaRecords.hpp"
-#include <algorithm>
-#include <atomic>
+#include "collect/linux/NvidiaRm.hpp"
+#include "collect/linux/NvmlLibrary.hpp"
+#include "collect/nvidia/Assembler.hpp"
+#include "collect/nvidia/Target.hpp"
 #include <bit>
 #include <chrono>
 #include <cstdio>
-#include <cstring>
 #include <fcntl.h>
 #include <fstream>
 #include <string>
@@ -13,29 +14,13 @@
 #include <sys/mman.h>
 #include <thread>
 #include <unistd.h>
-#include <utility>
-
-// Use the matching installed open kernel module ABI, including its permission query.
-#include <class/cl003e.h>
-#include <class/cl0080.h>
-#include <class/cl2080.h>
-#include <class/clb0cd.h>
-#include <class/clb2cc.h>
-#include <ctrl/ctrl0000/ctrl0000gpu.h>
-#include <ctrl/ctrl2080/ctrl2080tmr.h>
-#include <ctrl/ctrlb0cc/ctrlb0ccprofiler.h>
-#include <nv-ioctl.h>
-#include <nv-unix-nvos-params-wrappers.h>
-#include <nv_escape.h>
-#include <nvos.h>
-#include <nvtypes.h>
 
 namespace procglass {
 namespace {
-#include "CounterProfile.inc"
 using namespace std::chrono;
-using namespace ga102;
-static_assert(std::endian::native == std::endian::little);
+using namespace nvidia;
+static_assert(std::endian::native == std::endian::little && sizeof(void*) == 8);
+
 struct File {
     File() = default;
     File(const File&) = delete;
@@ -51,78 +36,105 @@ struct File {
     }
 };
 template <unsigned nr, class T> bool call(int fd, T& p) {
-    return ioctl(fd, _IOWR(NV_IOCTL_MAGIC, nr, T), &p) == 0;
+    return ioctl(fd, _IOWR(rm::magic, nr, T), &p) == 0;
 }
+
+// Resolve the same live device independently through NVML and the RM card
+// table. Read peak clocks only at session creation, never the idle clocks.
+bool readManagement(const std::string& bus, const rm::Card& card, Target& target) {
+    using Number = int (*)(nvml::DeviceHandle*, unsigned*);
+    using Clock = int (*)(nvml::DeviceHandle*, unsigned, unsigned*);
+    using Text = int (*)(nvml::DeviceHandle*, char*, unsigned);
+    nvml::Library lib;
+    const auto family = lib.symbol<Number>("nvmlDeviceGetArchitecture");
+    const auto minor = lib.symbol<Number>("nvmlDeviceGetMinorNumber");
+    const auto cores = lib.symbol<Number>("nvmlDeviceGetNumGpuCores");
+    const auto width = lib.symbol<Number>("nvmlDeviceGetMemoryBusWidth");
+    const auto maxClock = lib.symbol<Clock>("nvmlDeviceGetMaxClockInfo");
+    const auto uuid = lib.symbol<Text>("nvmlDeviceGetUUID");
+    const auto bios = lib.symbol<Text>("nvmlDeviceGetVbiosVersion");
+    nvml::DeviceHandle* gpu{};
+    constexpr Word ampere = 7, sm = 1, memory = 2;
+    Word architecture{}, number{};
+    if (!lib.ready || !family || !minor || !cores || !width || !maxClock || !uuid || !bios ||
+        lib.byBus(bus.c_str(), &gpu) || !gpu || family(gpu, &architecture) || architecture != ampere ||
+        minor(gpu, &number) || number != card.minor || cores(gpu, &target.cores) || width(gpu, &target.busWidth) ||
+        maxClock(gpu, sm, &target.smMHz) || maxClock(gpu, memory, &target.memoryMHz) ||
+        uuid(gpu, target.uuid.data(), target.uuid.size() - 1) || bios(gpu, target.bios.data(), target.bios.size() - 1))
+        return false;
+    const std::string_view id(target.uuid.data()), version(target.bios.data());
+    if (!id.starts_with("GPU-") || version.empty())
+        return false;
+    std::ifstream file("/proc/driver/nvidia/gpus/" + bus + "/information");
+    bool sameId = false, sameBios = false;
+    for (std::string line; std::getline(file, line);) {
+        if (line.starts_with("GPU UUID:"))
+            sameId = rm::matchesField(line, "GPU UUID:", id);
+        if (line.starts_with("Video BIOS:"))
+            sameBios = rm::matchesField(line, "Video BIOS:", version);
+    }
+    return sameId && sameBios;
+}
+
 struct Lifecycle {
     File ctl, card, cap;
-    NvHandle client = 0;
-    static constexpr NvHandle dev = 0xc0000001, sub = 0xc0000002, ev = 0xc0000003, prof = 0xc0000004, ring = 0xc0000005,
-                              counter = 0xc0000006;
-    static constexpr size_t capacity = CounterRing::capacity;
+    Word client{};
+    static constexpr Word dev = 0xc0000001, sub = 0xc0000002, ev = 0xc0000003, prof = 0xc0000004, ring = 0xc0000005,
+                          counter = 0xc0000006;
+    static constexpr size_t capacity = ga102::CounterRing::capacity;
     struct Buffer {
-        NvHandle memory;
+        Word memory;
         size_t length;
         void* ptr = MAP_FAILED;
-        NvP64 token{};
+        uint64_t token{};
     };
     Buffer records{ring, capacity}, available{counter, 4096};
-    bool bound = false, stream = false, hw = false, sm = false;
+    bool stream = false, profiler = false;
     unsigned channel = 0;
-    uint64_t profileAddress = 0;
-    bool alloc(NvHandle parent, NvHandle object, NvU32 cls, void* args = nullptr) {
-        NVOS64_PARAMETERS r{};
-        r.hRoot = client;
-        r.hObjectParent = parent;
-        r.hObjectNew = object;
-        r.hClass = cls;
-        r.pAllocParms = (NvP64)args;
-        if (!call<NV_ESC_RM_ALLOC>(ctl.fd, r) || r.status) {
+
+    bool alloc(Word parent, Word object, Word type, void* args = nullptr) {
+        rm::Allocation r{.client = client, .parent = parent, .object = object, .type = type, .args = args};
+        if (!call<rm::allocate>(ctl.fd, r) || r.status)
             return false;
-        }
-        if (cls == NV01_ROOT_CLIENT)
-            client = r.hObjectNew;
+        if (type == rm::rootClient)
+            client = r.object;
         return true;
     }
-    bool request(NvHandle obj, NvU32 command, void* data = nullptr, NvU32 n = 0) {
-        NVOS54_PARAMETERS p{};
-        p.hClient = client;
-        p.hObject = obj;
-        p.cmd = command;
-        p.params = (NvP64)data;
-        p.paramsSize = n;
-        return call<NV_ESC_RM_CONTROL>(ctl.fd, p) && !p.status;
+    bool request(Word obj, Word command, void* data = nullptr, Word n = 0) {
+        rm::Control p{.client = client, .object = obj, .command = command, .params = data, .size = n};
+        return call<rm::control>(ctl.fd, p) && !p.status;
     }
-    template <class T> bool control(NvU32 cmd, T& p) {
+    template <class T> bool control(Word cmd, T& p) {
         return request(prof, cmd, &p, sizeof(p));
     }
-    bool create() {
+    bool submit(topology::Query& q) {
+        return request(sub, q.command, q.payload.data(), q.bytes);
+    }
+
+    bool identify(std::string_view bus, Target& target) {
         if (!ctl.acquire("/dev/nvidiactl"))
             return false;
-        nv_ioctl_card_info_t info[32]{};
-        if (!call<NV_ESC_CARD_INFO>(ctl.fd, info))
+        std::array<rm::Card, 32> cards{};
+        if (!call<rm::cardInfo>(ctl.fd, cards))
             return false;
-        if (!info[0].valid || info[0].pci_info.device_id != 0x2208 || info[0].minor_number != 0 ||
-            std::any_of(info + 1, info + 32, [](const auto& entry) { return entry.valid; })) {
+        const auto* selected = rm::selectCard(cards, bus);
+        if (!selected || !card.acquire(("/dev/nvidia" + std::to_string(selected->minor)).c_str()))
             return false;
-        }
-        if (!card.acquire("/dev/nvidia0"))
+        int reg = ctl.fd;
+        if (!call<rm::registerFd>(card.fd, reg) || !alloc(0, 0, rm::rootClient) || !client)
             return false;
-        nv_ioctl_register_fd_t reg{ctl.fd};
-        if (!call<NV_ESC_REGISTER_FD>(card.fd, reg))
-            return false;
-        if (!alloc(0, 0, NV01_ROOT_CLIENT) || !client)
-            return false;
-        NV0000_CTRL_GPU_GET_ID_INFO_V2_PARAMS id{};
-        id.gpuId = info[0].gpu_id;
-        if (!request(client, NV0000_CTRL_CMD_GPU_GET_ID_INFO_V2, &id, sizeof(id)))
-            return false;
-        NV0080_ALLOC_PARAMETERS d{};
-        d.deviceId = id.deviceInstance;
-        d.hClientShare = client;
-        NV2080_ALLOC_PARAMETERS s{};
-        s.subDeviceId = id.subDeviceInstance;
-        if (!alloc(client, dev, NV01_DEVICE_0, &d) || !alloc(dev, sub, NV20_SUBDEVICE_0, &s))
-            return false;
+        rm::GpuId id{.gpu = selected->gpu};
+        if (!request(client, rm::getId, &id, sizeof(id)) || id.gpu != selected->gpu || (id.flags & 2u))
+            return false; // Linked devices do not identify a single physical counter domain.
+        rm::Device d{.instance = id.deviceInstance, .share = client};
+        return alloc(client, dev, rm::device, &d) && alloc(dev, sub, rm::subdevice, &id.subDeviceInstance) &&
+               topology::readChip(*this, target.architecture, target.implementation) &&
+               topology::supportedChip(target.architecture, target.implementation) &&
+               readManagement(std::string(bus), *selected, target) &&
+               topology::discover(*this, target.layout, target.implementation) && target.validHardware();
+    }
+
+    bool permitted() {
         std::ifstream path("/proc/driver/nvidia/capabilities/profiler-device");
         std::string label;
         int minor = -1;
@@ -130,230 +142,144 @@ struct Lifecycle {
             return false;
         if (!cap.acquire(("/dev/nvidia-caps/nvidia-cap" + std::to_string(minor)).c_str(), O_RDONLY))
             return false;
-        NVB0CD_ALLOC_PARAMETERS event{NvU64(cap.fd)};
-        NVB2CC_ALLOC_PARAMETERS pr{};
-        if (!alloc(sub, ev, PROFILER_DEVICE_EVENT, &event) || !alloc(sub, prof, MAXWELL_PROFILER_DEVICE, &pr))
+        uint64_t descriptor = cap.fd;
+        std::array<Word, 2> params{};
+        if (!alloc(sub, ev, rm::profilerEvent, &descriptor) || !alloc(sub, prof, rm::profiler, &params))
             return false;
-        NVB0CC_CTRL_PERMISSION_QUERY_PARAMS permission{};
-        if (!control(NVB0CC_CTRL_CMD_PERMISSION_QUERY, permission))
-            return false;
-        return permission.bDevProfilingPermitted;
+        profiler = true;
+        rm::Permission permission{};
+        return control(rm::permissionQuery, permission) && permission.allowed == 1;
     }
     bool storage(Buffer& b, bool ro) {
-        NV_MEMORY_ALLOCATION_PARAMS m{};
-        m.owner = dev;
-        m.size = b.length;
-        m.flags = NVOS32_ALLOC_FLAGS_MEMORY_HANDLE_PROVIDED;
-        m.attr = (NVOS32_ATTR_LOCATION_PCI << 25) | (NVOS32_ATTR_PHYSICALITY_NONCONTIGUOUS << 27) |
-                 (NVOS32_ATTR_COHERENCY_CACHED << 29);
-        if (ro)
-            m.attr2 = NVOS32_ATTR2_PROTECTION_USER_READ_ONLY << 22;
-        return alloc(dev, b.memory, NV01_MEMORY_SYSTEM, &m) && m.size >= b.length;
+        // NVOS32: caller-provided handle, cached noncontiguous PCI memory.
+        rm::Memory m{.owner = dev,
+                     .flags = 0x4000,
+                     .attr = (1u << 25) | (1u << 27) | (1u << 29),
+                     .attr2 = ro ? 1u << 22 : 0u,
+                     .size = b.length};
+        return alloc(dev, b.memory, rm::systemMemory, &m) && m.size >= b.length;
     }
     bool map(Buffer& b, bool ro) {
         File f;
         if (!f.acquire("/dev/nvidiactl"))
             return false;
-        nv_ioctl_nvos33_parameters_with_fd w{};
-        w.fd = f.fd;
-        auto& m = w.params;
-        m.hClient = client;
-        m.hDevice = dev;
-        m.hMemory = b.memory;
-        m.length = b.length;
-        m.flags = ro ? NVOS33_FLAGS_ACCESS_READ_ONLY : NVOS33_FLAGS_ACCESS_READ_WRITE;
-        if (!call<NV_ESC_RM_MAP_MEMORY>(ctl.fd, w) || m.status) {
+        rm::Map m{
+            .client = client, .device = dev, .memory = b.memory, .length = b.length, .flags = Word(ro), .fd = f.fd};
+        if (!call<rm::mapMemory>(ctl.fd, m) || m.status)
             return false;
-        }
-        b.token = m.pLinearAddress;
+        b.token = m.token;
         b.ptr = mmap(nullptr, b.length, ro ? PROT_READ : (PROT_READ | PROT_WRITE), MAP_SHARED, f.fd, 0);
         return b.ptr != MAP_FAILED;
     }
     bool prepare() {
         if (!storage(records, false) || !storage(available, true))
             return false;
-        NVB0CC_CTRL_ALLOC_PMA_STREAM_PARAMS p{};
-        p.hMemPmaBuffer = ring;
-        p.pmaBufferSize = capacity;
-        p.hMemPmaBytesAvailable = counter;
-        if (!control(NVB0CC_CTRL_CMD_ALLOC_PMA_STREAM, p))
+        rm::Stream p{.buffer = ring, .size = capacity, .available = counter};
+        if (!control(rm::allocateStream, p))
             return false;
-        channel = p.pmaChannelIdx;
-        profileAddress = p.pmaBufferVA;
+        channel = p.channel;
         stream = true;
-        if (!map(records, false) || !map(available, true))
+        if (channel != 0 || p.address != 0x100000000ULL || !map(records, false) || !map(available, true))
             return false;
-        NVB0CC_CTRL_RESERVE_PM_AREA_SMPC_PARAMS s{};
-        NVB0CC_CTRL_RESERVE_HWPM_LEGACY_PARAMS h{};
-        if (channel != 0 || profileAddress != 4294967296ULL)
-            return false;
-        if (!(sm = control(NVB0CC_CTRL_CMD_RESERVE_PM_AREA_SMPC, s)))
-            return false;
-        if (!(hw = control(NVB0CC_CTRL_CMD_RESERVE_HWPM_LEGACY, h)))
-            return false;
-        if (!(bound = request(prof, NVB0CC_CTRL_CMD_BIND_PM_RESOURCES)))
-            return false;
-        return true;
+        rm::U8 sm{}, hw{};
+        Word total{};
+        return control(rm::reserveSm, sm) && control(rm::reserveHw, hw) && request(prof, rm::bind) &&
+               control(rm::getCredits, total) && total == requiredCredits;
     }
     bool unmap(Buffer& b) {
         if (b.ptr == MAP_FAILED)
             return true;
-        NVOS34_PARAMETERS u{};
-        u.hClient = client;
-        u.hDevice = dev;
-        u.hMemory = b.memory;
-        u.pLinearAddress = b.token;
-        bool ok = call<NV_ESC_RM_UNMAP_MEMORY>(ctl.fd, u) && !u.status;
+        rm::Unmap u{.client = client, .device = dev, .memory = b.memory, .token = b.token};
+        bool ok = call<rm::unmapMemory>(ctl.fd, u) && !u.status;
         if (munmap(b.ptr, b.length))
             ok = false;
         b.ptr = MAP_FAILED;
         return ok;
     }
-};
-bool matchingDevice(std::string_view bus) {
-    if (bus != "0000:03:00.0" || geteuid() == 0)
-        return false;
-    std::ifstream version("/sys/module/nvidia/version");
-    std::string v;
-    if (!(version >> v) || v != "620.85.02")
-        return false;
-    std::ifstream file("/proc/driver/nvidia/gpus/0000:03:00.0/information");
-    bool id = false, bios = false, firmware = false;
-    for (std::string line; getline(file, line);) {
-        if (line.starts_with("GPU UUID:") && line.ends_with(expectedGpu))
-            id = true;
-        if (line.starts_with("Video BIOS:") && line.ends_with("94.02.71.00.af"))
-            bios = true;
-        if (line.starts_with("GPU Firmware:") && line.ends_with(v))
-            firmware = true;
+    bool release(Word parent, Word handle) {
+        rm::Release args{client, parent, handle, 0};
+        return call<rm::release>(ctl.fd, args) && !args.status;
     }
-    return id && bios && firmware;
-}
-} // namespace
-struct NvidiaCounters::Session : Lifecycle {
-    std::optional<CounterRing> reader;
-    bool configured = false, running = false;
-    template <size_t N> bool profile(const Setting (&settings)[N], Batch group) {
-        NVB0CC_CTRL_EXEC_REG_OPS_PARAMS p{};
-        if (group.count > NVB0CC_REGOPS_MAX_COUNT || group.first + group.count > N)
-            return false;
-        p.mode = NVB0CC_REGOPS_MODE_ALL_OR_NONE;
-        p.regOpCount = group.count;
-        for (unsigned i = 0; i < group.count; i++) {
-            const auto& item = settings[group.first + i];
-            auto& op = p.regOps[i];
-            op.regOp = NV2080_CTRL_GPU_REG_OP_WRITE_32;
-            op.regOffset = item.offset;
-            op.regValueLo = item.value;
-            op.regAndNMaskLo = item.mask;
-        }
-        if (!control(NVB0CC_CTRL_CMD_EXEC_REG_OPS, p))
-            return false;
-        for (unsigned i = 0; i < group.count; i++)
-            if (p.regOps[i].regStatus)
-                return false;
-        return true;
-    }
-    bool allocateCredits(bool enable) {
-        NVB0CC_CTRL_SET_HS_CREDITS_PARAMS p{};
-        p.pmaChannelIdx = channel;
-        auto add = [&](NvU8 type, NvU8 index, NvU16 amount) { p.creditInfo[p.numEntries++] = {type, index, amount}; };
-        if (enable) {
-            NVB0CC_CTRL_GET_TOTAL_HS_CREDITS_PARAMS total{};
-            if (!control(NVB0CC_CTRL_CMD_GET_TOTAL_HS_CREDITS, total) || total.numCredits != 256)
-                return false;
-            add(3, 0, 2);
-            for (unsigned i = 0; i < 6; i++)
-                add(1, i, 5);
-            constexpr unsigned dist[] = {28, 28, 33, 33, 34, 34, 34};
-            for (unsigned i = 0; i < 7; i++)
-                add(2, i, dist[i]);
-        } else {
-            for (unsigned i = 0; i < 7; i++)
-                add(2, i, 0);
-            for (unsigned i = 0; i < 6; i++)
-                add(1, i, 0);
-            add(3, 0, 0);
-        }
-        return control(NVB0CC_CTRL_CMD_SET_HS_CREDITS, p) && p.statusInfo.status == 0;
-    }
-    bool begin() {
-        // Binding is sufficient. Leave power features and timestamp frequency alone.
-        if (!create() || !prepare())
-            return false;
-        size_t n = 0;
-        for (auto g : beginBatches) {
-            if (!profile(beginValues, g))
-                return false;
-            if (++n == 1 && !allocateCredits(false))
-                return false;
-        }
-        configured = true;
-        n = 0;
-        for (auto g : configBatches) {
-            if (!profile(configValues, g))
-                return false;
-            ++n;
-            if (n == 1 && !allocateCredits(false))
-                return false;
-            if (n == 3 && !allocateCredits(true))
-                return false;
-        }
-        return true;
-    }
-    bool gpuTime() {
-        NV2080_CTRL_TIMER_GET_TIME_PARAMS t{};
-        return request(sub, NV2080_CTRL_CMD_TIMER_GET_TIME, &t, sizeof(t)) && t.time_nsec;
-    }
-    bool start() {
-        if (!configured || running)
-            return false;
-        for (auto g : startBatches) {
-            if (!profile(startValues, g))
-                return false;
-            running = true;
-        }
-        return gpuTime();
-    }
-    bool closeSession() {
+    ~Lifecycle() {
         bool ok = true;
-        if (std::exchange(running, false)) {
-            ok &= gpuTime();
-            ok &= profile(stopValues, stopBatches[0]);
-            std::this_thread::sleep_for(milliseconds(1));
-            ok &= profile(stopValues, stopBatches[1]);
-        }
-        if (std::exchange(configured, false)) {
-            for (auto g : endBatches)
-                ok &= profile(endValues, g);
-        }
-        // A programmed session releases the stream while bound, then releases the
-        // profiler object (and its reservations), in the SDK's teardown order.
         if (stream) {
             ok &= unmap(records);
             ok &= unmap(available);
-            NVB0CC_CTRL_FREE_PMA_STREAM_PARAMS args{channel};
-            ok &= control(NVB0CC_CTRL_CMD_FREE_PMA_STREAM, args);
-            stream = false;
-            for (auto handle : {ring, counter}) {
-                NVOS00_PARAMETERS freeMemory{client, dev, handle, 0};
-                ok &= call<NV_ESC_RM_FREE>(ctl.fd, freeMemory) && !freeMemory.status;
-            }
+            ok &= control(rm::freeStream, channel);
+            ok &= release(dev, ring);
+            ok &= release(dev, counter);
         }
-        if (bound || hw || sm) {
-            NVOS00_PARAMETERS freeProfiler{client, sub, prof, 0};
-            ok &= call<NV_ESC_RM_FREE>(ctl.fd, freeProfiler) && !freeProfiler.status;
-            bound = hw = sm = false;
+        if (profiler)
+            ok &= release(sub, prof);
+        if (client)
+            ok &= release(client, client);
+        if (!ok)
+            std::fputs("ProcGlass could not fully release the NVIDIA profiling session.\n", stderr);
+    }
+};
+} // namespace
+
+struct NvidiaCounters::Session : Lifecycle {
+    std::optional<ga102::CounterRing> reader;
+    Profile program;
+    bool configured{}, armed{};
+
+    bool apply(Word index) {
+        const auto [first, count] = program.plan.requests[index];
+        if (!count)
+            return allocateCredits(index == program.plan.install);
+        rm::Operations p{}; // All-or-none mode.
+        if (count > p.rows.size() || first + count > program.plan.used)
+            return false;
+        p.count = count;
+        for (Word i = 0; i < count; ++i) {
+            const auto& item = program.operations[first + i];
+            auto& op = p.rows[i];
+            op.operation = 1; // NV2080_CTRL_GPU_REG_OP_WRITE_32
+            op.offset = item.offset;
+            op.value = item.value;
+            op.mask = item.mask;
         }
-        if (client) {
-            NVOS00_PARAMETERS f{client, client, client, 0};
-            ok &= call<NV_ESC_RM_FREE>(ctl.fd, f) && !f.status;
-        }
-        return ok;
+        if (!control(rm::execute, p) || p.count != count)
+            return false;
+        return std::ranges::all_of(std::span(p.rows).first(count), [](auto& row) { return !row.status; });
+    }
+    bool allocateCredits(bool install) {
+        rm::Credits p{};
+        auto add = [&](rm::U8 type, rm::U8 index, rm::U16 amount) { p.entries[p.count++] = {type, index, amount}; };
+        visitCredits(install, program.plan.memory, program.plan.graphics, add);
+        return control(rm::setCredits, p) && !p.status;
+    }
+    bool begin(std::string_view bus, Target& target) {
+        using Generator = assembly::Assembler<assembly::Ampere, assembly::StreamMode::circular>;
+        if (!identify(bus, target) || !Generator(target.layout).generate(program) || !permitted() || !prepare())
+            return false;
+        // Leave power features and timestamp frequency alone. Unwind a partially
+        // installed program before releasing the profiling lease.
+        configured = true;
+        for (Word i = 0; i < program.plan.start; ++i)
+            if (!apply(i))
+                return false;
+        armed = true;
+        return apply(program.plan.start) && apply(program.plan.start + 1) && gpuTime();
+    }
+    bool gpuTime() {
+        uint64_t t{};
+        return request(sub, rm::getTime, &t, sizeof(t)) && t;
     }
     ~Session() {
-        if (!closeSession())
-            std::fputs("ProcGlass could not fully release the NVIDIA profiling session.\n", stderr);
+        bool ok = true;
+        if (armed) {
+            ok &= gpuTime();
+            ok &= apply(program.plan.start + 2);
+            std::this_thread::sleep_for(milliseconds(1));
+            ok &= apply(program.plan.start + 3);
+        }
+        if (configured)
+            for (Word i = program.plan.start + 4; i < program.plan.count; ++i)
+                ok &= apply(i);
+        if (!ok)
+            std::fputs("ProcGlass could not fully reset the NVIDIA counter program.\n", stderr);
     }
 };
 
@@ -364,16 +290,17 @@ void NvidiaCounters::stop() {
 }
 
 bool NvidiaCounters::start(std::string_view bus, Time bootOrigin) {
-    if (running() || !matchingDevice(bus))
+    if (running() || bus.size() != 12 || geteuid() == 0)
         return false;
     auto session = std::make_unique<Session>();
-    if (!session->begin() || !session->start())
+    Target target;
+    if (!session->begin(bus, target))
         return false;
     timespec stamp{};
     if (clock_gettime(CLOCK_BOOTTIME, &stamp) != 0)
         return false;
     const auto start = duration_cast<Time>(seconds(stamp.tv_sec) + nanoseconds(stamp.tv_nsec)) - bootOrigin;
-    session->reader.emplace(start, referenceSources, 10240. * 2'100'000'000., 912'096'000'000., true);
+    session->reader.emplace(start, target.sources(), target.executionRate(), target.bandwidthRate());
     session_ = std::move(session);
     return true;
 }
