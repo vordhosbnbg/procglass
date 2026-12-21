@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(ProcGlass VERSION 0.18.42 LANGUAGES C CXX)
+project(ProcGlass VERSION 0.18.43 LANGUAGES C CXX)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 option(PROCGLASS_BUILD_APP "Build the executable and its desktop dependencies" ON)
@@ -412,7 +412,7 @@ if(BUILD_TESTING)
             add_test(NAME windows.pm-lease COMMAND procglass_windows_pm_direct --self-test)
             # This diagnostic has no profile or SDK dependency. Only run its fake transport in CI.
             add_executable(procglass_windows_pm_layout tools/windowsPmLayout.cpp)
-            target_include_directories(procglass_windows_pm_layout PRIVATE src)
+            target_include_directories(procglass_windows_pm_layout PRIVATE src tests)
             target_link_libraries(procglass_windows_pm_layout PRIVATE dxgi gdi32)
             configureProcGlassTarget(procglass_windows_pm_layout)
             add_test(NAME windows.pm-layout COMMAND procglass_windows_pm_layout --self-test)
@@ -578,6 +578,17 @@ if(BUILD_TESTING)
         target_link_libraries(procglass_gpu_sampler_test PRIVATE procglass_linux)
         configureProcGlassTarget(procglass_gpu_sampler_test)
         add_test(NAME linux.gpu-sampler COMMAND procglass_gpu_sampler_test)
+        add_executable(procglass_nvidia_program_test tests/NvidiaProgramTest.cpp)
+        target_include_directories(procglass_nvidia_program_test PRIVATE src src/collect/nvidia/ampere)
+        configureProcGlassTarget(procglass_nvidia_program_test)
+        add_test(NAME linux.nvidia-program COMMAND procglass_nvidia_program_test)
+        add_executable(procglass_nvidia_reference tools/windowsPmReference.cpp)
+        target_include_directories(procglass_nvidia_reference PRIVATE src src/collect/nvidia/ampere)
+        configureProcGlassTarget(procglass_nvidia_reference)
+        add_test(NAME linux.nvidia-reference COMMAND "${CMAKE_COMMAND}"
+            "-Dgenerator=$<TARGET_FILE:procglass_nvidia_reference>"
+            "-Dexpected=8b7bcc5e541123b5c031ef6517767180ea428f1f93997d9f1cd551633f6545f6"
+            -P "${PROJECT_SOURCE_DIR}/cmake/WindowsCounterReference.cmake")
         add_executable(procglass_nvidia_test tests/NvidiaCountersTest.cpp)
         target_link_libraries(procglass_nvidia_test PRIVATE procglass_linux)
         configureProcGlassTarget(procglass_nvidia_test)

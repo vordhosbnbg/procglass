@@ -1,28 +1,18 @@
 // Build the anonymous regression program without driver access. The build
 // checks the complete output against the independently pinned Python export.
-#include "collect/windows/NvidiaDirectAssembler.hpp"
+#include "collect/nvidia/Assembler.hpp"
+#include <cstdio>
 
-namespace procglass::windows::detail::direct::topology {
+namespace procglass::nvidia::topology {
 #include "WindowsCounterLayout.inc"
 }
 
-using namespace procglass::windows::detail::direct;
-namespace {
-struct Reference {
-    static constexpr Word groups = topology::maxGpcs;
-    using Output = Profile;
-    static constexpr auto& fixed = assembly::seed::fixed;
-    static constexpr auto& sm = assembly::seed::sm;
-    static bool accepts(const topology::Layout&, const Profile& profile) {
-        return profile.wellFormed() && profile.plan.used == 4084 && profile.plan.count == 60;
-    }
-};
-} // namespace
-
+using namespace procglass::nvidia;
 int main() {
     Profile profile;
     if (!topology::valid(topology::expectedLayout) ||
-        !assembly::Assembler<Reference>(topology::expectedLayout).generate(profile))
+        !assembly::Assembler<assembly::Ampere>(topology::expectedLayout).generate(profile) ||
+        profile.plan.used != 4084 || profile.plan.count != 60)
         return 1;
     // Keep the canonical spelling used by windowsPmProgram.encode.
     std::puts("constexpr char expectedGpu[] = \"\";\nconstexpr Setting settings[] = {");

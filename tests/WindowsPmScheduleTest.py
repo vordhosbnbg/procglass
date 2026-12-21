@@ -264,7 +264,7 @@ class WindowsPmScheduleTest(unittest.TestCase):
 
     def testNativeInputsMatchModel(self):
         root = Path(__file__).resolve().parents[1]
-        inputs = root / "src/collect/windows/ampere"
+        inputs = root / "src/collect/nvidia/ampere"
         layout = ga102.readLayout(root / "docs/performance/windows-nvidia-layout-0.18.10.json")
         self.assertEqual((inputs / "WindowsCounterLayout.inc").read_bytes(), ga102.layoutHeader(layout))
         self.assertEqual((inputs / "WindowsCounterSeed.inc").read_bytes(), ga102.seedHeader(ga102.counterSeed()))

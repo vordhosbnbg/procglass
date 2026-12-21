@@ -104,6 +104,8 @@ A diagnostic build logging the same recorder inputs confirmed both displayed max
 
 **2026-12-13 · [Context-switched SM counter investigation](performance/nvidia-context-counters.md)** On GA102 with driver 620.85.02, CUPTI isolated all 36 active and 12 idle instruction counts under controlled CUDA loads. An external driver probe could bind either cooperating target with the existing profiling permission. A second simultaneous SM reservation and the existing device-wide session both conflicted with targeted collection. Alternating full stream reservations took a median 15.31 ms per cycle with active targets. Keep the overview sources separate. Accurate selected-context capture would still need target discovery, direct readout and device session restoration. Linux diagnostics only. No application or package changes.
 
+**2026-12-21 · Shared Ampere generation, 0.18.43** [ADR 0008](architecture/0008-ampere-counters.md) separates shared chip queries and program generation from each operating system’s driver calls. Linux Clang Debug and Release passed 34/34 each. The native reference matched the pinned Windows export of 4,084 settings and 60 requests. The two stream modes differed in one setting across the reference and synthetic GA102, GA104, GA106 and GA107 layouts. Python passed 24/24 schedule checks. A preliminary Linux RTX 3080 Ti trial stopped after 21 intervals with the acknowledged mode and no acknowledgements. Circular mode produced 34/34 twice. Native Windows and other GPUs were unavailable. Linux desktop integration follows separately.
+
 ### R-013 · Follow application events through a scene load or build
 
 **Depends on** R-011, R-012. **Area** Instrumentation and UX.

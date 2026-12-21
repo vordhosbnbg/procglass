@@ -25,8 +25,7 @@ struct Trace {
 
     bool submit(topology::Query& request) const {
         auto& p = request.payload;
-        request.received = request.status = 1;
-        switch (request.fields[2]) {
+        switch (request.command) {
         case topology::grInfo:
             p[2] = maxGroups;
             p[4] = topology::maxTpcs;
@@ -41,7 +40,7 @@ struct Trace {
             p[5] = tpcs[p[4]];
             return true;
         case 0x20803801:
-            if (request.fields[3] != 1928 || p[0] != static_cast<Word>(std::popcount(gpcs)) || p[1])
+            if (request.bytes != 1928 || p[0] != static_cast<Word>(std::popcount(gpcs)) || p[1])
                 return false;
             for (Word i = 0; i < p[0]; ++i) {
                 auto* row = &p[2 + 5 * i];

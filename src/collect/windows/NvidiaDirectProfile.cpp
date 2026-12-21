@@ -8,12 +8,8 @@ namespace procglass::windows::detail::direct {
 namespace {
 namespace fs = std::filesystem;
 
-struct Ga10xModel {
-    static constexpr Word groups = topology::maxGpcs;
+struct Ga10xModel : assembly::Ampere {
     using Output = Profile;
-    static constexpr auto& fixed = assembly::seed::fixed;
-    static constexpr auto& sm = assembly::seed::sm;
-
     static bool accepts(const topology::Layout& layout, const Profile& profile) {
         return profile.wellFormed() && (layout != topology::expectedLayout || profile.matchesReference());
     }
@@ -103,14 +99,9 @@ bool restore(const Target& target, const fs::path& path, Profile& result) {
 } // namespace
 
 bool compatible(const Target& target) {
-    Word partitions{};
-    for (auto mask : target.layout.subpartitions)
-        partitions += std::popcount(mask);
     return target.driver && target.device && target.uuid.back() == 0 &&
            std::string_view(target.uuid.data()).starts_with("GPU-") && target.bios.front() && target.bios.back() == 0 &&
-           topology::supportedChip(target.architecture, target.implementation) && target.smMHz && target.memoryMHz &&
-           topology::valid(target.layout) && topology::fits(target.layout, target.implementation) &&
-           target.cores == target.layout.smCount * 128 && target.busWidth == 32 * partitions;
+           target.validHardware();
 }
 
 bool identify(Device& device, std::uint64_t luid, std::string_view adapterId, Target& target) {
