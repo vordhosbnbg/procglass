@@ -58,7 +58,7 @@ struct Lifecycle {
     NvHandle client = 0;
     static constexpr NvHandle dev = 0xc0000001, sub = 0xc0000002, ev = 0xc0000003, prof = 0xc0000004, ring = 0xc0000005,
                               counter = 0xc0000006;
-    static constexpr size_t capacity = 65536;
+    static constexpr size_t capacity = CounterRing::capacity;
     struct Buffer {
         NvHandle memory;
         size_t length;
@@ -231,14 +231,8 @@ bool matchingDevice(std::string_view bus) {
 }
 } // namespace
 struct NvidiaCounters::Session : Lifecycle {
-    Time started{};
-    ga102::Decoder decoder{Time{}};
-    unsigned next = 1;
-    unsigned misses = 0;
-    std::array<GpuCounterInterval, capacity / sizeof(ga102::Record)> batch{};
-    size_t offset = 0;
+    std::optional<CounterRing> reader;
     bool configured = false, running = false;
-    static_assert(sizeof(Record) == 3008);
     template <size_t N> bool profile(const Setting (&settings)[N], Batch group) {
         NVB0CC_CTRL_EXEC_REG_OPS_PARAMS p{};
         if (group.count > NVB0CC_REGOPS_MAX_COUNT || group.first + group.count > N)
@@ -361,13 +355,6 @@ struct NvidiaCounters::Session : Lifecycle {
         if (!closeSession())
             std::fputs("ProcGlass could not fully release the NVIDIA profiling session.\n", stderr);
     }
-    void snapshot(Record& dst, size_t off) const {
-        auto src = static_cast<const unsigned char*>(records.ptr);
-        const auto first = std::min(capacity - off, sizeof(Record));
-        std::memcpy(&dst, src + off, first);
-        if (first < sizeof(Record))
-            std::memcpy(reinterpret_cast<unsigned char*>(&dst) + first, src, sizeof(Record) - first);
-    }
 };
 
 NvidiaCounters::NvidiaCounters() = default;
@@ -385,8 +372,8 @@ bool NvidiaCounters::start(std::string_view bus, Time bootOrigin) {
     timespec stamp{};
     if (clock_gettime(CLOCK_BOOTTIME, &stamp) != 0)
         return false;
-    session->started = duration_cast<Time>(seconds(stamp.tv_sec) + nanoseconds(stamp.tv_nsec)) - bootOrigin;
-    session->decoder = ga102::Decoder{session->started};
+    const auto start = duration_cast<Time>(seconds(stamp.tv_sec) + nanoseconds(stamp.tv_nsec)) - bootOrigin;
+    session->reader.emplace(start, referenceSources, 10240. * 2'100'000'000., 912'096'000'000., true);
     session_ = std::move(session);
     return true;
 }
@@ -394,39 +381,10 @@ bool NvidiaCounters::start(std::string_view bus, Time bootOrigin) {
 std::span<const GpuCounterInterval> NvidiaCounters::read(Time now) {
     if (!running())
         return {};
-    auto& session = *session_;
-    auto& batch = session.batch;
-    const auto due = (now - session.started) / ga102::Decoder::period;
-    if (due < session.next)
-        return {};
-    // Never replay overwritten records after a stall or suspend. Tear down a broken stream
-    // instead of keeping the profiler reserved indefinitely.
-    if (due - session.next >= static_cast<long>(batch.size()) - 1) {
-        stop();
-        return {};
-    }
-    size_t count = 0;
-    while (session.next <= due) {
-        ga102::Record first, second;
-        session.snapshot(first, session.offset);
-        std::atomic_thread_fence(std::memory_order_acquire);
-        session.snapshot(second, session.offset);
-        const auto reading = ga102::decode(first);
-        if (first != second || !reading || reading->sequence != session.next) {
-            if (session.next == due)
-                break; // DMA can still be writing this trigger. Retry on the next poll.
-            if (++session.misses >= 3) {
-                stop();
-                return {};
-            }
-        } else {
-            session.misses = 0;
-            if (const auto interval = session.decoder.push(*reading))
-                batch[count++] = *interval;
-        }
-        ++session.next;
-        session.offset = (session.offset + sizeof(ga102::Record)) % Session::capacity;
-    }
-    return std::span(batch).first(count);
+    const auto* data = static_cast<const std::byte*>(session_->records.ptr);
+    if (const auto batch = session_->reader->drain(now, {data, Session::capacity}))
+        return *batch;
+    stop();
+    return {};
 }
 } // namespace procglass
