@@ -1,4 +1,5 @@
 #pragma once
+#include "core/GraphLayout.hpp"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -30,10 +31,23 @@ class DrawPlan {
     struct TexturedLine {
         ImVec2 from, to;
     };
+    struct GridClear {
+        int left, top, right, bottom;
+        ImU32 color;
+        std::size_t binding;
+        bool operator==(const GridClear&) const = default;
+        VkClearRect rect() const {
+            return {{{left, top}, {unsigned(right - left), unsigned(bottom - top)}}, 0, 1};
+        }
+    };
+    static constexpr auto gridLimit = GraphLayout::limit + 3;
+    using CanvasRects = std::array<VkClearRect, 3 * gridLimit + 1>;
     static_assert(sizeof(Params) == 176 && offsetof(Params, draws) == 128);
     void begin(const ImDrawData& data);
     enum class Clip { chart, imgui };
     bool clip(const ImVec4& bounds, Clip source = Clip::chart);
+    [[nodiscard]] bool clearGrid(ImVec4 bounds, ImU32 color);
+    [[nodiscard]] unsigned canvasRects(VkExtent2D extent, CanvasRects& output) const;
     std::array<unsigned, 2> viewport{};
     void mesh(VkBuffer vertex, VkDeviceSize vertices, VkBuffer index, VkDeviceSize indices, VkDescriptorSet texture,
               ImVec2 translation, unsigned count, unsigned first, int base, const TexturedLine* line = nullptr);
@@ -47,6 +61,7 @@ class DrawPlan {
     }
     std::vector<Bindings> bindings;
     std::vector<Params> params;
+    std::vector<GridClear> grids;
 
   private:
     Params* add(Bindings value);

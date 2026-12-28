@@ -125,6 +125,21 @@ bool TrayGraph::advance(const HardwareHistory& history, GraphRow row, Millisecon
         {Metric::gpuBusy, Metric::count},
         {Metric::vramUsed, Metric::vramTotal},
     }};
+    if (row.showsBuffers()) {
+        // No dedicated capacity. Keep a fixed logarithmic scale across scrolling
+        // columns and include the latest observed gauge only until it expires.
+        const auto latest = history.latestGpuResident(row.slot);
+        return advanceColumns(end, [&](Milliseconds begin, Milliseconds finish) {
+            double maximum =
+                std::isfinite(latest.value) && latest.time < finish && latest.until > begin ? latest.value : -1.;
+            history.forMetric(Metric::gpuResident, row.slot, [&](const auto& ring) {
+                for (const auto part : ring.intervals(begin, finish))
+                    for (const auto& sample : part)
+                        maximum = std::max(maximum, sample.value(Metric::gpuResident, row.slot));
+            });
+            return maximum < 0 ? -1. : std::log2(1 + maximum / 1048576.) / 16.;
+        });
+    }
     const bool execution = row.resource == Resource::gpu && history.usingGpuCounters(row.slot);
     const bool timed = row.resource == Resource::gpu && !execution && history.timedBusy(row.slot);
     if (execution != execution_ || timed != timedBusy_) {
@@ -133,11 +148,18 @@ bool TrayGraph::advance(const HardwareHistory& history, GraphRow row, Millisecon
         reset();
     }
     // Do not finalize a column before the driver can return its last peak.
+    if (row.showsActivity() && history.timedActivity() == row.slot)
+        if (const auto* last = history.latestActivity(row.slot);
+            last && end - last->end <= 2 * (last->end - last->begin))
+            end = std::min(end, last->end);
     if (timed)
         if (const auto* last = history.latestBusy(row.slot); last && end - last->end <= last->end - last->begin)
             end = std::min(end, last->end);
-    const auto [first, second, throughput] =
-        execution ? Series{Metric::gpuExecution, Metric::count} : series[static_cast<unsigned>(row.resource)];
+    auto [first, second, throughput] = series[static_cast<unsigned>(row.resource)];
+    if (execution)
+        first = Metric::gpuExecution;
+    else if (row.showsActivity() && row.monitor == GpuMonitor::clock)
+        first = Metric::gpuClock;
     bool advanced = false, hasHistory = false;
     history.forMetric(
         first, row.slot,
@@ -149,6 +171,8 @@ bool TrayGraph::advance(const HardwareHistory& history, GraphRow row, Millisecon
                     for (const auto& sample : part) {
                         const double input = sample.value(first, row.slot);
                         double value = input;
+                        if (first == Metric::gpuClock)
+                            value = row.maxClockMHz ? input / row.maxClockMHz : noReading;
                         if (second != Metric::count) {
                             const double output = sample.value(second, row.slot);
                             if (throughput)

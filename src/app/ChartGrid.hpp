@@ -24,8 +24,7 @@ struct GridTicks {
 inline float gridX(const GridStyle& style, Milliseconds offset, Milliseconds duration) {
     return style.min.x + (style.max.x - style.min.x) * offset.count() / duration.count();
 }
-inline void drawFixedGrid(ImDrawList& draw, const GridStyle& style) {
-    draw.AddRectFilled(style.min, style.max, style.background);
+inline void drawHorizontalGrid(ImDrawList& draw, const GridStyle& style) {
     for (float fraction : {.25f, .5f, .75f}) {
         const float y = style.min.y + (style.metricBottom - style.min.y) * fraction;
         draw.AddLine({style.min.x, y}, {style.max.x, y}, style.lines);
@@ -39,7 +38,8 @@ inline void drawTimeGrid(ImDrawList& draw, const GridStyle& style, const GridTic
     }
 }
 inline void drawChartGrid(ImDrawList& draw, const GridStyle& style, TimeRange range) {
-    drawFixedGrid(draw, style);
+    draw.AddRectFilled(style.min, style.max, style.background);
+    drawHorizontalGrid(draw, style);
     drawTimeGrid(draw, style, GridTicks{range}, range.begin);
 }
 } // namespace procglass

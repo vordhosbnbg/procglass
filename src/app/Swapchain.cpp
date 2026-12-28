@@ -23,9 +23,13 @@ void Swapchain::destroy(VkDevice device) {
     frames.clear();
     acquired.clear();
     vkDestroyRenderPass(device, pass, nullptr);
+    vkDestroyRenderPass(device, gridPass, nullptr);
+    vkDestroyRenderPass(device, scrollPass, nullptr);
     vkDestroySwapchainKHR(device, handle, nullptr);
     handle = {};
     pass = {};
+    gridPass = {};
+    scrollPass = {};
     next = 0;
 }
 
@@ -97,6 +101,19 @@ bool Swapchain::create(VkPhysicalDevice gpu, VkDevice device, uint32_t family, V
     render.pDependencies = &dependency;
     if (vkCreateRenderPass(device, &render, nullptr, &pass) != VK_SUCCESS)
         return false;
+    if (color.format == VK_FORMAT_B8G8R8A8_UNORM || color.format == VK_FORMAT_R8G8B8A8_UNORM) {
+        // Changing only loadOp keeps the framebuffers and pipelines compatible.
+        color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        if (vkCreateRenderPass(device, &render, nullptr, &gridPass) != VK_SUCCESS)
+            gridPass = {};
+        // Keep the reacquired image outside the scroll render area. Clipped
+        // swapchains may discard obscured pixels between presentations.
+        if (gridPass && completeImage && transform == VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) {
+            color.initialLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+            if (vkCreateRenderPass(device, &render, nullptr, &scrollPass) != VK_SUCCESS)
+                scrollPass = {};
+        }
+    }
     frames.resize(count);
     acquired.resize(count + 1);
     VkSemaphoreCreateInfo sem{};

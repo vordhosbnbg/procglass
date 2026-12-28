@@ -1,19 +1,19 @@
 #pragma once
 #include "app/ChartGrid.hpp"
 #include "app/DeviceBuffer.hpp"
-#include "core/GraphLayout.hpp"
+#include "app/DrawPlan.hpp"
 #include <array>
 #include <bitset>
 #include <memory>
 #include <vector>
 
 namespace procglass {
-class DrawPlan;
 // One bounded grid mesh per hardware or expanded workload row. The second index range scrolls in time.
 class VulkanGrid {
   public:
     static bool describe(DrawPlan& plan, const ImDrawCmd& cmd);
-    void beginFrame() {
+    void beginFrame(bool split) {
+        split_ = split;
         queued_.reset();
     }
     void destroy(VkDevice device);
@@ -29,6 +29,7 @@ class VulkanGrid {
         ImDrawListFlags flags{};
         Milliseconds duration{}, step{};
         unsigned ticks{};
+        bool split{};
         bool operator==(const Shape&) const = default;
     };
     struct Slot {
@@ -36,7 +37,7 @@ class VulkanGrid {
         Shape shape;
         std::vector<std::uint32_t> words;
         VkDeviceSize indices{};
-        std::uint32_t fixed{}, total{};
+        std::uint32_t interior{}, fixed{}, total{};
         float firstX{}, offset{};
         Milliseconds begin{};
         ImTextureData* texture{};
@@ -44,11 +45,12 @@ class VulkanGrid {
         bool dirty{};
     };
     static constexpr VkDeviceSize slotBytes = 4096;
-    static constexpr auto slotCount = GraphLayout::limit + 3;
+    static constexpr auto slotCount = DrawPlan::gridLimit;
     bool build(Slot& slot, const Shape& shape, const GridStyle& style, const GridTicks& ticks, Milliseconds begin);
     static void draw(const ImDrawList*, const ImDrawCmd* cmd);
     std::array<Slot, slotCount> slots_;
     std::bitset<slotCount> queued_;
+    bool split_{};
     std::unique_ptr<ImDrawList> scratch_;
 };
 } // namespace procglass

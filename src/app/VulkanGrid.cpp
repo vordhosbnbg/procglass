@@ -1,6 +1,5 @@
 #include "app/VulkanGrid.hpp"
 #include "app/ChartPipeline.hpp"
-#include "app/DrawPlan.hpp"
 #include "app/FrameWork.hpp"
 #include <cstring>
 #include <imgui_impl_vulkan.h>
@@ -24,7 +23,22 @@ bool VulkanGrid::build(Slot& slot, const Shape& shape, const GridStyle& style, c
     mesh._FringeScale = shape.fringe;
     mesh.PushTexture(ImGui::GetIO().Fonts->TexRef);
     mesh.PushClipRectFullScreen();
-    drawFixedGrid(mesh, style);
+    // Keep a complete mesh for the ordinary ImGui path. The cached pass can replace
+    // just the interior, leaving fractional outer edges to the same rasterizer.
+    unsigned interior = 0;
+    const auto a = style.min, b = style.max;
+    const auto color = style.background;
+    if (shape.split && (color & IM_COL32_A_MASK) == IM_COL32_A_MASK && b.x - a.x > 2 && b.y - a.y > 2) {
+        mesh.AddRectFilled({a.x + 1, a.y + 1}, {b.x - 1, b.y - 1}, color);
+        interior = mesh.IdxBuffer.Size;
+        mesh.AddRectFilled(a, {b.x, a.y + 1}, color);
+        mesh.AddRectFilled({a.x, b.y - 1}, b, color);
+        mesh.AddRectFilled({a.x, a.y + 1}, {a.x + 1, b.y - 1}, color);
+        mesh.AddRectFilled({b.x - 1, a.y + 1}, {b.x, b.y - 1}, color);
+    } else {
+        mesh.AddRectFilled(a, b, color);
+    }
+    drawHorizontalGrid(mesh, style);
     const auto fixed = mesh.IdxBuffer.Size;
     drawTimeGrid(mesh, style, ticks, begin);
     mesh.PopClipRect();
@@ -38,6 +52,7 @@ bool VulkanGrid::build(Slot& slot, const Shape& shape, const GridStyle& style, c
         std::memcpy(slot.words.data(), mesh.VtxBuffer.Data, vertices);
     if (indices)
         std::memcpy(reinterpret_cast<std::byte*>(slot.words.data()) + vertices, mesh.IdxBuffer.Data, indices);
+    slot.interior = interior;
     slot.fixed = static_cast<unsigned>(fixed);
     slot.total = static_cast<unsigned>(mesh.IdxBuffer.Size);
     slot.indices = vertices;
@@ -60,8 +75,9 @@ bool VulkanGrid::queue(VkDevice device, const VkPhysicalDeviceMemoryProperties& 
     if (!slot.buffer.handle && !slot.buffer.create(device, memory, slotBytes, usage))
         return false;
     const GridTicks ticks(range);
-    const Shape shape{style.min.x,      style.min.y, style.max.x, style.max.y,    style.metricBottom, list._FringeScale,
-                      style.background, style.lines, list.Flags,  ticks.duration, ticks.step,         ticks.count};
+    const Shape shape{style.min.x,       style.min.y,      style.max.x, style.max.y, style.metricBottom,
+                      list._FringeScale, style.background, style.lines, list.Flags,  ticks.duration,
+                      ticks.step,        ticks.count,      split_};
     const auto* texture = ImGui::GetIO().Fonts->TexData;
     if ((shape != slot.shape || slot.texture != texture || slot.textureId != texture->UniqueID) &&
         !build(slot, shape, style, ticks, range.begin))
@@ -117,7 +133,10 @@ bool VulkanGrid::describe(DrawPlan& plan, const ImDrawCmd& cmd) {
         plan.mesh(slot.buffer.handle, 0, slot.buffer.handle, slot.indices, texture, plan.translation(shift), count,
                   first, 0);
     };
-    mesh(slot.fixed, 0, {});
+    const auto& s = slot.shape;
+    const auto skip =
+        slot.interior && plan.clearGrid({s.left, s.top, s.right, s.bottom}, s.background) ? slot.interior : 0;
+    mesh(slot.fixed - skip, skip, {});
     mesh(slot.total - slot.fixed, slot.fixed, {slot.offset, 0});
     return true;
 }

@@ -22,13 +22,13 @@ class VulkanCharts final : public ChartPainter {
     }
     bool initialize(VkPhysicalDevice physical, VkDevice device, VkRenderPass pass);
     void destroy();
-    void beginFrame(VkRenderPass pass) {
+    void beginFrame(VkRenderPass pass, bool splitGrids) {
         pass_ = pass;
         previousCount_ = count_;
         count_ = 0;
         previousRange_.reset();
         stack_.beginFrame();
-        grid_.beginFrame();
+        grid_.beginFrame(splitGrids);
         marks_.beginFrame();
         workloadCount_ = 0;
         workloadSource_ = nullptr;

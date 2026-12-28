@@ -4,6 +4,7 @@
 #include "collect/linux/CgroupScan.hpp"
 #include "collect/linux/Clock.hpp"
 #include "collect/linux/CollectorClient.hpp"
+#include "collect/linux/IntelFeed.hpp"
 #include "collect/linux/NvidiaCapture.hpp"
 #include "collect/linux/NvidiaCounters.hpp"
 #include "collect/linux/ProcessScan.hpp"
@@ -190,6 +191,8 @@ struct CpuRecorder::WorkloadSampler {
     std::unique_ptr<collector::Client> client;
     std::unique_ptr<std::array<collector::ProcessCounters, collector::recordLimit>> records;
     std::unique_ptr<collector::IoBatch> io;
+    IntelFeed intel;
+    IntelSample gpu;
     std::vector<TransferCounter> transfers;
     std::unique_ptr<ProcessScan> cpuTasks;
     std::unique_ptr<InvocationCache> invocations;
@@ -206,13 +209,13 @@ struct CpuRecorder::WorkloadSampler {
     std::unique_ptr<CgroupDiscovery> discovery;
     std::array<ResolvedCgroupPath, CgroupDiscovery::batchLimit> discoveredPaths;
     std::vector<ProcessObservation> merged;
-    Milliseconds requestedSlot{}, helperDeadline{}, helperRequestAt{}, fallbackAt{}, metadataAt{};
+    Milliseconds requestedSlot{}, requestedAt{}, helperDeadline{}, helperRequestAt{}, fallbackAt{}, metadataAt{};
     Milliseconds topologyAt{};
     bool hadHelper{}, gap{}, failureReported{};
     bool trackTransfers{};
     std::uint16_t unsupported{}, requestedFields{};
 
-    explicit WorkloadSampler(WorkloadOptions options)
+    WorkloadSampler(WorkloadOptions options, const DeviceNames& devices)
         : capture(sysconf(_SC_CLK_TCK), options.fast ? WorkloadHistory::fastFrameLimit : WorkloadHistory::frameLimit),
           period(options.fast ? 100ms : AttributionCapture::cadence),
           servicePeriod(options.fast ? AttributionCapture::fastServiceCadence : AttributionCapture::cadence),
@@ -224,7 +227,9 @@ struct CpuRecorder::WorkloadSampler {
           status(options.collectorSocket.empty()
                      ? WorkloadCaptureStatus{WorkloadCaptureMode::procfs, CollectorIssue::none,
                                              static_cast<std::uint16_t>(period.count())}
-                     : inactiveStatus()) {
+                     : inactiveStatus()),
+          intel(options.kernelGpu && !options.schedulerEvents ? std::span(devices.gpus)
+                                                              : std::span<const GpuAdapter>{}) {
         if (!options.collectorSocket.empty()) {
             client = std::make_unique<collector::Client>(options.collectorSocket, options.alternateCollectorSocket);
             records = std::make_unique<std::array<collector::ProcessCounters, collector::recordLimit>>();
@@ -288,7 +293,7 @@ struct CpuRecorder::WorkloadSampler {
     std::optional<collector::SnapshotHeader> receive(Milliseconds elapsed) {
         if (pendingFd() < 0)
             return {};
-        const auto snapshot = client->receive(*records, io.get());
+        const auto snapshot = client->receive(*records, io.get(), &gpu);
         if (snapshot && snapshot->status == collector::Status::ok && elapsed < helperDeadline) {
             if (!hadHelper)
                 status.store(
@@ -299,9 +304,20 @@ struct CpuRecorder::WorkloadSampler {
             failureReported = false;
             return *snapshot;
         }
-        if (!snapshot && snapshot.error() == ECONNRESET && !hadHelper && elapsed < helperDeadline) {
+        if (!snapshot && snapshot.error() == ECONNRESET && elapsed < helperDeadline) {
+            // Retry the newest optional field first. Either may appear after a layout change.
+            if ((requestedFields & collector::drmClient) ||
+                ((requestedFields & collector::intelGpu) && !intel.active())) {
+                unsupported |= (requestedFields & collector::drmClient) ? collector::drmClient : collector::intelGpu;
+                if (hadHelper) {
+                    gap = true;
+                    hadHelper = false;
+                    status.store(inactiveStatus(), std::memory_order_relaxed);
+                }
+                return {};
+            }
             // An older helper closes on unknown fields. Preserve RSS when only device I/O is new.
-            if (requestedFields & (collector::deviceIo | collector::resident)) {
+            if (!hadHelper && (requestedFields & (collector::deviceIo | collector::resident))) {
                 unsupported |= (requestedFields & collector::deviceIo) ? collector::deviceIo : collector::resident;
                 return {};
             }
@@ -315,14 +331,21 @@ struct CpuRecorder::WorkloadSampler {
         return {};
     }
 
-    void request(Milliseconds elapsed) {
+    void request(Milliseconds elapsed, const TrackingSources& sources, Milliseconds hardwarePeriod, SamplesDue& due) {
         if (pendingFd() >= 0 || elapsed < helperRequestAt)
             return;
         requestedFields = collectorFields & ~unsupported;
         if (!trackTransfers)
             requestedFields &= ~collector::deviceIo;
+        requestedSlot = elapsed - elapsed % period;
+        if (!(unsupported & collector::intelGpu))
+            requestedFields |= intel.request(sources, requestedSlot, hardwarePeriod);
+        if (due.gpuMemory && !(unsupported & collector::drmClient) && intel.tracksMemory(sources))
+            requestedFields |= collector::drmClient;
         if (const auto sent = client->request(requestedFields); sent) {
-            requestedSlot = elapsed - elapsed % period;
+            if (requestedFields & collector::drmClient)
+                due.gpuMemory.reset();
+            requestedAt = elapsed;
             helperRequestAt = requestedSlot + period;
             // Socket activation can start and verify the iterator while procfs capture is running.
             helperDeadline = elapsed + (fallback && !hadHelper ? 3s : period);
@@ -460,17 +483,62 @@ struct CpuRecorder::WorkloadSampler {
     std::array<std::size_t, GpuPercentages::capacity> consumedUsage{};
     std::vector<GpuClientAmount> usageClients;
     bool pendingUsage{}, pendingMemory{};
+    std::array<Milliseconds, GpuPercentages::capacity> memoryPeriods{};
 
-    void readDeviceClients(HardwareSampler& sampler, const TrackingSources& sources, bool gpuUsage, bool gpuMemory) {
+    void readDeviceClients(HardwareSampler& sampler, const TrackingSources& sources, bool gpuUsage, bool gpuMemory,
+                           std::span<const unsigned> drmPids = {}) {
         if (gpuUsage) {
             sampler.readGpuClientUsage(sources, usage);
             consumedUsage.fill(0);
             pendingUsage = true;
         }
         if (gpuMemory) {
-            sampler.readGpuClientMemory(sources, memories);
+            sampler.readGpuClientMemory(sources, memories, drmPids);
             pendingMemory = true;
         }
+    }
+
+    struct BufferSample {
+        std::size_t slot;
+        Milliseconds boot, awake;
+        float bytes;
+    };
+    std::optional<BufferSample> readBuffers(HardwareSampler& sampler, const TrackingSources& sources,
+                                            Milliseconds bootOrigin, Milliseconds awakeOrigin, Milliseconds period,
+                                            const std::optional<collector::SnapshotHeader>& snapshot) {
+        const auto& gpus = sampler.devices().gpus;
+        for (std::size_t i = 0; i < gpus.size(); ++i) {
+            if (!sources.vram[i] || gpus[i].monitor == GpuMonitor::standard)
+                continue;
+            std::array<unsigned, collector::recordLimit> candidates;
+            std::size_t count{};
+            if (snapshot && !snapshot->omitted && (snapshot->request.fields & collector::drmClient))
+                for (const auto& task : std::span(*records).first(snapshot->count))
+                    if (task.available & collector::drmClient)
+                        candidates[count++] = task.pid;
+            // Only the integrated i915 adapter has a system-memory chart.
+            // Its timestamp is the midpoint of the fdinfo scan, independent
+            // of when a process label or the next hardware sample arrives.
+            const auto before = clockTime(CLOCK_MONOTONIC) - awakeOrigin;
+            const auto start = clockTime(CLOCK_BOOTTIME) - bootOrigin;
+            readDeviceClients(sampler, sources, false, true, std::span(candidates).first(count));
+            const auto finish = clockTime(CLOCK_BOOTTIME) - bootOrigin;
+            const auto after = clockTime(CLOCK_MONOTONIC) - awakeOrigin;
+            auto& memory = memories[i];
+            memoryPeriods[i] = period;
+            if (std::chrono::abs((after - before) - (finish - start)) > 2ms) {
+                memory.available = false;
+                memory.clients.clear();
+            }
+            const auto time = std::chrono::ceil<Milliseconds>(*memory.time - bootOrigin);
+            const auto offset = ((before - start) + (after - finish)) / 2;
+            double sum = 0;
+            for (const auto& client : memory.clients)
+                sum += client.amount;
+            return BufferSample{i, time, time + offset,
+                                memory.available ? static_cast<float>(sum) : GpuActivity::missing};
+        }
+        return {};
     }
 
     void publishDeviceClients(Milliseconds origin, bool flushUsage = false, bool flushMemory = false) {
@@ -515,7 +583,7 @@ struct CpuRecorder::WorkloadSampler {
                     continue;
                 }
                 capture.observeClients(Resource::vram, i, time, snapshot.clients, snapshot.available, snapshot.complete,
-                                       snapshot.omitted);
+                                       snapshot.omitted, memoryPeriods[i]);
                 snapshot.time.reset();
             }
         }
@@ -650,7 +718,7 @@ CpuRecorder::CpuRecorder(bool workloads, const GraphLayout& layout, WorkloadOpti
       capture_(sampler_.devices(), sysconf(_SC_CLK_TCK)) {
     capture_.snapshot().publishTo(published_, true);
     if (workloads) {
-        workloads_ = std::make_unique<WorkloadSampler>(options);
+        workloads_ = std::make_unique<WorkloadSampler>(options, sampler_.devices());
         publishedWorkloads_ = std::make_unique<WorkloadHistory>(workloads_->capture.history().frameCapacity());
         workloads_->trackTransfers = requestedTracking_.disks.any() || requestedTracking_.interfaces.any();
     }
@@ -727,14 +795,20 @@ void CpuRecorder::applyLayout(TrackingSources* inFlight) {
 
     capture_.retainSources(retained);
     sampler_.thermals().retainDisks(retained);
+    sampler_.retainGpuSources(retained);
     continuousWorkSources_.intersect(retained);
     continuousServiceSources_.intersect(retained);
     if (inFlight)
         inFlight->intersect(retained);
     if (activeTracking_.gpuBusy != next.gpuBusy)
         countersChanged_ = true;
-    if (workloads_)
+    if (workloads_) {
+        for (std::size_t i = 0; i < workloads_->memories.size(); ++i)
+            if (!retained.vram[i])
+                workloads_->memories[i].time.reset();
+        workloads_->intel.retain(retained, capture_);
         workloads_->trackTransfers = next.disks.any() || next.interfaces.any();
+    }
     activeTracking_ = next;
 }
 
@@ -746,6 +820,8 @@ void CpuRecorder::publish() {
         return;
     publicationPending_ = false;
     capture_.snapshot().publishTo(published_, true);
+    // Publish the hint with the snapshot. A later socket state could describe a different sample.
+    published_.workloadPending = workloads_ && workloads_->hadHelper && workloads_->pendingFd() >= 0;
     if (workloads_ && publishedWorkloads_->publicationId() != workloads_->capture.history().publicationId())
         workloads_->capture.history().publishTo(*publishedWorkloads_);
     lock.unlock();
@@ -782,13 +858,32 @@ void CpuRecorder::collect() {
         const SamplingInterval interval{step};
         const auto elapsed = clockTime(CLOCK_BOOTTIME) - bootOrigin;
         schedule.setInterval(interval, elapsed);
+        // A memory deadline can wait for its own process reply. On timeout or
+        // rejection resume the same scan locally, without reusing older hints.
+        const bool waitingForDrm =
+            bpf && workloads_->pendingFd() >= 0 && (workloads_->requestedFields & collector::drmClient);
         const auto snapshot = bpf ? workloads_->receive(elapsed) : std::nullopt;
         const auto workSlot = snapshot ? workloads_->requestedSlot : elapsed;
         if (bpf) {
-            workloads_->request(elapsed);
+            if (snapshot && (snapshot->request.fields & collector::intelGpu)) {
+                if (!workloads_->gpu.opened)
+                    workloads_->unsupported |= collector::intelGpu;
+                const auto received = clockTime(CLOCK_BOOTTIME) - bootOrigin;
+                workloads_->intel.receive(capture_, workloads_->gpu, bootOrigin, awakeOrigin, workloads_->requestedAt,
+                                          received, clockTime(CLOCK_MONOTONIC) - awakeOrigin);
+            }
             schedule.setServicePeriod(workloads_->activeServicePeriod(), elapsed);
         }
-        const auto due = schedule.takeDue(elapsed);
+        auto due = schedule.takeDue(elapsed);
+        if (bpf) {
+            const bool resumeMemory = waitingForDrm && workloads_->pendingFd() < 0;
+            workloads_->request(elapsed, activeTracking_, interval.duration(), due);
+            if (resumeMemory)
+                due.gpuMemory = workSlot;
+            // A send failure also ends the subscription before this hardware read.
+            if (!workloads_->hadHelper && workloads_->intel.active())
+                workloads_->intel.reset(capture_);
+        }
         const bool gap = bpf && std::exchange(workloads_->gap, false);
         const bool scan = bpf ? !snapshot && !gap && workloads_->useFallback(elapsed) : due.workloads.has_value();
         const bool changed = countersChanged_.exchange(false);
@@ -813,7 +908,11 @@ void CpuRecorder::collect() {
             samples = nvidia.poll(counters, sampler_, tracked, changed, now, awake);
         }
         if (due.hardware) {
-            sampler_.setTracking(sources);
+            auto local = sources;
+            const auto asyncGpu = capture_.snapshot().hardware.timedActivity();
+            if (asyncGpu < local.gpuBusy.size())
+                local.gpuBusy.reset(asyncGpu);
+            sampler_.setTracking(local);
             if (!sources.cpuDetails)
                 logical.clear();
             if (const auto value = readSystemCpu(sources.cpuDetails ? &logical : nullptr))
@@ -826,6 +925,11 @@ void CpuRecorder::collect() {
         if (due.services)
             services = workloads_->readServices(sampler_, sources, due.hardware ? &hardware : nullptr, *due.services,
                                                 workloads_->activeServicePeriod());
+        // Read fdinfo before the coincident process scan so even four-second
+        // procfs capture can resolve clients against two process lifetimes.
+        const auto buffers = due.gpuMemory ? workloads_->readBuffers(sampler_, sources, bootOrigin, awakeOrigin,
+                                                                     schedule.memoryPeriod(), snapshot)
+                                           : std::nullopt;
         std::optional<AttributionInput> work;
         Milliseconds workBoot{}, workAwake{};
         Microseconds desktopRead{};
@@ -836,8 +940,10 @@ void CpuRecorder::collect() {
             workBoot = boot;
             workAwake = awake;
         } else if (scan || snapshot) {
-            const auto processStartBoot = services && !snapshot ? clockTime(CLOCK_BOOTTIME) - bootOrigin : boot;
-            const auto processStartAwake = services && !snapshot ? clockTime(CLOCK_MONOTONIC) - awakeOrigin : awake;
+            const auto processStartBoot =
+                (services || buffers) && !snapshot ? clockTime(CLOCK_BOOTTIME) - bootOrigin : boot;
+            const auto processStartAwake =
+                (services || buffers) && !snapshot ? clockTime(CLOCK_MONOTONIC) - awakeOrigin : awake;
             const auto readStart = traceWork ? clockTime<Microseconds>(CLOCK_MONOTONIC) : Microseconds{};
             work = workloads_->read(snapshot, elapsed, bootOrigin);
             if (snapshot && (snapshot->request.fields & collector::deviceIo))
@@ -855,10 +961,13 @@ void CpuRecorder::collect() {
                 workAwake = (processStartAwake + clockTime(CLOCK_MONOTONIC) - awakeOrigin) / 2;
             }
         }
-        if (due.gpuUsage || due.gpuMemory)
-            workloads_->readDeviceClients(sampler_, sources, due.gpuUsage.has_value(), due.gpuMemory.has_value());
+        if (due.gpuUsage || (due.gpuMemory && !buffers))
+            workloads_->readDeviceClients(sampler_, sources, due.gpuUsage.has_value(), due.gpuMemory && !buffers);
         auto retained = sources;
         applyLayout(&retained);
+        if (buffers && retained.vram[buffers->slot])
+            capture_.observeGpuResident(buffers->slot, buffers->boot, buffers->awake, buffers->bytes,
+                                        schedule.memoryPeriod());
         if (work) {
             continuousWorkSources_.intersect(retained);
             work->continuous = &continuousWorkSources_;

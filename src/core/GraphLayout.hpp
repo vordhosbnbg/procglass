@@ -25,6 +25,22 @@ struct GraphRow {
     Resource resource{};
     unsigned slot{missingDevice};
     bool followsAdapter{};
+    GpuMonitor monitor{};
+    unsigned maxClockMHz{};
+    void bindAdapter(unsigned index, const GpuAdapter& adapter) {
+        slot = index;
+        monitor = adapter.monitor;
+        maxClockMHz = adapter.maxClockMHz;
+    }
+    [[nodiscard]] bool showsBuffers() const {
+        return resource == Resource::vram && monitor != GpuMonitor::standard;
+    }
+    [[nodiscard]] const char* label() const {
+        return showsBuffers() ? "GPU RAM" : resourceLabel(resource);
+    }
+    [[nodiscard]] bool showsActivity() const {
+        return resource == Resource::gpu && monitor != GpuMonitor::standard;
+    }
 };
 struct TrackingSources {
     bool cpuDetails{}, ram{};

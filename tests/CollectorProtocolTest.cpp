@@ -1,5 +1,6 @@
 #include "collect/linux/CollectorProtocol.hpp"
 #include "collect/linux/CollectorClient.hpp"
+#include "collect/linux/DrmClients.hpp"
 
 #include <array>
 #include <cerrno>
@@ -106,6 +107,86 @@ bool ioExtension(int client, int server) {
            receiveSnapshot(client, request, records, &received).error_or(0) == EPROTO;
 }
 
+bool drmCandidates(int client, int server) {
+    constexpr unsigned owner = 1000;
+    std::array<ProcessCounters, 3> tasks{{{.pid = 8, .available = cpu}, {.pid = 3}, {.pid = 11}}};
+    const auto marked = [&] { return (tasks[0].available | tasks[1].available | tasks[2].available) & drmClient; };
+    // Empty, truncated, over budget, missing a process, wrong UID or root all leave the full scan intact.
+    DrmRow truncated[]{{8, owner}};
+    DrmRow overflow[]{{3, owner}, {UINT32_MAX, 0}, {}};
+    DrmRow changed[]{{8, owner}, {4, owner}, {}};
+    DrmRow foreign[]{{11, 1001}, {3, 0}, {}};
+    markDrmClients({}, owner, tasks);
+    markDrmClients(truncated, owner, tasks);
+    markDrmClients(overflow, owner, tasks);
+    markDrmClients(changed, owner, tasks);
+    markDrmClients(foreign, owner, tasks);
+    markDrmClients(foreign, 0, tasks);
+    if (marked() || tasks[0].available != cpu)
+        return false;
+    DrmRow clients[]{{11, owner}, {3, 1001}, {8, owner}, {11, owner}, {}};
+    markDrmClients(clients, owner, tasks);
+    const Request request{.fields = cpu | drmClient, .sequence = 123};
+    const SnapshotHeader reply{.request = request, .count = 3};
+    std::array<ProcessCounters, 3> storage{};
+    if (!sendRequest(client, request) || !receiveRequest(server) || !sendSnapshot(server, reply, tasks) ||
+        !receiveSnapshot(client, request, storage) || storage[0].available != (cpu | drmClient) ||
+        storage[1].available || storage[2].available != drmClient)
+        return false;
+    return sendRequest(client, {.fields = cpu | scheduler | drmClient}) &&
+           receiveRequest(server).error_or(0) == EPROTO && sendSnapshot(server, {.request = {}, .count = 3}, tasks) &&
+           receiveSnapshot(client, {}, storage).error_or(0) == EPROTO;
+}
+
+bool intelExtension(int client, int server) {
+    using procglass::IntelSample;
+    for (auto fields : std::array<unsigned, 4>{cpu | intelGpu | keepIntelGpu, cpu | scheduler | intelGpu,
+                                               cpu | scheduler | keepIntelGpu, unsigned(intelGpu)})
+        if (!sendRequest(client, {.fields = static_cast<std::uint16_t>(fields)}) ||
+            receiveRequest(server).error_or(0) != EPROTO)
+            return false;
+    const Request request{.fields = cpu | intelGpu | deviceIo, .sequence = 51};
+    SnapshotHeader reply{.request = request, .count = 1};
+    ProcessCounters row{.cpuNs = 17, .pid = 25, .available = cpu};
+    IoBatch io{.count = 1, .sources = block, .records = {}};
+    io.records[0] = {1, 2, 3, 4, 5, 25, block};
+    IntelSample gpu{.bootNs = 1000000, .awakeNs = 500000, .joulesPerTick = .5, .opened = 33, .measured = 32};
+    gpu.counters.back() = {12, 1000000, 900000};
+    IntelSample received;
+    if (!sendRequest(client, request) || !receiveRequest(server) || sendSnapshot(server, reply, {&row, 1}, &io) ||
+        !sendSnapshot(server, reply, {&row, 1}, &io, &gpu) ||
+        receiveSnapshot(client, request, {&row, 1}, &io).error_or(0) != EINVAL ||
+        !receiveSnapshot(client, request, {&row, 1}, &io, &received) || received.bootNs != gpu.bootNs ||
+        received.measured != 32 || received.counters.back().value != 12 || row.cpuNs != 17 || io.records[0].output != 5)
+        return false;
+    reply.request.fields = cpu | intelGpu;
+    reply.count = 0;
+    struct Packet {
+        SnapshotHeader header;
+        IntelSample intel;
+    } packet{reply, gpu};
+    const auto rejected = [&](std::size_t length) {
+        return send(server, &packet, length, 0) == static_cast<ssize_t>(length) &&
+               receiveSnapshot(client, reply.request, {}, nullptr, &received).error_or(0) == EPROTO;
+    };
+    if (!rejected(sizeof(packet) - 1))
+        return false;
+    packet.intel.measured |= 2;
+    if (!rejected(sizeof(packet)))
+        return false;
+    packet.intel = gpu;
+    packet.intel.joulesPerTick = 0;
+    if (!rejected(sizeof(packet)))
+        return false;
+    gpu = {};
+    if (!sendSnapshot(server, reply, {}, nullptr, &gpu) ||
+        !receiveSnapshot(client, reply.request, {}, nullptr, &received) || received.opened)
+        return false;
+    reply.request.fields = cpu | keepIntelGpu;
+    return !sendSnapshot(server, reply, {}, nullptr, &gpu) && sendSnapshot(server, reply, {}) &&
+           receiveSnapshot(client, reply.request, {});
+}
+
 bool clientRoundTrip() {
     char directory[] = "/tmp/procglass-client-XXXXXX";
     if (!mkdtemp(directory))
@@ -146,7 +227,8 @@ int main() {
     int sockets[2];
     if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sockets) != 0)
         return 1;
-    const bool ok = protocol(sockets[0], sockets[1]) && ioExtension(sockets[0], sockets[1]);
+    const bool ok = protocol(sockets[0], sockets[1]) && ioExtension(sockets[0], sockets[1]) &&
+                    intelExtension(sockets[0], sockets[1]) && drmCandidates(sockets[0], sockets[1]);
     close(sockets[1]);
     const bool closed = receiveSnapshot(sockets[0], Request{.sequence = 32}, {}).error_or(0) == ECONNRESET;
     close(sockets[0]);

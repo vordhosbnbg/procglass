@@ -11,6 +11,7 @@ struct WorkloadOptions {
     bool kernelMembership{};
     bool kernelResident{};
     bool kernelDeviceIo{};
+    bool kernelGpu{};
     bool schedulerEvents{};
     std::string_view alternateCollectorSocket{};
 };

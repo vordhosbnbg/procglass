@@ -55,6 +55,9 @@ class CaptureSchedule {
         retime(nextGpuUsage_, gpuUsagePeriod_, gpuUsagePeriod(period));
         retime(nextGpuMemory_, gpuMemoryPeriod_, gpuMemoryPeriod(period), memoryPhaseChange);
     }
+    [[nodiscard]] Milliseconds memoryPeriod() const {
+        return gpuMemoryPeriod_;
+    }
     [[nodiscard]] Milliseconds nextDeadline() const {
         auto next = workloadsEnabled_ && servicePeriod_ ? std::min(nextHardware_, nextService_) : nextHardware_;
         if (workloadsEnabled_ && workloadPeriod_)

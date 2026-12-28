@@ -13,6 +13,7 @@ struct ContributorScope {
     bool gpuCounters{};
     IoScope io{IoScope::device};
     CpuMetric cpu{CpuMetric::time};
+    bool gpuBuffers{};
     bool operator==(const ContributorScope&) const = default;
 };
 [[nodiscard]] inline bool jobTransfers(const WorkFrame& frame, ContributorScope scope) {

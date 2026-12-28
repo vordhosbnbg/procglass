@@ -793,7 +793,7 @@ bool liveTemperatureTail() {
     const auto observe = [&](Milliseconds time, float temperature, bool continuous) {
         Temperatures sample;
         sample.disks[0] = temperature;
-        const TemperatureTiming timing{time, time + 2s, continuous};
+        const GaugeTiming timing{time, time + 2s, continuous};
         history.observeTemperatures(sample, timing, timing);
     };
     const auto prepare = [&](TimeRange range) {
@@ -824,7 +824,28 @@ bool liveTemperatureTail() {
     return after.size() == 7 && after[6].end == 6001ms;
 }
 
+bool residentMemoryPlot() {
+    HardwareHistory history(4);
+    HardwarePlot plot;
+    constexpr auto metric = Metric::gpuResident;
+    constexpr auto mask = 1ull << static_cast<unsigned>(metric);
+    const TimeRange range{0ms, 5s};
+    history.observeGpuResident(1, 1000, {1s, 5s, false});
+    plot.prepare(history, range, 600, 1, primaryIoDevice, mask, mask, ChartCapture::following);
+    if (!plot.spans(metric).empty() || plot.spans(metric, range).size() != 1)
+        return false;
+    history.observeGpuResident(1, 2000, {3s, 7s, true});
+    plot.prepare(history, range, 600, 1, primaryIoDevice, mask, mask, ChartCapture::following);
+    const auto live = plot.spans(metric, range);
+    if (live.size() != 2 || live[0].peak != 1000 || live[1].peak != 2000 || plot.peak(metric) != 1000)
+        return false;
+    plot.prepare(history, range, 600, 0, primaryIoDevice, mask, mask, ChartCapture::pinned);
+    return plot.spans(metric, range).empty();
+}
+
 int main() {
+    if (!residentMemoryPlot())
+        return 1;
     if (!thermalPeaks() || !liveTemperatureTail())
         return 1;
     if (!bidirectionalScalarNavigation() || !preloadedMotion() || !scalarRawResolution())

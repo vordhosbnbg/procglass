@@ -15,6 +15,7 @@ class ChartLayer {
     }
     void clear() {
         owner_ = nullptr;
+        scrollBounds = {};
         tooltip = nullptr;
         tooltipOffset = {};
     }
@@ -64,6 +65,8 @@ class ChartLayer {
             data.TotalIdxCount -= list->IdxBuffer.Size;
         }
     }
+    // Bounds of the moving plots and ruler when the rest of the layout can be reused.
+    ImVec4 scrollBounds{};
     // Inspection geometry is local to the popup. Pointer motion only changes its translation.
     ImDrawList* tooltip{};
     ImVec2 tooltipOffset{};

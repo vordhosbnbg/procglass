@@ -1112,12 +1112,13 @@ bool gpuInspectionWindows() {
     if (!history.append(HardwareInterval{500ms, 1500ms, {}}))
         return false;
     IntervalInspector inspector;
-    const auto show = [&](TimeRange selection, unsigned slot = 0) {
+    const auto show = [&](TimeRange selection, unsigned slot = 0, bool buffers = false) {
         ImGui::NewFrame();
         ImGui::SetNextWindowSize({714, 420});
         ImGui::Begin("GPU interval fixture");
         ImGui::LogToBuffer();
-        inspector.draw(history, selection, 1500ms, Resource::gpu, slot);
+        inspector.draw(history, selection, 1500ms, buffers ? Resource::vram : Resource::gpu, slot, primaryIoDevice,
+                       buffers);
         std::string result{ImGui::GetCurrentContext()->LogBuffer.c_str()};
         ImGui::LogFinish();
         ImGui::End();
@@ -1139,6 +1140,28 @@ bool gpuInspectionWindows() {
     const auto held = show(point);
     const auto gap = show({850ms, 850ms});
     const auto other = show(point, 1);
+    GpuActivity intel;
+    intel.clockMHz = 600;
+    intel.engines[2] = .25;
+    intel.watts = 1.5;
+    intel.bytesPerSecond = 1073741824;
+    history.observeActivity(1, 900ms, 1s, intel, intel);
+    history.observeGpuResident(1, 1048576, {900ms, 4900ms, false});
+    const auto live = show(point, 1, true);
+    history.observeGpuResident(1, 2097152, {1100ms, 5100ms, true});
+    const auto ram = show(range, 1, true);
+    if (!live.contains("1.0 MiB") || !live.contains("Observed at 0.900 s") || !ram.contains("Peak client sum") ||
+        !ram.contains("2.0 MiB") || !ram.contains("0.200 s observed") || ram.contains("VRAM") ||
+        ram.contains("Capacity"))
+        return false;
+    const auto intelPin = show(point, 1);
+    const auto intelRange = show(range, 1);
+    if (!intelPin.contains("Video") || !intelPin.contains("600 MHz") || !intelPin.contains("1.50 W") ||
+        !intelPin.contains("1.0 GiB/s") || intelPin.contains("Execution") || intelPin.contains("Render / compute") ||
+        !intelRange.contains("Mean video") || !intelRange.contains("0.100 s observed") ||
+        !intelRange.contains("25.0%") || !intelRange.contains("Peak GPU power") || intelRange.contains("Mean copy") ||
+        intelRange.contains("temperature"))
+        return false;
     return !before.contains("Mean execution") && before.contains("0.200 s observed") &&
            after.contains("Mean execution") && after.contains("0.100 s observed") && after.contains("75.0%") &&
            pin.contains("0.900 to 1.000 s") && pin.contains("0.810 to 1.010 s") && !pin.contains("0.500 to 1.500") &&
@@ -1614,7 +1637,7 @@ bool cpuHoverBand(procglass::WorkloadCounterSource source) {
         const auto next = point(time + 500ms);
         return layer.tooltip && band(layer.plots, expected) &&
                timeline.drawMotion(history, 60s, 12., painter, layer, &work, nullptr, next) &&
-               ImGui::GetFrameCount() == before && band(layer.plots, expected);
+               ImGui::GetFrameCount() == before && band(layer.plots, expected) && layer.scrollBounds.z == 0;
     };
     const bool procfs = source == WorkloadCounterSource::procfs;
     if (!check(32s, {30s, 36s}) || !check(38s, {36s, 40s}) ||
@@ -2173,7 +2196,8 @@ bool retainedSettings() {
         return false;
     const auto controls = vertices(*dialog->DrawList);
     const auto frame = ImGui::GetFrameCount();
-    if (!timeline.drawMotion(history, 50125ms, ImGui::GetTime(), painter, layer) || ImGui::GetFrameCount() != frame)
+    if (!timeline.drawMotion(history, 50125ms, ImGui::GetTime(), painter, layer) || ImGui::GetFrameCount() != frame ||
+        layer.scrollBounds.z != 0)
         return false;
     const auto plots = vertices(layer.plots);
     full(50125ms);
@@ -2313,7 +2337,12 @@ bool liveObservationCrossing() {
         const bool ok = timeline.drawMotion(history, 50100ms, now, painter, layer, nullptr, nullptr, {}, nullptr,
                                             samePublication, &damage);
         FrameWork::current = nullptr;
-        return ok && (work.rowReuses > 0) == expectReuse && (damage.count != 0) == expectReuse;
+        const ImRect bounds(layer.scrollBounds);
+        for (const auto& vertex : layer.plots.VtxBuffer)
+            if (vertex.pos.y < ImGui::GetIO().DisplaySize.y && !bounds.Contains(vertex.pos))
+                return false;
+        return ok && (work.rowReuses > 0) == expectReuse && (damage.count != 0) == expectReuse && bounds.Min.x > 0 &&
+               bounds.Max.x < ImGui::GetIO().DisplaySize.x;
     };
     if (!motion(8.13, false) || !motion(8.14, true))
         return false;
@@ -2324,7 +2353,7 @@ bool liveObservationCrossing() {
         return false;
     const auto numbers = vertices(layer.numbers), plots = vertices(layer.plots);
     full(50100ms, 8.17);
-    return sameVertices(layer.numbers, numbers) && sameVertices(layer.plots, plots);
+    return layer.scrollBounds.z == 0 && sameVertices(layer.numbers, numbers) && sameVertices(layer.plots, plots);
 }
 
 bool retainedOverview(const procglass::HardwareHistory& history) {

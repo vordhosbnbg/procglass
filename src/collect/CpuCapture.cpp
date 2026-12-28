@@ -29,13 +29,30 @@ CpuCapture::CpuCapture(DeviceNames devices, long ticksPerSecond) : ticksPerSecon
 
 void CpuSnapshot::publishTo(CpuSnapshot& destination, bool includeHardware, bool includeTrayHardware) const {
     destination.end = end;
+    destination.workloadPending = workloadPending;
     destination.history = history;
     if (includeHardware) {
         destination.hardware = hardware;
         destination.devices = devices;
         destination.stacks.syncFrom(stacks);
-    } else if (includeTrayHardware)
+    } else if (includeTrayHardware) {
+        const auto slot = hardware.timedActivity();
+        if (destination.hardware.timedActivity() != slot ||
+            (slot < devices.gpus.size() && (slot >= destination.devices.gpus.size() ||
+                                            devices.gpus[slot].monitor != destination.devices.gpus[slot].monitor)))
+            destination.devices = devices;
         hardware.publishTrayTo(destination.hardware);
+    }
+}
+
+void CpuCapture::setTimedGpuActivity(std::size_t slot, std::optional<GpuMonitor> monitor) {
+    if (slot >= snapshot_.devices.gpus.size() || slot >= GpuPercentages::capacity)
+        return;
+    auto& adapter = snapshot_.devices.gpus[slot];
+    previousHardware_.activity[slot].reset();
+    adapter.hasUtilization = monitor == GpuMonitor::engines;
+    adapter.monitor = monitor.value_or(GpuMonitor::clock);
+    snapshot_.hardware.setTimedActivity(monitor ? slot : GpuPercentages::capacity);
 }
 
 void CpuCapture::appendStack(Milliseconds end, std::span<const std::optional<CpuCounters>> logical) {
@@ -67,6 +84,9 @@ void CpuCapture::retainSources(const TrackingSources& sources, HardwareReading* 
     for (std::size_t slot = 0; slot < sources.gpuBusy.size(); ++slot)
         if (!sources.gpuBusy[slot])
             snapshot_.hardware.invalidateTemperature(Metric::gpuTemperature, slot);
+    for (std::size_t slot = 0; slot < sources.vram.size(); ++slot)
+        if (!sources.vram[slot])
+            snapshot_.hardware.invalidateGpuResident(slot);
     for (std::size_t slot = 0; slot < sources.disks.size(); ++slot)
         if (!sources.disks[slot])
             snapshot_.hardware.invalidateTemperature(Metric::diskTemperature, slot);
@@ -77,7 +97,7 @@ void CpuCapture::retainSources(const TrackingSources& sources, HardwareReading* 
     if (inFlight)
         inFlight->retainSources(sources, defaultDisk_, defaultInterface_);
 }
-TemperatureTiming CpuCapture::GaugeClock::advance(Milliseconds boot, Milliseconds awake, Milliseconds period) {
+GaugeTiming CpuCapture::GaugeClock::advance(Milliseconds boot, Milliseconds awake, Milliseconds period) {
     const auto elapsed = boot - lastBoot;
     const bool continuous = lastBoot >= 0ms && elapsed > 0ms && elapsed <= 2 * std::max(period, lastPeriod) &&
                             std::abs((elapsed - (awake - lastAwake)).count()) <= 2;
@@ -163,8 +183,12 @@ void CpuCapture::observe(Milliseconds bootTime, Milliseconds awakeTime, std::opt
         appendRates(Resource::network, previousHardware_.interfaces, hardware.interfaces, defaultInterface_,
                     snapshot_.devices.interfaces.size());
         const auto count = std::min(snapshot_.devices.gpus.size(), hardware.vram.size());
-        for (std::size_t i = 0; i < count; ++i)
+        for (std::size_t i = 0; i < count; ++i) {
             snapshot_.hardware.observeVram(i, snapshot_.end, bootTime, previousHardware_.vram[i], hardware.vram[i]);
+            if (previousHardware_.activity[i] && hardware.activity[i])
+                snapshot_.hardware.observeActivity(i, snapshot_.end, bootTime, *previousHardware_.activity[i],
+                                                   *hardware.activity[i]);
+        }
     }
     previousLogical_.assign(logical.begin(), logical.end());
     snapshot_.stacks.discardBefore(bootTime - CpuSnapshot::retention);

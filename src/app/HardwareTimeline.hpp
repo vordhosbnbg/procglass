@@ -148,14 +148,16 @@ class HardwareTimeline {
         std::uint64_t scan{}, publication{};
         std::uint64_t stackSource{}, coreSample{};
         Milliseconds coreTime{};
+        Milliseconds activityEnd{};
         ContributorScope scope{};
         std::optional<unsigned> core;
         bool reading{};
 
         bool operator==(const TooltipInput&) const = default;
     };
-    bool updateTooltip(ChartLayer& layer, TimeRange range, const DeviceNames& devices, const WorkloadHistory* workloads,
-                       const CpuStackHistory* stacks, Milliseconds time, bool fullFrame);
+    bool updateTooltip(ChartLayer& layer, TimeRange range, const HardwareHistory& history, const DeviceNames& devices,
+                       const WorkloadHistory* workloads, const CpuStackHistory* stacks, Milliseconds time,
+                       bool fullFrame);
     struct PlotLayout {
         std::array<PlotRow, GraphLayout::limit> rows{};
         unsigned count{};

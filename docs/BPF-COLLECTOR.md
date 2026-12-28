@@ -39,6 +39,22 @@ Each source holds at most 512 process-lifetime and device pairs. The helper pres
 
 To check the manual helper, run `python3 tools/checkDeviceIo.py` from the checkout. The probe uses both IP versions on loopback and a temporary 64 KiB file. Choose a local filesystem with direct I/O support using `--directory PATH`. Use `--socket /run/procglass/collector.sock` for the installed helper.
 
+## Integrated Intel GPU events
+
+On the [supported single-GT i915 adapter](performance/intel-haswell.md), the helper can open four engine busy counters, graphics memory requests and GPU energy with its existing performance permission. Run `procglass-collector --check` with the service privileges to see the opened and readable masks. Bits 0 through 5 mean render/compute, copy, video, enhancement, graphics requests and energy. A mask of `0x3f` covers all six. Unsupported events leave independent gaps. An empty mask leaves the workload collector usable.
+
+An iterator request with `intelGpu` puts a [192-byte sample](../src/collect/linux/IntelSample.hpp) immediately after the snapshot header, before the process records and optional device I/O trailer. The sample contains boot and awake timestamps, cumulative counts, enabled and running times, unit scales and available clock and RC6 readings. Requests with `keepIntelGpu` keep an existing subscription between samples without reading or transmitting GPU data. Omitting both flags or disconnecting releases that client's subscription. The final release closes the events. Requests without either flag keep their original wire format.
+
+Normal startup and `--workloads-bpf` request this field while a supported GPU activity graph is tracked and the desktop lacks direct engine access. GPU reads follow the hardware interval. At longer intervals the intervening 100 ms workload requests only hold the events open. An old helper closes on the unknown request, so the recorder retries without Intel before dropping any device I/O or RSS fields. An empty event mask disables further requests on that connection. A fresh connection negotiates support again. Removing GPU tracking invalidates outstanding readings. Process ownership and GPU client memory scans stay in the ordinary desktop process.
+
+## DRM client discovery
+
+An optional `drmClient` bit on a process snapshot asks the helper to flag processes that have a DRM character device open. The reply uses the same bit in each matching process record’s `available` mask. The wire size is unchanged. The scheduler backend rejects the field. The helper loads its [task file iterator](../src/collect/linux/bpf/DrmFiles.bpf.c) on first use and walks files only on request. It reports matches for the requesting socket’s non-root UID, including devices other than the integrated GPU. The desktop must still verify access, driver, PCI address, DRM client ID and memory reading.
+
+Only a complete traversal with at most 32,768 file entries and 2,048 DRM rows can provide hints. An unavailable iterator, a short or oversized result, a truncated process snapshot or a candidate missing from that snapshot leaves all flags clear. **No flags means use the ordinary scan.** It does not establish zero clients or zero bytes. The iterator exports no descriptor numbers, file names or buffer contents.
+
+Normal startup and `--workloads-bpf` request the hints only when the Intel GPU RAM row needs a sample. The recorder waits for that process reply without blocking hardware capture, then reads accessible clients under its own UID. The memory timestamp remains the midpoint of the local scan. Removing the activity row can stop the performance counters while memory discovery continues independently. A failed request resumes the local scan. If an older helper closes on the new flag, the recorder retries without it before dropping other optional fields.
+
 ## Systemd deployment
 
 The Arch `procglass` package includes both executables, the system units and the group definition. Installing it enables the system socket. Starting ProcGlass from an active local login activates the helper without additional setup. [Install ProcGlass on Arch](PACKAGING.md#install-on-arch-linux-x86-64)

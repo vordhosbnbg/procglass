@@ -37,6 +37,7 @@ using IoCounters = std::array<std::optional<DeviceCounters>, DeviceNames::maxIoD
 struct HardwareReading {
     void retainSources(const TrackingSources& sources, unsigned primaryDisk, unsigned primaryInterface);
     GpuPercentages gpu;
+    std::array<std::optional<GpuActivity>, GpuPercentages::capacity> activity;
     VramReadings vram;
     IoCounters disks, interfaces;
     std::optional<MemoryReading> memory;

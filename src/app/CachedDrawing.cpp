@@ -127,7 +127,7 @@ void CachedDrawing::destroy() {
     *this = {};
 }
 
-bool CachedDrawing::allocate(ImageDrawing& image, std::size_t count) {
+bool CachedDrawing::allocate(ImageDrawing& image, std::size_t count, bool canScroll) {
     image.destroy(device_);
     VkCommandPoolCreateInfo pool{};
     pool.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
@@ -138,8 +138,8 @@ bool CachedDrawing::allocate(ImageDrawing& image, std::size_t count) {
     cmd.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
     cmd.commandPool = image.pool;
     cmd.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    cmd.commandBufferCount = 1;
-    if (vkAllocateCommandBuffers(device_, &cmd, &image.command) != VK_SUCCESS ||
+    cmd.commandBufferCount = canScroll ? 2 : 1;
+    if (vkAllocateCommandBuffers(device_, &cmd, image.commands.data()) != VK_SUCCESS ||
         !makeSet(device_, sets_[2], VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, image.descriptors, image.parameters))
         return false;
     auto capacity = std::bit_ceil(count);
@@ -160,42 +160,75 @@ bool CachedDrawing::allocate(ImageDrawing& image, std::size_t count) {
     image.capacity = capacity;
     return true;
 }
-VkCommandBuffer CachedDrawing::prepare(FrameResources& frame, VkRenderPass pass, VkExtent2D extent,
-                                       const DrawPlan& plan, ImU32 canvas) {
+VkCommandBuffer CachedDrawing::prepare(FrameResources& frame, const Swapchain& target, const DrawPlan& plan,
+                                       ImU32 canvas, ScrollFrame scroll) {
+    const bool split = !plan.grids.empty();
+    if (split &&
+        (!target.gridPass || plan.viewport[0] > target.extent.width || plan.viewport[1] > target.extent.height))
+        return {};
     auto& image = frame.drawing;
-    if (plan.params.size() > image.capacity && !allocate(image, plan.params.size()))
+    if (plan.params.size() > image.capacity &&
+        !allocate(image, plan.params.size(), target.scrollPass != VK_NULL_HANDLE))
         return {};
     std::memcpy(image.mapped, plan.params.data(), plan.params.size() * sizeof(DrawPlan::Params));
     if (auto* work = FrameWork::current)
         work->parameterBytes += plan.params.size() * sizeof(DrawPlan::Params);
-    if (image.epoch == epoch_ && image.canvas == canvas && image.viewport == plan.viewport &&
-        image.bindings == plan.bindings) {
+    const bool compatible = image.epoch == epoch_ && image.canvas == canvas && image.viewport == plan.viewport &&
+                            image.grids == plan.grids && image.bindings == plan.bindings &&
+                            scroll.sameArea(image.scroll);
+    const bool partial = compatible && scroll.canReuse(image.scroll);
+    const auto command = image.commands[partial ? 1 : 0];
+    image.scroll = scroll;
+    if (compatible && (!partial || image.scrollRecorded)) {
         if (auto* work = FrameWork::current)
             ++work->commandReuses;
-        return image.command;
+        return command;
     }
-    image.bindings.clear();
+    // Both variants use the same fenced parameters. A new reading selects the full
+    // variant without discarding the recorded scroll commands for the next refresh.
+    if (!compatible) {
+        image.bindings.clear();
+        image.scrollRecorded = false;
+        if (vkResetCommandPool(device_, image.pool, 0) != VK_SUCCESS)
+            return {};
+    }
     VkCommandBufferBeginInfo begin{};
     begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-    if (vkResetCommandPool(device_, image.pool, 0) != VK_SUCCESS ||
-        vkBeginCommandBuffer(image.command, &begin) != VK_SUCCESS)
+    if (vkBeginCommandBuffer(command, &begin) != VK_SUCCESS)
         return {};
     const auto clear = canvasClear(canvas);
     VkRenderPassBeginInfo render{};
     render.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
-    render.renderPass = pass;
+    render.renderPass = partial ? target.scrollPass : split ? target.gridPass : target.pass;
     render.framebuffer = frame.framebuffer;
-    render.renderArea.extent = extent;
+    render.renderArea = partial ? scroll.area : VkRect2D{{}, target.extent};
     render.clearValueCount = 1;
     render.pClearValues = &clear;
-    const auto command = image.command;
     vkCmdBeginRenderPass(command, &render, VK_SUBPASS_CONTENTS_INLINE);
+    const auto fill = [&](VkClearValue color, std::span<VkClearRect> rects) {
+        const auto count = partial ? clipClears(rects, render.renderArea) : unsigned(rects.size());
+        const VkClearAttachment background{VK_IMAGE_ASPECT_COLOR_BIT, 0, color};
+        if (count)
+            vkCmdClearAttachments(command, 1, &background, count, rects.data());
+    };
+    if (split) {
+        DrawPlan::CanvasRects rects;
+        const auto count = plan.canvasRects(target.extent, rects);
+        fill(clear, std::span(rects).first(count));
+    }
     const VkViewport viewport{0, 0, static_cast<float>(plan.viewport[0]), static_cast<float>(plan.viewport[1]), 0, 1};
     vkCmdSetViewport(command, 0, 1, &viewport);
     const std::array sets{samplerSet_, image.parameters};
     vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 1, sets.size(), sets.data(), 0, nullptr);
     const DrawPlan::Bindings* previous = nullptr;
+    auto grid = plan.grids.begin();
     for (unsigned i = 0; i < plan.bindings.size(); ++i) {
+        if (grid != plan.grids.end() && grid->binding == i) {
+            // Preserve draw order, including any earlier UI underneath this plot.
+            auto rect = grid->rect();
+            fill(canvasClear(grid->color), {&rect, 1});
+            ++grid;
+        }
         const auto& b = plan.bindings[i];
         if (!previous || previous->pipeline != b.pipeline)
             vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS,
@@ -207,6 +240,8 @@ VkCommandBuffer CachedDrawing::prepare(FrameResources& frame, VkRenderPass pass,
             vkCmdBindIndexBuffer(command, b.index, b.indices, b.indexType);
         if (!previous || previous->clip != b.clip) {
             VkRect2D rect{{b.clip[0], b.clip[1]}, {static_cast<unsigned>(b.clip[2]), static_cast<unsigned>(b.clip[3])}};
+            if (partial)
+                rect = intersectArea(rect, scroll.area);
             vkCmdSetScissor(command, 0, 1, &rect);
         }
         if (b.texture && (!previous || previous->texture != b.texture))
@@ -222,9 +257,11 @@ VkCommandBuffer CachedDrawing::prepare(FrameResources& frame, VkRenderPass pass,
     vkCmdEndRenderPass(command);
     if (vkEndCommandBuffer(command) != VK_SUCCESS)
         return {};
+    image.scrollRecorded = partial;
     image.viewport = plan.viewport;
     image.epoch = epoch_;
     image.canvas = canvas;
+    image.grids = plan.grids;
     image.bindings = plan.bindings;
     if (auto* work = FrameWork::current)
         ++work->commandRecords;

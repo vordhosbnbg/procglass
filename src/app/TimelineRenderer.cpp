@@ -206,7 +206,7 @@ std::expected<bool, std::string_view> TimelineRenderer::beginFrame() {
     retainedFrame_ = false;
     relayout_ = false;
     layer_->clear();
-    charts_.beginFrame(target_.pass);
+    charts_.beginFrame(target_.pass, indirect_ && target_.gridPass);
     ImGui_ImplVulkan_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
@@ -222,7 +222,7 @@ bool TimelineRenderer::beginMotion() {
     if (!layer_->attached() || relayout_ || rebuild_ || !data || !SDL_GetWindowSizeInPixels(window_, &width, &height) ||
         width != static_cast<int>(target_.extent.width) || height != static_cast<int>(target_.extent.height))
         return false;
-    charts_.beginFrame(target_.pass);
+    charts_.beginFrame(target_.pass, indirect_ && target_.gridPass);
     retainedFrame_ = true;
     return true;
 }
@@ -261,8 +261,15 @@ bool TimelineRenderer::present(DisplayFrameClock* clock) {
     auto& packet = ui_->prepare(*data, *layer_, frame);
     const auto canvas = ImGui::GetColorU32(ImGuiCol_WindowBg);
     VkCommandBuffer drawing{};
-    if (indirect_ && ui_->describe(plan_, packet))
-        drawing = cached_.prepare(frame, target_.pass, target_.extent, plan_, canvas);
+    if (indirect_ && ui_->describe(plan_, packet)) {
+        ScrollFrame scroll;
+        if (target_.scrollPass && retainedFrame_ && acquired == VK_SUCCESS && !plan_.grids.empty()) {
+            VkRectLayerKHR bounds;
+            if (framebufferDamage({&layer_->scrollBounds, 1}, *data, target_.extent, {&bounds, 1}))
+                scroll = {{bounds.offset, bounds.extent}, ImGui::GetFrameCount(), layer_->numberRevision()};
+        }
+        drawing = cached_.prepare(frame, target_, plan_, canvas, scroll);
+    }
     const bool fresh = !drawing || uploadCharts || ui_->needsUpload();
     if (fresh) {
         if (!drawing && !charts_.prepareFallback())
@@ -293,6 +300,9 @@ bool TimelineRenderer::present(DisplayFrameClock* clock) {
             vkCmdBeginRenderPass(frame.command, &pass, VK_SUBPASS_CONTENTS_INLINE);
             ImGui_ImplVulkan_RenderDrawData(&packet, frame.command);
             vkCmdEndRenderPass(frame.command);
+            // Only ImGui::NewFrame ages retired atlas textures and removes destroyed ones.
+            // Replaying the same layout would keep every scroll on the full pass until input.
+            relayout_ = VulkanUi::retiringTextures(packet);
         }
         if (!checked(vkEndCommandBuffer(frame.command), "end frame"))
             return false;

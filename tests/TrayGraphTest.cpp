@@ -1,4 +1,5 @@
 #include "app/TrayGraph.hpp"
+#include "app/GpuReadout.hpp"
 #include "app/ResourceColors.hpp"
 #include "app/TrayReadings.hpp"
 
@@ -232,7 +233,55 @@ bool hardwareSources() {
            pixel(gpu, 30, 30) == pixel(gpu, 0, 0);
 }
 
+bool integratedGpu() {
+    using namespace procglass;
+    const DeviceNames devices{
+        "", "", {{"Clock", false, "0", GpuMonitor::clock, 1200}, {"Engines", true, "1", GpuMonitor::engines}}};
+    const auto graphs = resolveGraphs({}, devices);
+    const auto gpu = graphs.rows[2];
+    const auto clock = resolveGraphs({}, devices, 0).rows[2];
+    if (!gpu.showsActivity() || gpu.slot != 1 || clock.monitor != GpuMonitor::clock || clock.maxClockMHz != 1200)
+        return false;
+    HardwareHistory history(3);
+    GpuActivity first, last;
+    first.clockMHz = 600;
+    last.clockMHz = 1200;
+    last.engines[2] = .75;
+    last.watts = 1.5;
+    history.observeActivity(0, 0s, 1s, first, last);
+    history.observeActivity(1, 0s, 1s, first, last);
+    TrayGraph mhz(32, Resource::gpu), busy(32, Resource::gpu);
+    CpuHistory cpu(1);
+    const auto memory = graphs.rows[3];
+    history.observeGpuResident(1, 1048576, {100ms, 4100ms, false});
+    TrayGraph buffers(32, Resource::vram);
+    const auto sum = latestReading(cpu, history, memory, 1s);
+    if (!memory.showsBuffers() || !buffers.advance(history, memory, 1s) || sum.value != 1048576 ||
+        sum.unit != Unit::bytes || std::isfinite(latestReading(cpu, history, memory, 4100ms).value))
+        return false;
+    history.setTimedActivity(1);
+    if (latestReading(cpu, history, gpu, 1100ms).value != .75 ||
+        std::isfinite(latestReading(cpu, history, gpu, 2001ms).value) ||
+        std::isfinite(history.valueAt(Metric::gpuBusy, 1100ms, 1)))
+        return false;
+    history.setTimedActivity(GpuPercentages::capacity);
+    const auto reading = latestReading(cpu, history, clock, 1s);
+    unsigned fields{};
+    std::string label;
+    visitGpuFields(history.activityAt(0, 1ms), false, [&](std::string_view name, const Label& v) {
+        ++fields;
+        if (name == "Clock" || name == "GPU power")
+            label += v.data();
+    });
+    return fields == 3 && label == "600 MHz1.50 W" && reading.value == 1200 && reading.unit == Unit::megahertz &&
+           latestReading(cpu, history, gpu, 1s).value == .75 && mhz.advance(history, clock, 1s) &&
+           busy.advance(history, gpu, 1s) && mhz.pixels()[32 * 8 + 30] == mhz.pixels()[0] &&
+           busy.pixels()[32 * 8 + 30] != busy.pixels()[0] && !std::isfinite(latestReading(cpu, history, gpu, 2s).value);
+}
+
 int main() {
+    if (!integratedGpu())
+        return 1;
     if (!verticalHighlights()) {
         std::cerr << "Tray step highlights crossed a gap, missed a transition, or survived scrolling out\n";
         return 1;

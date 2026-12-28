@@ -267,6 +267,7 @@ int main(int argc, char** argv) {
                         .kernelMembership = true,
                         .kernelResident = true,
                         .kernelDeviceIo = true,
+                        .kernelGpu = true,
                         .alternateCollectorSocket = procglass::collector::developmentSocket});
 #endif
     if (argc == 2 && std::string_view(argv[1]) == "--help") {
@@ -290,6 +291,7 @@ int main(int argc, char** argv) {
                                                              .kernelMembership = interactive || events,
                                                              .kernelResident = interactive,
                                                              .kernelDeviceIo = interactive,
+                                                             .kernelGpu = interactive,
                                                              .schedulerEvents = events});
     }
 #endif

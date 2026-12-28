@@ -1,4 +1,5 @@
 #include "app/IntervalInspector.hpp"
+#include "app/GpuReadout.hpp"
 #include "app/MetricFormat.hpp"
 #include "app/Typography.hpp"
 #include <cmath>
@@ -48,11 +49,31 @@ constexpr Measure gpu[]{{"Mean execution", Metric::gpuExecution, Unit::percent, 
                         {"Mean GPU busy", Metric::gpuBusy, Unit::percent, Measure::mean},
                         {"Peak GPU busy", Metric::gpuBusy, Unit::percent, Measure::peak},
                         {"Peak temperature", Metric::gpuTemperature, Unit::celsius, Measure::peak}};
+constexpr Measure activity[]{
+    {"Mean render / compute", Metric::gpuRender, Unit::percent, Measure::mean},
+    {"Peak render / compute", Metric::gpuRender, Unit::percent, Measure::peak},
+    {"Mean copy", Metric::gpuCopy, Unit::percent, Measure::mean},
+    {"Peak copy", Metric::gpuCopy, Unit::percent, Measure::peak},
+    {"Mean video", Metric::gpuVideo, Unit::percent, Measure::mean},
+    {"Peak video", Metric::gpuVideo, Unit::percent, Measure::peak},
+    {"Mean video enhancement", Metric::gpuEnhance, Unit::percent, Measure::mean},
+    {"Peak video enhancement", Metric::gpuEnhance, Unit::percent, Measure::peak},
+    {"Mean clock", Metric::gpuClock, Unit::megahertz, Measure::mean},
+    {"Peak clock", Metric::gpuClock, Unit::megahertz, Measure::peak},
+    {"Time in RC6", Metric::gpuSleep, Unit::seconds, Measure::integral},
+    {"Mean graphics traffic", Metric::gpuTraffic, Unit::bytesPerSecond, Measure::mean},
+    {"Peak graphics traffic", Metric::gpuTraffic, Unit::bytesPerSecond, Measure::peak},
+    {"Mean GPU power", Metric::gpuPower, Unit::watts, Measure::mean},
+    {"Peak GPU power", Metric::gpuPower, Unit::watts, Measure::peak},
+};
 constexpr Measure vram[]{{"Used VRAM at start", Metric::vramUsed, Unit::bytes, Measure::start},
                          {"Used VRAM peak", Metric::vramUsed, Unit::bytes, Measure::peak},
                          {"Used VRAM at end", Metric::vramUsed, Unit::bytes, Measure::end},
                          {"Capacity at end", Metric::vramTotal, Unit::bytes, Measure::end}};
-std::span<const Measure> measures(Resource resource) {
+constexpr Measure gpuRam[]{{"Client sum at start", Metric::gpuResident, Unit::bytes, Measure::start},
+                           {"Peak client sum", Metric::gpuResident, Unit::bytes, Measure::peak},
+                           {"Client sum at end", Metric::gpuResident, Unit::bytes, Measure::end}};
+std::span<const Measure> measures(Resource resource, bool engines, bool buffers) {
     switch (resource) {
     case Resource::cpu:
         return cpu;
@@ -63,8 +84,12 @@ std::span<const Measure> measures(Resource resource) {
     case Resource::network:
         return network;
     case Resource::gpu:
+        if (engines)
+            return activity;
         return gpu;
     case Resource::vram:
+        if (buffers)
+            return gpuRam;
         return vram;
     }
     return {};
@@ -74,6 +99,15 @@ bool sampledDiagnostic(Metric metric) {
 }
 void drawGpuPin(const HardwareHistory& history, Milliseconds time, std::size_t slot) {
     ImGui::Text("Pinned at %.3f s", time.count() / 1000.);
+    if (history.hasActivity(slot)) {
+        const auto* entry = history.activityAt(slot, time);
+        if (visitGpuFields(entry, false,
+                           [](const char* name, const Label& value) { ImGui::Text("%s  %s", name, value.data()); }))
+            ImGui::TextDisabled("%.3f to %.3f s", entry->begin.count() / 1000., entry->end.count() / 1000.);
+        else
+            ImGui::TextDisabled("No GPU observation at this time");
+        return;
+    }
     history.forMetric(Metric::gpuExecution, slot, [&](const auto& ring) {
         if (const auto* row = ring.at(time))
             ImGui::TextWrapped("Execution  %s    DRAM bandwidth  %s    %.3f to %.3f s",
@@ -114,11 +148,11 @@ double result(const MetricSummary& s, Measure::Statistic statistic) {
 } // namespace
 
 void IntervalInspector::prepare(const HardwareHistory& history, TimeRange selection, Milliseconds latest,
-                                Resource resource, std::size_t gpuSlot, std::size_t ioSlot) {
+                                Resource resource, std::size_t gpuSlot, std::size_t ioSlot, bool buffers) {
     // Device windows append and expire independently of the hardware clock.
     const auto bounds = [&](Metric metric) {
         SeriesBounds result;
-        if (resource == Resource::gpu)
+        if (resource == Resource::gpu || buffers)
             history.forMetric(metric, gpuSlot, [&](const auto& ring) {
                 const auto parts = ring.intervals();
                 if (!parts[0].empty()) {
@@ -128,22 +162,23 @@ void IntervalInspector::prepare(const HardwareHistory& history, TimeRange select
             });
         return result;
     };
-    const auto busy = bounds(Metric::gpuBusy), counters = bounds(Metric::gpuExecution);
+    const auto busy = bounds(buffers ? Metric::gpuResident : Metric::gpuBusy), counters = bounds(Metric::gpuExecution);
     if (busy_ == busy && counters_ == counters && latest_ == latest && range_.begin == selection.begin &&
         range_.end == selection.end && resource_ == resource && preparedComparison_ == comparing_ &&
-        gpuSlot_ == gpuSlot && ioSlot_ == ioSlot)
+        gpuSlot_ == gpuSlot && ioSlot_ == ioSlot && buffers_ == buffers)
         return;
     busy_ = busy;
     counters_ = counters;
     latest_ = latest;
     gpuSlot_ = gpuSlot;
+    buffers_ = buffers;
     ioSlot_ = ioSlot;
     range_ = selection;
     resource_ = resource;
     preparedComparison_ = comparing_;
     std::array<bool, static_cast<unsigned>(Metric::count)> ready{};
     const auto duration = selection.end - selection.begin;
-    for (const auto& measure : measures(resource)) {
+    for (const auto& measure : measures(resource, history.hasActivity(gpuSlot), buffers)) {
         const auto i = static_cast<unsigned>(measure.metric);
         if (ready[i])
             continue;
@@ -156,20 +191,32 @@ void IntervalInspector::prepare(const HardwareHistory& history, TimeRange select
 }
 
 void IntervalInspector::draw(const HardwareHistory& history, TimeRange selection, Milliseconds latest,
-                             Resource resource, std::size_t gpuSlot, std::size_t ioSlot) {
+                             Resource resource, std::size_t gpuSlot, std::size_t ioSlot, bool buffers) {
     const auto duration = selection.end - selection.begin;
     {
         ValueFont values;
         if (duration.count() == 0) {
             if (resource == Resource::gpu)
                 return drawGpuPin(history, selection.begin, gpuSlot);
+            if (buffers) {
+                const auto latest = history.latestGpuResident(gpuSlot);
+                if (selection.begin >= latest.time && selection.begin < latest.until && std::isfinite(latest.value)) {
+                    ImGui::Text("GPU buffers in system RAM  %s    Observed at %.3f s",
+                                formatValue(latest.value, Unit::bytes).data(), latest.time.count() / 1000.);
+                    return;
+                }
+                const auto bytes = history.valueAt(Metric::gpuResident, selection.begin, gpuSlot);
+                ImGui::Text("GPU buffers in system RAM at %.3f s  %s", selection.begin.count() / 1000.,
+                            formatValue(bytes, Unit::bytes).data());
+                return;
+            }
             const auto* observed = history.at(selection.begin);
             if (observed)
                 ImGui::TextWrapped("Pinned at %.3f s. Sample interval %.3f to %.3f s.", selection.begin.count() / 1000.,
                                    observed->begin.count() / 1000., observed->end.count() / 1000.);
             else
                 ImGui::Text("No observation at %.3f s", selection.begin.count() / 1000.);
-            for (const auto& measure : measures(resource)) {
+            for (const auto& measure : measures(resource, history.hasActivity(gpuSlot), buffers)) {
                 if (!sampledDiagnostic(measure.metric))
                     continue;
                 const auto value = history.valueAt(measure.metric, selection.begin, gpuSlot, ioSlot);
@@ -199,7 +246,7 @@ void IntervalInspector::draw(const HardwareHistory& history, TimeRange selection
         ImGui::TextDisabled("%.3f to %.3f s", (selection.begin - duration).count() / 1000.,
                             selection.begin.count() / 1000.);
     }
-    prepare(history, selection, latest, resource, gpuSlot, ioSlot);
+    prepare(history, selection, latest, resource, gpuSlot, ioSlot, buffers);
     if (!ImGui::BeginTable("Interval measurements", comparing_ ? 3 : 2,
                            ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp))
         return;
@@ -209,9 +256,9 @@ void IntervalInspector::draw(const HardwareHistory& history, TimeRange selection
         ImGui::TableSetupColumn("Previous", ImGuiTableColumnFlags_WidthStretch, 1);
     ImGui::TableHeadersRow();
     ImGui::PushTextWrapPos(0);
-    for (const auto& measure : measures(resource)) {
+    for (const auto& measure : measures(resource, history.hasActivity(gpuSlot), buffers)) {
         const auto index = static_cast<unsigned>(measure.metric);
-        if ((isGpuCounter(measure.metric) || sampledDiagnostic(measure.metric)) &&
+        if ((isGpuCounter(measure.metric) || isEngineMetric(measure.metric) || sampledDiagnostic(measure.metric)) &&
             selected_[index].covered.count() == 0 && (!comparing_ || previous_[index].covered.count() == 0))
             continue;
         ImGui::TableNextRow();

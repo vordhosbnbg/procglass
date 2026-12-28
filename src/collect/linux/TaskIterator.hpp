@@ -10,6 +10,15 @@ struct TaskBatch;
 
 namespace procglass::collector {
 
+class DrmIterator {
+  public:
+    DrmIterator();
+    void mark(int client, std::span<ProcessCounters> tasks);
+
+  private:
+    std::unique_ptr<bpf_link, int (*)(bpf_link*)> link_;
+};
+
 class TaskIterator {
   public:
     TaskIterator();

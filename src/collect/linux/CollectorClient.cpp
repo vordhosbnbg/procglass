@@ -56,10 +56,11 @@ std::expected<void, int> Client::request(std::uint16_t fields) {
     return sent;
 }
 
-std::expected<SnapshotHeader, int> Client::receive(std::span<ProcessCounters> records, IoBatch* io) {
+std::expected<SnapshotHeader, int> Client::receive(std::span<ProcessCounters> records, IoBatch* io,
+                                                   IntelSample* intel) {
     if (!pending_)
         return std::unexpected(ENOTCONN);
-    auto result = receiveSnapshot(socket_, request_, records, io);
+    auto result = receiveSnapshot(socket_, request_, records, io, intel);
     if (result)
         pending_ = false;
     else if (result.error() != EAGAIN && result.error() != EWOULDBLOCK)

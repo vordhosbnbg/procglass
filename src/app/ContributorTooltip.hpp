@@ -47,7 +47,7 @@ inline ContributorObservation hoveredContributors(const WorkloadHistory* work, C
             auto end = next ? std::chrono::ceil<Milliseconds>(next->begin) : viewport.end;
             if (reading->interval)
                 end = std::chrono::ceil<Milliseconds>(reading->end);
-            else if (work->hasWindowsProcesses())
+            else if (work->hasWindowsProcesses() || scope.gpuBuffers)
                 end = std::min(end, std::chrono::ceil<Milliseconds>(reading->begin) +
                                         clientAgeLimit(scope.resource, *reading));
             result.highlight = highlight(std::chrono::ceil<Milliseconds>(reading->begin), end);
@@ -86,6 +86,8 @@ inline const DeviceWorkFrame* selectedClients(const WorkloadHistory& work, Contr
     if (selected.begin != selected.end)
         return work.deviceAt(scope.resource, scope.device, selected.begin, selected.end);
     const auto* interval = history.at(selected.begin);
+    if (scope.gpuBuffers)
+        return clientObservation(work, scope, selected.begin).reading;
     if (work.hasWindowsProcesses())
         return interval ? clientObservation(work, scope, selected.begin).reading : nullptr;
     const auto begin = interval ? interval->begin : selected.begin;
@@ -97,6 +99,8 @@ inline void writeContributors(TooltipText& out, const WorkloadHistory* work, Con
                               const ContributorObservation& observation, HoverContributors* cycleRanking = nullptr) {
     out.technical = false;
     out.line(out.normal, "Contributors");
+    if (scope.gpuBuffers)
+        out.line(out.muted, "Visible GPU clients in system RAM · shared buffers may repeat");
     const auto* frame = observation.scan;
     const auto* device = observation.device;
     const auto* network = observation.network;
@@ -212,8 +216,9 @@ inline void writeContributors(TooltipText& out, const WorkloadHistory* work, Con
                                                          : "Sampled SM activity per process");
                 else if (scope.resource == Resource::vram)
                     out.line(out.muted, "%s",
-                             work->hasWindowsProcesses() ? "WDDM · dedicated bytes per process"
-                                                         : "Per-process VRAM snapshot");
+                             scope.gpuBuffers              ? "Resident GPU buffers per process"
+                             : work->hasWindowsProcesses() ? "WDDM · dedicated bytes per process"
+                                                           : "Per-process VRAM snapshot");
                 else if (scope.resource == Resource::memory && work->hasWindowsProcesses())
                     out.line(out.muted, "Job working sets · shared pages may repeat");
                 if (frame && frame->coverage.source == WorkloadCounterSource::windows &&

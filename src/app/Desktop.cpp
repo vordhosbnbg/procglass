@@ -5,6 +5,7 @@
 #include "app/DisplayFrameClock.hpp"
 #include "app/FrameWork.hpp"
 #include "app/HardwareTimeline.hpp"
+#include "app/PendingFrame.hpp"
 #include "app/TimelineRenderer.hpp"
 #include "app/TitleBar.hpp"
 #include "app/WindowIcon.hpp"
@@ -36,14 +37,6 @@
 namespace procglass {
 namespace {
 using namespace std::chrono_literals;
-enum FrameCause : unsigned {
-    hardwareChange = 1,
-    workloadChange = 2,
-    animationTick = 4,
-    pointerInput = 8,
-    otherInput = 16,
-    windowChange = 32
-};
 // Keep discrete events in ImGui's ordered input queue. A stream of mouse positions can be
 // coalesced at presentation time when the retained chart is the only control under the pointer.
 std::optional<ImVec2> queuedPointer(const ImGuiContext& context) {
@@ -247,6 +240,7 @@ class Desktop {
                 return 1;
             }
             recorder_ = std::move(*result);
+            snapshot_.devices = recorder_->devices();
             loop_.watchRecorder(recorderNotification(*recorder_));
 #ifdef PROCGLASS_WINDOWS_GENERATED
             // Windows can hide the first dialog of a process launched hidden.
@@ -312,7 +306,8 @@ class Desktop {
             failed_ = true;
             loop_.quit();
         } else {
-            const bool sourceChanged = previousCounterSlot != snapshot_.hardware.activeCounterSlot();
+            const bool sourceChanged = previousCounterSlot != snapshot_.hardware.activeCounterSlot() ||
+                                       trayActivity_ != snapshot_.hardware.timedActivity();
             updateViews(snapshot_.end != previousEnd || sourceChanged, sourceChanged);
 #ifdef _WIN32
             if (probe_.inspect)
@@ -399,8 +394,8 @@ class Desktop {
 
     void configureTray() {
         trayAdapter_ = timeline_.gpuSlot();
-        tray_.configure(savedPreferences_, recorder_ ? recorder_->devices() : replay_->snapshot().devices,
-                        trayAdapter_);
+        trayActivity_ = snapshot_.hardware.timedActivity();
+        tray_.configure(savedPreferences_, recorder_ ? snapshot_.devices : replay_->snapshot().devices, trayAdapter_);
     }
 
     void refreshTrayTooltips(const WorkloadHistory* work) {
@@ -409,6 +404,10 @@ class Desktop {
     }
 
     void updateTray(bool refresh = false) {
+        if (trayActivity_ != snapshot_.hardware.timedActivity()) {
+            configureTray();
+            refresh = true;
+        }
         if (tray_.tooltipsDue(snapshot_.end, refresh)) {
             if (recorder_ && workloads_ && savedPreferences_.hoverContributors) {
                 recorder_->inspectWorkloads(this, [](void* data, const WorkloadHistory& work) {
@@ -547,7 +546,7 @@ class Desktop {
 
     void pumpEvents(unsigned causes = 0) {
         if (pumping_) {
-            pendingCauses_ |= causes;
+            pendingFrame_.causes |= causes;
             return;
         }
         pumping_ = true;
@@ -629,7 +628,7 @@ class Desktop {
                 loop_.quit();
                 return;
             }
-            if (snapshot_.end != previousEnd)
+            if (snapshot_.end != previousEnd || trayActivity_ != snapshot_.hardware.timedActivity())
                 updateTray();
             causes |= windowChange;
         }
@@ -637,16 +636,20 @@ class Desktop {
             nextFrameUs_ = 0;
         visible_ = canPaint;
         const auto now = DesktopLoop::nowUs();
+        std::int64_t readyAt{};
         if (!visible_) {
             frameClock_.cancel();
-            pendingCauses_ = 0;
+            pendingFrame_ = {};
             nextFrameUs_ = 0;
         } else {
             if (frameClock_.takeReady() && needsMotion())
                 causes |= animationTick;
-            pendingCauses_ |= causes;
-            if (pendingCauses_ && !frameClock_.waiting() && (frameClock_.native() || now >= nextFrameUs_)) {
-                const auto paintCauses = std::exchange(pendingCauses_, 0u);
+            pendingFrame_.causes |= causes;
+            const bool awaitWorkload = snapshot_.workloadPending && !timeline_.appearance().animateTransitions &&
+                                       timeline_.view().following() && !needsMotion();
+            readyAt = pendingFrame_.readyAt(now, frameClock_.native() ? 0 : nextFrameUs_, awaitWorkload);
+            if (pendingFrame_.causes && !frameClock_.waiting() && now >= readyAt) {
+                const auto paintCauses = pendingFrame_.take();
                 if (traceFrames_)
                     paintTraced(paintCauses);
                 else
@@ -662,7 +665,7 @@ class Desktop {
         if (releaseRenderer_ && renderer_) {
             visible_ = false;
             frameClock_.cancel();
-            pendingCauses_ = 0;
+            pendingFrame_ = {};
             timeline_.finishDrag();
             timeline_.resetLiveEdge();
             submittedBeforeClose_ += renderer_->submittedFrames();
@@ -675,8 +678,8 @@ class Desktop {
         // A Wayland callback drives the next commit. A missed acquisition has no
         // commit to carry a callback. Retry it on the display clock as on other backends.
         std::int64_t deadline = -1;
-        if (visible_ && !failed_ && !frameClock_.waiting() && (needsMotion() || pendingCauses_))
-            deadline = frameClock_.native() ? now + refreshUs_ : nextFrameUs_;
+        if (visible_ && !failed_ && !frameClock_.waiting() && (needsMotion() || pendingFrame_.causes))
+            deadline = readyAt > now ? readyAt : frameClock_.native() ? now + refreshUs_ : nextFrameUs_;
         loop_.armAnimation(deadline);
     }
 
@@ -933,6 +936,7 @@ class Desktop {
     std::int64_t replayOriginUs_{};
     Milliseconds replayThermalAt_{};
     unsigned trayAdapter_{missingDevice};
+    std::size_t trayActivity_{GpuPercentages::capacity};
     DesktopTray tray_;
     std::optional<bool> portalLight_;
     SDL_Window* window_{};
@@ -943,7 +947,7 @@ class Desktop {
     bool customBar_{};
     DisplayFrameClock frameClock_;
     std::int64_t refreshUs_{16667}, nextFrameUs_{};
-    unsigned pendingCauses_{};
+    PendingFrame pendingFrame_;
     bool visible_{};
     bool failed_{};
     bool traceFrames_{};
