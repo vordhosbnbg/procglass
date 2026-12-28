@@ -130,6 +130,8 @@ A diagnostic build logging the same recorder inputs confirmed both displayed max
 
 **2026-12-28 · Intel timer interrupts, 0.18.53** [HD 4600 traces](performance/intel-haswell.md#idle-i915-timer-interrupts) with `linux-clang-release` on 7.3.11-zen1-2-zen matched 2,600 idle i915 callbacks to 2,600 CPU 0 local timer interrupts in 13 seconds. After a copy workload, 14 idle seconds had none with all six events still open. Removing the GPU activity row stopped sampling while GPU RAM continued. A candidate i915 guard compiled and passed simulated transitions. Live patched-kernel behavior, other GPUs, exact wakeups and energy savings remain unverified. R-012 stays open.
 
+**2026-12-28 · Empty Intel GPU batch, 0.18.53** A [temporary Release helper on the HD 4600](performance/intel-haswell.md#empty-gpu-batch-at-counter-startup) submitted one empty copy-engine batch per shared subscription. In two 14-second tray startup windows, CPU 0 timer interrupts containing i915 sampling fell from 2,774 to 383. All 12 standalone trials parked. The batch resumed a suspended device and affected early power and sleep readings. No automatic submission ships. Net energy and other devices remain unverified. R-012 stays open.
+
 ### R-013 · Follow application events through a scene load or build
 
 **Depends on** R-011, R-012. **Area** Instrumentation and UX.

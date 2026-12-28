@@ -121,6 +121,22 @@ The [matching i915 driver](https://raw.githubusercontent.com/zen-kernel/zen-kern
 
 The original and patched `i915_pmu.o` compiled with the matching Arch Linux Zen headers and GCC 16.2.1. A separate C harness exercised the extracted timer logic with simulated hardware and locks. Across 16,848 single transitions covering two GTs, repeated subscribers, frequency, engine and RC6 events, and software busy accounting, the guard removed 1,606 unnecessary starts and preserved all expected starts and stops. These are test cases, not observed frequencies. The patch was neither installed nor tested on a running kernel. A native retest should check idle subscription, first and repeated bursts, a second subscription while parked, and final release.
 
+### Empty GPU batch at counter startup
+
+**A single empty batch stopped the idle timer on the HD 4600, at the cost of waking the GPU.** We tested a temporary 0.18.53 `linux-clang-release` helper on the same kernel with the packaged service permissions. The helper submitted once after opening the shared engine events, before the first baseline. A second client reused the subscription. The shipping helper performs no GPU submission.
+
+The prototype opened the integrated GPU's render node, allocated a 4 KiB GEM buffer and wrote eight bytes containing [`MI_BATCH_BUFFER_END`](https://raw.githubusercontent.com/zen-kernel/zen-kernel/v7.3.11-zen1/drivers/gpu/drm/i915/gt/intel_gpu_commands.h) and padding. It submitted the buffer to the copy engine with `I915_EXEC_BLT`, requested completion with a 5 ms `GEM_WAIT` timeout, then closed the descriptor. Opening the node or just writing the buffer did not unpark the GT. Waiting for completion could shorten the delay to parking, but the driver still chose when to park.
+
+We launched the unopened Plasma Wayland tray once per helper with the display asleep and the device runtime-suspended. During the 14 seconds from launch to the first real copy workload, **CPU 0 local timer interrupts containing i915 sampling fell from 2,774 to 383**. The prototype had none in the last 11 seconds of that window. Both runs retained six events, captured the copy workload and had zero sampling callbacks for the next 14 full idle seconds. A second socket client read all six events in 130 consecutive samples per run. Background CPU load varied, so these counts cannot establish a system energy saving.
+
+In 12 separate three-second subscriptions at 100 ms cadence, nine recorded just one callback and three recorded 247–248 before parking. All had zero in the final second. For the 11 starts with the device already runtime-active, median submission time including open, wait and close was 0.27 ms elapsed and 0.20 ms of thread CPU time. No copy busy time registered from the empty batch in these trials.
+
+**Power and measurement trade-off.** In two starts from runtime suspend, submission took 2.06 and 2.52 ms. Even with the baseline taken after the wait, the first 100 ms reported 0.45 and 0.77 W and no RC6 sleep. In a 20-second run the GT parked after about 1.2 seconds while the PCI device remained runtime-active throughout. An unmodified sampler starting from suspend stayed suspended throughout a separate four-second control. Other GPU activity prevented isolating the effect of clock and residency reads on the return to suspend.
+
+Under heavy CPU load, switching from GPU RAM alone back to full capture produced a helper timeout with both the original and experimental builds. Reconnecting opened another set of events and the prototype submitted again. This makes repeated wakeups possible during connection trouble.
+
+The [driver fix](#idle-i915-timer-interrupts) avoids synthetic activity. If offered, a user-space workaround should be opt-in, limited to verified hardware and rate-limited across reconnects. A failed submission should leave recording available. Net energy and other Intel models remain unverified.
+
 ### Finding DRM clients
 
 On this HD 4600, a temporary Clang `-O3` probe rotated five stopping points through 28 passes, discarding the first two per condition. A parallel build occupied the eight logical CPUs. Median thread CPU time per scan was 1.56 ms through opening accessible descriptor directories, 4.07 ms through listing descriptors, 12.28 ms through resolving links, 12.80 ms through reading fdinfo and 13.09 ms for the full scan. Of 3,534 descriptors across 92 accessible directories, only 18 links led to DRM devices, yielding three visible process totals. Most of the work went into finding the handles.
