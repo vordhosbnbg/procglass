@@ -120,6 +120,8 @@ A diagnostic build logging the same recorder inputs confirmed both displayed max
 
 **2026-12-28 · Intel helper protocol, 0.18.50** The [optional Intel field](BPF-COLLECTOR.md#integrated-intel-gpu-events) carries timestamped cumulative readings over the existing authenticated socket. Linux Clang Debug and Release with the collector enabled passed 35/35 each, including malformed packets, old requests and independent rate baselines. On the HD 4600, two ordinary clients of a temporary socket-activated Release service with the packaged capability and sandbox settings shared six performance descriptors. The count stayed at six when one client left and fell to zero on final opt-out and final disconnect. Desktop integration follows separately. Other adapters, physical suspend and package installation were untested.
 
+**2026-12-28 · Intel desktop helper integration, 0.18.51** Automatic and explicit interactive BPF capture now request [Intel readings](USER-GUIDE.md#intel-integrated-graphics-on-linux) at the hardware interval when local engine access is unavailable. Linux Clang Debug and Release with the helper enabled passed 35/35 each. [Native HD 4600 checks](performance/intel-haswell.md#socket-activated-helper) covered concurrent 100 and 500 ms capture, layout changes, older helper fallback, service restart, the Plasma tray tooltip and a virtual KWin window. The short tray comparison measured higher median CPU time with all six performance events enabled. Native suspend, other Intel generations, Xe, multi-GPU hardware, Windows, installation and the full R-005 cost comparison remain untested. R-012 stays open.
+
 ### R-013 · Follow application events through a scene load or build
 
 **Depends on** R-011, R-012. **Area** Instrumentation and UX.

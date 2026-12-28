@@ -1,6 +1,7 @@
 #include "collect/linux/IntelGpu.hpp"
 #include "collect/CpuCapture.hpp"
 #include "collect/linux/GpuSampler.hpp"
+#include "collect/linux/IntelFeed.hpp"
 #include "collect/linux/IntelMemory.hpp"
 #include "core/HardwareSummary.hpp"
 #include <fcntl.h>
@@ -121,6 +122,79 @@ bool independentReaders() {
            combined.bytesPerSecond == 6400 && combined.watts == 2.5 && combined.sleep == .3f;
 }
 
+bool helperCapture() {
+    DeviceNames devices{
+        "", "", {{"Other", true, "0000:01:00.0"}, {"Intel", false, "0000:00:02.0", GpuMonitor::clock, 1200}}};
+    CpuCapture capture(devices);
+    IntelFeed feed(devices.gpus);
+    TrackingSources track;
+    track.gpuBusy.set(0);
+    if (feed.request(track, 0ms, 100ms))
+        return false;
+    track.gpuBusy.set(1);
+    auto direct = devices;
+    direct.gpus[1].monitor = GpuMonitor::engines;
+    if (IntelFeed(direct.gpus).request(track, 0ms, 100ms))
+        return false;
+    const auto sample = [&](Milliseconds time, Milliseconds awake, unsigned count) {
+        IntelSample reply{.bootNs = static_cast<std::uint64_t>((time + 30s).count()) * 1000000,
+                          .awakeNs = static_cast<std::uint64_t>((awake + 10s).count()) * 1000000,
+                          .clockMHz = 900,
+                          .opened = 4,
+                          .measured = 4};
+        reply.counters[2] = {count * 25000000u, count * 100000000u, count * 100000000u};
+        feed.receive(capture, reply, 30s, 10s, time - 2ms, time + 5ms, awake + 5ms);
+    };
+    if (feed.request(track, 0ms, 500ms) != collector::intelGpu)
+        return false;
+    sample(2ms, 2ms, 1);
+    if (!feed.active() || feed.request(track, 100ms, 500ms) != collector::keepIntelGpu ||
+        feed.request(track, 500ms, 500ms) != collector::intelGpu)
+        return false;
+    sample(502ms, 502ms, 6);
+    CpuSnapshot reader, tray;
+    capture.snapshot().publishTo(reader, true);
+    capture.snapshot().publishTo(tray, false, true);
+    const auto& h = reader.hardware;
+    const auto* observed = h.activityAt(1, 500ms);
+    if (!observed || observed->begin != 2ms || observed->end != 502ms || observed->activity.engines[2] != .25 ||
+        h.activityAt(1, 502ms) || h.liveActivity(1, 503ms) != observed || h.liveActivity(1, 1002ms) ||
+        h.timedActivity() != 1 || h.hasActivity(0) || !reader.devices.gpus[1].hasUtilization ||
+        tray.devices.gpus[1].monitor != GpuMonitor::engines || tray.hardware.valueAt(Metric::gpuBusy, 100ms, 1) != .25)
+        return false;
+    if (feed.request(track, 600ms, 100ms) != collector::intelGpu)
+        return false;
+    sample(602ms, 502ms, 7); // Simulated suspend.
+    if (capture.snapshot().hardware.activityAt(1, 550ms) || feed.request(track, 700ms, 100ms) != collector::intelGpu)
+        return false;
+    feed.retain({}, capture);
+    sample(702ms, 602ms, 8); // In-flight reply after tracking stopped.
+    capture.snapshot().publishTo(tray, false, true);
+    if (feed.active() || tray.devices.gpus[1].monitor != GpuMonitor::clock || tray.hardware.liveActivity(1, 600ms) ||
+        feed.request(track, 800ms, 100ms) != collector::intelGpu)
+        return false;
+    sample(802ms, 702ms, 9);
+    if (feed.request(track, 900ms, 100ms) != collector::intelGpu)
+        return false;
+    sample(902ms, 802ms, 10);
+    feed.reset(capture);
+    const auto& live = capture.snapshot().hardware;
+    if (live.activityAt(1, 750ms) || live.valueAt(Metric::gpuBusy, 850ms, 1) != .25 || h.activityAt(1, 850ms) ||
+        feed.request(track, 1000ms, 100ms) != collector::intelGpu)
+        return false;
+    feed.receive(capture, IntelSample{.bootNs = 30000000000, .awakeNs = 10000000000, .opened = 1}, 30s, 10s, 1s, 1010ms,
+                 910ms);
+    if (feed.active() || feed.request(track, 1100ms, 100ms) != collector::intelGpu)
+        return false;
+    feed.receive(capture, {}, 30s, 10s, 1100ms, 1110ms, 1010ms);
+    HardwareReading local;
+    local.activity[1].emplace().clockMHz = 450;
+    capture.observe(1200ms, 1100ms, {}, local);
+    capture.observe(1300ms, 1200ms, {}, local);
+    return !feed.active() && !live.activityAt(1, 1100ms) && live.valueAt(Metric::gpuClock, 1250ms, 1) == 450 &&
+           reader.devices.gpus[1].monitor == GpuMonitor::engines;
+}
+
 bool checkClientMemory(const fs::path& root) {
     constexpr auto bus = "0000:00:02.0";
     IntelMemory memory;
@@ -226,7 +300,8 @@ int main() {
             fs::remove_all(root, ec);
         }
     } fixture{dir};
-    if (!independentReaders() || !checkClientMemory(fixture.root / "proc") || !checkResidentHistory())
+    if (!helperCapture() || !independentReaders() || !checkClientMemory(fixture.root / "proc") ||
+        !checkResidentHistory())
         return 1;
     pmus = fixture.root / "events";
     const auto pci = fixture.root / "pci";

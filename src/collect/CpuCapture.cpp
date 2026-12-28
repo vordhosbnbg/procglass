@@ -34,8 +34,24 @@ void CpuSnapshot::publishTo(CpuSnapshot& destination, bool includeHardware, bool
         destination.hardware = hardware;
         destination.devices = devices;
         destination.stacks.syncFrom(stacks);
-    } else if (includeTrayHardware)
+    } else if (includeTrayHardware) {
+        const auto slot = hardware.timedActivity();
+        if (destination.hardware.timedActivity() != slot ||
+            (slot < devices.gpus.size() && (slot >= destination.devices.gpus.size() ||
+                                            devices.gpus[slot].monitor != destination.devices.gpus[slot].monitor)))
+            destination.devices = devices;
         hardware.publishTrayTo(destination.hardware);
+    }
+}
+
+void CpuCapture::setTimedGpuActivity(std::size_t slot, std::optional<GpuMonitor> monitor) {
+    if (slot >= snapshot_.devices.gpus.size() || slot >= GpuPercentages::capacity)
+        return;
+    auto& adapter = snapshot_.devices.gpus[slot];
+    previousHardware_.activity[slot].reset();
+    adapter.hasUtilization = monitor == GpuMonitor::engines;
+    adapter.monitor = monitor.value_or(GpuMonitor::clock);
+    snapshot_.hardware.setTimedActivity(monitor ? slot : GpuPercentages::capacity);
 }
 
 void CpuCapture::appendStack(Milliseconds end, std::span<const std::optional<CpuCounters>> logical) {

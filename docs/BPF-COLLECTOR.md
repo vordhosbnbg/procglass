@@ -45,6 +45,8 @@ On the [supported single-GT i915 adapter](performance/intel-haswell.md), the hel
 
 An iterator request with `intelGpu` puts a [192-byte sample](../src/collect/linux/IntelSample.hpp) immediately after the snapshot header, before the process records and optional device I/O trailer. The sample contains boot and awake timestamps, cumulative counts, enabled and running times, unit scales and available clock and RC6 readings. Requests with `keepIntelGpu` keep an existing subscription between samples without reading or transmitting GPU data. Omitting both flags or disconnecting releases that client's subscription. The final release closes the events. Requests without either flag keep their original wire format.
 
+Normal startup and `--workloads-bpf` request this field while a supported GPU activity graph is tracked and the desktop lacks direct engine access. GPU reads follow the hardware interval. At longer intervals the intervening 100 ms workload requests only hold the events open. An old helper closes on the unknown request, so the recorder retries without Intel before dropping any device I/O or RSS fields. An empty event mask disables further requests on that connection. A fresh connection negotiates support again. Removing GPU tracking invalidates outstanding readings. Process ownership and GPU client memory scans stay in the ordinary desktop process.
+
 ## Systemd deployment
 
 The Arch `procglass` package includes both executables, the system units and the group definition. Installing it enables the system socket. Starting ProcGlass from an active local login activates the helper without additional setup. [Install ProcGlass on Arch](PACKAGING.md#install-on-arch-linux-x86-64)

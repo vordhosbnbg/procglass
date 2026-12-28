@@ -259,6 +259,12 @@ bool integratedGpu() {
     if (!memory.showsBuffers() || !buffers.advance(history, memory, 1s) || sum.value != 1048576 ||
         sum.unit != Unit::bytes || std::isfinite(latestReading(cpu, history, memory, 4100ms).value))
         return false;
+    history.setTimedActivity(1);
+    if (latestReading(cpu, history, gpu, 1100ms).value != .75 ||
+        std::isfinite(latestReading(cpu, history, gpu, 2001ms).value) ||
+        std::isfinite(history.valueAt(Metric::gpuBusy, 1100ms, 1)))
+        return false;
+    history.setTimedActivity(GpuPercentages::capacity);
     const auto reading = latestReading(cpu, history, clock, 1s);
     unsigned fields{};
     std::string label;

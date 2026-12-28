@@ -32,6 +32,12 @@ class CpuCapture {
     }
     void observeDiskTemperature(std::size_t slot, Milliseconds boot, Milliseconds awake, float value,
                                 Milliseconds period);
+    // A timestamped GPU source takes over the local gauge until it disconnects.
+    void setTimedGpuActivity(std::size_t slot, std::optional<GpuMonitor> monitor);
+    void observeGpuActivity(std::size_t slot, Milliseconds begin, Milliseconds end, const GpuActivity& first,
+                            const GpuActivity& last) {
+        snapshot_.hardware.observeActivity(slot, begin, end, first, last);
+    }
     void observeGpuCounters(std::size_t slot, std::span<const GpuCounterInterval> intervals) {
         snapshot_.hardware.observeGpuCounters(slot, intervals);
     }

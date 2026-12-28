@@ -273,6 +273,29 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
     [[nodiscard]] const GpuActivityInterval* activityAt(std::size_t slot, Milliseconds time) const {
         return hasActivity(slot) ? activity_[slot]->at(time) : nullptr;
     }
+    // A helper reply may arrive after the coincident local hardware publication.
+    // Only the live readout may hold the latest interval for one more period.
+    void setTimedActivity(std::size_t slot) {
+        timedActivity_ = slot;
+    }
+    [[nodiscard]] std::size_t timedActivity() const {
+        return timedActivity_;
+    }
+    [[nodiscard]] const GpuActivityInterval* latestActivity(std::size_t slot) const {
+        if (!hasActivity(slot))
+            return nullptr;
+        const auto parts = activity_[slot]->intervals();
+        const auto tail = parts[1].empty() ? parts[0] : parts[1];
+        return tail.empty() ? nullptr : &tail.back();
+    }
+    [[nodiscard]] const GpuActivityInterval* liveActivity(std::size_t slot, Milliseconds time) const {
+        if (slot == timedActivity_) {
+            const auto* last = latestActivity(slot);
+            if (last && time >= last->end && time - last->end < last->end - last->begin)
+                return last;
+        }
+        return activityAt(slot, time);
+    }
     // A buffered driver can supply several completed busy windows at once.
     // Once selected, gaps in that stream cannot fall back to a polled gauge.
     void observeBusy(std::size_t slot, std::span<const GaugeInterval> readings) {
@@ -353,6 +376,7 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
         destination.io_ = io_;
         destination.busy_ = busy_;
         destination.activity_ = activity_;
+        destination.timedActivity_ = timedActivity_;
         destination.vram_ = vram_;
         destination.resident_ = resident_;
         destination.counterSlot_ = counterSlot_;
@@ -543,6 +567,7 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
     }
     std::size_t diskSlot_{primaryIoDevice}, networkSlot_{primaryIoDevice};
     std::array<std::optional<IntervalRing<IoInterval>>, DeviceNames::maxIoDevices * 2> io_;
+    std::size_t timedActivity_{GpuPercentages::capacity};
     std::size_t counterSlot_{GpuPercentages::capacity}, activeCounterSlot_{GpuPercentages::capacity};
     std::optional<IntervalRing<GpuCounterInterval>> counters_;
     std::size_t capacity_;

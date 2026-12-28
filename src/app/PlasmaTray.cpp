@@ -279,7 +279,7 @@ bool PlasmaTray::start() {
 }
 
 void PlasmaTray::Item::updateSource(GraphRow source, const DeviceNames& devices) {
-    if (graph && row.slot != source.slot)
+    if (graph && (row.slot != source.slot || row.monitor != source.monitor))
         graph->reset();
     row = source;
     const bool primaryDisk = row.resource == Resource::disk && row.slot < devices.disks.size() &&
@@ -375,7 +375,7 @@ void PlasmaTray::refreshTooltips(const CpuHistory& cpu, const HardwareHistory& h
         ContributorLines details{};
         // Per-process busy time is not a share of the device instruction rate.
         if (activity) {
-            const auto* entry = hardware.activityAt(item->row.slot, end - 1ms);
+            const auto* entry = hardware.liveActivity(item->row.slot, end - 1ms);
             visitGpuFields(entry, true, [&](const char* name, const Label& value) {
                 const auto used = std::strlen(details.data());
                 std::snprintf(details.data() + used, details.size() - used, "%s%s  %s", used ? "\n" : "", name,

@@ -4,6 +4,7 @@
 #include "collect/linux/CgroupScan.hpp"
 #include "collect/linux/Clock.hpp"
 #include "collect/linux/CollectorClient.hpp"
+#include "collect/linux/IntelFeed.hpp"
 #include "collect/linux/NvidiaCounters.hpp"
 #include "collect/linux/ProcessScan.hpp"
 #include "collect/linux/SystemCpu.hpp"
@@ -189,6 +190,8 @@ struct CpuRecorder::WorkloadSampler {
     std::unique_ptr<collector::Client> client;
     std::unique_ptr<std::array<collector::ProcessCounters, collector::recordLimit>> records;
     std::unique_ptr<collector::IoBatch> io;
+    IntelFeed intel;
+    IntelSample gpu;
     std::vector<TransferCounter> transfers;
     std::unique_ptr<ProcessScan> cpuTasks;
     std::unique_ptr<InvocationCache> invocations;
@@ -205,13 +208,13 @@ struct CpuRecorder::WorkloadSampler {
     std::unique_ptr<CgroupDiscovery> discovery;
     std::array<ResolvedCgroupPath, CgroupDiscovery::batchLimit> discoveredPaths;
     std::vector<ProcessObservation> merged;
-    Milliseconds requestedSlot{}, helperDeadline{}, helperRequestAt{}, fallbackAt{}, metadataAt{};
+    Milliseconds requestedSlot{}, requestedAt{}, helperDeadline{}, helperRequestAt{}, fallbackAt{}, metadataAt{};
     Milliseconds topologyAt{};
     bool hadHelper{}, gap{}, failureReported{};
     bool trackTransfers{};
     std::uint16_t unsupported{}, requestedFields{};
 
-    explicit WorkloadSampler(WorkloadOptions options)
+    WorkloadSampler(WorkloadOptions options, const DeviceNames& devices)
         : capture(sysconf(_SC_CLK_TCK), options.fast ? WorkloadHistory::fastFrameLimit : WorkloadHistory::frameLimit),
           period(options.fast ? 100ms : AttributionCapture::cadence),
           servicePeriod(options.fast ? AttributionCapture::fastServiceCadence : AttributionCapture::cadence),
@@ -223,7 +226,9 @@ struct CpuRecorder::WorkloadSampler {
           status(options.collectorSocket.empty()
                      ? WorkloadCaptureStatus{WorkloadCaptureMode::procfs, CollectorIssue::none,
                                              static_cast<std::uint16_t>(period.count())}
-                     : inactiveStatus()) {
+                     : inactiveStatus()),
+          intel(options.kernelGpu && !options.schedulerEvents ? std::span(devices.gpus)
+                                                              : std::span<const GpuAdapter>{}) {
         if (!options.collectorSocket.empty()) {
             client = std::make_unique<collector::Client>(options.collectorSocket, options.alternateCollectorSocket);
             records = std::make_unique<std::array<collector::ProcessCounters, collector::recordLimit>>();
@@ -287,7 +292,7 @@ struct CpuRecorder::WorkloadSampler {
     std::optional<collector::SnapshotHeader> receive(Milliseconds elapsed) {
         if (pendingFd() < 0)
             return {};
-        const auto snapshot = client->receive(*records, io.get());
+        const auto snapshot = client->receive(*records, io.get(), &gpu);
         if (snapshot && snapshot->status == collector::Status::ok && elapsed < helperDeadline) {
             if (!hadHelper)
                 status.store(
@@ -298,9 +303,19 @@ struct CpuRecorder::WorkloadSampler {
             failureReported = false;
             return *snapshot;
         }
-        if (!snapshot && snapshot.error() == ECONNRESET && !hadHelper && elapsed < helperDeadline) {
+        if (!snapshot && snapshot.error() == ECONNRESET && elapsed < helperDeadline) {
+            // An older helper may first see the Intel extension after a live layout change.
+            if ((requestedFields & collector::intelGpu) && !intel.active()) {
+                unsupported |= collector::intelGpu;
+                if (hadHelper) {
+                    gap = true;
+                    hadHelper = false;
+                    status.store(inactiveStatus(), std::memory_order_relaxed);
+                }
+                return {};
+            }
             // An older helper closes on unknown fields. Preserve RSS when only device I/O is new.
-            if (requestedFields & (collector::deviceIo | collector::resident)) {
+            if (!hadHelper && (requestedFields & (collector::deviceIo | collector::resident))) {
                 unsupported |= (requestedFields & collector::deviceIo) ? collector::deviceIo : collector::resident;
                 return {};
             }
@@ -314,14 +329,17 @@ struct CpuRecorder::WorkloadSampler {
         return {};
     }
 
-    void request(Milliseconds elapsed) {
+    void request(Milliseconds elapsed, const TrackingSources& sources, Milliseconds hardwarePeriod) {
         if (pendingFd() >= 0 || elapsed < helperRequestAt)
             return;
         requestedFields = collectorFields & ~unsupported;
         if (!trackTransfers)
             requestedFields &= ~collector::deviceIo;
+        requestedSlot = elapsed - elapsed % period;
+        if (!(unsupported & collector::intelGpu))
+            requestedFields |= intel.request(sources, requestedSlot, hardwarePeriod);
         if (const auto sent = client->request(requestedFields); sent) {
-            requestedSlot = elapsed - elapsed % period;
+            requestedAt = elapsed;
             helperRequestAt = requestedSlot + period;
             // Socket activation can start and verify the iterator while procfs capture is running.
             helperDeadline = elapsed + (fallback && !hadHelper ? 3s : period);
@@ -686,7 +704,7 @@ CpuRecorder::CpuRecorder(bool workloads, const GraphLayout& layout, WorkloadOpti
       capture_(sampler_.devices(), sysconf(_SC_CLK_TCK)) {
     capture_.snapshot().publishTo(published_, true);
     if (workloads) {
-        workloads_ = std::make_unique<WorkloadSampler>(options);
+        workloads_ = std::make_unique<WorkloadSampler>(options, sampler_.devices());
         publishedWorkloads_ = std::make_unique<WorkloadHistory>(workloads_->capture.history().frameCapacity());
         workloads_->trackTransfers = requestedTracking_.disks.any() || requestedTracking_.interfaces.any();
     }
@@ -774,6 +792,7 @@ void CpuRecorder::applyLayout(TrackingSources* inFlight) {
         for (std::size_t i = 0; i < workloads_->memories.size(); ++i)
             if (!retained.vram[i])
                 workloads_->memories[i].time.reset();
+        workloads_->intel.retain(retained, capture_);
         workloads_->trackTransfers = next.disks.any() || next.interfaces.any();
     }
     activeTracking_ = next;
@@ -824,7 +843,16 @@ void CpuRecorder::collect() {
         const auto snapshot = bpf ? workloads_->receive(elapsed) : std::nullopt;
         const auto workSlot = snapshot ? workloads_->requestedSlot : elapsed;
         if (bpf) {
-            workloads_->request(elapsed);
+            if (snapshot && (snapshot->request.fields & collector::intelGpu)) {
+                if (!workloads_->gpu.opened)
+                    workloads_->unsupported |= collector::intelGpu;
+                const auto received = clockTime(CLOCK_BOOTTIME) - bootOrigin;
+                workloads_->intel.receive(capture_, workloads_->gpu, bootOrigin, awakeOrigin, workloads_->requestedAt,
+                                          received, clockTime(CLOCK_MONOTONIC) - awakeOrigin);
+            }
+            workloads_->request(elapsed, activeTracking_, interval.duration());
+            if (!workloads_->hadHelper && workloads_->intel.active())
+                workloads_->intel.reset(capture_);
             schedule.setServicePeriod(workloads_->activeServicePeriod(), elapsed);
         }
         const auto due = schedule.takeDue(elapsed);
@@ -869,7 +897,11 @@ void CpuRecorder::collect() {
             drainAt = counters.running() ? elapsed + 1s : Milliseconds::max();
         }
         if (due.hardware) {
-            sampler_.setTracking(sources);
+            auto local = sources;
+            const auto asyncGpu = capture_.snapshot().hardware.timedActivity();
+            if (asyncGpu < local.gpuBusy.size())
+                local.gpuBusy.reset(asyncGpu);
+            sampler_.setTracking(local);
             if (!sources.cpuDetails)
                 logical.clear();
             if (const auto value = readSystemCpu(sources.cpuDetails ? &logical : nullptr))

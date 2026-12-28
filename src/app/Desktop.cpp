@@ -247,6 +247,7 @@ class Desktop {
                 return 1;
             }
             recorder_ = std::move(*result);
+            snapshot_.devices = recorder_->devices();
             loop_.watchRecorder(recorderNotification(*recorder_));
 #ifdef PROCGLASS_WINDOWS_GENERATED
             // Windows can hide the first dialog of a process launched hidden.
@@ -312,7 +313,8 @@ class Desktop {
             failed_ = true;
             loop_.quit();
         } else {
-            const bool sourceChanged = previousCounterSlot != snapshot_.hardware.activeCounterSlot();
+            const bool sourceChanged = previousCounterSlot != snapshot_.hardware.activeCounterSlot() ||
+                                       trayActivity_ != snapshot_.hardware.timedActivity();
             updateViews(snapshot_.end != previousEnd || sourceChanged, sourceChanged);
 #ifdef _WIN32
             if (probe_.inspect)
@@ -399,8 +401,8 @@ class Desktop {
 
     void configureTray() {
         trayAdapter_ = timeline_.gpuSlot();
-        tray_.configure(savedPreferences_, recorder_ ? recorder_->devices() : replay_->snapshot().devices,
-                        trayAdapter_);
+        trayActivity_ = snapshot_.hardware.timedActivity();
+        tray_.configure(savedPreferences_, recorder_ ? snapshot_.devices : replay_->snapshot().devices, trayAdapter_);
     }
 
     void refreshTrayTooltips(const WorkloadHistory* work) {
@@ -409,6 +411,10 @@ class Desktop {
     }
 
     void updateTray(bool refresh = false) {
+        if (trayActivity_ != snapshot_.hardware.timedActivity()) {
+            configureTray();
+            refresh = true;
+        }
         if (tray_.tooltipsDue(snapshot_.end, refresh)) {
             if (recorder_ && workloads_ && savedPreferences_.hoverContributors) {
                 recorder_->inspectWorkloads(this, [](void* data, const WorkloadHistory& work) {
@@ -629,7 +635,7 @@ class Desktop {
                 loop_.quit();
                 return;
             }
-            if (snapshot_.end != previousEnd)
+            if (snapshot_.end != previousEnd || trayActivity_ != snapshot_.hardware.timedActivity())
                 updateTray();
             causes |= windowChange;
         }
@@ -933,6 +939,7 @@ class Desktop {
     std::int64_t replayOriginUs_{};
     Milliseconds replayThermalAt_{};
     unsigned trayAdapter_{missingDevice};
+    std::size_t trayActivity_{GpuPercentages::capacity};
     DesktopTray tray_;
     std::optional<bool> portalLight_;
     SDL_Window* window_{};

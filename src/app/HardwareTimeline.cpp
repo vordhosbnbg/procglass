@@ -121,7 +121,7 @@ std::size_t ioSlot(GraphRow graph) {
 std::array<double, 4> rowReadings(const HardwareHistory& history, const HardwareInterval* sample, Milliseconds time,
                                   GraphRow graph, const Row& row, bool live) {
     if (graph.showsActivity()) {
-        const auto* entry = history.activityAt(graph.slot, time);
+        const auto* entry = live ? history.liveActivity(graph.slot, time) : history.activityAt(graph.slot, time);
         if (!entry)
             return {noReading, noReading, noReading, noReading};
         const auto& a = entry->activity;

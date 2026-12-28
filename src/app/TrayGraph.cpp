@@ -148,6 +148,10 @@ bool TrayGraph::advance(const HardwareHistory& history, GraphRow row, Millisecon
         reset();
     }
     // Do not finalize a column before the driver can return its last peak.
+    if (row.showsActivity() && history.timedActivity() == row.slot)
+        if (const auto* last = history.latestActivity(row.slot);
+            last && end - last->end <= 2 * (last->end - last->begin))
+            end = std::min(end, last->end);
     if (timed)
         if (const auto* last = history.latestBusy(row.slot); last && end - last->end <= last->end - last->begin)
             end = std::min(end, last->end);
