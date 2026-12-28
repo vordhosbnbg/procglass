@@ -25,7 +25,8 @@ enum Field : std::uint32_t {
     scheduler = 16,
     deviceIo = 32,
     intelGpu = 64,
-    keepIntelGpu = 128
+    keepIntelGpu = 128,
+    drmClient = 256
 };
 
 // Host-local Unix socket ABI. These fixed-width layouts have no implicit padding.

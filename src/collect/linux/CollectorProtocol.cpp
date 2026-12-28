@@ -11,8 +11,9 @@ namespace {
 
 bool valid(const Request& request) {
     return request.identifier == magic && request.protocolVersion == version && (request.fields & cpu) &&
-           !(request.fields & ~(cpu | resident | cgroup | scheduler | deviceIo | intelGpu | keepIntelGpu)) &&
-           !((request.fields & scheduler) && (request.fields & (deviceIo | intelGpu | keepIntelGpu))) &&
+           !(request.fields &
+             ~(cpu | resident | cgroup | scheduler | deviceIo | intelGpu | keepIntelGpu | drmClient)) &&
+           !((request.fields & scheduler) && (request.fields & (deviceIo | intelGpu | keepIntelGpu | drmClient))) &&
            !((request.fields & intelGpu) && (request.fields & keepIntelGpu));
 }
 

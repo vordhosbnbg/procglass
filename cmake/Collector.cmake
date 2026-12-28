@@ -67,12 +67,13 @@ bundleCollectorProgram(Tasks Tasks TaskRow.h)
 bundleCollectorProgram(TasksResident Tasks TaskRow.h -DPROCGLASS_TASK_RESIDENT)
 bundleCollectorProgram(TasksBatch Tasks TaskRow.h -DPROCGLASS_TASK_RESIDENT -DPROCGLASS_TASK_BATCH)
 bundleCollectorProgram(Runtime Runtime RuntimeRows.h)
+bundleCollectorProgram(DrmFiles DrmFiles DrmRow.h)
 bundleCollectorProgram(BlockIo DeviceIo DeviceRows.h)
 bundleCollectorProgram(NetworkIo DeviceIo DeviceRows.h -DPROCGLASS_NETWORK)
 
 add_executable(procglass-collector src/collect/linux/CollectorMain.cpp src/collect/linux/TaskIterator.cpp
     src/collect/linux/SchedulerEvents.cpp src/collect/linux/DeviceIo.cpp "${libbpfArchive}" "${TasksHeader}" "${TasksResidentHeader}" "${TasksBatchHeader}" "${RuntimeHeader}"
-    "${BlockIoHeader}" "${NetworkIoHeader}")
+    "${BlockIoHeader}" "${NetworkIoHeader}" "${DrmFilesHeader}")
 target_include_directories(procglass-collector PRIVATE "${collectorBuild}")
 target_include_directories(procglass-collector SYSTEM PRIVATE "${libbpfHeaders}")
 target_link_libraries(procglass-collector PRIVATE procglass_linux "${libbpfArchive}" PkgConfig::CollectorSystem)

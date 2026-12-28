@@ -220,6 +220,7 @@ int serve(int listener, std::optional<uid_t> uid, auto& backend, int signals) {
     std::optional<DeviceIo> io;
     std::array<bool, clients.size()> wantsIntel{};
     std::optional<IntegratedGpu> intel;
+    std::optional<DrmIterator> drm;
     for (;;) {
         std::array<pollfd, clients.size() + 2> pollItems{};
         pollItems[0] = {signals, POLLIN, 0};
@@ -277,6 +278,11 @@ int serve(int listener, std::optional<uid_t> uid, auto& backend, int signals) {
                     report("sample process counters", result.error());
                 const auto reply = result.value_or(SnapshotHeader{.request = *request, .status = Status::unavailable});
                 const auto tasks = std::span(records).first(reply.count);
+                if ((request->fields & drmClient) && !reply.omitted && !tasks.empty()) {
+                    if (!drm)
+                        drm.emplace();
+                    drm->mark(client.get(), tasks);
+                }
                 const auto* batch = wantsIo[i] ? &io->sample(reply, tasks) : nullptr;
                 if (!sendSnapshot(client.get(), reply, tasks, batch, gpu ? &*gpu : nullptr))
                     client.reset();

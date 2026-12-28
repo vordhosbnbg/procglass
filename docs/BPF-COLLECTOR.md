@@ -47,6 +47,12 @@ An iterator request with `intelGpu` puts a [192-byte sample](../src/collect/linu
 
 Normal startup and `--workloads-bpf` request this field while a supported GPU activity graph is tracked and the desktop lacks direct engine access. GPU reads follow the hardware interval. At longer intervals the intervening 100 ms workload requests only hold the events open. An old helper closes on the unknown request, so the recorder retries without Intel before dropping any device I/O or RSS fields. An empty event mask disables further requests on that connection. A fresh connection negotiates support again. Removing GPU tracking invalidates outstanding readings. Process ownership and GPU client memory scans stay in the ordinary desktop process.
 
+## DRM client discovery
+
+An optional `drmClient` bit on a process snapshot asks the helper to flag processes that have a DRM character device open. The reply uses the same bit in each matching process record’s `available` mask. The wire size is unchanged. The scheduler backend rejects the field. The helper loads its [task file iterator](../src/collect/linux/bpf/DrmFiles.bpf.c) on first use and walks files only on request. It reports matches for the requesting socket’s non-root UID, including devices other than the integrated GPU. The desktop must still verify access, driver, PCI address, DRM client ID and memory reading.
+
+Only a complete traversal with at most 32,768 file entries and 2,048 DRM rows can provide hints. An unavailable iterator, a short or oversized result, a truncated process snapshot or a candidate missing from that snapshot leaves all flags clear. **No flags means use the ordinary scan.** It does not establish zero clients or zero bytes. The iterator exports no descriptor numbers, file names or buffer contents.
+
 ## Systemd deployment
 
 The Arch `procglass` package includes both executables, the system units and the group definition. Installing it enables the system socket. Starting ProcGlass from an active local login activates the helper without additional setup. [Install ProcGlass on Arch](PACKAGING.md#install-on-arch-linux-x86-64)

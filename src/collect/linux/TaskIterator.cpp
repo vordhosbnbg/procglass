@@ -1,4 +1,5 @@
 #include "collect/linux/TaskIterator.hpp"
+#include "collect/linux/DrmClients.hpp"
 #include "collect/linux/bpf/TaskRow.h"
 
 #include <array>
@@ -6,6 +7,7 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -43,6 +45,31 @@ struct Iteration {
 };
 
 } // namespace
+
+DrmIterator::DrmIterator() : link_(nullptr, bpf_link__destroy) {
+    constexpr static unsigned char program[]{
+#include "DrmFilesBpf.inc"
+    };
+    std::unique_ptr<bpf_object, decltype(&bpf_object__close)> object(
+        bpf_object__open_mem(program, sizeof(program), nullptr), bpf_object__close);
+    if (object && !bpf_object__load(object.get()))
+        if (auto* files = bpf_object__find_program_by_name(object.get(), "drmFiles"))
+            link_.reset(bpf_program__attach_iter(files, nullptr));
+}
+
+void DrmIterator::mark(int client, std::span<ProcessCounters> tasks) {
+    ucred peer{};
+    socklen_t size = sizeof(peer);
+    if (!link_ || getsockopt(client, SOL_SOCKET, SO_PEERCRED, &peer, &size) || size != sizeof(peer) || !peer.uid)
+        return;
+    Iteration stream{bpf_iter_create(bpf_link__fd(link_.get()))};
+    if (stream.fd < 0)
+        return;
+    std::array<DrmRow, recordLimit + 1> rows;
+    const auto bytes = read(stream.fd, rows.data(), sizeof(rows));
+    if (bytes > 0 && bytes % sizeof(DrmRow) == 0)
+        markDrmClients(std::span(rows).first(bytes / sizeof(DrmRow)), peer.uid, tasks);
+}
 
 TaskIterator::TaskIterator()
     : object_(nullptr, bpf_object__close), link_(nullptr, bpf_link__destroy), ticks_(sysconf(_SC_CLK_TCK)),

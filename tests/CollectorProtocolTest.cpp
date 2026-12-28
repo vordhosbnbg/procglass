@@ -1,5 +1,6 @@
 #include "collect/linux/CollectorProtocol.hpp"
 #include "collect/linux/CollectorClient.hpp"
+#include "collect/linux/DrmClients.hpp"
 
 #include <array>
 #include <cerrno>
@@ -106,6 +107,37 @@ bool ioExtension(int client, int server) {
            receiveSnapshot(client, request, records, &received).error_or(0) == EPROTO;
 }
 
+bool drmCandidates(int client, int server) {
+    constexpr unsigned owner = 1000;
+    std::array<ProcessCounters, 3> tasks{{{.pid = 8, .available = cpu}, {.pid = 3}, {.pid = 11}}};
+    const auto marked = [&] { return (tasks[0].available | tasks[1].available | tasks[2].available) & drmClient; };
+    // Empty, truncated, over budget, missing a process, wrong UID or root all leave the full scan intact.
+    DrmRow truncated[]{{8, owner}};
+    DrmRow overflow[]{{3, owner}, {UINT32_MAX, 0}, {}};
+    DrmRow changed[]{{8, owner}, {4, owner}, {}};
+    DrmRow foreign[]{{11, 1001}, {3, 0}, {}};
+    markDrmClients({}, owner, tasks);
+    markDrmClients(truncated, owner, tasks);
+    markDrmClients(overflow, owner, tasks);
+    markDrmClients(changed, owner, tasks);
+    markDrmClients(foreign, owner, tasks);
+    markDrmClients(foreign, 0, tasks);
+    if (marked() || tasks[0].available != cpu)
+        return false;
+    DrmRow clients[]{{11, owner}, {3, 1001}, {8, owner}, {11, owner}, {}};
+    markDrmClients(clients, owner, tasks);
+    const Request request{.fields = cpu | drmClient, .sequence = 123};
+    const SnapshotHeader reply{.request = request, .count = 3};
+    std::array<ProcessCounters, 3> storage{};
+    if (!sendRequest(client, request) || !receiveRequest(server) || !sendSnapshot(server, reply, tasks) ||
+        !receiveSnapshot(client, request, storage) || storage[0].available != (cpu | drmClient) ||
+        storage[1].available || storage[2].available != drmClient)
+        return false;
+    return sendRequest(client, {.fields = cpu | scheduler | drmClient}) &&
+           receiveRequest(server).error_or(0) == EPROTO && sendSnapshot(server, {.request = {}, .count = 3}, tasks) &&
+           receiveSnapshot(client, {}, storage).error_or(0) == EPROTO;
+}
+
 bool intelExtension(int client, int server) {
     using procglass::IntelSample;
     for (auto fields : std::array<unsigned, 4>{cpu | intelGpu | keepIntelGpu, cpu | scheduler | intelGpu,
@@ -196,7 +228,7 @@ int main() {
     if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sockets) != 0)
         return 1;
     const bool ok = protocol(sockets[0], sockets[1]) && ioExtension(sockets[0], sockets[1]) &&
-                    intelExtension(sockets[0], sockets[1]);
+                    intelExtension(sockets[0], sockets[1]) && drmCandidates(sockets[0], sockets[1]);
     close(sockets[1]);
     const bool closed = receiveSnapshot(sockets[0], Request{.sequence = 32}, {}).error_or(0) == ECONNRESET;
     close(sockets[0]);

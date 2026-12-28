@@ -124,6 +124,8 @@ A diagnostic build logging the same recorder inputs confirmed both displayed max
 
 **2026-12-28 · Intel CPU cost follow-up, 0.18.51** [HD 4600 tray profiling](performance/intel-haswell.md#where-the-tray-cpu-time-went) with `linux-clang-release` and the collector enabled found a mean increase of 0.98 CPU ms/s across four paired 100 ms sampling trials during a parallel build. The recorder saved CPU time when the helper took over local readings. Separate timing put the six performance reads at 0.17 CPU ms/s. The largest remaining difference was on the desktop main and GDBus threads. Holding engine counters open also increased CPU 0 timer interrupts. The original 6.31 CPU ms/s median increase did not repeat. Uncontended idle cost, exact wakeups, other GPUs and the full R-005 workloads remain unverified. R-012 stays open.
 
+**2026-12-28 · DRM client discovery, 0.18.52** [Profiling on the HD 4600](performance/intel-haswell.md#finding-drm-clients) found that locating DRM handles consumed most of the scan. The optional [helper field](BPF-COLLECTOR.md#drm-client-discovery) marks candidate processes for the peer UID without growing the packet. Linux Clang Debug and Release with the helper enabled passed 35/35 each. Two ordinary clients of the temporary Release service verified opt-out, duplicate and closed descriptors, both traversal and output limits, and recovery. Desktop use follows separately. Other kernels and GPUs remain untested.
+
 ### R-013 · Follow application events through a scene load or build
 
 **Depends on** R-011, R-012. **Area** Instrumentation and UX.
