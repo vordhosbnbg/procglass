@@ -4,6 +4,8 @@ On 2026-12-28 we tested the integrated GPU in a Core i7-4790S (Haswell GT2, PCI 
 
 The host ran Arch Linux with kernel 7.3.11-zen1-2-zen, i915, Mesa 26.3.3 and intel-gpu-tools 2.6. ProcGlass 0.18.46 (`linux-clang-release`) rendered through Intel HasVK on Plasma Wayland. The [Linux sampler](../../src/collect/linux/GpuSampler.cpp) found the PCI adapter but its usual utilization and VRAM files were absent. The two live graphs stayed empty. The measurements below used standalone probes with the display asleep. The [recorder follow-up](#recorder-follow-up) uses the same sources in ProcGlass.
 
+For application draw times, see [Vulkan on Intel HD Graphics 4600](intel-vulkan.md). Its per-frame timestamps also show where the sampled engine counters miss brief activity.
+
 ## Ordinary user
 
 - **Frequency and sleep.** Under `/sys/class/drm/card1/gt/gt0`, `rps_act_freq_mhz` reached 1,200 MHz under sustained load and read zero in deep sleep. `rps_cur_freq_mhz` could still show 1,100 MHz at idle. `rc6_residency_ms` measured time asleep. With a 32 ms pause after each Vulkan copy, the GPU spent 30.6% of the interval outside RC6 while the render engine was only 12.8% busy. Keep sleep and utilization separate.

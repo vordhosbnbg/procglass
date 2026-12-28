@@ -1626,6 +1626,8 @@ Use a repeatable Release workload with ProcGlass absent, sampler only, tray only
 
 **Live CPU breakdown, 2026-12-13 · 0.15.19.** [Per-frame CPU and kernel traces](performance/monitor-cost.md#live-cpu-by-frame-type) on the same 119.88 Hz Linux desktop after disabling implicit validation measured 31.10 CPU ms/s in scroll paints and 5.24 ms/s in data paints with the 30-second viewport full. A local SDL experiment reduced app scheduling from 1,045 to 486 slices/s over eight runs. CPU ranges overlapped. Custom cursors, fallback compositors and shutdown still need verification before adopting it. No shipped code or submodule changes.
 
+**Intel Vulkan profile, 2026-12-28 · 0.18.53.** On the [HD 4600 with Mesa HasVK](performance/intel-vulkan.md), the unmodified Linux Clang Release app presented 900 frames in 15 warmed seconds at both 1× and 2× in private 60 Hz KWin sessions. At 2× a diagnostic build measured 6.37 ms median GPU draw time, 7.37 ms p95 and zero submissions while paused or hidden. An eight-way compile left two missed refreshes in 19 seconds. Earlier 50 ms gaps did not repeat under that load. Physical scan-out, higher refresh rates and other Intel hardware remain unverified. No shipping code changed.
+
 ### R-004 · Open, scrub, and pin the CPU timeline
 
 **Depends on** R-002, R-003. **Area** UI and renderer.
