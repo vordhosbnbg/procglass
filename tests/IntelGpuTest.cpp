@@ -1,6 +1,7 @@
 #include "collect/linux/IntelGpu.hpp"
 #include "collect/CpuCapture.hpp"
 #include "collect/linux/GpuSampler.hpp"
+#include "collect/linux/IntelMemory.hpp"
 #include "core/HardwareSummary.hpp"
 #include <fcntl.h>
 #include <fstream>
@@ -88,6 +89,67 @@ bool checkCounters(const fs::path& card, const fs::path& gt) {
            !std::isfinite(reading.watts);
 }
 
+bool checkClientMemory(const fs::path& root) {
+    constexpr auto bus = "0000:00:02.0";
+    IntelMemory memory;
+    GpuMemorySnapshot output;
+    const auto sample = [&] { memory.sample(bus, output, root.c_str()); };
+    sample();
+    if (output.available || output.complete || !output.clients.empty())
+        return false;
+    const auto client = [&](unsigned pid, unsigned fd, unsigned id, const char* value,
+                            const char* device = "0000:00:02.0") {
+        const auto task = root / std::to_string(pid);
+        fs::create_directories(task / "fd");
+        fs::create_directories(task / "fdinfo");
+        fs::create_symlink("/dev/dri/renderD128", task / "fd" / std::to_string(fd));
+        std::ofstream(task / "fdinfo" / std::to_string(fd))
+            << "drm-driver: i915\ndrm-client-id: " << id << "\ndrm-pdev: " << device
+            << "\ndrm-resident-stolen-system0: 128 MiB\ndrm-total-system0: 100 MiB\ndrm-resident-system0:\t" << value
+            << "\n";
+    };
+    client(31, 0, 1, "32 MiB");
+    client(31, 3, 1, "32 MiB");
+    client(31, 4, 2, "512 KiB");
+    client(31, 5, 3, "5 MiB", "0000:04:00.0");
+    client(32, 0, 4, "0");
+    client(32, 1, 5, "12 MB");
+    client(32, 2, 6, "18446744073709551615 KiB");
+    sample();
+    if (!output.available || output.complete || output.omitted != 2 || output.clients.size() != 2 ||
+        output.clients[0].pid != 31 || output.clients[0].amount != 32.5 * 1048576 || output.clients[1].pid != 32 ||
+        output.clients[1].amount != 0)
+        return false;
+    client(32, 3, 1, "32 MiB");
+    sample();
+    if (output.clients.size() != 3 || output.clients[0].pid != 0 || output.clients[0].amount != 32 * 1048576 ||
+        output.clients[1].amount != 512 * 1024)
+        return false;
+    fs::remove_all(root / "31");
+    sample();
+    return output.clients.size() == 1 && output.clients[0].pid == 32 && output.clients[0].amount == 32 * 1048576;
+}
+
+bool checkResidentHistory() {
+    CpuCapture capture;
+    capture.observeGpuResident(1, 100ms, 100ms, 1000, 2s);
+    capture.observeGpuResident(1, 2100ms, 2100ms, 2000, 2s);
+    CpuSnapshot tray;
+    capture.snapshot().publishTo(tray, false, true);
+    capture.observeGpuResident(1, 4100ms, 3100ms, 3000, 2s);
+    capture.retainSources({});
+    const auto& h = capture.snapshot().hardware;
+    if (std::isfinite(h.latestGpuResident(1).value) || std::isfinite(h.valueAt(Metric::gpuResident, 3s, 1)) ||
+        std::isfinite(h.valueAt(Metric::vramUsed, 1s, 1)) || std::isfinite(h.valueAt(Metric::gpuResident, 1s, 0)))
+        return false;
+    capture.observeGpuResident(1, 6100ms, 5100ms, 4000, 2s);
+    capture.observeGpuResident(1, 8100ms, 7100ms, 0, 2s);
+    const auto window = summarizeHardware(h, Metric::gpuResident, 6100ms, 8100ms, 1);
+    return window.start == 4000 && window.end == 0 && window.covered == 2s &&
+           !std::isfinite(h.valueAt(Metric::gpuResident, 5s, 1)) && tray.hardware.latestGpuResident(1).value == 2000 &&
+           tray.hardware.valueAt(Metric::gpuResident, 1s, 1) == 1000;
+}
+
 bool checkCapture() {
     CpuCapture capture({"", "", {{"Other", true}, {"Intel", true, "slot", GpuMonitor::engines}}});
     HardwareReading sample;
@@ -132,6 +194,8 @@ int main() {
             fs::remove_all(root, ec);
         }
     } fixture{dir};
+    if (!checkClientMemory(fixture.root / "proc") || !checkResidentHistory())
+        return 1;
     pmus = fixture.root / "events";
     const auto pci = fixture.root / "pci";
     const auto card = pci / "0000:00:02.0";

@@ -10,7 +10,7 @@ namespace procglass {
 namespace {
 constexpr bool usesAdapter(Metric metric) {
     return (metric >= Metric::gpuBusy && metric <= Metric::vramTotal) || metric == Metric::gpuTemperature ||
-           isEngineMetric(metric);
+           isEngineMetric(metric) || metric == Metric::gpuResident;
 }
 Milliseconds bucketWidth(TimeRange range, int pixels) {
     return std::max(Milliseconds{1}, (range.end - range.begin) / std::clamp(pixels, 1, 2048));
@@ -451,11 +451,11 @@ bool HardwarePlot::SpanSeries::update(const IntervalRing<T>& input, PlotParts<T>
 }
 
 void HardwarePlot::prepare(const HardwareHistory& history, TimeRange range, int pixels, std::size_t gpuSlot,
-                           std::size_t ioSlot, std::uint32_t metrics, std::uint32_t peakMetrics, ChartCapture capture) {
+                           std::size_t ioSlot, std::uint64_t metrics, std::uint64_t peakMetrics, ChartCapture capture) {
     const auto aggregate = PlotParts{history.intervals(range.begin, range.end)};
     const auto requestedWidth = bucketWidth(range, pixels);
     for (unsigned m = 0; m < series_.size(); ++m) {
-        const auto bit = 1u << m;
+        const auto bit = 1ull << m;
         const auto metric = static_cast<Metric>(m);
         auto& series = series_[m];
         if (!(metrics & bit) || (usesAdapter(metric) && gpuSlot >= GpuPercentages::capacity)) {
@@ -523,8 +523,10 @@ void HardwarePlot::prepare(const HardwareHistory& history, TimeRange range, int 
             ioSlot);
         if (!found && series.ring)
             series = {};
-        if (isTemperature(metric)) {
-            const auto prior = history.latestTemperatureReading(metric, gpuSlot, ioSlot);
+        if (isTemperature(metric) || metric == Metric::gpuResident) {
+            const auto prior = metric == Metric::gpuResident
+                                   ? history.latestGpuResident(gpuSlot)
+                                   : history.latestTemperatureReading(metric, gpuSlot, ioSlot);
             // Hold the reading at the live edge without adding fabricated history or peaks.
             series.liveTail = std::isfinite(prior.value)
                                   ? std::optional<PlotSpan>{{prior.time, prior.until, prior.value}}
@@ -540,7 +542,7 @@ void HardwarePlot::refreshPinnedPeaks(const HardwareHistory& history, TimeRange 
     for (unsigned m = 0; m < series_.size(); ++m) {
         const auto metric = static_cast<Metric>(m);
         auto& series = series_[m];
-        if (!(peakMetrics_ & (1u << m)) || !series.ring || metric == Metric::ramTotal || metric == Metric::vramTotal)
+        if (!(peakMetrics_ & (1ull << m)) || !series.ring || metric == Metric::ramTotal || metric == Metric::vramTotal)
             continue;
         history.forMetric(
             metric, gpuSlot,

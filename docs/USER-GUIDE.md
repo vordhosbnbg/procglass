@@ -14,7 +14,7 @@ Window rendering stops when minimized or closed to the tray. On KWin 6.8.4 a ful
 
 The tray uses the same graph backgrounds and resource colors as the window. Each column advances in whole-pixel steps and shows the peak reading for its time interval. A one-pixel outline follows the tops and vertical steps between readings, with a muted fill below. A measured zero shows as a one-pixel baseline. Unavailable readings break the outline and leave a gap.
 
-CPU and GPU show utilization. [Intel integrated graphics](#intel-integrated-graphics-on-linux) can show the GPU clock instead. RAM and VRAM show the fraction of capacity used. Disk and Network combine both directions on a fixed logarithmic throughput scale.
+CPU and GPU show utilization. [Intel integrated graphics](#intel-integrated-graphics-on-linux) can show the GPU clock instead. RAM and VRAM show the fraction of capacity used. Intel GPU RAM shows the sum of visible client readings on a logarithmic scale. Disk and Network combine both directions on a fixed logarithmic throughput scale.
 
 Windows receives 32 × 32 icons in the notification area. Launching the executable again brings back the existing timeline. On Linux, ProcGlass supplies a 64 × 64 bitmap by default. To match another panel's physical slot, set `PROCGLASS_TRAY_PIXELS` to its physical width in pixels (16–128) before launching.
 
@@ -109,6 +109,10 @@ On Linux with the BPF helper available, ProcGlass requests process CPU, cgroup m
 On a supported i915 adapter the GPU graph and tray follow **Engine max**, the highest measured busy percentage among render/compute, copy, video and video enhancement. The engines can overlap. Hover or pin the chart to see separate readings. Drag over an interval to compare means, peaks and time spent in RC6 sleep. Graphics traffic measures aggregate requests at the memory controller in bytes per second. GPU power is average watts from the GPU energy counter. All use the hardware sampling interval.
 
 ProcGlass uses the performance events your account can already open. When engine access is unavailable the GPU chart shows **Clock** in MHz. The tray scales it to the hardware maximum. RC6 is the fraction of time asleep. Neither reading estimates engine utilization. Runtime-suspended devices skip clock and sleep reads. Missing or invalid observations leave gaps.
+
+With workload capture on, the memory row changes from VRAM to **GPU RAM**. **Client sum** adds the resident system-memory buffers reported by accessible DRM clients on that adapter. One client with multiple open descriptors counts once. Different clients may share buffers, and some processes are inaccessible. Use this chart to spot changes in client residency. It cannot tell you the number of unique physical bytes or a dedicated memory capacity.
+
+Client scans run every two seconds in fast modes and every four seconds with ordinary procfs capture. Hover for the process breakdown and observation time. Names need matching process lifetimes on both sides of the scan, so the first snapshots can contain unresolved clients. If a single client is shared across processes its bytes remain unattributed. Removing the memory chart or using `--no-workloads` stops these scans.
 
 The [Intel HD Graphics 4600 test](performance/intel-haswell.md#recorder-follow-up) required `CAP_PERFMON` for engines, graphics traffic and power. ProcGlass never requests elevation or changes kernel settings. Restart after permissions change. This path targets the single-GT integrated i915 adapter at `0000:00:02.0`. Other generations are unverified. Xe and detailed hardware profiling are unsupported.
 

@@ -291,8 +291,9 @@ void PlasmaTray::Item::updateSource(GraphRow source, const DeviceNames& devices)
                      (row.resource == Resource::disk && !primaryDisk)
                  ? row.slot
                  : primaryIoDevice};
+    scope.gpuBuffers = row.showsBuffers();
     std::string nextTitle = "ProcGlass · ";
-    nextTitle += resourceLabel(row.resource);
+    nextTitle += row.label();
     const auto appendDevice = [&](const std::string& name) { nextTitle += " · " + name; };
     if (usesGpuAdapter(row.resource) && row.slot < devices.gpus.size())
         appendDevice(devices.gpus[row.slot].label);
@@ -369,7 +370,7 @@ void PlasmaTray::refreshTooltips(const CpuHistory& cpu, const HardwareHistory& h
         const bool activity = item->row.showsActivity();
         const auto* title = activity   ? (item->row.monitor == GpuMonitor::clock ? "GPU clock" : "Busiest GPU engine")
                             : counters ? "GPU execution"
-                                       : resourceLabel(item->row.resource);
+                                       : item->row.label();
         std::snprintf(heading.data(), heading.size(), "%s %s", title, formatValue(reading.value, reading.unit).data());
         ContributorLines details{};
         // Per-process busy time is not a share of the device instruction rate.
@@ -399,6 +400,12 @@ void PlasmaTray::refreshTooltips(const CpuHistory& cpu, const HardwareHistory& h
                                   used ? "\n" : "");
                 }
             }
+        if (item->row.showsBuffers()) {
+            const auto used = std::strlen(details.data());
+            std::snprintf(details.data() + used, details.size() - used, "%s%s", used ? "\n" : "",
+                          workloads ? "Visible clients in system RAM · shared buffers may repeat"
+                                    : "Requires workload capture");
+        }
         item->tooltipChanged = heading != item->tooltipTitle || details != item->tooltipDetails;
         item->tooltipTitle = heading;
         item->tooltipDetails = details;

@@ -26,6 +26,10 @@ class CpuCapture {
     void observeReadyThreads(Milliseconds boot, Milliseconds awake, std::optional<unsigned> ready, Milliseconds period);
     void observeTemperatures(Milliseconds boot, Milliseconds awake, Temperatures readings,
                              const TrackingSources& sources, Milliseconds period, bool disksDue = true);
+    void observeGpuResident(std::size_t slot, Milliseconds boot, Milliseconds awake, float bytes, Milliseconds period) {
+        if (slot < gpuMemory_.size())
+            snapshot_.hardware.observeGpuResident(slot, bytes, gpuMemory_[slot].advance(boot, awake, period));
+    }
     void observeDiskTemperature(std::size_t slot, Milliseconds boot, Milliseconds awake, float value,
                                 Milliseconds period);
     void observeGpuCounters(std::size_t slot, std::span<const GpuCounterInterval> intervals) {
@@ -48,8 +52,9 @@ class CpuCapture {
     HardwareReading previousHardware_;
     struct GaugeClock {
         Milliseconds lastBoot{-1}, lastAwake{}, lastPeriod{};
-        TemperatureTiming advance(Milliseconds boot, Milliseconds awake, Milliseconds period);
+        GaugeTiming advance(Milliseconds boot, Milliseconds awake, Milliseconds period);
     } fastThermals_, readyClock_;
+    std::array<GaugeClock, GpuPercentages::capacity> gpuMemory_;
     std::array<GaugeClock, DeviceNames::maxIoDevices> diskThermals_;
     std::optional<unsigned> lastReady_;
     SamplingInterval previousInterval_;

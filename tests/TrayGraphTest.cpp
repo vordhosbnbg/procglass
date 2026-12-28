@@ -252,6 +252,13 @@ bool integratedGpu() {
     history.observeActivity(1, 0s, 1s, first, last);
     TrayGraph mhz(32, Resource::gpu), busy(32, Resource::gpu);
     CpuHistory cpu(1);
+    const auto memory = graphs.rows[3];
+    history.observeGpuResident(1, 1048576, {100ms, 4100ms, false});
+    TrayGraph buffers(32, Resource::vram);
+    const auto sum = latestReading(cpu, history, memory, 1s);
+    if (!memory.showsBuffers() || !buffers.advance(history, memory, 1s) || sum.value != 1048576 ||
+        sum.unit != Unit::bytes || std::isfinite(latestReading(cpu, history, memory, 4100ms).value))
+        return false;
     const auto reading = latestReading(cpu, history, clock, 1s);
     unsigned fields{};
     std::string label;

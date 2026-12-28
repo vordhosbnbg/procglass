@@ -12,7 +12,7 @@ inline constexpr Milliseconds clientAgeLimit(Resource resource, const DeviceWork
 inline DeviceWorkObservation clientObservation(const WorkloadHistory& history, ContributorScope scope,
                                                Milliseconds time, bool live = false) {
     auto result = history.deviceObservation(scope.resource, scope.device, time);
-    if (history.hasWindowsProcesses() && result.reading) {
+    if ((history.hasWindowsProcesses() || scope.gpuBuffers) && result.reading) {
         const auto& frame = *result.reading;
         if (frame.interval && !live) {
             if (time >= frame.end)

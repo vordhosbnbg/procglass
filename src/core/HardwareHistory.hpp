@@ -47,6 +47,7 @@ enum class Metric : unsigned {
     gpuSleep,
     gpuTraffic,
     gpuPower,
+    gpuResident,
     count
 };
 constexpr bool isTemperature(Metric metric) {
@@ -217,11 +218,11 @@ struct GaugeInterval {
         return last;
     }
 };
-struct TemperatureReading {
+struct GaugeReading {
     Milliseconds time{}, until{};
     float value{static_cast<float>(noReading)};
 };
-struct TemperatureTiming {
+struct GaugeTiming {
     Milliseconds time, until;
     bool continuous;
 };
@@ -353,6 +354,7 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
         destination.busy_ = busy_;
         destination.activity_ = activity_;
         destination.vram_ = vram_;
+        destination.resident_ = resident_;
         destination.counterSlot_ = counterSlot_;
         destination.activeCounterSlot_ = activeCounterSlot_;
         destination.counters_ = counters_;
@@ -361,27 +363,37 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
         diskSlot_ = disk;
         networkSlot_ = network;
     }
-    void observeTemperatures(const Temperatures& readings, TemperatureTiming fast,
-                             std::optional<TemperatureTiming> disk) {
-        appendTemperature(0, readings.cpu, fast, capacity_);
+    void observeGpuResident(std::size_t slot, float bytes, GaugeTiming timing) {
+        if (slot < resident_.size())
+            appendGauge(resident_[slot], bytes, timing, 151);
+    }
+    void invalidateGpuResident(std::size_t slot) {
+        if (slot < resident_.size())
+            resident_[slot].latest = {};
+    }
+    [[nodiscard]] GaugeReading latestGpuResident(std::size_t slot) const {
+        return slot < resident_.size() ? resident_[slot].latest : GaugeReading{};
+    }
+    void observeTemperatures(const Temperatures& readings, GaugeTiming fast, std::optional<GaugeTiming> disk) {
+        appendGauge(temperatures_[0], readings.cpu, fast, capacity_);
         for (std::size_t i = 0; i < readings.gpus.size(); ++i)
-            appendTemperature(1 + i, readings.gpus[i], fast, capacity_);
+            appendGauge(temperatures_[1 + i], readings.gpus[i], fast, capacity_);
         if (disk)
             for (std::size_t i = 0; i < readings.disks.size(); ++i)
                 observeDiskTemperature(i, readings.disks[i], *disk);
     }
-    void observeDiskTemperature(std::size_t slot, float value, TemperatureTiming timing) {
+    void observeDiskTemperature(std::size_t slot, float value, GaugeTiming timing) {
         if (slot < DeviceNames::maxIoDevices)
-            appendTemperature(1 + GpuPercentages::capacity + slot, value, timing, 301);
+            appendGauge(temperatures_[1 + GpuPercentages::capacity + slot], value, timing, 301);
     }
     void invalidateTemperature(Metric metric, std::size_t slot) {
         if (const auto index = temperatureSlot(metric, slot, slot))
             temperatures_[*index].latest = {};
     }
-    [[nodiscard]] TemperatureReading latestTemperatureReading(Metric metric, std::size_t slot,
-                                                              std::size_t ioSlot = primaryIoDevice) const {
+    [[nodiscard]] GaugeReading latestTemperatureReading(Metric metric, std::size_t slot,
+                                                        std::size_t ioSlot = primaryIoDevice) const {
         const auto index = temperatureSlot(metric, slot, ioSlot);
-        return index ? temperatures_[*index].latest : TemperatureReading{};
+        return index ? temperatures_[*index].latest : GaugeReading{};
     }
     [[nodiscard]] double latestTemperature(Metric metric, std::size_t slot,
                                            std::size_t ioSlot = primaryIoDevice) const {
@@ -411,6 +423,9 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
         visitDeviceRings([&](auto& ring) { ring.discardBefore(cutoff); });
         if (ready_)
             ready_->discardBefore(cutoff);
+        for (auto& track : resident_)
+            if (track.history)
+                track.history->discardBefore(cutoff);
         for (auto& track : temperatures_)
             if (track.history)
                 track.history->discardBefore(cutoff);
@@ -441,6 +456,11 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
         if (isGpuCounter(metric)) {
             if (slot == counterSlot_ && counters_)
                 visit(*counters_);
+            return;
+        }
+        if (metric == Metric::gpuResident) {
+            if (slot < resident_.size() && resident_[slot].history)
+                visit(*resident_[slot].history);
             return;
         }
         if (metric == Metric::vramUsed || metric == Metric::vramTotal) {
@@ -487,11 +507,14 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
             return 1 + GpuPercentages::capacity + slot;
         return std::nullopt;
     }
-    void appendTemperature(std::size_t slot, float value, TemperatureTiming timing, std::size_t capacity) {
-        auto& track = temperatures_[slot];
+    struct GaugeTrack {
+        std::optional<IntervalRing<GaugeInterval>> history;
+        GaugeReading latest;
+    };
+    static void appendGauge(GaugeTrack& track, float value, GaugeTiming timing, std::size_t capacity) {
         if (!std::isfinite(value) && !std::isfinite(track.latest.value))
             return;
-        const auto prior = std::exchange(track.latest, TemperatureReading{timing.time, timing.until, value});
+        const auto prior = std::exchange(track.latest, GaugeReading{timing.time, timing.until, value});
         if (!std::isfinite(prior.value) || timing.time <= prior.time ||
             timing.time - prior.time >= std::chrono::minutes(5))
             return;
@@ -502,10 +525,6 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
         (void)track.history->append(
             {prior.time, pair ? timing.time : prior.time + Milliseconds{1}, prior.value, pair ? value : prior.value});
     }
-    struct TemperatureTrack {
-        std::optional<IntervalRing<GaugeInterval>> history;
-        TemperatureReading latest;
-    };
     template <class Visit> void visitDeviceRings(Visit visit) {
         if (counters_)
             visit(*counters_);
@@ -531,7 +550,8 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
     std::array<std::optional<IntervalRing<GaugeInterval>>, GpuPercentages::capacity> busy_;
     std::array<std::optional<IntervalRing<VramInterval>>, GpuPercentages::capacity> vram_;
     std::optional<IntervalRing<GaugeInterval>> ready_;
-    std::array<TemperatureTrack, 1 + GpuPercentages::capacity + DeviceNames::maxIoDevices> temperatures_;
+    std::array<GaugeTrack, GpuPercentages::capacity> resident_;
+    std::array<GaugeTrack, 1 + GpuPercentages::capacity + DeviceNames::maxIoDevices> temperatures_;
 };
 
 } // namespace procglass

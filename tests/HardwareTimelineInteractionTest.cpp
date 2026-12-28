@@ -1112,12 +1112,13 @@ bool gpuInspectionWindows() {
     if (!history.append(HardwareInterval{500ms, 1500ms, {}}))
         return false;
     IntervalInspector inspector;
-    const auto show = [&](TimeRange selection, unsigned slot = 0) {
+    const auto show = [&](TimeRange selection, unsigned slot = 0, bool buffers = false) {
         ImGui::NewFrame();
         ImGui::SetNextWindowSize({714, 420});
         ImGui::Begin("GPU interval fixture");
         ImGui::LogToBuffer();
-        inspector.draw(history, selection, 1500ms, Resource::gpu, slot);
+        inspector.draw(history, selection, 1500ms, buffers ? Resource::vram : Resource::gpu, slot, primaryIoDevice,
+                       buffers);
         std::string result{ImGui::GetCurrentContext()->LogBuffer.c_str()};
         ImGui::LogFinish();
         ImGui::End();
@@ -1145,6 +1146,14 @@ bool gpuInspectionWindows() {
     intel.watts = 1.5;
     intel.bytesPerSecond = 1073741824;
     history.observeActivity(1, 900ms, 1s, intel, intel);
+    history.observeGpuResident(1, 1048576, {900ms, 4900ms, false});
+    const auto live = show(point, 1, true);
+    history.observeGpuResident(1, 2097152, {1100ms, 5100ms, true});
+    const auto ram = show(range, 1, true);
+    if (!live.contains("1.0 MiB") || !live.contains("Observed at 0.900 s") || !ram.contains("Peak client sum") ||
+        !ram.contains("2.0 MiB") || !ram.contains("0.200 s observed") || ram.contains("VRAM") ||
+        ram.contains("Capacity"))
+        return false;
     const auto intelPin = show(point, 1);
     const auto intelRange = show(range, 1);
     if (!intelPin.contains("Video") || !intelPin.contains("600 MHz") || !intelPin.contains("1.50 W") ||

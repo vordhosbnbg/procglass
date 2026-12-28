@@ -60,8 +60,8 @@ enum class ChartCapture { visible, following, pinned };
 class HardwarePlot {
   public:
     void prepare(const HardwareHistory& history, TimeRange range, int pixels, std::size_t gpuSlot = 0,
-                 std::size_t ioSlot = primaryIoDevice, std::uint32_t metrics = UINT32_MAX,
-                 std::uint32_t peakMetrics = 0, ChartCapture capture = ChartCapture::visible);
+                 std::size_t ioSlot = primaryIoDevice, std::uint64_t metrics = UINT64_MAX,
+                 std::uint64_t peakMetrics = 0, ChartCapture capture = ChartCapture::visible);
     void refreshPinnedPeaks(const HardwareHistory& history, TimeRange range, std::size_t gpuSlot, std::size_t ioSlot);
     [[nodiscard]] const ChartPeaks& recordedPeaks(Metric metric) const {
         return series_[static_cast<unsigned>(metric)].peaks.labels();
@@ -112,6 +112,6 @@ class HardwarePlot {
         std::optional<PlotSpan> liveTail;
     };
     std::array<Series, static_cast<unsigned>(Metric::count)> series_;
-    std::uint32_t metrics_{}, peakMetrics_{};
+    std::uint64_t metrics_{}, peakMetrics_{};
 };
 } // namespace procglass

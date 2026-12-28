@@ -1,5 +1,6 @@
 #include "collect/linux/GpuSampler.hpp"
 #include "collect/linux/IntelGpu.hpp"
+#include "collect/linux/IntelMemory.hpp"
 #include "collect/linux/NvmlLibrary.hpp"
 #include "collect/linux/ProcFiles.hpp"
 #include "collect/linux/ThermalSampler.hpp"
@@ -255,6 +256,14 @@ void GpuSampler::readClientMemory(const TrackingSources& sources, GpuMemorySnaps
         if (!sources.vram[i])
             continue;
         const auto begin = bootTime();
+        if (device.intel) {
+            if (!intelMemory_)
+                intelMemory_ = std::make_unique<IntelMemory>();
+            if (faccessat(device.directory.fd, "class", F_OK, 0) == 0)
+                intelMemory_->sample(device.bus, out);
+            out.time = begin + (bootTime() - begin) / 2;
+            continue;
+        }
         if (!clientDevice(device)) {
             out.time = begin;
             continue;

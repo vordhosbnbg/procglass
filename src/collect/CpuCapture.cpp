@@ -67,6 +67,9 @@ void CpuCapture::retainSources(const TrackingSources& sources, HardwareReading* 
     for (std::size_t slot = 0; slot < sources.gpuBusy.size(); ++slot)
         if (!sources.gpuBusy[slot])
             snapshot_.hardware.invalidateTemperature(Metric::gpuTemperature, slot);
+    for (std::size_t slot = 0; slot < sources.vram.size(); ++slot)
+        if (!sources.vram[slot])
+            snapshot_.hardware.invalidateGpuResident(slot);
     for (std::size_t slot = 0; slot < sources.disks.size(); ++slot)
         if (!sources.disks[slot])
             snapshot_.hardware.invalidateTemperature(Metric::diskTemperature, slot);
@@ -77,7 +80,7 @@ void CpuCapture::retainSources(const TrackingSources& sources, HardwareReading* 
     if (inFlight)
         inFlight->retainSources(sources, defaultDisk_, defaultInterface_);
 }
-TemperatureTiming CpuCapture::GaugeClock::advance(Milliseconds boot, Milliseconds awake, Milliseconds period) {
+GaugeTiming CpuCapture::GaugeClock::advance(Milliseconds boot, Milliseconds awake, Milliseconds period) {
     const auto elapsed = boot - lastBoot;
     const bool continuous = lastBoot >= 0ms && elapsed > 0ms && elapsed <= 2 * std::max(period, lastPeriod) &&
                             std::abs((elapsed - (awake - lastAwake)).count()) <= 2;

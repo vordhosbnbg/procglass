@@ -197,10 +197,15 @@ bool GraphEditor::draw(DesktopPreferences& preferences, const DeviceNames& devic
             ImGui::TextDisabled("GPU and VRAM counters unavailable");
         } else {
             for (auto resource : {Resource::gpu, Resource::vram}) {
-                ImGui::SeparatorText(resourceLabel(resource));
+                const bool buffers =
+                    resource == Resource::vram && std::ranges::any_of(devices.gpus, [](const auto& gpu) {
+                        return gpu.monitor != GpuMonitor::standard;
+                    });
+                ImGui::SeparatorText(buffers ? "GPU memory" : resourceLabel(resource));
                 choice(resource, {}, "GPU adapter selector", "");
                 for (const auto& device : devices.gpus)
-                    choice(resource, device.id, device.label.c_str(), "");
+                    choice(resource, device.id, device.label.c_str(),
+                           buffers ? (device.monitor == GpuMonitor::standard ? "VRAM" : "System RAM") : "");
             }
         }
         for (auto resource : {Resource::disk, Resource::network}) {
@@ -270,7 +275,7 @@ bool GraphEditor::draw(DesktopPreferences& preferences, const DeviceNames& devic
         ImGui::SetCursorScreenPos({origin.x + width - size, y});
         if (iconButton("Remove graph", {size, size}, false, drawMinus))
             remove = i;
-        ImGui::SetItemTooltip("Remove %s graph", resourceLabel(rows[i].resource));
+        ImGui::SetItemTooltip("Remove %s graph", rows[i].label());
         ImGui::PopID();
         if (i == raised)
             draw->ChannelsSetCurrent(0);

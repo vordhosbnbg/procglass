@@ -5,6 +5,7 @@
 #include <memory>
 
 namespace procglass {
+class IntelMemory;
 class GpuSampler {
   public:
     explicit GpuSampler(std::vector<GpuAdapter>& adapters,
@@ -24,6 +25,7 @@ class GpuSampler {
     [[nodiscard]] float readTemperature(Device& device);
     bool clientDevice(Device& device);
     std::unique_ptr<Nvidia> nvidia_;
+    std::unique_ptr<IntelMemory> intelMemory_;
     std::vector<Device> devices_;
 };
 } // namespace procglass

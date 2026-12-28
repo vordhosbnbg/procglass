@@ -39,6 +39,9 @@ constexpr std::array<Row, 6> rows{
 const Row& rowFor(GraphRow graph, std::size_t counterSlot) {
     static constexpr Row engines{"GPU", "Engine max", "", Metric::gpuBusy, absent, absent, absent, Unit::percent};
     static constexpr Row clock{"GPU", "Clock", "", Metric::gpuClock, absent, absent, absent, Unit::megahertz};
+    static constexpr Row buffers{"GPU RAM", "Client sum", "", Metric::gpuResident, absent, absent, absent, Unit::bytes};
+    if (graph.showsBuffers())
+        return buffers;
     if (graph.showsActivity())
         return graph.monitor == GpuMonitor::clock ? clock : engines;
     static constexpr Row counters{"GPU",
@@ -64,7 +67,12 @@ Unit legendUnit(GraphRow graph, const Row& row, unsigned index) {
     return index == 3 ? Unit::celsius : index == 2 ? Unit::percent : row.unit;
 }
 
-double axisLimit(const HardwarePlot& plot, const Row& row, GraphRow graph) {
+double axisLimit(const HardwarePlot& plot, const Row& row, GraphRow graph, const HardwareHistory& history, bool live) {
+    if (graph.showsBuffers()) {
+        const auto limit =
+            std::fmax(plot.peak(row.first), live ? history.latestGpuResident(graph.slot).value : noReading);
+        return std::isfinite(limit) ? std::exp2(std::ceil(std::log2(std::max(1., limit)))) : noReading;
+    }
     if (row.first == Metric::gpuClock)
         return std::fmax(std::max(graph.maxClockMHz, 1u), plot.peak(row.first));
     if (row.unit == Unit::percent)
@@ -124,6 +132,12 @@ std::array<double, 4> rowReadings(const HardwareHistory& history, const Hardware
     const auto value = [&](Metric metric) {
         if (metric == absent)
             return noReading;
+        if (metric == Metric::gpuResident) {
+            const auto prior = history.latestGpuResident(graph.slot);
+            if (time >= prior.time && time < prior.until)
+                return static_cast<double>(prior.value);
+            return history.valueAt(metric, time, graph.slot);
+        }
         if (metric == Metric::gpuBusy && history.timedBusy(graph.slot))
             return live ? history.liveBusy(graph.slot, time) : history.valueAt(metric, time, graph.slot);
         if (isGpuCounter(metric))
@@ -137,20 +151,20 @@ std::array<double, 4> rowReadings(const HardwareHistory& history, const Hardware
     };
     return {value(row.first), value(row.second), value(row.stall), value(row.temperature)};
 }
-std::uint32_t metricMask(const Row& row) {
-    std::uint32_t mask = 1u << static_cast<unsigned>(row.first);
+std::uint64_t metricMask(const Row& row) {
+    std::uint64_t mask = 1ull << static_cast<unsigned>(row.first);
     for (auto m : {row.second, row.stall, row.temperature})
         if (m != absent)
-            mask |= 1u << static_cast<unsigned>(m);
+            mask |= 1ull << static_cast<unsigned>(m);
     if (row.first == Metric::usedRam)
-        mask |= 1u << static_cast<unsigned>(Metric::ramTotal);
+        mask |= 1ull << static_cast<unsigned>(Metric::ramTotal);
     return mask;
 }
 PeakLabelCounts peakCounts(const DesktopPreferences& preferences) {
     return {static_cast<unsigned>(preferences.peakLabels), static_cast<unsigned>(preferences.temperaturePeakLabels)};
 }
-std::uint32_t peakMetricMask(const Row& row, PeakLabelCounts counts) {
-    const auto thermal = row.temperature == absent ? 0u : (1u << static_cast<unsigned>(row.temperature));
+std::uint64_t peakMetricMask(const Row& row, PeakLabelCounts counts) {
+    const auto thermal = row.temperature == absent ? 0u : (1ull << static_cast<unsigned>(row.temperature));
     const auto chart = counts.chart ? metricMask(row) & ~thermal : 0u;
     return chart | (counts.temperature ? thermal : 0u);
 }
@@ -199,12 +213,12 @@ bool hasChartReading(Resource resource, const std::array<double, 4>& readings) {
 ContributorScope contributorScope(GraphRow graph, const DeviceNames& devices, std::size_t counterSlot) {
     const bool namedDisk = graph.resource == Resource::disk &&
                            (graph.slot >= devices.disks.size() || devices.disks[graph.slot].name != devices.disk);
-    return {graph.resource,
-            {},
-            {},
-            (usesGpuAdapter(graph.resource) || namedDisk || graph.resource == Resource::network) ? graph.slot
-                                                                                                 : primaryIoDevice,
-            graph.resource == Resource::gpu && rowFor(graph, counterSlot).first == Metric::gpuExecution};
+    return {.resource = graph.resource,
+            .device = (usesGpuAdapter(graph.resource) || namedDisk || graph.resource == Resource::network)
+                          ? graph.slot
+                          : primaryIoDevice,
+            .gpuCounters = graph.resource == Resource::gpu && rowFor(graph, counterSlot).first == Metric::gpuExecution,
+            .gpuBuffers = graph.showsBuffers()};
 }
 const char* unavailableAttribution(Resource resource) {
     return resource == Resource::network ? "Per-interface process traffic unavailable" : nullptr;
@@ -271,7 +285,8 @@ void HardwareTimeline::paintPlot(ImDrawList& draw, unsigned i, const PlotRow& pa
     const bool cpu = row.first == Metric::cpu;
     if (!cpu || stackOpacity < 1)
         paintSeries(draw, painter, i * 4, plot, range, row.first, limit, {plotX, plotTop}, plotWidth,
-                    plotEnd - band - plotTop, series.primary, true, cpu ? 1 - stackOpacity : 1);
+                    plotEnd - band - plotTop, series.primary, true, cpu ? 1 - stackOpacity : 1, false,
+                    pane.graph.showsBuffers() && view_.following());
     if (cpu && stackOpacity > 0 && stacks)
         drawCpuStack(draw, painter, stackPlot_, *stacks, range, {plotX, plotTop}, {plotWidth, plotEnd - band - plotTop},
                      colors, stackOpacity);
@@ -570,7 +585,7 @@ bool HardwareTimeline::drawMotion(const HardwareHistory& history, Milliseconds c
             plot.prepare(history, range, motion_.pixels, pane.graph.slot, ioSlot(pane.graph), metricMask(row),
                          peakMetricMask(row, peakCounts(settings_.preferences)),
                          view_.following() ? ChartCapture::following : ChartCapture::pinned);
-            const auto axis = axisLimit(plot, row, pane.graph);
+            const auto axis = axisLimit(plot, row, pane.graph, history, view_.following());
             const auto readings =
                 rowReadings(history, sample, time, pane.graph, row, view_.following() && !hover && !selection);
             if (!same(axis, pane.axis) || !std::ranges::equal(pane.readings, readings, same)) {
@@ -961,7 +976,7 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
             graphsEdited_ = true;
             layoutChanged_ = true;
         }
-        ImGui::SetItemTooltip("%s %s graph in the system tray", enabled ? "Hide" : "Show", resourceLabel(row.resource));
+        ImGui::SetItemTooltip("%s %s graph in the system tray", enabled ? "Hide" : "Show", row.label());
         ImGui::PopID();
         if (i == raised)
             list->ChannelsSetCurrent(0);
@@ -1126,7 +1141,7 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
             const auto slot = visible[i].slot;
             const auto& series = colors.series(visible[i].resource);
             auto& plot = plots_[i];
-            const auto limit = axisLimit(plot, row, visible[i]);
+            const auto limit = axisLimit(plot, row, visible[i], history, view_.following());
             const auto* source = sourceAt(i);
             const auto readings =
                 rowReadings(history, sample, time, visible[i], row, view_.following() && !hovered && !selected);
@@ -1264,7 +1279,8 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
         else if ((point ? selected->end < oldest : selected->end <= oldest) && oldest > 0ms)
             ImGui::TextUnformatted("Selection outside retained history");
         else if (!workloads || usesGpuAdapter(visible[focusIndex_].resource)) {
-            inspector_.draw(history, *selected, captured, focus_, visible[focusIndex_].slot, ioSlotAt(focusIndex_));
+            inspector_.draw(history, *selected, captured, focus_, visible[focusIndex_].slot, ioSlotAt(focusIndex_),
+                            visible[focusIndex_].showsBuffers());
             const auto scope = contributorScope(visible[focusIndex_], devices, counterSlot_);
             if (workloads && !visible[focusIndex_].showsActivity() &&
                 workloads->hasClientObservations(scope.resource, scope.device)) {

@@ -125,6 +125,21 @@ bool TrayGraph::advance(const HardwareHistory& history, GraphRow row, Millisecon
         {Metric::gpuBusy, Metric::count},
         {Metric::vramUsed, Metric::vramTotal},
     }};
+    if (row.showsBuffers()) {
+        // No dedicated capacity. Keep a fixed logarithmic scale across scrolling
+        // columns and include the latest observed gauge only until it expires.
+        const auto latest = history.latestGpuResident(row.slot);
+        return advanceColumns(end, [&](Milliseconds begin, Milliseconds finish) {
+            double maximum =
+                std::isfinite(latest.value) && latest.time < finish && latest.until > begin ? latest.value : -1.;
+            history.forMetric(Metric::gpuResident, row.slot, [&](const auto& ring) {
+                for (const auto part : ring.intervals(begin, finish))
+                    for (const auto& sample : part)
+                        maximum = std::max(maximum, sample.value(Metric::gpuResident, row.slot));
+            });
+            return maximum < 0 ? -1. : std::log2(1 + maximum / 1048576.) / 16.;
+        });
+    }
     const bool execution = row.resource == Resource::gpu && history.usingGpuCounters(row.slot);
     const bool timed = row.resource == Resource::gpu && !execution && history.timedBusy(row.slot);
     if (execution != execution_ || timed != timedBusy_) {

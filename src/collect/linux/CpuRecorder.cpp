@@ -459,6 +459,7 @@ struct CpuRecorder::WorkloadSampler {
     std::array<std::size_t, GpuPercentages::capacity> consumedUsage{};
     std::vector<GpuClientAmount> usageClients;
     bool pendingUsage{}, pendingMemory{};
+    std::array<Milliseconds, GpuPercentages::capacity> memoryPeriods{};
 
     void readDeviceClients(HardwareSampler& sampler, const TrackingSources& sources, bool gpuUsage, bool gpuMemory) {
         if (gpuUsage) {
@@ -470,6 +471,42 @@ struct CpuRecorder::WorkloadSampler {
             sampler.readGpuClientMemory(sources, memories);
             pendingMemory = true;
         }
+    }
+
+    struct BufferSample {
+        std::size_t slot;
+        Milliseconds boot, awake;
+        float bytes;
+    };
+    std::optional<BufferSample> readBuffers(HardwareSampler& sampler, const TrackingSources& sources,
+                                            Milliseconds bootOrigin, Milliseconds awakeOrigin, Milliseconds period) {
+        const auto& gpus = sampler.devices().gpus;
+        for (std::size_t i = 0; i < gpus.size(); ++i) {
+            if (!sources.vram[i] || gpus[i].monitor == GpuMonitor::standard)
+                continue;
+            // Only the integrated i915 adapter has a system-memory chart.
+            // Its timestamp is the midpoint of the fdinfo scan, independent
+            // of when a process label or the next hardware sample arrives.
+            const auto before = clockTime(CLOCK_MONOTONIC) - awakeOrigin;
+            const auto start = clockTime(CLOCK_BOOTTIME) - bootOrigin;
+            readDeviceClients(sampler, sources, false, true);
+            const auto finish = clockTime(CLOCK_BOOTTIME) - bootOrigin;
+            const auto after = clockTime(CLOCK_MONOTONIC) - awakeOrigin;
+            auto& memory = memories[i];
+            memoryPeriods[i] = period;
+            if (std::chrono::abs((after - before) - (finish - start)) > 2ms) {
+                memory.available = false;
+                memory.clients.clear();
+            }
+            const auto time = std::chrono::ceil<Milliseconds>(*memory.time - bootOrigin);
+            const auto offset = ((before - start) + (after - finish)) / 2;
+            double sum = 0;
+            for (const auto& client : memory.clients)
+                sum += client.amount;
+            return BufferSample{i, time, time + offset,
+                                memory.available ? static_cast<float>(sum) : GpuActivity::missing};
+        }
+        return {};
     }
 
     void publishDeviceClients(Milliseconds origin, bool flushUsage = false, bool flushMemory = false) {
@@ -514,7 +551,7 @@ struct CpuRecorder::WorkloadSampler {
                     continue;
                 }
                 capture.observeClients(Resource::vram, i, time, snapshot.clients, snapshot.available, snapshot.complete,
-                                       snapshot.omitted);
+                                       snapshot.omitted, memoryPeriods[i]);
                 snapshot.time.reset();
             }
         }
@@ -733,8 +770,12 @@ void CpuRecorder::applyLayout(TrackingSources* inFlight) {
         inFlight->intersect(retained);
     if (activeTracking_.gpuBusy != next.gpuBusy)
         countersChanged_ = true;
-    if (workloads_)
+    if (workloads_) {
+        for (std::size_t i = 0; i < workloads_->memories.size(); ++i)
+            if (!retained.vram[i])
+                workloads_->memories[i].time.reset();
         workloads_->trackTransfers = next.disks.any() || next.interfaces.any();
+    }
     activeTracking_ = next;
 }
 
@@ -841,6 +882,11 @@ void CpuRecorder::collect() {
         if (due.services)
             services = workloads_->readServices(sampler_, sources, due.hardware ? &hardware : nullptr, *due.services,
                                                 workloads_->activeServicePeriod());
+        // Read fdinfo before the coincident process scan so even four-second
+        // procfs capture can resolve clients against two process lifetimes.
+        const auto buffers =
+            due.gpuMemory ? workloads_->readBuffers(sampler_, sources, bootOrigin, awakeOrigin, schedule.memoryPeriod())
+                          : std::nullopt;
         std::optional<AttributionInput> work;
         Milliseconds workBoot{}, workAwake{};
         Microseconds desktopRead{};
@@ -851,8 +897,10 @@ void CpuRecorder::collect() {
             workBoot = boot;
             workAwake = awake;
         } else if (scan || snapshot) {
-            const auto processStartBoot = services && !snapshot ? clockTime(CLOCK_BOOTTIME) - bootOrigin : boot;
-            const auto processStartAwake = services && !snapshot ? clockTime(CLOCK_MONOTONIC) - awakeOrigin : awake;
+            const auto processStartBoot =
+                (services || buffers) && !snapshot ? clockTime(CLOCK_BOOTTIME) - bootOrigin : boot;
+            const auto processStartAwake =
+                (services || buffers) && !snapshot ? clockTime(CLOCK_MONOTONIC) - awakeOrigin : awake;
             const auto readStart = traceWork ? clockTime<Microseconds>(CLOCK_MONOTONIC) : Microseconds{};
             work = workloads_->read(snapshot, elapsed, bootOrigin);
             if (snapshot && (snapshot->request.fields & collector::deviceIo))
@@ -870,10 +918,13 @@ void CpuRecorder::collect() {
                 workAwake = (processStartAwake + clockTime(CLOCK_MONOTONIC) - awakeOrigin) / 2;
             }
         }
-        if (due.gpuUsage || due.gpuMemory)
-            workloads_->readDeviceClients(sampler_, sources, due.gpuUsage.has_value(), due.gpuMemory.has_value());
+        if (due.gpuUsage || (due.gpuMemory && !buffers))
+            workloads_->readDeviceClients(sampler_, sources, due.gpuUsage.has_value(), due.gpuMemory && !buffers);
         auto retained = sources;
         applyLayout(&retained);
+        if (buffers && retained.vram[buffers->slot])
+            capture_.observeGpuResident(buffers->slot, buffers->boot, buffers->awake, buffers->bytes,
+                                        schedule.memoryPeriod());
         if (work) {
             continuousWorkSources_.intersect(retained);
             work->continuous = &continuousWorkSources_;

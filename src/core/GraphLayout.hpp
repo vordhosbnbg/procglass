@@ -32,6 +32,12 @@ struct GraphRow {
         monitor = adapter.monitor;
         maxClockMHz = adapter.maxClockMHz;
     }
+    [[nodiscard]] bool showsBuffers() const {
+        return resource == Resource::vram && monitor != GpuMonitor::standard;
+    }
+    [[nodiscard]] const char* label() const {
+        return showsBuffers() ? "GPU RAM" : resourceLabel(resource);
+    }
     [[nodiscard]] bool showsActivity() const {
         return resource == Resource::gpu && monitor != GpuMonitor::standard;
     }

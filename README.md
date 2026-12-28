@@ -32,7 +32,7 @@ cmake --build --preset linux-clang-release
 ./build/linux-clang-release/procglass --tray-replay
 ```
 
-Open the timeline from the tray if ProcGlass starts there. Launch without `--tray-replay` to monitor your system. Linux x86-64 builds include [100 ms NVIDIA counters](docs/USER-GUIDE.md#nvidia-performance-counters) for compatible Ampere GPUs with profiling permission.
+Open the timeline from the tray if ProcGlass starts there. Launch without `--tray-replay` to monitor your system. [Integrated Intel graphics on Linux](docs/USER-GUIDE.md#intel-integrated-graphics-on-linux) can report the GPU clock, sleep residency and client buffers, plus engine activity, graphics traffic and power with performance access. Linux x86-64 builds include [100 ms NVIDIA counters](docs/USER-GUIDE.md#nvidia-performance-counters) for compatible Ampere GPUs with profiling permission.
 
 The Arch x86-64 package bundles the app and its socket-activated BPF helper. ProcGlass uses the helper for 100 ms workload capture on supported kernels and falls back to four-second procfs scans when it’s unavailable. [Build the Arch package](docs/PACKAGING.md#build-the-arch-package-locally)
 
