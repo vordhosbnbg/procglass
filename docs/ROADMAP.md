@@ -114,6 +114,8 @@ A diagnostic build logging the same recorder inputs confirmed both displayed max
 
 **2026-12-28 · Intel recorder, 0.18.47** The [HD 4600 recorder check](performance/intel-haswell.md#recorder-follow-up) captured actual frequency and RC6 without extra permission. With process-local `CAP_PERFMON`, the same i915 recorder measured four engines, GT requests and GPU power over 130 hardware intervals. One invalid enhancement interval left a gap. [History ownership](architecture/0001-history-and-presentation.md) covers separate rates and gauge endpoints. Linux Clang Debug and Release passed 35/35 each, including unsupported drivers, partial events, multiplexing, resets, tracking breaks and reader isolation. Presentation and client memory follow separately. Native suspend, other Intel generations and Windows remain unverified.
 
+**2026-12-28 · Intel presentation, 0.18.48** The [Intel GPU chart](USER-GUIDE.md#intel-integrated-graphics-on-linux) follows the busiest observed engine or the actual clock when no engine counters opened. Hover, pins, interval comparisons and the tray expose the available metrics with their own units. Linux Clang Debug and Release passed 35/35, including mixed adapter selection, tray scaling, independent gaps and interval labels. Debug on a virtual KWin Wayland output with Intel HasVK displayed frequency and RC6 as the desktop user and the engine chart, clock, GT traffic and power with temporary process-local performance access. Physical display, native Windows and other GPUs were not retested.
+
 ### R-013 · Follow application events through a scene load or build
 
 **Depends on** R-011, R-012. **Area** Instrumentation and UX.

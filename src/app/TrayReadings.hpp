@@ -39,6 +39,8 @@ inline TrayReading latestReading(const CpuHistory& cpu, const HardwareHistory& h
     case Resource::network:
         return {value(Metric::receive) + value(Metric::transmit), Unit::bytesPerSecond};
     case Resource::gpu:
+        if (row.monitor == GpuMonitor::clock)
+            return {value(Metric::gpuClock), Unit::megahertz};
         if (hardware.usingGpuCounters(row.slot))
             return {hardware.liveCounter(Metric::gpuExecution, row.slot, end - 1ms), Unit::percent};
         if (hardware.timedBusy(row.slot))

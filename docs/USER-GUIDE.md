@@ -14,7 +14,7 @@ Window rendering stops when minimized or closed to the tray. On KWin 6.8.4 a ful
 
 The tray uses the same graph backgrounds and resource colors as the window. Each column advances in whole-pixel steps and shows the peak reading for its time interval. A one-pixel outline follows the tops and vertical steps between readings, with a muted fill below. A measured zero shows as a one-pixel baseline. Unavailable readings break the outline and leave a gap.
 
-CPU and GPU show utilization. RAM and VRAM show the fraction of capacity used. Disk and Network combine both directions on a fixed logarithmic throughput scale.
+CPU and GPU show utilization. [Intel integrated graphics](#intel-integrated-graphics-on-linux) can show the GPU clock instead. RAM and VRAM show the fraction of capacity used. Disk and Network combine both directions on a fixed logarithmic throughput scale.
 
 Windows receives 32 × 32 icons in the notification area. Launching the executable again brings back the existing timeline. On Linux, ProcGlass supplies a 64 × 64 bitmap by default. To match another panel's physical slot, set `PROCGLASS_TRAY_PIXELS` to its physical width in pixels (16–128) before launching.
 
@@ -78,7 +78,7 @@ The settings gear opens theme, scaling, motion, and sampling controls. The app f
 | --- | --- |
 | **CPU** | Utilization across the machine. The optional stacked view shows the contribution of each logical CPU. |
 | **RAM** | Used physical RAM is total minus available RAM. Linux also shows anonymous resident pages. The interval view also reports available RAM. |
-| **GPU** | Execution and DRAM bandwidth with active [NVIDIA counters](#nvidia-performance-counters). Otherwise, device-wide busy time from the driver. NVML and Linux `gpu_busy_percent` readings can update more slowly than the sampling interval. |
+| **GPU** | Execution and DRAM bandwidth with active [NVIDIA counters](#nvidia-performance-counters). On [Intel integrated graphics](#intel-integrated-graphics-on-linux), the busiest measured engine or clock frequency. Otherwise, device-wide busy time from the driver. NVML and Linux `gpu_busy_percent` readings can update more slowly than the sampling interval. |
 | **VRAM** | Used video memory and reported capacity. NVIDIA includes the driver’s framebuffer reservation. On Linux, AMD reports the driver-exposed VRAM pool, including an integrated adapter’s carve-out where available. Shared system-memory allocations are excluded. Capacity and usage can be unavailable independently. |
 | **Disk / Network** | Read and write or receive and transmit rates for the named drive or interface. The headline combines both directions. |
 
@@ -103,6 +103,14 @@ On Linux, CPU and GPU temperatures follow the hardware interval. Intel CPU uses 
 Windows samples process CPU and working sets every 500 ms by default. Launch with `--workloads-100ms` to see more short bursts at a higher [CPU and memory cost](performance/windows.md#windows-process-cadence). The hardware sampling slider leaves this interval unchanged. A protected process may be inaccessible, and a short-lived worker can finish between observations. Use `--no-workloads` for hardware-only recording. Start a new session to change the capture mode.
 
 On Linux with the BPF helper available, ProcGlass requests process CPU, cgroup membership, and supported RSS counters every 100 ms. Service counters update every 500 ms. Without the helper, process and service scans run every four seconds. Use `--workloads` to force procfs or `--no-workloads` to record hardware alone. **Settings → Workload capture** shows the active source, process sampling interval, and any collector failure. [Collector setup and fallback](BPF-COLLECTOR.md#systemd-deployment)
+
+## Intel integrated graphics on Linux
+
+On a supported i915 adapter the GPU graph and tray follow **Engine max**, the highest measured busy percentage among render/compute, copy, video and video enhancement. The engines can overlap. Hover or pin the chart to see separate readings. Drag over an interval to compare means, peaks and time spent in RC6 sleep. Graphics traffic measures aggregate requests at the memory controller in bytes per second. GPU power is average watts from the GPU energy counter. All use the hardware sampling interval.
+
+ProcGlass uses the performance events your account can already open. When engine access is unavailable the GPU chart shows **Clock** in MHz. The tray scales it to the hardware maximum. RC6 is the fraction of time asleep. Neither reading estimates engine utilization. Runtime-suspended devices skip clock and sleep reads. Missing or invalid observations leave gaps.
+
+The [Intel HD Graphics 4600 test](performance/intel-haswell.md#recorder-follow-up) required `CAP_PERFMON` for engines, graphics traffic and power. ProcGlass never requests elevation or changes kernel settings. Restart after permissions change. This path targets the single-GT integrated i915 adapter at `0000:00:02.0`. Other generations are unverified. Xe and detailed hardware profiling are unsupported.
 
 ## NVIDIA performance counters
 

@@ -136,8 +136,11 @@ bool TrayGraph::advance(const HardwareHistory& history, GraphRow row, Millisecon
     if (timed)
         if (const auto* last = history.latestBusy(row.slot); last && end - last->end <= last->end - last->begin)
             end = std::min(end, last->end);
-    const auto [first, second, throughput] =
-        execution ? Series{Metric::gpuExecution, Metric::count} : series[static_cast<unsigned>(row.resource)];
+    auto [first, second, throughput] = series[static_cast<unsigned>(row.resource)];
+    if (execution)
+        first = Metric::gpuExecution;
+    else if (row.showsActivity() && row.monitor == GpuMonitor::clock)
+        first = Metric::gpuClock;
     bool advanced = false, hasHistory = false;
     history.forMetric(
         first, row.slot,
@@ -149,6 +152,8 @@ bool TrayGraph::advance(const HardwareHistory& history, GraphRow row, Millisecon
                     for (const auto& sample : part) {
                         const double input = sample.value(first, row.slot);
                         double value = input;
+                        if (first == Metric::gpuClock)
+                            value = row.maxClockMHz ? input / row.maxClockMHz : noReading;
                         if (second != Metric::count) {
                             const double output = sample.value(second, row.slot);
                             if (throughput)

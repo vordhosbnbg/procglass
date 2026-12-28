@@ -1,6 +1,7 @@
 #include "app/PlasmaTray.hpp"
 
 #include "app/ContributorName.hpp"
+#include "app/GpuReadout.hpp"
 #include "app/MetricFormat.hpp"
 #include "app/TrayGraph.hpp"
 #include "app/TrayReadings.hpp"
@@ -365,13 +366,27 @@ void PlasmaTray::refreshTooltips(const CpuHistory& cpu, const HardwareHistory& h
         const auto reading = latestReading(cpu, hardware, item->row, end);
         std::array<char, 64> heading{};
         const bool counters = item->row.resource == Resource::gpu && hardware.usingGpuCounters(item->row.slot);
-        std::snprintf(heading.data(), heading.size(), "%s %s",
-                      counters ? "GPU execution" : resourceLabel(item->row.resource),
-                      formatValue(reading.value, reading.unit).data());
+        const bool activity = item->row.showsActivity();
+        const auto* title = activity   ? (item->row.monitor == GpuMonitor::clock ? "GPU clock" : "Busiest GPU engine")
+                            : counters ? "GPU execution"
+                                       : resourceLabel(item->row.resource);
+        std::snprintf(heading.data(), heading.size(), "%s %s", title, formatValue(reading.value, reading.unit).data());
         ContributorLines details{};
         // Per-process busy time is not a share of the device instruction rate.
-        if (count && workloads && std::isfinite(reading.value) &&
-            (item->row.resource != Resource::cpu || reading.cpuCapacity > 0))
+        if (activity) {
+            const auto* entry = hardware.activityAt(item->row.slot, end - 1ms);
+            visitGpuFields(entry, true, [&](const char* name, const Label& value) {
+                const auto used = std::strlen(details.data());
+                std::snprintf(details.data() + used, details.size() - used, "%s%s  %s", used ? "\n" : "", name,
+                              value.data());
+            });
+            if (item->row.monitor == GpuMonitor::clock) {
+                const auto used = std::strlen(details.data());
+                std::snprintf(details.data() + used, details.size() - used, "%sEngine counters unavailable",
+                              used ? "\n" : "");
+            }
+        } else if (count && workloads && std::isfinite(reading.value) &&
+                   (item->row.resource != Resource::cpu || reading.cpuCapacity > 0))
             if (const auto* ranked = trayContributors(item->ranking, *workloads, item->scope, end)) {
                 const auto* memory = counters ? trayContributors(item->ranking, *workloads, item->scope, end,
                                                                  ClientMetric::memoryActivity)

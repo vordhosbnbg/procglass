@@ -47,6 +47,8 @@ ResolvedGraphs resolveGraphs(const GraphLayout& layout, const DeviceNames& devic
                 row.slot = static_cast<unsigned>(match - gpus.begin());
                 mask.set(row.slot);
             }
+            if (row.slot < gpuCount)
+                row.bindAdapter(row.slot, gpus[row.slot]);
             break;
         }
         }

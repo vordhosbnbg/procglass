@@ -3,6 +3,7 @@
 #include "app/ContributorTooltip.hpp"
 #include "app/CpuStackView.hpp"
 #include "app/FrameWork.hpp"
+#include "app/GpuReadout.hpp"
 #include "app/IconButton.hpp"
 #include "app/PeakLabels.hpp"
 #include "app/Staircase.hpp"
@@ -36,6 +37,10 @@ constexpr std::array<Row, 6> rows{
      {"VRAM", "Used VRAM", "Capacity", Metric::vramUsed, Metric::vramTotal, absent, absent, Unit::bytes}}};
 
 const Row& rowFor(GraphRow graph, std::size_t counterSlot) {
+    static constexpr Row engines{"GPU", "Engine max", "", Metric::gpuBusy, absent, absent, absent, Unit::percent};
+    static constexpr Row clock{"GPU", "Clock", "", Metric::gpuClock, absent, absent, absent, Unit::megahertz};
+    if (graph.showsActivity())
+        return graph.monitor == GpuMonitor::clock ? clock : engines;
     static constexpr Row counters{"GPU",
                                   "Execution",
                                   "DRAM BW",
@@ -49,7 +54,19 @@ const Row& rowFor(GraphRow graph, std::size_t counterSlot) {
     return rows[static_cast<unsigned>(graph.resource)];
 }
 
-double axisLimit(const HardwarePlot& plot, const Row& row) {
+Unit legendUnit(GraphRow graph, const Row& row, unsigned index) {
+    if (graph.showsActivity()) {
+        constexpr std::array units{Unit::percent, Unit::megahertz, Unit::bytesPerSecond, Unit::watts};
+        if (graph.monitor == GpuMonitor::clock)
+            return index ? Unit::percent : Unit::megahertz;
+        return units[index];
+    }
+    return index == 3 ? Unit::celsius : index == 2 ? Unit::percent : row.unit;
+}
+
+double axisLimit(const HardwarePlot& plot, const Row& row, GraphRow graph) {
+    if (row.first == Metric::gpuClock)
+        return std::fmax(std::max(graph.maxClockMHz, 1u), plot.peak(row.first));
     if (row.unit == Unit::percent)
         return 1;
     if (row.first == Metric::vramUsed) {
@@ -95,6 +112,15 @@ std::size_t ioSlot(GraphRow graph) {
 }
 std::array<double, 4> rowReadings(const HardwareHistory& history, const HardwareInterval* sample, Milliseconds time,
                                   GraphRow graph, const Row& row, bool live) {
+    if (graph.showsActivity()) {
+        const auto* entry = history.activityAt(graph.slot, time);
+        if (!entry)
+            return {noReading, noReading, noReading, noReading};
+        const auto& a = entry->activity;
+        if (graph.monitor == GpuMonitor::clock)
+            return {a.clockMHz, a.sleep, noReading, noReading};
+        return {a.value(Metric::gpuBusy), a.clockMHz, a.bytesPerSecond, a.watts};
+    }
     const auto value = [&](Metric metric) {
         if (metric == absent)
             return noReading;
@@ -153,6 +179,19 @@ std::array<char, 96> inspectionText(Milliseconds time, bool observed, bool hover
                       time.count() / 1000.);
     return text;
 }
+void writeGpuActivity(TooltipText& out, const GpuActivityInterval* entry, GpuMonitor monitor) {
+    out.line(out.normal, "Intel GPU");
+    out.technical = true;
+    if (!visitGpuFields(entry, false, [&](const char* name, const Label& value) {
+            out.line(out.normal, "%s  %s", name, value.data());
+        }))
+        out.line(out.muted, "No GPU observation at this time");
+    else
+        out.line(out.muted, "%.3f – %.3f s", entry->begin.count() / 1000., entry->end.count() / 1000.);
+    if (monitor == GpuMonitor::clock)
+        out.line(out.muted, "Engine counters unavailable");
+}
+
 bool hasChartReading(Resource resource, const std::array<double, 4>& readings) {
     return std::isfinite(readings[0]) ||
            ((resource == Resource::disk || resource == Resource::gpu) && std::isfinite(readings[1]));
@@ -277,18 +316,16 @@ void HardwareTimeline::drawNumbers(ChartLayer& layer) {
         pane.maximum.draw(layer.numbers, formatValue(pane.axis, row.unit));
         for (unsigned i = 0; i < pane.legends.size(); ++i)
             if (pane.legends[i].font)
-                pane.legends[i].draw(layer.numbers, formatValue(pane.readings[i], i == 3   ? Unit::celsius
-                                                                                  : i == 2 ? Unit::percent
-                                                                                           : row.unit));
+                pane.legends[i].draw(layer.numbers, formatValue(pane.readings[i], legendUnit(pane.graph, row, i)));
     }
     if (contributors_.tracks().retained())
         contributors_.tracks().drawNumbers(layer.numbers);
     layer.end(layer.numbers);
 }
 
-bool HardwareTimeline::updateTooltip(ChartLayer& layer, TimeRange range, const DeviceNames& devices,
-                                     const WorkloadHistory* workloads, const CpuStackHistory* stacks, Milliseconds time,
-                                     bool fullFrame) {
+bool HardwareTimeline::updateTooltip(ChartLayer& layer, TimeRange range, const HardwareHistory& history,
+                                     const DeviceNames& devices, const WorkloadHistory* workloads,
+                                     const CpuStackHistory* stacks, Milliseconds time, bool fullFrame) {
     auto& hover = *motion_.hover;
     hover.contributorRange.reset();
     const auto count = settings_.preferences.hoverContributors;
@@ -304,11 +341,15 @@ bool HardwareTimeline::updateTooltip(ChartLayer& layer, TimeRange range, const D
     const auto bottom = pane ? pane->max.y - pane->band : 0.f;
     const bool cores = pane && motion_.stacked && pane->graph.resource == Resource::cpu && hover.pointer.y < bottom &&
                        bottom - pane->min.y > 1;
-    if (!cores && !count)
+    const bool activity = pane && pane->graph.showsActivity();
+    if (!cores && !count && !activity)
         return hide();
     TooltipInput input{};
     input.scope = pane ? contributorScope(pane->graph, devices, counterSlot_) : tracks.scope(hover.row);
-    input.workloads = count ? workloads : nullptr;
+    const auto* entry = activity ? history.activityAt(input.scope.device, time) : nullptr;
+    if (entry)
+        input.activityEnd = entry->end;
+    input.workloads = count && !activity ? workloads : nullptr;
     input.reading =
         count && (pane ? hasChartReading(pane->graph.resource, pane->readings) : tracks.hasReading(hover.row));
     const auto observation =
@@ -340,7 +381,9 @@ bool HardwareTimeline::updateTooltip(ChartLayer& layer, TimeRange range, const D
     const auto write = [&](TooltipText& out) {
         if (cores)
             writeCpuStack(out, span, *stacks, input.core, appearance_.palette(), 1.f, time);
-        if (count)
+        if (activity)
+            writeGpuActivity(out, entry, pane->graph.monitor);
+        else if (count)
             writeContributors(out, workloads, input.scope, hoverRanking_, count, input.reading,
                               unavailableAttribution(input.scope.resource), observation, &cycleRanking_);
     };
@@ -527,7 +570,7 @@ bool HardwareTimeline::drawMotion(const HardwareHistory& history, Milliseconds c
             plot.prepare(history, range, motion_.pixels, pane.graph.slot, ioSlot(pane.graph), metricMask(row),
                          peakMetricMask(row, peakCounts(settings_.preferences)),
                          view_.following() ? ChartCapture::following : ChartCapture::pinned);
-            const auto axis = axisLimit(plot, row);
+            const auto axis = axisLimit(plot, row, pane.graph);
             const auto readings =
                 rowReadings(history, sample, time, pane.graph, row, view_.following() && !hover && !selection);
             if (!same(axis, pane.axis) || !std::ranges::equal(pane.readings, readings, same)) {
@@ -542,7 +585,7 @@ bool HardwareTimeline::drawMotion(const HardwareHistory& history, Milliseconds c
     } else if (auto* work = FrameWork::current) {
         work->rowReuses += motion_.count;
     }
-    if (hover && !updateTooltip(layer, range, layoutDevices_, workloads, stacks, *hover, false))
+    if (hover && !updateTooltip(layer, range, history, layoutDevices_, workloads, stacks, *hover, false))
         return false;
     if (numbersChanged)
         drawNumbers(layer);
@@ -632,7 +675,7 @@ HardwareTimeline::PinInputs HardwareTimeline::pinInputs(const HardwareHistory& h
         if (graph.resource == Resource::gpu && history.timedBusy(graph.slot))
             history.forMetric(Metric::gpuBusy, graph.slot,
                               [&](const auto& ring) { inputs.busy[graph.slot] = slice(ring); });
-        if ((graph.resource == Resource::gpu && history.usingGpuCounters(graph.slot)) ||
+        if (graph.showsActivity() || (graph.resource == Resource::gpu && history.usingGpuCounters(graph.slot)) ||
             graph.resource == Resource::vram || graph.resource == Resource::disk ||
             graph.resource == Resource::network) {
             history.forMetric(
@@ -869,6 +912,8 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
     const auto ioSlotAt = [&](int i) { return ioSlot(visible[i]); };
     const auto entriesAt = [&](unsigned i) {
         const auto& row = rowAt(i);
+        if (visible[i].showsActivity())
+            return visible[i].monitor == GpuMonitor::clock ? 2 : 4;
         return 1 + int(row.second != absent) + int(row.stall != absent) + int(row.temperature != absent);
     };
     int maxEntries = 3;
@@ -1081,7 +1126,7 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
             const auto slot = visible[i].slot;
             const auto& series = colors.series(visible[i].resource);
             auto& plot = plots_[i];
-            const auto limit = axisLimit(plot, row);
+            const auto limit = axisLimit(plot, row, visible[i]);
             const auto* source = sourceAt(i);
             const auto readings =
                 rowReadings(history, sample, time, visible[i], row, view_.following() && !hovered && !selected);
@@ -1095,24 +1140,41 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
                                  label(limit, row.unit), retain ? &pane.summary : nullptr,
                                  retain ? &pane.maximum : nullptr, std::max(3, entriesAt(i)));
             int column = 0;
-            auto legend = [&](const char* name, unsigned index, Unit unit, ImU32 color) {
+            auto legend = [&](const char* name, unsigned index, ImU32 color, bool plotted = true) {
                 readouts.entry({origin.x, top + (readouts.wide() ? 0 : readouts.headingLines() * line)}, column++, name,
-                               label(readings[index], unit), color, true, retain ? &pane.legends[index] : nullptr);
+                               label(readings[index], legendUnit(visible[i], row, index)), color, plotted,
+                               retain ? &pane.legends[index] : nullptr);
             };
             legend(row.first == Metric::gpuBusy && (slot >= adapterCount || !devices.gpus[slot].hasUtilization)
                        ? "Unavailable"
                        : row.firstLabel,
-                   0, row.unit, series.primary);
+                   0, series.primary);
+            if (visible[i].showsActivity()) {
+                const auto color = ImGui::GetColorU32(ImGuiCol_Text);
+                if (visible[i].monitor == GpuMonitor::clock)
+                    legend("RC6 sleep", 1, color, false);
+                else {
+                    legend("Clock", 1, color, false);
+                    legend("GT traffic", 2, color, false);
+                    legend("GPU power", 3, color, false);
+                }
+            }
             if (row.second != absent)
-                legend(row.secondLabel, 1, row.unit, series.secondary);
+                legend(row.secondLabel, 1, series.secondary);
             if (row.stall != absent)
-                legend("System stall", 2, Unit::percent, colors.pressure);
+                legend("System stall", 2, colors.pressure);
             if (row.temperature != absent)
-                legend("Temp 0–120", 3, Unit::celsius, colors.temperature);
+                legend("Temp 0–120", 3, colors.temperature);
             if (readouts.wide())
                 draw->AddLine({origin.x, rowBottom - 1}, {origin.x + width, rowBottom - 1}, colors.divider);
             const auto count = settings_.preferences.hoverContributors;
-            const bool inspectContributors = !retain && count && hovered && mouse.y >= plotTop && mouse.y < plotEnd;
+            const bool inspectRow = !retain && hovered && mouse.y >= plotTop && mouse.y < plotEnd;
+            if (inspectRow && visible[i].showsActivity() && ImGui::BeginTooltip()) {
+                TooltipText text;
+                writeGpuActivity(text, history.activityAt(slot, time), visible[i].monitor);
+                ImGui::EndTooltip();
+            }
+            const bool inspectContributors = inspectRow && count && !visible[i].showsActivity();
             const auto scope =
                 inspectContributors ? contributorScope(visible[i], devices, counterSlot_) : ContributorScope{};
             const bool hasReading = inspectContributors && hasChartReading(visible[i].resource, readings);
@@ -1155,7 +1217,7 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
                     gpuSlot_ = slot;
                     for (auto& row : visible)
                         if (row.followsAdapter)
-                            row.slot = static_cast<unsigned>(slot);
+                            row.bindAdapter(static_cast<unsigned>(slot), devices.gpus[slot]);
                     adapterChanged = true;
                 }
                 if (slot == gpuSlot_)
@@ -1204,7 +1266,8 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
         else if (!workloads || usesGpuAdapter(visible[focusIndex_].resource)) {
             inspector_.draw(history, *selected, captured, focus_, visible[focusIndex_].slot, ioSlotAt(focusIndex_));
             const auto scope = contributorScope(visible[focusIndex_], devices, counterSlot_);
-            if (workloads && workloads->hasClientObservations(scope.resource, scope.device)) {
+            if (workloads && !visible[focusIndex_].showsActivity() &&
+                workloads->hasClientObservations(scope.resource, scope.device)) {
                 const auto* clients = selectedClients(*workloads, scope, history, *selected);
                 TooltipText text;
                 writeContributors(text, workloads, scope, hoverRanking_, 3, true, nullptr, {.device = clients});
@@ -1262,7 +1325,7 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
     if (retain) {
         drawNumbers(*layer);
         const bool tooltipReady =
-            !hover || !motion_.hover || updateTooltip(*layer, range, devices, workloads, stacks, *hover, true);
+            !hover || !motion_.hover || updateTooltip(*layer, range, history, devices, workloads, stacks, *hover, true);
         drawLayer(range, *painter, *layer, hover, observation != nullptr, stacks);
         if (!tooltipReady || (tracks.hovered() && !tracks.retained()) || waitingForHint || ImGui::IsAnyItemActive() ||
             popupChanging())

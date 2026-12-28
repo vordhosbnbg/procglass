@@ -1139,6 +1139,20 @@ bool gpuInspectionWindows() {
     const auto held = show(point);
     const auto gap = show({850ms, 850ms});
     const auto other = show(point, 1);
+    GpuActivity intel;
+    intel.clockMHz = 600;
+    intel.engines[2] = .25;
+    intel.watts = 1.5;
+    intel.bytesPerSecond = 1073741824;
+    history.observeActivity(1, 900ms, 1s, intel, intel);
+    const auto intelPin = show(point, 1);
+    const auto intelRange = show(range, 1);
+    if (!intelPin.contains("Video") || !intelPin.contains("600 MHz") || !intelPin.contains("1.50 W") ||
+        !intelPin.contains("1.0 GiB/s") || intelPin.contains("Execution") || intelPin.contains("Render / compute") ||
+        !intelRange.contains("Mean video") || !intelRange.contains("0.100 s observed") ||
+        !intelRange.contains("25.0%") || !intelRange.contains("Peak GPU power") || intelRange.contains("Mean copy") ||
+        intelRange.contains("temperature"))
+        return false;
     return !before.contains("Mean execution") && before.contains("0.200 s observed") &&
            after.contains("Mean execution") && after.contains("0.100 s observed") && after.contains("75.0%") &&
            pin.contains("0.900 to 1.000 s") && pin.contains("0.810 to 1.010 s") && !pin.contains("0.500 to 1.500") &&
