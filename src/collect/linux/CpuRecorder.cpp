@@ -4,6 +4,7 @@
 #include "collect/linux/CgroupScan.hpp"
 #include "collect/linux/Clock.hpp"
 #include "collect/linux/CollectorClient.hpp"
+#include "collect/linux/NvidiaCapture.hpp"
 #include "collect/linux/NvidiaCounters.hpp"
 #include "collect/linux/ProcessScan.hpp"
 #include "collect/linux/SystemCpu.hpp"
@@ -768,9 +769,11 @@ void CpuRecorder::collect() {
     const bool traceWork = trace && std::string_view(trace) == "1";
     LogicalCpuCounters logical;
     NvidiaCounters counters;
-    std::size_t counterSlot = GpuPercentages::capacity;
-    std::bitset<GpuPercentages::capacity> attempted;
-    Milliseconds drainAt = Milliseconds::max();
+    NvidiaCapture nvidia(bootOrigin);
+    const auto nextDeadline = [&] {
+        const auto next = std::min(nvidia.deadline(), schedule.nextDeadline());
+        return bootOrigin + (bpf ? std::min(next, workloads_->nextHelperDeadline()) : next);
+    };
     do {
         const int step = requestedStep_.load();
         if (step == 0)
@@ -789,7 +792,7 @@ void CpuRecorder::collect() {
         const bool gap = bpf && std::exchange(workloads_->gap, false);
         const bool scan = bpf ? !snapshot && !gap && workloads_->useFallback(elapsed) : due.workloads.has_value();
         const bool changed = countersChanged_.exchange(false);
-        const bool pollCounters = changed || elapsed >= drainAt || (due.hardware && nvidiaCounters_);
+        const bool pollCounters = changed || elapsed >= nvidia.deadline() || (due.hardware && nvidiaCounters_);
         if (!pollCounters && !due.hardware && !due.services && !due.gpuUsage && !due.gpuMemory && !snapshot && !scan &&
             !gap) {
             if (publicationPending_)
@@ -804,27 +807,10 @@ void CpuRecorder::collect() {
             workloads_->publishDeviceClients(bootOrigin, due.gpuUsage.has_value(), due.gpuMemory.has_value());
         std::span<const GpuCounterInterval> samples;
         if (pollCounters) {
-            const bool enabled = nvidiaCounters_.load();
-            if (changed)
-                attempted.reset();
-            if (counters.running() && (!enabled || !sources.gpuBusy[counterSlot] || !sampler_.canProfile(counterSlot)))
-                counters.stop();
-            if (enabled && !counters.running()) {
-                for (std::size_t i = 0; i < sampler_.devices().gpus.size(); ++i) {
-                    if (!sources.gpuBusy[i] || attempted[i] || !sampler_.canProfile(i))
-                        continue;
-                    attempted.set(i);
-                    if (counters.start(sampler_.devices().gpus[i].id, bootOrigin)) {
-                        counterSlot = i;
-                        break;
-                    }
-                }
-            }
-            samples = counters.read(clockTime(CLOCK_BOOTTIME) - bootOrigin);
-            if (!counters.running())
-                counterSlot = GpuPercentages::capacity;
-            // Keep at most ten unread triggers even at a ten-second hardware cadence.
-            drainAt = counters.running() ? elapsed + 1s : Milliseconds::max();
+            const auto tracked = nvidiaCounters_ ? sources.gpuBusy : NvidiaCapture::Mask{};
+            const auto now = clockTime(CLOCK_BOOTTIME) - bootOrigin;
+            const auto awake = clockTime(CLOCK_MONOTONIC) - awakeOrigin;
+            samples = nvidia.poll(counters, sampler_, tracked, changed, now, awake);
         }
         if (due.hardware) {
             sampler_.setTracking(sources);
@@ -887,6 +873,7 @@ void CpuRecorder::collect() {
             continuousServiceSources_ = retained;
         }
         if (pollCounters) {
+            const auto counterSlot = nvidia.activeSlot();
             const bool tracked =
                 counterSlot < GpuPercentages::capacity && activeTracking_.gpuBusy[counterSlot] && nvidiaCounters_;
             capture_.observeGpuCounters(tracked ? counterSlot : GpuPercentages::capacity, samples);
@@ -929,11 +916,7 @@ void CpuRecorder::collect() {
                          services->input.coverage.groupScan, services->input.groups.size(),
                          services->input.coverage.missedGroups, services->input.coverage.omitted);
         publish();
-    } while (waitForDeadline(
-        timer_, control_,
-        bootOrigin + std::min(drainAt, bpf ? std::min(schedule.nextDeadline(), workloads_->nextHelperDeadline())
-                                           : schedule.nextDeadline()),
-        bpf ? workloads_->pendingFd() : -1));
+    } while (waitForDeadline(timer_, control_, nextDeadline(), bpf ? workloads_->pendingFd() : -1));
     failed_ = true;
     notify(ready_);
 }

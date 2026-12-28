@@ -1,5 +1,6 @@
 #include "collect/linux/NvidiaCounters.hpp"
 #include "AllocationCounter.hpp"
+#include "collect/linux/NvidiaCapture.hpp"
 #include "collect/linux/NvidiaRecords.hpp"
 #ifdef PROCGLASS_LINUX_AMPERE
 #include "collect/linux/NvidiaRm.hpp"
@@ -155,6 +156,102 @@ bool discontinuities() {
     return !reset.drain(100ms, ring.bytes);
 }
 
+struct FakeSampler {
+    DeviceNames names{"", "", {{"GPU", true, "board"}}};
+    bool available = true;
+    const DeviceNames& devices() const {
+        return names;
+    }
+    bool canProfile(std::size_t slot) const {
+        return available && slot == 0;
+    }
+};
+struct FakeSession {
+    unsigned attempts{};
+    bool acquired{}, denied{}, lost{};
+    GpuCounterInterval row{};
+    bool running() const {
+        return acquired;
+    }
+    bool start(std::string_view bus, Milliseconds origin) {
+        ++attempts;
+        acquired = !denied && bus == "board" && origin == 30s;
+        return acquired;
+    }
+    void stop() {
+        acquired = false;
+    }
+    std::span<const GpuCounterInterval> read(Milliseconds now) {
+        if (lost) {
+            stop();
+            return {};
+        }
+        row = {now - 100ms, now, .5, .25};
+        return {&row, 1};
+    }
+};
+
+bool recovery() {
+    FakeSampler sampler;
+    FakeSession session;
+    NvidiaCapture capture(30s);
+    HardwareHistory history(16);
+    NvidiaCapture::Mask tracked{1};
+    const auto poll = [&](Milliseconds now, bool changed = false, Milliseconds suspend = 0ms) {
+        auto rows = capture.poll(session, sampler, tracked, changed, now, now - suspend);
+        history.observeGpuCounters(capture.activeSlot(), rows);
+        return history.usingGpuCounters(0);
+    };
+
+    // No repeated permission requests on startup.
+    session.denied = true;
+    if (poll(0ms) || poll(1s) || session.attempts != 1 || capture.deadline() != Milliseconds::max())
+        return false;
+    session.denied = false;
+    if (poll(2s, true) || !session.running() || !poll(2200ms))
+        return false;
+    session.lost = true;
+    if (poll(2300ms) || capture.deadline() != 3300ms || poll(3299ms) || session.attempts != 2)
+        return false;
+    // A competing profiler can delay reopening. Stay on busy time until
+    // the new session actually delivers a complete interval.
+    session.lost = false;
+    session.denied = true;
+    if (poll(3300ms) || session.attempts != 3 || capture.deadline() != 5300ms)
+        return false;
+    session.denied = false;
+    if (poll(5300ms) || !session.running() || !poll(5500ms) || session.attempts != 4 ||
+        history.valueAt(Metric::gpuExecution, 2150ms, 0) != .5 ||
+        !std::isnan(history.valueAt(Metric::gpuExecution, 4s, 0)) ||
+        history.valueAt(Metric::gpuBandwidth, 5450ms, 0) != .25)
+        return false;
+
+    // Suspend breaks continuity. A valid interval reset the delay to one second.
+    if (poll(6s, false, 300ms) || session.running() || capture.deadline() != 7s)
+        return false;
+    sampler.available = false;
+    for (auto delay : {2s, 4s, 8s, 16s, 32s, 60s, 60s}) {
+        const auto due = capture.deadline();
+        if (poll(due, false, 300ms) || capture.deadline() != due + delay || session.attempts != 4)
+            return false;
+    }
+    const auto retryAt = capture.deadline();
+    tracked.reset();
+    if (poll(retryAt - 1s, true) || capture.deadline() != Milliseconds::max())
+        return false;
+    sampler.available = true;
+    if (poll(retryAt) || session.attempts != 4)
+        return false;
+    tracked.set(0);
+    if (poll(retryAt + 1s, true) || !session.running() || !poll(retryAt + 2s))
+        return false;
+    sampler.available = false;
+    if (poll(retryAt + 3s) || session.running() || capture.deadline() != retryAt + 4s)
+        return false;
+    tracked.reset();
+    return !poll(retryAt + 4s, true) && capture.deadline() == Milliseconds::max();
+}
+
 // Explicit hardware check only. No driver access during the ordinary CTest.
 bool live(std::string_view bus, unsigned triggers) {
     using namespace std::chrono;
@@ -248,7 +345,7 @@ int main(int argc, char** argv) {
     counting = true;
     const bool passed = replay(false) && replay(true) && drift(-1, 100ms) && drift(1, 1s) && discontinuities();
     counting = false;
-    if (!passed || allocations)
+    if (!passed || allocations || !recovery())
         return 1;
     NvidiaCounters session;
     if (session.start("invalid", 0ms) || session.running() || !session.read(1s).empty())

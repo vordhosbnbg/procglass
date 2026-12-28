@@ -114,6 +114,10 @@ A diagnostic build logging the same recorder inputs confirmed both displayed max
 
 Both Linux Clang presets passed all three NVIDIA CTests. Five simulated hours in each drift direction covered 100 ms and one-second drains with zero counted C++ allocations, contiguous timestamps and unchanged normalization. Separate tests cover delayed DMA, corruption, overrun, clock jumps and a stalled producer. Native multihour operation, suspend, other GPUs and Windows were not tested.
 
+**2026-12-28 · Linux NVIDIA session recovery, 0.18.48** The [recorder](../src/collect/linux/NvidiaCapture.hpp) retries an interrupted session on its original adapter after one second, doubling the delay up to one minute. [Ordinary GPU readings](USER-GUIDE.md#nvidia-performance-counters) stay active until a complete counter interval arrives. Configuration changes cancel obsolete retries. Tests exercise failed initial access, repeated contention, suspension, device unavailability, delay reset and preservation of the gap.
+
+Linux Clang Debug and Release passed 34/34 each. Headless Clang Debug with direct counters disabled passed 24/24. On Arch Linux with the RTX 3080 Ti and driver 620.85.02 the five-minute Release clock calibration trial delivered 3,000/3,000 intervals and 34/34 after reopening. Both final builds delivered 34/34 twice. Pausing an isolated Release recorder for 2.8 seconds forced a ring overrun at both 100 ms and ten-second hardware settings. Execution and DRAM bandwidth recovered automatically with the earlier history intact and zero coverage in the paused window. Holding the profiler over the first retry in another trial preserved busy readings and delayed recovery until after release. Manual toggling and graph removal and restoration also passed. Physical suspend, multihour native capture, additional GPUs, Windows and package installation were not tested.
+
 ### R-013 · Follow application events through a scene load or build
 
 **Depends on** R-011, R-012. **Area** Instrumentation and UX.
