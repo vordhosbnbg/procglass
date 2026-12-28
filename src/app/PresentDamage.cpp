@@ -5,6 +5,24 @@
 #include <limits>
 
 namespace procglass {
+VkRect2D intersectArea(VkRect2D rect, VkRect2D area) {
+    const auto left = std::max(rect.offset.x, area.offset.x);
+    const auto top = std::max(rect.offset.y, area.offset.y);
+    const auto right = std::min(rect.offset.x + int(rect.extent.width), area.offset.x + int(area.extent.width));
+    const auto bottom = std::min(rect.offset.y + int(rect.extent.height), area.offset.y + int(area.extent.height));
+    return {{left, top}, {unsigned(std::max(0, right - left)), unsigned(std::max(0, bottom - top))}};
+}
+
+unsigned clipClears(std::span<VkClearRect> rects, VkRect2D area) {
+    unsigned count = 0;
+    for (auto clear : rects) {
+        clear.rect = intersectArea(clear.rect, area);
+        if (clear.rect.extent.width && clear.rect.extent.height)
+            rects[count++] = clear;
+    }
+    return count;
+}
+
 unsigned framebufferDamage(std::span<const ImVec4> logical, const ImDrawData& draw, VkExtent2D extent,
                            std::span<VkRectLayerKHR> pixels) {
     const auto scale = draw.FramebufferScale;

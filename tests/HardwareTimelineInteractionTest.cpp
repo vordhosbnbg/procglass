@@ -1637,7 +1637,7 @@ bool cpuHoverBand(procglass::WorkloadCounterSource source) {
         const auto next = point(time + 500ms);
         return layer.tooltip && band(layer.plots, expected) &&
                timeline.drawMotion(history, 60s, 12., painter, layer, &work, nullptr, next) &&
-               ImGui::GetFrameCount() == before && band(layer.plots, expected);
+               ImGui::GetFrameCount() == before && band(layer.plots, expected) && layer.scrollBounds.z == 0;
     };
     const bool procfs = source == WorkloadCounterSource::procfs;
     if (!check(32s, {30s, 36s}) || !check(38s, {36s, 40s}) ||
@@ -2196,7 +2196,8 @@ bool retainedSettings() {
         return false;
     const auto controls = vertices(*dialog->DrawList);
     const auto frame = ImGui::GetFrameCount();
-    if (!timeline.drawMotion(history, 50125ms, ImGui::GetTime(), painter, layer) || ImGui::GetFrameCount() != frame)
+    if (!timeline.drawMotion(history, 50125ms, ImGui::GetTime(), painter, layer) || ImGui::GetFrameCount() != frame ||
+        layer.scrollBounds.z != 0)
         return false;
     const auto plots = vertices(layer.plots);
     full(50125ms);
@@ -2336,7 +2337,12 @@ bool liveObservationCrossing() {
         const bool ok = timeline.drawMotion(history, 50100ms, now, painter, layer, nullptr, nullptr, {}, nullptr,
                                             samePublication, &damage);
         FrameWork::current = nullptr;
-        return ok && (work.rowReuses > 0) == expectReuse && (damage.count != 0) == expectReuse;
+        const ImRect bounds(layer.scrollBounds);
+        for (const auto& vertex : layer.plots.VtxBuffer)
+            if (vertex.pos.y < ImGui::GetIO().DisplaySize.y && !bounds.Contains(vertex.pos))
+                return false;
+        return ok && (work.rowReuses > 0) == expectReuse && (damage.count != 0) == expectReuse && bounds.Min.x > 0 &&
+               bounds.Max.x < ImGui::GetIO().DisplaySize.x;
     };
     if (!motion(8.13, false) || !motion(8.14, true))
         return false;
@@ -2347,7 +2353,7 @@ bool liveObservationCrossing() {
         return false;
     const auto numbers = vertices(layer.numbers), plots = vertices(layer.plots);
     full(50100ms, 8.17);
-    return sameVertices(layer.numbers, numbers) && sameVertices(layer.plots, plots);
+    return layer.scrollBounds.z == 0 && sameVertices(layer.numbers, numbers) && sameVertices(layer.plots, plots);
 }
 
 bool retainedOverview(const procglass::HardwareHistory& history) {

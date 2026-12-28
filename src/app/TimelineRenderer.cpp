@@ -261,8 +261,15 @@ bool TimelineRenderer::present(DisplayFrameClock* clock) {
     auto& packet = ui_->prepare(*data, *layer_, frame);
     const auto canvas = ImGui::GetColorU32(ImGuiCol_WindowBg);
     VkCommandBuffer drawing{};
-    if (indirect_ && ui_->describe(plan_, packet))
-        drawing = cached_.prepare(frame, target_, plan_, canvas);
+    if (indirect_ && ui_->describe(plan_, packet)) {
+        ScrollFrame scroll;
+        if (target_.scrollPass && retainedFrame_ && acquired == VK_SUCCESS && !plan_.grids.empty()) {
+            VkRectLayerKHR bounds;
+            if (framebufferDamage({&layer_->scrollBounds, 1}, *data, target_.extent, {&bounds, 1}))
+                scroll = {{bounds.offset, bounds.extent}, ImGui::GetFrameCount(), layer_->numberRevision()};
+        }
+        drawing = cached_.prepare(frame, target_, plan_, canvas, scroll);
+    }
     const bool fresh = !drawing || uploadCharts || ui_->needsUpload();
     if (fresh) {
         if (!drawing && !charts_.prepareFallback())

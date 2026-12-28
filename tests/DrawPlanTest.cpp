@@ -133,9 +133,50 @@ bool gridCoverage(DrawPlan& plan) {
     for (const auto hit : hits)
         if (hit != 1)
             return false;
+    // Clip through both plots and the gutter, leaving the old margins untouched.
+    hits.fill(0);
+    constexpr VkRect2D area{{1, 4}, {14, 6}};
+    auto total = count;
+    for (const auto& grid : plan.grids)
+        canvas[total++] = grid.rect();
+    const auto kept = procglass::clipClears(std::span(canvas).first(total), area);
+    for (unsigned i = 0; i < kept; ++i)
+        if (!cover(canvas[i]))
+            return false;
+    for (unsigned y = 0; y < 15; ++y)
+        for (unsigned x = 0; x < 20; ++x)
+            if (hits[y * 20 + x] != unsigned(x >= 1 && x < 15 && y >= 4 && y < 10))
+                return false;
     data.FramebufferScale = {.75f, 1.f};
     plan.begin(data);
     return plan.grids.empty() && plan.clip({20, 10, 36, 22}) && !plan.clearGrid(first, ink);
+}
+
+bool scrollHistory() {
+    using procglass::ScrollFrame;
+    std::array<ScrollFrame, 3> images{};
+    ScrollFrame current{{{11, 3}, {70, 40}}, 12, 4};
+    // Each image must first receive the new reading, regardless of presentation order.
+    for (auto& image : images) {
+        if (current.canReuse(image))
+            return false;
+        image = current;
+    }
+    ++current.numbers;
+    for (auto& image : images) {
+        if (current.canReuse(image))
+            return false;
+        image = current;
+        if (!current.canReuse(image))
+            return false;
+    }
+    auto other = current;
+    ++other.layout;
+    if (current.canReuse(other))
+        return false;
+    other = current;
+    ++other.area.offset.x;
+    return !current.canReuse(other) && !current.canReuse({}) && !ScrollFrame{}.canReuse({});
 }
 
 bool fractionalDamage() {
@@ -164,7 +205,7 @@ int main() {
     data.FramebufferScale = {1.25f, 1.25f};
     DrawPlan plan;
     return movedReadout(plan, data) && wrappedSeries(plan, data) && fractionalViewport(plan) && gridCoverage(plan) &&
-                   fractionalDamage()
+                   scrollHistory() && fractionalDamage()
                ? 0
                : 1;
 }

@@ -1,6 +1,7 @@
 #pragma once
 #include "app/DeviceBuffer.hpp"
 #include "app/DrawPlan.hpp"
+#include "app/PresentDamage.hpp"
 
 namespace procglass {
 struct FrameResources;
@@ -8,7 +9,9 @@ class Swapchain;
 VkClearValue canvasClear(ImU32 canvas);
 struct ImageDrawing {
     VkCommandPool pool{};
-    VkCommandBuffer command{};
+    std::array<VkCommandBuffer, 2> commands{};
+    ScrollFrame scroll;
+    bool scrollRecorded{};
     VkDescriptorPool descriptors{};
     VkDescriptorSet parameters{};
     DeviceBuffer buffer;
@@ -29,10 +32,11 @@ class CachedDrawing {
     void invalidate() {
         ++epoch_;
     }
-    VkCommandBuffer prepare(FrameResources& frame, const Swapchain& target, const DrawPlan& plan, ImU32 canvas);
+    VkCommandBuffer prepare(FrameResources& frame, const Swapchain& target, const DrawPlan& plan, ImU32 canvas,
+                            ScrollFrame scroll);
 
   private:
-    bool allocate(ImageDrawing& image, std::size_t count);
+    bool allocate(ImageDrawing& image, std::size_t count, bool canScroll);
     VkDevice device_{};
     uint32_t family_{};
     std::uint64_t epoch_{1};

@@ -612,9 +612,20 @@ bool HardwareTimeline::drawMotion(const HardwareHistory& history, Milliseconds c
     if (texture != ImGui::GetIO().Fonts->TexData)
         return false;
     const bool moved = range.begin != displayedRange_.begin || range.end != displayedRange_.end;
-    if (damage && moved && reuse && !numbersChanged && !layer.tooltip && !editing_ && !grab_ && !settings_.open() &&
-        !settings_.moving() && !appearance_.moving() && !inspectorOpacity_.moving() && !reservedLines_.moving() &&
-        !stackMix_.moving()) {
+    layer.scrollBounds = {};
+    const bool scroll = liveOverview && !layer.tooltip && !editing_ && !grab_ && !settings_.open() &&
+                        !settings_.moving() && !appearance_.moving() && !inspectorOpacity_.moving() &&
+                        !reservedLines_.moving() && !stackMix_.moving();
+    if (scroll) {
+        // All rows share a time axis. Without inspection the ruler only paints ticks
+        // within that axis. Leave room for stroke fringes and glyph overhang.
+        const auto& first = motion_.rows.front();
+        const auto* viewport = ImGui::GetMainViewport();
+        const float pad = std::max(4.f, motion_.line);
+        layer.scrollBounds = {first.min.x - pad, first.min.y - pad, first.max.x + pad,
+                              viewport->Pos.y + viewport->Size.y};
+    }
+    if (damage && moved && reuse && !numbersChanged && scroll) {
         // Cover old and new plot positions, including stroke overhang.
         constexpr float guard = 4;
         for (const auto& pane : std::span(motion_.rows).first(motion_.count))

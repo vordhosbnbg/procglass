@@ -25,7 +25,7 @@ class Swapchain {
                 VkExtent2D requested, bool completeImage);
     void destroy(VkDevice device);
     VkSwapchainKHR handle{};
-    VkRenderPass pass{}, gridPass{};
+    VkRenderPass pass{}, gridPass{}, scrollPass{};
     VkExtent2D extent{};
     VkSurfaceTransformFlagBitsKHR transform{};
     std::vector<FrameResources> frames;

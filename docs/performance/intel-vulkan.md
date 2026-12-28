@@ -1,6 +1,6 @@
 # Vulkan on Intel HD Graphics 4600
 
-**The six-row live timeline sustained 60 frames/s at 2× scale.** In the original profile with 30 seconds in view, the median GPU draw took 6.37 ms of the 16.67 ms refresh interval. Moving the pointer across the plots raised it to 6.69 ms. Pausing or hiding the timeline stopped submissions while capture continued. The [background change in 0.18.54](#avoiding-duplicate-background-fills) reduced median draw time by 20% in a paired 2× replay.
+**The six-row live timeline sustained 60 frames/s at 2× scale.** In the original profile with 30 seconds in view, the median GPU draw took 6.37 ms of the 16.67 ms refresh interval. Moving the pointer across the plots raised it to 6.69 ms. Pausing or hiding the timeline stopped submissions while capture continued. The [background change in 0.18.54](#avoiding-duplicate-background-fills) reduced median draw time by 20% in a paired 2× replay. In a separate 2× comparison against 0.18.56, [reusing stationary pixels](#redrawing-only-the-scrolling-region) saved 19% of total draw time.
 
 ## Live timeline
 
@@ -74,7 +74,7 @@ Combining closely spaced hardware and workload paints when animation is disabled
 
 On the 1800 × 1200 replay, the old pass cleared 2,160,000 pixels to the canvas color, then shaded 901,538 of them again with opaque grid backgrounds. The six visible rectangles were 946 pixels wide. Five were 165 pixels tall and the last was clipped to 128 pixels.
 
-In 0.18.54 the [cached drawing commands](../../src/app/CachedDrawing.cpp) clear the gaps around those rectangles to the canvas color. Each plot gets a solid clear at its original place in the draw order. A [one-unit mesh border](../../src/app/VulkanGrid.cpp) preserves fractional edges. At 2× the border covers 24,536 pixels, leaving **877,002 fewer background pixel writes per frame** or 28.6% of the previous background work. These are geometric counts for the canvas and plot backgrounds. They exclude series, grid lines, labels and other UI, and do not measure memory traffic. Every frame still initializes the entire window at native resolution without reading a previous frame.
+In 0.18.54 the [cached drawing commands](../../src/app/CachedDrawing.cpp) clear the gaps around those rectangles to the canvas color. Each plot gets a solid clear at its original place in the draw order. A [one-unit mesh border](../../src/app/VulkanGrid.cpp) preserves fractional edges. At 2× the border covers 24,536 pixels, leaving **877,002 fewer background pixel writes per frame** or 28.6% of the previous background work. These are geometric counts for the canvas and plot backgrounds. They exclude series, grid lines, labels and other UI, and do not measure memory traffic. Through 0.18.56 every frame still initialized the entire window at native resolution.
 
 The [alternate render pass](../../src/app/Swapchain.cpp) initially ran only on integrated Intel graphics. Since 0.18.56 the cached renderer uses it on any GPU with an eight-bit RGBA or BGRA UNORM surface. If creating the alternate pass fails, the renderer keeps the full clear. Changing the attachment load operation keeps the existing [framebuffers and pipelines compatible](https://docs.vulkan.org/spec/latest/chapters/renderpass.html#renderpass-compatibility). The draw plan records at most 35 plot rectangles. Changes to bounds, color or draw position invalidate the recorded commands for that image. Translucent, overlapping or out-of-order plots can keep their complete mesh. The ordinary ImGui path still clears the full canvas. The split adds four small quads per eligible grid on rebuild, one canvas clear command and one clear per eligible row. It needs no additional image.
 
@@ -114,3 +114,26 @@ The live runs had different system load and capture timing. The last run showed 
 We compared 0.18.55 and 0.18.56 with the six-row, 30-second replay on private KWin at 1.25× using `linux-clang-release`. At 1125 × 750, Mesa lavapipe went from zero to six plot clears, skipping the initial canvas clear over 347,510 pixels. The HD 4600 used the same six rectangles in both builds. Khronos synchronization validation was clean on both drivers.
 
 On lavapipe, full-window RGB captures at frames 10 and 20 matched byte for byte between the builds in dark mode, light mode, pointer inspection and the wider window. This checks rendering on a software Vulkan implementation. The timing results above apply to the HD 4600. NVIDIA hardware still needs a paired run to measure how the extra clear commands compare with its full-surface clear.
+
+## Redrawing only the scrolling region
+
+In 0.18.57 the [cached renderer](../../src/app/CachedDrawing.cpp) can leave the title, margins and readouts in place while the plots and ruler move. This works across vendors on the existing Wayland incremental-present path with an unclipped, unrotated RGBA or BGRA UNORM swapchain. The [per-image checks](../architecture/0003-chart-rendering.md#reusing-stationary-pixels) allow a smaller render area only when the image already contains the current layout and readings. Inspection, selection, zoom, stacked graphs and settings use full draws. Setting `PROCGLASS_FULL_WINDOW_DAMAGE=1` disables both partial redraws and presentation hints.
+
+On 2026-12-28 we repeated the [paired replay](#paired-replay-measurements) on the HD 4600 with `linux-clang-release`, comparing 0.18.56 at `8d611e3` and 0.18.57. The diagnostic recorded which of the two command buffers ran. We kept the same 30-second history, 100 ms observations, private KWin outputs and seven measured seconds per run after three seconds of warm-up.
+
+| Scale | Version | Partial / timed passes | Median GPU draw | p95 GPU draw | Mean draw time per second |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1× | 0.18.56 | 0 / 839 | 1.91 ms | 2.22 ms | 117.2 ms |
+| 1× | 0.18.57 | 501 / 839 | 1.60 ms | 2.03 ms | 103.9 ms |
+| 2× | 0.18.56 | 0 / 840 | 4.52 ms | 5.25 ms | 278.9 ms |
+| 2× | 0.18.57 | 502 / 840 | 3.29 ms | 5.17 ms | 226.5 ms |
+
+Both versions presented 420 frames in every window with no intervals over 25 ms. Total draw time fell **11.3% at 1× and 18.8% at 2×**. The smaller render area covered 1006 × 1133 pixels of the 1800 × 1200 window, leaving 47.2% untouched. In each 2× run, the partial draws took 3.13 ms at the median and the full draws took 4.49 ms. Full redraws still dominate the 95th percentile. The table covers the complete repeat after a busy initial trial in which the second 1× pair dropped to 56.4 frames/s with partial drawing and 54.9 frames/s with full drawing.
+
+The cost is one extra command buffer per eligible swapchain image, recorded on first use. Both variants share one set of parameters and require no extra raster image. At 2× the renderer reused commands on 413 of 420 frames in each run, down from 416. Median host preparation after the image fence took 10 µs before and 10–11 µs after. Traced process CPU measured 29–30 ms/s before and 30–32 ms/s after. The final resident set samples were 28.3 MiB before and 28.4–28.5 MiB after. The intervals are too short to resolve small CPU and memory differences.
+
+With the live collector at 2×, seconds 34–45 had 110 samples and 660 presentations at 60 Hz in each version. The new build redrew the smaller area on 260 frames, compared with about 60% of frames in replay. The median was 3.67 ms for those draws and 5.00 ms for the 400 full draws. Across the window the median barely changed, from 5.01 to 4.96 ms, while total draw time went from 309 to 276 ms/s. The two live runs differed in system load and capture timing. The replay gives the more controlled comparison.
+
+All 660 live draws in 0.18.57 reused commands and showed distinct positions with no layouts or ImGui allocations. Pointer inspection used full draws for all 480 frames at 60 Hz. With animation off, 70 samples still resulted in 140 full draws at 70 distinct positions. Pausing and hiding each took 60 samples with zero submissions. Reopening restored 60 frames/s.
+
+For the image check, a deterministic replay advanced the display clock by 1/60 s per submission and delivered a new observation every sixth submission. We compared full-window RGB captures with forced full drawing across reading changes, pointer entry and exit, and a switch to the light theme. The HD 4600 matched all 29 frames at each of 1×, 1.25× and 2×. Another 32 frames matched across two 2× window resizes, including the first frame after each swapchain rebuild. Lavapipe matched all 29 frames at 1.25×. Khronos synchronization validation was clean on both drivers. These runs used virtual outputs. Physical presentation, higher refresh rates, other hardware including NVIDIA, and Windows remain unverified.
