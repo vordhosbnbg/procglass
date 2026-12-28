@@ -126,6 +126,8 @@ A diagnostic build logging the same recorder inputs confirmed both displayed max
 
 **2026-12-28 · DRM client discovery, 0.18.52** [Profiling on the HD 4600](performance/intel-haswell.md#finding-drm-clients) found that locating DRM handles consumed most of the scan. The optional [helper field](BPF-COLLECTOR.md#drm-client-discovery) marks candidate processes for the peer UID without growing the packet. Linux Clang Debug and Release with the helper enabled passed 35/35 each. Two ordinary clients of the temporary Release service verified opt-out, duplicate and closed descriptors, both traversal and output limits, and recovery. Desktop use follows separately. Other kernels and GPUs remain untested.
 
+**2026-12-28 · GPU RAM scan cost, 0.18.53** [HD 4600 Release measurements](performance/intel-haswell.md#gpu-ram-scan-cost-with-the-helper) found identical client totals in 80 paired scans, with median CPU time down 74–77% including helper discovery. Across four unopened Plasma tray pairs the helper used more CPU, while combined CPU fell from 19.08 to 16.09 ms/s. Linux Clang Debug and Release with the helper enabled passed 35/35 each. Native checks covered a new Vulkan client, removal, memory-only and CPU-only layouts, missing hints, timeout, recovery and an older helper. Exact wakeups, other Intel generations, mixed GPUs, suspend and the full R-005 matrix remain unverified. R-012 stays open.
+
 ### R-013 · Follow application events through a scene load or build
 
 **Depends on** R-011, R-012. **Area** Instrumentation and UX.

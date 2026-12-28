@@ -68,7 +68,8 @@ Info parse(std::string_view text) {
 }
 } // namespace
 
-void IntelMemory::sample(std::string_view bus, GpuMemorySnapshot& output, const char* root) {
+void IntelMemory::sample(std::string_view bus, GpuMemorySnapshot& output, std::span<const unsigned> candidates,
+                         const char* root) {
     output.clients.clear();
     output.omitted = 0;
     output.available = false;
@@ -79,7 +80,7 @@ void IntelMemory::sample(std::string_view bus, GpuMemorySnapshot& output, const 
         return;
     unsigned tasks = 4096, descriptors = 32768;
     std::size_t count{};
-    processes.numbers(tasks, [&](const char* name, unsigned pid) {
+    const auto scan = [&](const char* name, unsigned pid) {
         if (!descriptors)
             return;
         Directory task(processes.fd, name);
@@ -110,7 +111,21 @@ void IntelMemory::sample(std::string_view bus, GpuMemorySnapshot& output, const 
             }
             clients_[count++] = {*info.id, pid, *info.resident};
         });
-    });
+    };
+    if (candidates.empty()) {
+        processes.numbers(tasks, scan);
+    } else {
+        // Only discovery changes. Reopen each directory and revalidate every
+        // fdinfo record in this observation, including inherited descriptors.
+        for (const auto pid : candidates) {
+            if (!tasks || !descriptors)
+                break;
+            --tasks;
+            char name[16]{};
+            std::to_chars(name, name + sizeof(name) - 1, pid);
+            scan(name, pid);
+        }
+    }
     if (!tasks || !descriptors)
         ++output.omitted;
     auto clients = std::span(clients_).first(count);

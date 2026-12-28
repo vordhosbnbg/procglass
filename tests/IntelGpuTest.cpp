@@ -132,9 +132,14 @@ bool helperCapture() {
     if (feed.request(track, 0ms, 100ms))
         return false;
     track.gpuBusy.set(1);
+    if (feed.tracksMemory(track))
+        return false;
+    track.vram.set(1);
+    if (!feed.tracksMemory(track) || IntelFeed({}).tracksMemory(track))
+        return false;
     auto direct = devices;
     direct.gpus[1].monitor = GpuMonitor::engines;
-    if (IntelFeed(direct.gpus).request(track, 0ms, 100ms))
+    if (IntelFeed(direct.gpus).request(track, 0ms, 100ms) || !IntelFeed(direct.gpus).tracksMemory(track))
         return false;
     const auto sample = [&](Milliseconds time, Milliseconds awake, unsigned count) {
         IntelSample reply{.bootNs = static_cast<std::uint64_t>((time + 30s).count()) * 1000000,
@@ -199,7 +204,9 @@ bool checkClientMemory(const fs::path& root) {
     constexpr auto bus = "0000:00:02.0";
     IntelMemory memory;
     GpuMemorySnapshot output;
-    const auto sample = [&] { memory.sample(bus, output, root.c_str()); };
+    const auto sample = [&](std::span<const unsigned> candidates = {}) {
+        memory.sample(bus, output, candidates, root.c_str());
+    };
     sample();
     if (output.available || output.complete || !output.clients.empty())
         return false;
@@ -226,13 +233,34 @@ bool checkClientMemory(const fs::path& root) {
         output.clients[0].pid != 31 || output.clients[0].amount != 32.5 * 1048576 || output.clients[1].pid != 32 ||
         output.clients[1].amount != 0)
         return false;
+    // Only the named processes should be visited, even when others have valid records.
+    sample(std::array{31u, 404u});
+    if (output.omitted || output.complete || !output.available || output.clients.size() != 1 ||
+        output.clients.front().pid != 31 || output.clients.front().amount != 32.5 * 1048576)
+        return false;
+    sample(std::array{404u});
+    if (output.available || !output.clients.empty())
+        return false;
     client(32, 3, 1, "32 MiB");
-    sample();
+    sample(std::array{32u, 31u});
     if (output.clients.size() != 3 || output.clients[0].pid != 0 || output.clients[0].amount != 32 * 1048576 ||
         output.clients[1].amount != 512 * 1024)
         return false;
     fs::remove_all(root / "31");
+    sample(std::array{31u, 32u});
+    if (output.clients.size() != 1 || output.clients[0].pid != 32 || output.clients[0].amount != 32 * 1048576)
+        return false;
+    // A missing hint batch must rediscover a new client and a reused descriptor.
+    fs::remove(root / "32/fd/3");
+    client(32, 3, 7, "8 MiB");
+    client(33, 5, 8, "4 MiB");
     sample();
+    if (output.clients.size() != 2 || output.clients[0].amount != 8 * 1048576 ||
+        output.clients[1].amount != 4 * 1048576)
+        return false;
+    fs::remove(root / "32/fd/3");
+    client(32, 3, 7, "32 MiB");
+    sample(std::array{32u});
     return output.clients.size() == 1 && output.clients[0].pid == 32 && output.clients[0].amount == 32 * 1048576;
 }
 

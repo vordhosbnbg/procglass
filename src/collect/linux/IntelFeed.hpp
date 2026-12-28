@@ -11,8 +11,14 @@ class IntelFeed {
   public:
     explicit IntelFeed(std::span<const GpuAdapter> gpus) {
         for (std::size_t i = 0; i < std::min(gpus.size(), GpuPercentages::capacity); ++i)
-            if (gpus[i].id == "0000:00:02.0" && gpus[i].monitor == GpuMonitor::clock)
-                slot_ = i;
+            if (gpus[i].id == "0000:00:02.0" && gpus[i].monitor != GpuMonitor::standard) {
+                memorySlot_ = i;
+                if (gpus[i].monitor == GpuMonitor::clock)
+                    slot_ = i;
+            }
+    }
+    [[nodiscard]] bool tracksMemory(const TrackingSources& sources) const {
+        return memorySlot_ < sources.vram.size() && sources.vram[memorySlot_];
     }
     void retain(const TrackingSources& sources, CpuCapture& capture) {
         if (slot_ < GpuPercentages::capacity && !sources.gpuBusy[slot_])
@@ -71,7 +77,7 @@ class IntelFeed {
     }
 
   private:
-    std::size_t slot_{GpuPercentages::capacity};
+    std::size_t slot_{GpuPercentages::capacity}, memorySlot_{GpuPercentages::capacity};
     bool active_{}, pending_{};
     GpuMonitor mode_{};
     Milliseconds requested_{}, period_{}, lastBoot_{}, lastAwake_{}, lastPeriod_{};

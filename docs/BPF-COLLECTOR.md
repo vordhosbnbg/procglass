@@ -53,6 +53,8 @@ An optional `drmClient` bit on a process snapshot asks the helper to flag proces
 
 Only a complete traversal with at most 32,768 file entries and 2,048 DRM rows can provide hints. An unavailable iterator, a short or oversized result, a truncated process snapshot or a candidate missing from that snapshot leaves all flags clear. **No flags means use the ordinary scan.** It does not establish zero clients or zero bytes. The iterator exports no descriptor numbers, file names or buffer contents.
 
+Normal startup and `--workloads-bpf` request the hints only when the Intel GPU RAM row needs a sample. The recorder waits for that process reply without blocking hardware capture, then reads accessible clients under its own UID. The memory timestamp remains the midpoint of the local scan. Removing the activity row can stop the performance counters while memory discovery continues independently. A failed request resumes the local scan. If an older helper closes on the new flag, the recorder retries without it before dropping other optional fields.
+
 ## Systemd deployment
 
 The Arch `procglass` package includes both executables, the system units and the group definition. Installing it enables the system socket. Starting ProcGlass from an active local login activates the helper without additional setup. [Install ProcGlass on Arch](PACKAGING.md#install-on-arch-linux-x86-64)

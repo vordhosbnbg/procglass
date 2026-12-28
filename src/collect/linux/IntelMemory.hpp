@@ -6,7 +6,8 @@ namespace procglass {
 // including descriptors inherited by other processes.
 class IntelMemory {
   public:
-    void sample(std::string_view bus, GpuMemorySnapshot& output, const char* root = "/proc");
+    void sample(std::string_view bus, GpuMemorySnapshot& output, std::span<const unsigned> candidates = {},
+                const char* root = "/proc");
 
   private:
     struct Client {

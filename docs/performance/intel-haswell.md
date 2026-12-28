@@ -103,3 +103,30 @@ There was also a **kernel timer effect**. A standalone probe opened each event s
 On this HD 4600, a temporary Clang `-O3` probe rotated five stopping points through 28 passes, discarding the first two per condition. A parallel build occupied the eight logical CPUs. Median thread CPU time per scan was 1.56 ms through opening accessible descriptor directories, 4.07 ms through listing descriptors, 12.28 ms through resolving links, 12.80 ms through reading fdinfo and 13.09 ms for the full scan. Of 3,534 descriptors across 92 accessible directories, only 18 links led to DRM devices, yielding three visible process totals. Most of the work went into finding the handles.
 
 The 0.18.52 Release helper can [mark candidate processes](../BPF-COLLECTOR.md#drm-client-discovery) for a single request. Under compilation load, four groups of 50 CPU-only snapshots and four groups adding the search gave median helper scheduler time of 0.16 and 1.56 ms per request. This is the helper cost alone. Two ordinary socket clients verified opening, duplicating and closing a render descriptor, requests without hints, fallback above the 2,048-row bound and recovery on the next request.
+
+### GPU RAM scan cost with the helper
+
+ProcGlass 0.18.53 requests [candidate processes](../BPF-COLLECTOR.md#drm-client-discovery) on the existing workload socket when GPU RAM is due. Only the search changes. The desktop still resolves descriptors and reads current fdinfo for each candidate with normal user permissions. It caches no descriptor numbers, byte counts or process lists across scans.
+
+On the same Haswell desktop, a temporary Release probe compared the two search paths in alternating order. Each pair issued one CPU-only snapshot followed by a full local scan and one snapshot with discovery followed by a targeted scan, reversing the order on the next pair. Each run discarded four warm-up pairs and measured 40 pairs with 110 ms between pairs. The figures below are median CPU milliseconds per sample, summing helper scheduler time for the request and desktop thread time for selecting PIDs and scanning. The samples exclude desktop socket handling. The full and targeted paths agreed on every PID, resident byte count and omission count in all 80 pairs.
+
+| Workload | Full search | With helper discovery | Reduction |
+| --- | ---: | ---: | ---: |
+| During a five-way Debug build | 9.22 ms | 2.43 ms | 74% |
+| After compilation | 20.18 ms | 4.65 ms | 77% |
+
+The second run took more CPU time on both paths. CPU frequency and other host work were uncontrolled. Compare within each pair of conditions. The helper visited more files than an ordinary user could see and returned four candidate PIDs. The desktop found three accessible processes on this device. The benefit depends on how many descriptors those processes hold.
+
+**Tray comparison.** Four pairs of cold Plasma Wayland launches compared the saved 0.18.51 desktop and 0.18.53 against the same 0.18.53 socket-activated helper. Two pairs ran in each order. The `linux-clang-release` builds used default 100 ms hardware and workload sampling, two-second memory scans, six tray graphs and six open Intel performance events. The display slept throughout. Neither desktop loaded Vulkan. Each observation covered seconds 3–15. Other background work continued.
+
+| Mean per launch | Full search | With helper discovery |
+| --- | ---: | ---: |
+| Desktop CPU ms/s | 15.44 | 11.54 |
+| Helper CPU ms/s | 3.63 | 4.55 |
+| Combined CPU ms/s | 19.08 | 16.09 |
+| Combined RSS at end | 29.95 MiB | 30.28 MiB |
+| Combined voluntary switches/s | 100.2 | 102.3 |
+
+Combined CPU fell in all four pairs, by 2.24–3.77 ms/s. The mean saving was **2.99 CPU ms/s (16%)**. Voluntary switches do not measure exact wakeups. These short trials cover the unopened tray only.
+
+A live Vulkan process with duplicate render descriptors increased the chart from 377.07 to 505.79 MiB. Its 128.72 MiB entry appeared once and disappeared on exit. A memory-only layout still requested discovery every two seconds after startup. A CPU-only layout requested none. Clearing the candidate bits or dropping a reply restored the full scan for that observation. The delayed observation used its actual scan time, with unresolved owners during the process gap. The next valid reply restored the fast path. A 0.18.51 helper retained BPF workload capture and Intel engine data while the new desktop used full local scans. With no helper, ordinary four-second scans still found all three clients.

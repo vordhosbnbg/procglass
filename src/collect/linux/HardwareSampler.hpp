@@ -29,8 +29,9 @@ class HardwareSampler {
     void readGpuClientUsage(const TrackingSources& sources, GpuUsageBatches& out) {
         gpus_.readClientUsage(sources, out);
     }
-    void readGpuClientMemory(const TrackingSources& sources, GpuMemorySnapshots& out) {
-        gpus_.readClientMemory(sources, out);
+    void readGpuClientMemory(const TrackingSources& sources, GpuMemorySnapshots& out,
+                             std::span<const unsigned> drmPids = {}) {
+        gpus_.readClientMemory(sources, out, drmPids);
     }
     [[nodiscard]] bool canProfile(std::size_t slot) const {
         return gpus_.canProfile(slot);

@@ -304,9 +304,10 @@ struct CpuRecorder::WorkloadSampler {
             return *snapshot;
         }
         if (!snapshot && snapshot.error() == ECONNRESET && elapsed < helperDeadline) {
-            // An older helper may first see the Intel extension after a live layout change.
-            if ((requestedFields & collector::intelGpu) && !intel.active()) {
-                unsupported |= collector::intelGpu;
+            // Retry the newest optional field first. Either may appear after a layout change.
+            if ((requestedFields & collector::drmClient) ||
+                ((requestedFields & collector::intelGpu) && !intel.active())) {
+                unsupported |= (requestedFields & collector::drmClient) ? collector::drmClient : collector::intelGpu;
                 if (hadHelper) {
                     gap = true;
                     hadHelper = false;
@@ -329,7 +330,7 @@ struct CpuRecorder::WorkloadSampler {
         return {};
     }
 
-    void request(Milliseconds elapsed, const TrackingSources& sources, Milliseconds hardwarePeriod) {
+    void request(Milliseconds elapsed, const TrackingSources& sources, Milliseconds hardwarePeriod, SamplesDue& due) {
         if (pendingFd() >= 0 || elapsed < helperRequestAt)
             return;
         requestedFields = collectorFields & ~unsupported;
@@ -338,7 +339,11 @@ struct CpuRecorder::WorkloadSampler {
         requestedSlot = elapsed - elapsed % period;
         if (!(unsupported & collector::intelGpu))
             requestedFields |= intel.request(sources, requestedSlot, hardwarePeriod);
+        if (due.gpuMemory && !(unsupported & collector::drmClient) && intel.tracksMemory(sources))
+            requestedFields |= collector::drmClient;
         if (const auto sent = client->request(requestedFields); sent) {
+            if (requestedFields & collector::drmClient)
+                due.gpuMemory.reset();
             requestedAt = elapsed;
             helperRequestAt = requestedSlot + period;
             // Socket activation can start and verify the iterator while procfs capture is running.
@@ -479,14 +484,15 @@ struct CpuRecorder::WorkloadSampler {
     bool pendingUsage{}, pendingMemory{};
     std::array<Milliseconds, GpuPercentages::capacity> memoryPeriods{};
 
-    void readDeviceClients(HardwareSampler& sampler, const TrackingSources& sources, bool gpuUsage, bool gpuMemory) {
+    void readDeviceClients(HardwareSampler& sampler, const TrackingSources& sources, bool gpuUsage, bool gpuMemory,
+                           std::span<const unsigned> drmPids = {}) {
         if (gpuUsage) {
             sampler.readGpuClientUsage(sources, usage);
             consumedUsage.fill(0);
             pendingUsage = true;
         }
         if (gpuMemory) {
-            sampler.readGpuClientMemory(sources, memories);
+            sampler.readGpuClientMemory(sources, memories, drmPids);
             pendingMemory = true;
         }
     }
@@ -497,17 +503,24 @@ struct CpuRecorder::WorkloadSampler {
         float bytes;
     };
     std::optional<BufferSample> readBuffers(HardwareSampler& sampler, const TrackingSources& sources,
-                                            Milliseconds bootOrigin, Milliseconds awakeOrigin, Milliseconds period) {
+                                            Milliseconds bootOrigin, Milliseconds awakeOrigin, Milliseconds period,
+                                            const std::optional<collector::SnapshotHeader>& snapshot) {
         const auto& gpus = sampler.devices().gpus;
         for (std::size_t i = 0; i < gpus.size(); ++i) {
             if (!sources.vram[i] || gpus[i].monitor == GpuMonitor::standard)
                 continue;
+            std::array<unsigned, collector::recordLimit> candidates;
+            std::size_t count{};
+            if (snapshot && !snapshot->omitted && (snapshot->request.fields & collector::drmClient))
+                for (const auto& task : std::span(*records).first(snapshot->count))
+                    if (task.available & collector::drmClient)
+                        candidates[count++] = task.pid;
             // Only the integrated i915 adapter has a system-memory chart.
             // Its timestamp is the midpoint of the fdinfo scan, independent
             // of when a process label or the next hardware sample arrives.
             const auto before = clockTime(CLOCK_MONOTONIC) - awakeOrigin;
             const auto start = clockTime(CLOCK_BOOTTIME) - bootOrigin;
-            readDeviceClients(sampler, sources, false, true);
+            readDeviceClients(sampler, sources, false, true, std::span(candidates).first(count));
             const auto finish = clockTime(CLOCK_BOOTTIME) - bootOrigin;
             const auto after = clockTime(CLOCK_MONOTONIC) - awakeOrigin;
             auto& memory = memories[i];
@@ -840,6 +853,10 @@ void CpuRecorder::collect() {
         const SamplingInterval interval{step};
         const auto elapsed = clockTime(CLOCK_BOOTTIME) - bootOrigin;
         schedule.setInterval(interval, elapsed);
+        // A memory deadline can wait for its own process reply. On timeout or
+        // rejection resume the same scan locally, without reusing older hints.
+        const bool waitingForDrm =
+            bpf && workloads_->pendingFd() >= 0 && (workloads_->requestedFields & collector::drmClient);
         const auto snapshot = bpf ? workloads_->receive(elapsed) : std::nullopt;
         const auto workSlot = snapshot ? workloads_->requestedSlot : elapsed;
         if (bpf) {
@@ -850,12 +867,18 @@ void CpuRecorder::collect() {
                 workloads_->intel.receive(capture_, workloads_->gpu, bootOrigin, awakeOrigin, workloads_->requestedAt,
                                           received, clockTime(CLOCK_MONOTONIC) - awakeOrigin);
             }
-            workloads_->request(elapsed, activeTracking_, interval.duration());
-            if (!workloads_->hadHelper && workloads_->intel.active())
-                workloads_->intel.reset(capture_);
             schedule.setServicePeriod(workloads_->activeServicePeriod(), elapsed);
         }
-        const auto due = schedule.takeDue(elapsed);
+        auto due = schedule.takeDue(elapsed);
+        if (bpf) {
+            const bool resumeMemory = waitingForDrm && workloads_->pendingFd() < 0;
+            workloads_->request(elapsed, activeTracking_, interval.duration(), due);
+            if (resumeMemory)
+                due.gpuMemory = workSlot;
+            // A send failure also ends the subscription before this hardware read.
+            if (!workloads_->hadHelper && workloads_->intel.active())
+                workloads_->intel.reset(capture_);
+        }
         const bool gap = bpf && std::exchange(workloads_->gap, false);
         const bool scan = bpf ? !snapshot && !gap && workloads_->useFallback(elapsed) : due.workloads.has_value();
         const bool changed = countersChanged_.exchange(false);
@@ -916,9 +939,9 @@ void CpuRecorder::collect() {
                                                 workloads_->activeServicePeriod());
         // Read fdinfo before the coincident process scan so even four-second
         // procfs capture can resolve clients against two process lifetimes.
-        const auto buffers =
-            due.gpuMemory ? workloads_->readBuffers(sampler_, sources, bootOrigin, awakeOrigin, schedule.memoryPeriod())
-                          : std::nullopt;
+        const auto buffers = due.gpuMemory ? workloads_->readBuffers(sampler_, sources, bootOrigin, awakeOrigin,
+                                                                     schedule.memoryPeriod(), snapshot)
+                                           : std::nullopt;
         std::optional<AttributionInput> work;
         Milliseconds workBoot{}, workAwake{};
         Microseconds desktopRead{};

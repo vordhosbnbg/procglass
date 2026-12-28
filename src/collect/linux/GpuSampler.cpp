@@ -245,7 +245,8 @@ void GpuSampler::readClientUsage(const TrackingSources& sources, GpuUsageBatches
     }
 }
 
-void GpuSampler::readClientMemory(const TrackingSources& sources, GpuMemorySnapshots& output) {
+void GpuSampler::readClientMemory(const TrackingSources& sources, GpuMemorySnapshots& output,
+                                  std::span<const unsigned> drmPids) {
     for (std::size_t i = 0; i < devices_.size(); ++i) {
         auto& device = devices_[i];
         auto& out = output[i];
@@ -260,7 +261,7 @@ void GpuSampler::readClientMemory(const TrackingSources& sources, GpuMemorySnaps
             if (!intelMemory_)
                 intelMemory_ = std::make_unique<IntelMemory>();
             if (faccessat(device.directory.fd, "class", F_OK, 0) == 0)
-                intelMemory_->sample(device.bus, out);
+                intelMemory_->sample(device.bus, out, drmPids);
             out.time = begin + (bootTime() - begin) / 2;
             continue;
         }

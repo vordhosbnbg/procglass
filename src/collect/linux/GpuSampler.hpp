@@ -17,7 +17,8 @@ class GpuSampler {
 
     [[nodiscard]] bool canProfile(std::size_t slot) const;
     void readClientUsage(const TrackingSources& sources, GpuUsageBatches& output);
-    void readClientMemory(const TrackingSources& sources, GpuMemorySnapshots& output);
+    void readClientMemory(const TrackingSources& sources, GpuMemorySnapshots& output,
+                          std::span<const unsigned> drmPids = {});
 
   private:
     struct Nvidia;
