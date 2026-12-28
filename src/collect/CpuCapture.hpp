@@ -12,6 +12,8 @@ struct CpuSnapshot {
     CpuStackHistory stacks;
     DeviceNames devices;
     Milliseconds end{};
+    // At publication time an active workload source still owed a reply.
+    bool workloadPending{};
     void publishTo(CpuSnapshot& destination, bool includeHardware, bool includeTrayHardware = false) const;
 };
 

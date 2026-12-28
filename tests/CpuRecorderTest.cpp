@@ -293,6 +293,8 @@ bool asynchronousWorkloads() {
     });
     if (!inspection.stable)
         return false;
+    CpuSnapshot hardware;
+    WorkloadHistory history{WorkloadHistory::fastFrameLimit};
     // Leave the next request unanswered while hardware capture keeps running.
     if (!readable(endpoint.peer, 1000) || !receiveRequest(endpoint.peer))
         return false;
@@ -300,8 +302,6 @@ bool asynchronousWorkloads() {
     if (active.mode != WorkloadCaptureMode::bpf || active.processIntervalMs != 100 ||
         active.issue != CollectorIssue::none)
         return false;
-    CpuSnapshot hardware;
-    WorkloadHistory history{WorkloadHistory::fastFrameLimit};
     // Coalescing display updates must retain the intervening workload and hardware frames.
     if (!(*recorder)->readLatest(hardware, true, &history) || history.publicationId() == inspection.publication ||
         history.frameCount() < inspection.frames + 3)
@@ -310,6 +310,8 @@ bool asynchronousWorkloads() {
     const auto later = history.frame(history.frameCount() - 1).end;
     if (hardware.history.summarize(earlier, later).covered <= 0ms)
         return false;
+    // The request can reach the socket before its hardware publication reaches the reader.
+    bool sawPending = hardware.workloadPending;
     Milliseconds latestBpf{};
     bool startupFallback = false, hadCpu = false, hadResident = false, missingResident = false, gap = false,
          fallback = false;
@@ -317,6 +319,7 @@ bool asynchronousWorkloads() {
     while (std::chrono::steady_clock::now() < end) {
         if (!readable((*recorder)->notificationFd(), 250) || !(*recorder)->readLatest(hardware, true, &history))
             continue;
+        sawPending |= hardware.workloadPending;
         for (std::size_t n = 0; n < history.frameCount(); ++n) {
             const auto& frame = history.frame(n);
             if (frame.coverage.source == WorkloadCounterSource::bpf) {
@@ -344,7 +347,8 @@ bool asynchronousWorkloads() {
             hardware.end - latestBpf >= 100ms)
             break;
     }
-    if (!(startupFallback && hadCpu && hadResident && missingResident && gap && fallback) ||
+    if (!sawPending || hardware.workloadPending ||
+        !(startupFallback && hadCpu && hadResident && missingResident && gap && fallback) ||
         !readable(endpoint.listenFd, 2000))
         return false;
     const auto timedOut = (*recorder)->workloadCaptureStatus();

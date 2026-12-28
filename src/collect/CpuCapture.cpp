@@ -29,6 +29,7 @@ CpuCapture::CpuCapture(DeviceNames devices, long ticksPerSecond) : ticksPerSecon
 
 void CpuSnapshot::publishTo(CpuSnapshot& destination, bool includeHardware, bool includeTrayHardware) const {
     destination.end = end;
+    destination.workloadPending = workloadPending;
     destination.history = history;
     if (includeHardware) {
         destination.hardware = hardware;

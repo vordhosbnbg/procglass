@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(ProcGlass VERSION 0.18.57 LANGUAGES C CXX)
+project(ProcGlass VERSION 0.18.58 LANGUAGES C CXX)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 option(PROCGLASS_BUILD_APP "Build the executable and its desktop dependencies" ON)
@@ -625,6 +625,11 @@ if(BUILD_TESTING)
             add_test(NAME windows.tray-session COMMAND procglass_windows_tray_test)
             set_tests_properties(windows.tray-session PROPERTIES TIMEOUT 10)
         endif()
+        add_executable(procglass_pending_frame_test tests/PendingFrameTest.cpp)
+        target_include_directories(procglass_pending_frame_test PRIVATE src)
+        configureProcGlassTarget(procglass_pending_frame_test)
+        add_test(NAME app.pending-frame COMMAND procglass_pending_frame_test)
+
         add_executable(procglass_staircase_test tests/StaircaseTest.cpp src/app/Staircase.cpp)
         target_link_libraries(procglass_staircase_test PRIVATE procglass_presentation procglass_imgui)
         configureProcGlassTarget(procglass_staircase_test)

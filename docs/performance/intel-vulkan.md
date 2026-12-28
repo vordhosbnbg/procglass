@@ -68,7 +68,7 @@ The diagnostic used [the existing render-pass timing method](monitor-cost.md#ren
 
 The [sampled engine counter](intel-haswell.md#idle-i915-timer-interrupts) can miss short frames. During seconds 5–15 of the 1× run, render busy advanced in only nine of 99 intervals and averaged 0.66%. Vulkan timestamps covered 116 ms of draw time per second in the same window. Use the timestamps for this application and treat the device counters as context.
 
-Combining closely spaced hardware and workload paints when animation is disabled remains a separate opportunity. Preserve both observation times, bound the wait for a late reply, and keep pointer input responsive.
+The [animation-off follow-up](#combining-hardware-and-workload-updates) measured the time between the two publications and tested a bounded wait for the second one.
 
 ## Avoiding duplicate background fills
 
@@ -137,3 +137,45 @@ With the live collector at 2×, seconds 34–45 had 110 samples and 660 presenta
 All 660 live draws in 0.18.57 reused commands and showed distinct positions with no layouts or ImGui allocations. Pointer inspection used full draws for all 480 frames at 60 Hz. With animation off, 70 samples still resulted in 140 full draws at 70 distinct positions. Pausing and hiding each took 60 samples with zero submissions. Reopening restored 60 frames/s.
 
 For the image check, a deterministic replay advanced the display clock by 1/60 s per submission and delivered a new observation every sixth submission. We compared full-window RGB captures with forced full drawing across reading changes, pointer entry and exit, and a switch to the light theme. The HD 4600 matched all 29 frames at each of 1×, 1.25× and 2×. Another 32 frames matched across two 2× window resizes, including the first frame after each swapchain rebuild. Lavapipe matched all 29 frames at 1.25×. Khronos synchronization validation was clean on both drivers. These runs used virtual outputs. Physical presentation, higher refresh rates, other hardware including NVIDIA, and Windows remain unverified.
+
+## Combining hardware and workload updates
+
+The [Linux recorder](../../src/collect/linux/CpuRecorder.cpp) can publish hardware while an active BPF helper is processing a request. Previously, with animation disabled, the desktop drew immediately and drew again with the reply. The median time between the two desktop notifications was only 0.60 ms in the control runs below. Waiting for the next Wayland frame callback after the first draw often accounted for most of the gap between draws.
+
+In 0.18.58 the recorder publishes a pending-reply flag with the snapshot. The [desktop](../../src/app/Desktop.cpp) updates the tray immediately. A settled live view with animation off gives a hardware-only draw a [5 ms deadline](../../src/app/PendingFrame.hpp) on the existing timer. This covered the control runs’ 2.67 ms p95 notification gap with room for jitter. The desktop continues processing events. Input, a window change or the reply can release the draw sooner. The original deadline survives extra wakes and time already spent waiting for the display counts toward it. A timeout paints the available hardware and a late publication can still update the window. Observation times and capture schedules are unchanged.
+
+### Live measurements with animation off
+
+On 2026-12-28 we compared 0.18.57 at `b302053` with 0.18.58 in old, new, new, old order. We used `linux-clang-release`, the HD 4600 and private 60 Hz KWin output at 2×, an 1800 × 1200 window with the six default charts, a stationary pointer and 100 ms hardware and BPF capture. A diagnostic disabled transitions and recorded render-pass timestamps and Wayland presentation feedback. Each run lasted 46 seconds. The table covers seconds 34–45 with 30 seconds in view.
+
+| Version and run | Hardware / workload observations | Draws | Combined draws | GPU draw time per second | Median time to show both updates |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 0.18.57 first | 110 / 110 | 220 | 0 | 146.7 ms | 28.6 ms |
+| 0.18.58 first | 110 / 110 | 115 | 105 | 81.1 ms | 13.6 ms |
+| 0.18.58 second | 110 / 110 | 113 | 107 | 80.8 ms | 15.1 ms |
+| 0.18.57 second | 110 / 110 | 220 | 0 | 163.7 ms | 39.5 ms |
+
+Across the two windows per version, the new build combined **212 of 220 pairs**. All eight late replies received separate draws. GPU draw time fell from 155.2 to 81.0 ms/s, a **48% reduction**. All four windows showed 110 distinct timeline positions with no presentation discards, layout passes or ImGui allocations. During seconds 5–15 while the history was filling, the two runs together went from 400 to 205 draws for the same 200 hardware positions.
+
+Time to show both updates runs from the desktop hardware notification to the presentation of the last draw for that sample. Its pooled median fell from 39.4 to 15.0 ms and p95 from 44.8 to 30.6 ms. The trade-off is that painting the hardware started later, a median of 1.24 ms after notification versus 0.04 ms. The p95 time to first presentation rose from 28.1 to 30.2 ms. The phase of sampling relative to refresh varied between runs.
+
+### CPU cost without frame tracing
+
+The instrumented runs showed variable process CPU, 25.7–29.4 ms/s before and 29.4–37.6 ms/s after. For a separate check, a single 0.18.58 Release process ran without frame tracing or GPU queries. After 32 seconds of warm-up, a temporary switch disabled, enabled, enabled and disabled the wait in eight-second blocks, repeating that sequence twice. We read the process and main-thread CPU clocks at the boundaries and sampled the helper service’s CPU accounting and KWin’s process ticks separately.
+
+| Mean across four blocks | Wait disabled | Wait enabled |
+| --- | ---: | ---: |
+| Draws/s | 20.0 | 10.2 |
+| Desktop main thread | 13.0 ms/s | 9.6 ms/s |
+| Whole app including the main thread | 24.7 ms/s | 22.4 ms/s |
+| Helper | 7.3 ms/s | 7.9 ms/s |
+| Private KWin | 11.9 ms/s | 6.9 ms/s |
+| Main-thread context switches/s | 54.5 | 40.5 |
+
+Main-thread CPU fell in both sequences. Whole-app and helper CPU varied across blocks, so the smaller differences there are less certain. Mean resident set samples were 56.6 MiB in both modes as history grew. Context switches include preemption and are only a proxy for wakeups.
+
+### Timing and fallback checks
+
+A separate diagnostic delayed each helper publication by 14 ms. All 40 hardware updates drew before the reply, with a median wait of 5.14 ms including timer dispatch. All 40 replies then drew separately. Injecting pointer motion 1 ms into each wait shortened the median to 1.09 ms. With X11 through Xwayland and ordinary helper timing, 39 of 40 update pairs combined. Hardware-only, procfs, missing-helper fallback and replay controls all started drawing within 0.1 ms of the notification in the measured windows.
+
+On Wayland, a short session presented 60 frames/s during animated scrolling and a pointer sweep, 10 frames/s after disabling animation, zero frames during pause and while hidden, and 60 frames/s after reopening with animation enabled. Each two-second parked window still received 20 hardware observations. These checks used private virtual outputs. Physical presentation, other GPUs and Windows were not tested.

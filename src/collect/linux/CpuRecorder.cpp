@@ -819,6 +819,8 @@ void CpuRecorder::publish() {
         return;
     publicationPending_ = false;
     capture_.snapshot().publishTo(published_, true);
+    // Publish the hint with the snapshot. A later socket state could describe a different sample.
+    published_.workloadPending = workloads_ && workloads_->hadHelper && workloads_->pendingFd() >= 0;
     if (workloads_ && publishedWorkloads_->publicationId() != workloads_->capture.history().publicationId())
         workloads_->capture.history().publishTo(*publishedWorkloads_);
     lock.unlock();
