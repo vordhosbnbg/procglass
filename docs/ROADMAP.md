@@ -584,6 +584,8 @@ Separate GLib prepare, poll, check and dispatch, Wayland read coordination, SDL 
 
 **Combining live updates with animation off, 2026-12-28 · 0.18.58.** On the [HD 4600 at 2×](performance/intel-vulkan.md#combining-hardware-and-workload-updates), a 5 ms deadline combined 212 of 220 hardware and BPF update pairs, preserving all positions and drawing all eight late replies separately. GPU draw time fell 48%. The median delay to start painting hardware rose by 1.2 ms. Tests covered delayed replies, pointer input, fallback, pause, hide and reopen on private KWin, plus display pacing on Xwayland. Both `linux-clang-debug` and `linux-clang-release` passed 36/36. Physical presentation, NVIDIA hardware and Windows were not tested.
 
+**Reply deadline experiment, 2026-12-28.** A temporary [5 ms versus 10 ms comparison](performance/intel-vulkan.md#comparing-5-ms-and-10-ms-reply-limits) with `linux-clang-release` on the HD 4600 at 2× recorded nine extra draws at 5 ms and zero at 10 ms over 320 pairs per limit. GPU draw time fell 3% in this run. When both limits expired, the longer wait delayed hardware painting by another 5 ms. The default remains 5 ms. Physical displays, other GPUs and refresh rates remain untested.
+
 ### R-078 · Eliminate overlay geometry uploads during scroll-only motion
 
 **Depends on** R-044, R-045, R-046, R-060. **Area** Vulkan renderer. With a [full 30-second viewport](performance/monitor-cost.md#full-30-second-viewport), 94.8% of scroll paints needed another command buffer. Transfer recording and packet cleanup averaged 30.4 µs. Draw command reuse alone misses that cost.

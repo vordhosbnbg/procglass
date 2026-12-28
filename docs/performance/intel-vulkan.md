@@ -179,3 +179,20 @@ Main-thread CPU fell in both sequences. Whole-app and helper CPU varied across b
 A separate diagnostic delayed each helper publication by 14 ms. All 40 hardware updates drew before the reply, with a median wait of 5.14 ms including timer dispatch. All 40 replies then drew separately. Injecting pointer motion 1 ms into each wait shortened the median to 1.09 ms. With X11 through Xwayland and ordinary helper timing, 39 of 40 update pairs combined. Hardware-only, procfs, missing-helper fallback and replay controls all started drawing within 0.1 ms of the notification in the measured windows.
 
 On Wayland, a short session presented 60 frames/s during animated scrolling and a pointer sweep, 10 frames/s after disabling animation, zero frames during pause and while hidden, and 60 frames/s after reopening with animation enabled. Each two-second parked window still received 20 hardware observations. These checks used private virtual outputs. Physical presentation, other GPUs and Windows were not tested.
+
+### Comparing 5 ms and 10 ms reply limits
+
+On 2026-12-28 a temporary `linux-clang-release` diagnostic at `a803380` varied the deadline within one process on the same 2× HD 4600 setup with animation off. After 32 seconds of warm-up, it cycled through 5, 10, 10, 5, 10, 5, 5 and 10 ms in two-second blocks four times. Each limit covered 320 hardware observations and 320 BPF scans. The limit caps the extra wait for a reply. The draw can start as soon as the reply arrives.
+
+| Metric | 5 ms | 10 ms |
+| --- | ---: | ---: |
+| Combined pairs | 311 / 320 | 320 / 320 |
+| GPU draw time per second | 77.8 ms | 75.5 ms |
+| Median time to start painting | 0.73 ms | 0.83 ms |
+| p99 time to start painting | 5.25 ms | 7.51 ms |
+| Median time to show both updates | 14.09 ms | 14.17 ms |
+| p99 time to show both updates | 47.30 ms | 31.11 ms |
+
+Times start at desktop notification. Both limits displayed all 320 positions. The longer wait avoided nine extra draws and cut total GPU draw time by 3% in this run. The GPU difference varied across the four cycles, with one cycle slightly slower at 10 ms. At the 99th percentile the first hardware presentation took 30.64 and 31.11 ms respectively. Showing both readings together saved about one refresh at that percentile.
+
+We then delayed publication of each workload reply, with 40 samples per limit for each added delay. Adding 7 ms produced 40 extra draws at 5 ms and one at 10 ms. Adding 14 ms produced 40 extra draws at both limits. In that case the median time to start painting hardware rose from 5.08 to 10.17 ms. This comparison used a virtual output. Other hardware and refresh rates remain untested. The shipping limit remains 5 ms.
