@@ -1,0 +1,46 @@
+# Intel HD Graphics 4600 counters on Linux
+
+On 2026-12-28 we tested the integrated GPU in a Core i7-4790S (Haswell GT2, PCI ID `8086:0412`) for [R-012](../ROADMAP.md#r-012--establish-which-allocation-dram-and-gpu-tracks-are-defensible). **The most useful combination for continuous capture was per-engine busy time and graphics memory-controller traffic at 100 ms.** Both required performance-monitoring permission on this host. The desktop user could read clocks, sleep residency and per-client system memory.
+
+The host ran Arch Linux with kernel 7.3.11-zen1-2-zen, i915, Mesa 26.3.3 and intel-gpu-tools 2.6. ProcGlass 0.18.46 (`linux-clang-release`) rendered through Intel HasVK on Plasma Wayland. The [Linux sampler](../../src/collect/linux/GpuSampler.cpp) found the PCI adapter but its usual utilization and VRAM files were absent. The two live graphs stayed empty. The measurements below used standalone probes with the display asleep. ProcGlass does not yet collect these Intel counters.
+
+## Ordinary user
+
+- **Frequency and sleep.** Under `/sys/class/drm/card1/gt/gt0`, `rps_act_freq_mhz` reached 1,200 MHz under sustained load and read zero in deep sleep. `rps_cur_freq_mhz` could still show 1,100 MHz at idle. `rc6_residency_ms` measured time asleep. With a 32 ms pause after each Vulkan copy, the GPU spent 30.6% of the interval outside RC6 while the render engine was only 12.8% busy. Keep sleep and utilization separate.
+- **Client buffers.** [DRM fdinfo](https://docs.kernel.org/gpu/drm-usage-stats.html) exposed total, resident, active, shared and purgeable bytes in system memory. After allocating and touching two 64 MiB buffers, the Vulkan client's total rose from 1.04 to 129.04 MiB and residency from 0.08 to 128.09 MiB. Duplicating the descriptors made a naive sum report 258.07 MiB. Count each PCI device and DRM client ID once. Buffers can still be shared across clients, and access to other processes can be incomplete.
+- **Limits.** No client reported engine time. [i915 stops after memory accounting on graphics generations below 8](https://raw.githubusercontent.com/torvalds/linux/master/drivers/gpu/drm/i915/i915_drm_client.c). The i915 memory-region query returned only system memory. Label accessible resident bytes as GPU buffers in system RAM. The 1.5 GiB [Vulkan heap budget](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDeviceMemoryBudgetPropertiesEXT.html) applies to the calling process. Neither supplies dedicated VRAM usage. There was no separate GPU temperature sensor in hwmon or the thermal zones.
+
+## Device counters with performance permission
+
+With `perf_event_paranoid=2` and `dev.i915.perf_stream_paranoid=1`, both system-wide performance events and the i915 profiler returned permission denied. Granting only `CAP_PERFMON` to the individual measuring processes worked. The workloads ran as the desktop user. No sysctls, installed file capabilities or driver settings were changed.
+
+The table shows steady intervals from the first of two runs without the hardware profiler. The probe divided counter deltas by measured monotonic time. The arithmetic shader ran 512 pairs of vector fused multiply-add operations in each of 65,536 invocations per dispatch. The streaming shader copied 64 MiB per dispatch. FFmpeg decoded a looping 1080p H.264 test pattern through a locally staged i965 VA-API driver. A CPU-only copy exercised the same memory controller.
+
+| Workload | Render / compute busy | Video busy | Graphics requests, GiB/s | All DRAM reads + writes, GiB/s | GPU power, W |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Idle | 0% | 0% | 0.00 | 0.03 | 0.00 |
+| Vulkan arithmetic | 98.75% | 0% | 0.19 | 0.23 | 17.68 |
+| Vulkan copy | 99.50% | 0% | 18.38 | 18.47 | 17.53 |
+| Video decode | 0% | 100% | 3.05 | 7.99 | 14.44 |
+| CPU copy | 0% | 0% | 0.00 | 19.65 | 0.00 |
+
+Each row covers 20 consecutive 100 ms intervals after warm-up, except the CPU control with 15. [i915 PMU](https://raw.githubusercontent.com/torvalds/linux/master/drivers/gpu/drm/i915/i915_pmu.c) busy readings on this generation are sampled estimates. We sampled the busy counters for `rcs0` (render and compute), `bcs0` (copy), `vcs0` (video) and `vecs0` (video enhancement). A separate 16 MiB blit loop drove the copy engine to 95.3% and preserved the marker at the end of the buffer. VA-API motion-adaptive deinterlacing drove video enhancement to 100% alongside 9.7% decode. Keep engines separate because they overlap. The average readings for active engines agreed with `intel_gpu_top -p -c -s 100` within 1.1 percentage points across arithmetic, streaming, blit and deinterlacing checks. Both readers use the same kernel counters.
+
+The [memory controller's GT request counter](https://raw.githubusercontent.com/torvalds/linux/master/arch/x86/events/intel/uncore_snb.c) (`uncore_imc/gt_requests/`) counted 64 bytes per event on this machine. In the two Vulkan copy runs, it measured 18.38 and 15.45 GiB/s against 18.14 and 15.83 GiB/s of submitted reads plus writes over the full phases. Caches, other traffic and different observation windows affect this comparison. Keep this aggregate distinct from separate read and write counts or per-process bandwidth. [RAPL GPU energy](https://raw.githubusercontent.com/torvalds/linux/master/arch/x86/events/rapl.c) (`power/energy-gpu/`) divided by elapsed time gives average GPU-domain power. A reported zero is subject to counter resolution.
+
+## Detailed profiling and cost
+
+One additional run used the [i915 observation architecture](https://docs.kernel.org/gpu/i915.html) with the existing `RenderBasic` set. Intel's decoder returned 9,509 reports over about 25 seconds, normally 2.62 ms apart. We mapped GPU ticks to monotonic time using 51 timestamp correlations and time-weighted consecutive report pairs inside the workload phases.
+
+| Workload | Execution units active | Execution units stalled | GT interface reads / writes, GiB/s |
+| --- | ---: | ---: | ---: |
+| Vulkan arithmetic | 93.7% | 3.8% | 0.19 / 0.19 |
+| Vulkan copy | 7.4% | 91.2% | 8.42 / 8.40 |
+
+These counters separate compute from stalls even when both saturate the render engine. They measure a different interface from the memory controller. During decode, the profiler reported 4.66 GiB/s read and 5.22 GiB/s written while the controller attributed 2.97 GiB/s to graphics. The profiler's GPU busy field also read zero during saturated video decode.
+
+**Keep detailed profiling opt-in.** In three alternating four-second idle pairs, performance counters alone allowed nearly 100% RC6 residency. Opening the profiler held the GPU at 200 MHz with 0% RC6 and raised reported GPU power from 0.00 W to 1.12–1.14 W. Each comparison used 25 middle samples. This also shows why time outside RC6 cannot substitute for engine activity.
+
+**Validate each signal independently.** All 810 scheduled 100 ms PMU reads across the three workload runs returned counts without multiplexing. In both runs without profiling, the RC6 counter jumped by more than the elapsed time in the interval containing Vulkan startup (208% and 117% of a tick). Keep such intervals as gaps and re-establish the baseline. Even ordinary sysfs RC6 deltas occasionally exceeded elapsed time by about 1% at 100 ms.
+
+Median elapsed time to read 18 open event descriptors was 21–28 µs per tick across runs, excluding kernel sampling, setup, client scans and presentation. A full desktop and tray cost comparison, process churn, device loss, suspend, other Intel generations and the Xe driver remain untested. R-012 stays open.
