@@ -1,3 +1,4 @@
+#include "collect/linux/Clock.hpp"
 #include "collect/linux/NvidiaCounters.hpp"
 #include "collect/linux/NvidiaRecords.hpp"
 #include "collect/linux/NvidiaRm.hpp"
@@ -221,6 +222,7 @@ struct Lifecycle {
 
 struct NvidiaCounters::Session : Lifecycle {
     std::optional<ga102::CounterRing> reader;
+    Time bootOrigin{};
     Profile program;
     bool configured{}, armed{};
 
@@ -261,16 +263,29 @@ struct NvidiaCounters::Session : Lifecycle {
             if (!apply(i))
                 return false;
         armed = true;
-        return apply(program.plan.start) && apply(program.plan.start + 1) && gpuTime();
+        return apply(program.plan.start) && apply(program.plan.start + 1);
     }
-    bool gpuTime() {
+    uint64_t gpuTime() {
         uint64_t t{};
-        return request(sub, rm::getTime, &t, sizeof(t)) && t;
+        return request(sub, rm::getTime, &t, sizeof(t)) ? t : 0;
+    }
+    std::optional<ga102::ClockPair> clocks() {
+        // Bracket the driver query. Retry once if the thread was descheduled.
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            const auto before = clockTime<nanoseconds>(CLOCK_BOOTTIME);
+            const auto gpu = gpuTime();
+            const auto after = clockTime<nanoseconds>(CLOCK_BOOTTIME);
+            if (!gpu || gpu > INT64_MAX || before < bootOrigin || after < before)
+                return {};
+            if (after - before <= 1ms)
+                return ga102::ClockPair{before - bootOrigin + (after - before) / 2, nanoseconds(gpu)};
+        }
+        return {};
     }
     ~Session() {
         bool ok = true;
         if (armed) {
-            ok &= gpuTime();
+            ok &= gpuTime() != 0;
             ok &= apply(program.plan.start + 2);
             std::this_thread::sleep_for(milliseconds(1));
             ok &= apply(program.plan.start + 3);
@@ -296,11 +311,11 @@ bool NvidiaCounters::start(std::string_view bus, Time bootOrigin) {
     Target target;
     if (!session->begin(bus, target))
         return false;
-    timespec stamp{};
-    if (clock_gettime(CLOCK_BOOTTIME, &stamp) != 0)
+    session->bootOrigin = bootOrigin;
+    const auto start = session->clocks();
+    if (!start)
         return false;
-    const auto start = duration_cast<Time>(seconds(stamp.tv_sec) + nanoseconds(stamp.tv_nsec)) - bootOrigin;
-    session->reader.emplace(start, target.sources(), target.executionRate(), target.bandwidthRate());
+    session->reader.emplace(*start, target.sources(), target.executionRate(), target.bandwidthRate());
     session_ = std::move(session);
     return true;
 }
@@ -308,9 +323,21 @@ bool NvidiaCounters::start(std::string_view bus, Time bootOrigin) {
 std::span<const GpuCounterInterval> NvidiaCounters::read(Time now) {
     if (!running())
         return {};
+    auto& reader = *session_->reader;
+    if (reader.needsCalibration(now)) {
+        const auto pair = session_->clocks();
+        if (!pair || !reader.calibrate(*pair)) {
+            std::fputs("ProcGlass NVIDIA counters stopped due to a failed clock calibration.\n", stderr);
+            stop();
+            return {};
+        }
+        now = duration_cast<Time>(pair->boot);
+    }
     const auto* data = static_cast<const std::byte*>(session_->records.ptr);
-    if (const auto batch = session_->reader->drain(now, {data, Session::capacity}))
+    const auto batch = reader.drain(now, {data, Session::capacity});
+    if (batch)
         return *batch;
+    std::fprintf(stderr, "ProcGlass NVIDIA counters stopped due to %s.\n", batch.error());
     stop();
     return {};
 }

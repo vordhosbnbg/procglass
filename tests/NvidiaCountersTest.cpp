@@ -58,34 +58,46 @@ Record makeRecord() {
 }
 // Two SMs on a sparse physical group, a single memory partition and a timestamp.
 // A second layout adds another partition so a trigger straddles the ring end.
-bool replay(bool extra) {
-    constexpr auto first = 2 * 32 + 3;
-    Sources sources{{0, (1ull << 3) | (1ull << 9)}, extra ? 9u : 8u, extra ? 5u : 4u};
-    CounterRing reader(17ms, sources, 256000, 128000);
-    std::array<std::byte, CounterRing::capacity> ring{};
+struct SparseRing {
+    Sources sources;
+    std::array<std::byte, CounterRing::capacity> bytes{};
     std::size_t offset{};
-    for (unsigned seq = 1; seq <= 3001; ++seq) {
-        const uint64_t ns = seq * 100'000'000ull;
+
+    explicit SparseRing(bool extra = false)
+        : sources{{0, (1ull << 3) | (1ull << 9)}, extra ? 9u : 8u, extra ? 5u : 4u} {}
+
+    void write(unsigned seq, uint64_t ns) {
+        constexpr auto first = 2 * 32 + 3;
         const std::array<Packet, 5> rows{{{0, (0x0a0100u + first) << 8, 50, 0, 0, 0, seq},
                                           {0, (0x0a0100u + first + 6) << 8, 50, 0, 0, 0, seq},
                                           {0, 0x0c012300, 10, 15, 0, 0, seq},
                                           {0, 0x0e00ff00, 0, 0, seq, 0, uint32_t(ns), uint32_t(ns >> 32)},
                                           {0, 0x0c010200, 15, 10, 0, 0, seq}}};
+        for (auto byte : std::as_bytes(std::span(rows).first(sources.packets))) {
+            bytes[offset++] = byte;
+            offset %= bytes.size();
+        }
+    }
+};
+
+bool replay(bool extra) {
+    SparseRing ring(extra);
+    CounterRing reader({17ms, 0ns}, ring.sources, 256000, 128000);
+    for (unsigned seq = 1; seq <= 3001; ++seq) {
         const auto now = 17ms + seq * 100ms;
         if (seq == 10) {
-            const auto partial = reader.drain(now, ring);
+            const auto partial = reader.drain(now, ring.bytes);
             if (!partial || !partial->empty())
                 return false;
         }
-        for (auto byte : std::as_bytes(std::span(rows).first(sources.packets))) {
-            ring[offset++] = byte;
-            offset %= ring.size();
+        const auto offset = ring.offset;
+        ring.write(seq, seq * 100'000'000ull);
+        if (seq == 20) {
+            // Corrupt the tag and wait for the next trigger. A new baseline is required.
+            ring.bytes[(offset + 5) % ring.bytes.size()] ^= std::byte{1};
+            continue;
         }
-        if (seq == 20)
-            continue; // Lose a complete trigger and require a new baseline.
-        if (seq == 21)
-            ring[(offset + ring.size() - 2 * sources.packets * sizeof(Packet) + 5) % ring.size()] ^= std::byte{1};
-        const auto result = reader.drain(now, ring);
+        const auto result = reader.drain(now, ring.bytes);
         if (!result)
             return false;
         if (seq == 1 || seq == 21) {
@@ -95,8 +107,54 @@ bool replay(bool extra) {
                    result->front().execution != .5 || result->front().bandwidth != (extra ? .5 : .25))
             return false;
     }
-    return !reader.drain(310s, ring);
+    return !reader.drain(310s, ring.bytes);
 }
+// The observed 82 ms phase and 10.58 ppm skew crossed the old reader's
+// one-trigger grace period after about three hours. Also run a faster GPU.
+bool drift(int direction, Milliseconds poll) {
+    constexpr ClockPair start{82ms, 1'798'490'000s};
+    SparseRing ring;
+    CounterRing reader(start, ring.sources, 256000, 128000);
+    Milliseconds last{};
+    unsigned generated{}, intervals{};
+    for (auto now = poll; now <= 5h; now += poll) {
+        const auto age = now - 82ms;
+        const auto elapsed = age + direction * nanoseconds(age.count() * 1058 / 100);
+        if (reader.needsCalibration(now) && !reader.calibrate({now, start.gpu + elapsed}))
+            return false;
+        while ((generated + 1) * 100ms <= elapsed) {
+            ++generated;
+            ring.write(generated, (start.gpu + generated * 100ms).count());
+        }
+        const auto result = reader.drain(now, ring.bytes);
+        if (!result)
+            return false;
+        for (const auto& row : *result) {
+            ++intervals;
+            const auto mapped = now - (elapsed - (intervals + 1) * 100ms);
+            if ((intervals > 1 && row.begin != last) || row.end > now || std::chrono::abs(mapped - row.end) > 1100us ||
+                std::chrono::abs(row.end - row.begin - 100ms) > 1ms || row.execution != .5 || row.bandwidth != .25)
+                return false;
+            last = row.end;
+        }
+    }
+    return intervals + 1 == generated;
+}
+
+bool discontinuities() {
+    SparseRing ring;
+    CounterRing reader({0ns, 1s}, ring.sources, 256000, 128000);
+    if (reader.calibrate({1s, 900ms}) || reader.calibrate({1s, 1500ms}) || reader.calibrate({1s, 2010ms}) ||
+        !reader.calibrate({1s, 2s}) || reader.calibrate({900ms, 2100ms}))
+        return false;
+    CounterRing stalled({0ns, 1s}, ring.sources, 256000, 128000);
+    if (!stalled.drain(300ms, ring.bytes) || stalled.drain(400ms, ring.bytes))
+        return false;
+    CounterRing reset({0ns, 1s}, ring.sources, 256000, 128000);
+    ring.write(1, UINT64_MAX);
+    return !reset.drain(100ms, ring.bytes);
+}
+
 // Explicit hardware check only. No driver access during the ordinary CTest.
 bool live(std::string_view bus, unsigned triggers) {
     using namespace std::chrono;
@@ -122,8 +180,9 @@ bool live(std::string_view bus, unsigned triggers) {
             if (!session.running() || allocations)
                 return false;
             for (const auto& interval : intervals) {
-                if (interval.end - interval.begin != 100ms || (count && interval.begin != last) ||
-                    !std::isfinite(interval.execution) || !std::isfinite(interval.bandwidth))
+                if (std::chrono::abs(interval.end - interval.begin - 100ms) > 2ms ||
+                    (count && interval.begin != last) || !std::isfinite(interval.execution) ||
+                    !std::isfinite(interval.bandwidth))
                     return false;
                 last = interval.end;
                 ++count;
@@ -173,23 +232,23 @@ int main(int argc, char** argv) {
         if (decode(changed))
             return 1;
     }
-    Decoder stream{123ms, 10240. * 2'100'000'000., 912'096'000'000.};
-    if (stream.push(*first))
+    Decoder stream{10240. * 2'100'000'000., 912'096'000'000.};
+    if (stream.push(*first, 223ms))
         return 1;
-    auto interval = stream.push({2, 200'000'000, 1'075'200'000'000, 22'802'400'000});
+    auto interval = stream.push({2, 200'000'000, 1'075'200'000'000, 22'802'400'000}, 323ms);
     if (!interval || interval->begin != 223ms || interval->end != 323ms || std::abs(interval->execution - .5) > 1e-8 ||
         std::abs(interval->bandwidth - .25) > 1e-8)
         return 1;
-    if (stream.push({4, 400'000'000, 0, 0}) || stream.push({5, 500'000'001, 0, 0}) ||
-        stream.push({6, 600'000'000, 0, 0}))
+    if (stream.push({4, 400'000'000, 0, 0}, 523ms) || stream.push({5, 500'000'001, 0, 0}, 623ms) ||
+        stream.push({6, 600'000'000, 0, 0}, 723ms))
         return 1;
-    auto zero = stream.push({7, 700'000'000, 0, 0});
+    auto zero = stream.push({7, 700'000'000, 0, 0}, 823ms);
     if (!zero || zero->execution != 0 || zero->bandwidth != 0)
         return 1;
     counting = true;
-    const bool wrapped = replay(false) && replay(true);
+    const bool passed = replay(false) && replay(true) && drift(-1, 100ms) && drift(1, 1s) && discontinuities();
     counting = false;
-    if (!wrapped || allocations)
+    if (!passed || allocations)
         return 1;
     NvidiaCounters session;
     if (session.start("invalid", 0ms) || session.running() || !session.read(1s).empty())
