@@ -160,8 +160,12 @@ bool CachedDrawing::allocate(ImageDrawing& image, std::size_t count) {
     image.capacity = capacity;
     return true;
 }
-VkCommandBuffer CachedDrawing::prepare(FrameResources& frame, VkRenderPass pass, VkExtent2D extent,
-                                       const DrawPlan& plan, ImU32 canvas) {
+VkCommandBuffer CachedDrawing::prepare(FrameResources& frame, const Swapchain& target, const DrawPlan& plan,
+                                       ImU32 canvas) {
+    const bool split = !plan.grids.empty();
+    if (split &&
+        (!target.gridPass || plan.viewport[0] > target.extent.width || plan.viewport[1] > target.extent.height))
+        return {};
     auto& image = frame.drawing;
     if (plan.params.size() > image.capacity && !allocate(image, plan.params.size()))
         return {};
@@ -169,7 +173,7 @@ VkCommandBuffer CachedDrawing::prepare(FrameResources& frame, VkRenderPass pass,
     if (auto* work = FrameWork::current)
         work->parameterBytes += plan.params.size() * sizeof(DrawPlan::Params);
     if (image.epoch == epoch_ && image.canvas == canvas && image.viewport == plan.viewport &&
-        image.bindings == plan.bindings) {
+        image.grids == plan.grids && image.bindings == plan.bindings) {
         if (auto* work = FrameWork::current)
             ++work->commandReuses;
         return image.command;
@@ -183,19 +187,34 @@ VkCommandBuffer CachedDrawing::prepare(FrameResources& frame, VkRenderPass pass,
     const auto clear = canvasClear(canvas);
     VkRenderPassBeginInfo render{};
     render.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
-    render.renderPass = pass;
+    render.renderPass = split ? target.gridPass : target.pass;
     render.framebuffer = frame.framebuffer;
-    render.renderArea.extent = extent;
+    render.renderArea.extent = target.extent;
     render.clearValueCount = 1;
     render.pClearValues = &clear;
     const auto command = image.command;
     vkCmdBeginRenderPass(command, &render, VK_SUBPASS_CONTENTS_INLINE);
+    if (split) {
+        DrawPlan::CanvasRects rects;
+        const auto count = plan.canvasRects(target.extent, rects);
+        const VkClearAttachment background{VK_IMAGE_ASPECT_COLOR_BIT, 0, clear};
+        if (count)
+            vkCmdClearAttachments(command, 1, &background, count, rects.data());
+    }
     const VkViewport viewport{0, 0, static_cast<float>(plan.viewport[0]), static_cast<float>(plan.viewport[1]), 0, 1};
     vkCmdSetViewport(command, 0, 1, &viewport);
     const std::array sets{samplerSet_, image.parameters};
     vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 1, sets.size(), sets.data(), 0, nullptr);
     const DrawPlan::Bindings* previous = nullptr;
+    auto grid = plan.grids.begin();
     for (unsigned i = 0; i < plan.bindings.size(); ++i) {
+        if (grid != plan.grids.end() && grid->binding == i) {
+            // Preserve draw order, including any earlier UI underneath this plot.
+            const VkClearAttachment fill{VK_IMAGE_ASPECT_COLOR_BIT, 0, canvasClear(grid->color)};
+            const auto rect = grid->rect();
+            vkCmdClearAttachments(command, 1, &fill, 1, &rect);
+            ++grid;
+        }
         const auto& b = plan.bindings[i];
         if (!previous || previous->pipeline != b.pipeline)
             vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS,
@@ -225,6 +244,7 @@ VkCommandBuffer CachedDrawing::prepare(FrameResources& frame, VkRenderPass pass,
     image.viewport = plan.viewport;
     image.epoch = epoch_;
     image.canvas = canvas;
+    image.grids = plan.grids;
     image.bindings = plan.bindings;
     if (auto* work = FrameWork::current)
         ++work->commandRecords;

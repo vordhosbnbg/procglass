@@ -1,5 +1,6 @@
 #include "app/DrawPlan.hpp"
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <imgui_internal.h>
 
@@ -31,6 +32,7 @@ void DrawPlan::begin(const ImDrawData& data) {
     scale_ = {2 / size_.x, 2 / size_.y};
     bindings.clear();
     params.clear();
+    grids.clear();
     valid_ = viewport[0] && viewport[1];
 }
 bool DrawPlan::clip(const ImVec4& r, Clip source) {
@@ -46,6 +48,41 @@ bool DrawPlan::clip(const ImVec4& r, Clip source) {
              static_cast<int>(bottom - top)};
     return true;
 }
+bool DrawPlan::clearGrid(ImVec4 bounds, ImU32 color) {
+    // Round inward in the actual (truncated) Vulkan viewport. A one-unit opaque mesh
+    // border covers any fraction left over, even when an edge hits a pixel centre.
+    if (!valid_ || grids.size() >= gridLimit || (color & IM_COL32_A_MASK) != IM_COL32_A_MASK || viewport[0] < size_.x ||
+        viewport[1] < size_.y || !(bounds.x < bounds.z && bounds.y < bounds.w))
+        return false;
+    const double x = viewport[0] / double(size_.x), y = viewport[1] / double(size_.y);
+    const auto left = std::max<double>(clip_[0], std::ceil((bounds.x - pos_.x) * x));
+    const auto top = std::max<double>(clip_[1], std::ceil((bounds.y - pos_.y) * y));
+    const auto right = std::min<double>(clip_[0] + clip_[2], std::floor((bounds.z - pos_.x) * x));
+    const auto bottom = std::min<double>(clip_[1] + clip_[3], std::floor((bounds.w - pos_.y) * y));
+    if (right <= left || bottom <= top || (!grids.empty() && top < grids.back().bottom))
+        return false;
+    grids.push_back({int(left), int(top), int(right), int(bottom), color, bindings.size()});
+    return true;
+}
+
+unsigned DrawPlan::canvasRects(VkExtent2D extent, CanvasRects& output) const {
+    // Accepted grids are ordered, vertically disjoint and inside the scissor.
+    unsigned count = 0;
+    const auto add = [&](int x, int y, int right, int bottom) {
+        if (right > x && bottom > y)
+            output[count++] = {{{x, y}, {unsigned(right - x), unsigned(bottom - y)}}, 0, 1};
+    };
+    int y = 0;
+    for (const auto& grid : grids) {
+        add(0, y, extent.width, grid.top);
+        add(0, grid.top, grid.left, grid.bottom);
+        add(grid.right, grid.top, extent.width, grid.bottom);
+        y = grid.bottom;
+    }
+    add(0, y, extent.width, extent.height);
+    return count;
+}
+
 DrawPlan::Params* DrawPlan::add(Bindings value) {
     if (bindings.size() >= 1024) {
         valid_ = false;

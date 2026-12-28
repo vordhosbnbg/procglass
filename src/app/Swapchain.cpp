@@ -23,9 +23,11 @@ void Swapchain::destroy(VkDevice device) {
     frames.clear();
     acquired.clear();
     vkDestroyRenderPass(device, pass, nullptr);
+    vkDestroyRenderPass(device, gridPass, nullptr);
     vkDestroySwapchainKHR(device, handle, nullptr);
     handle = {};
     pass = {};
+    gridPass = {};
     next = 0;
 }
 
@@ -97,6 +99,17 @@ bool Swapchain::create(VkPhysicalDevice gpu, VkDevice device, uint32_t family, V
     render.pDependencies = &dependency;
     if (vkCreateRenderPass(device, &render, nullptr, &pass) != VK_SUCCESS)
         return false;
+    // On integrated Intel graphics the full clear and blended grid fills cost more than
+    // clearing disjoint rectangles. Keep the usual fast clear on other devices.
+    VkPhysicalDeviceProperties properties{};
+    vkGetPhysicalDeviceProperties(gpu, &properties);
+    if (properties.vendorID == 0x8086 && properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU &&
+        (color.format == VK_FORMAT_B8G8R8A8_UNORM || color.format == VK_FORMAT_R8G8B8A8_UNORM)) {
+        // Changing only loadOp keeps the framebuffers and pipelines compatible.
+        color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        if (vkCreateRenderPass(device, &render, nullptr, &gridPass) != VK_SUCCESS)
+            gridPass = {};
+    }
     frames.resize(count);
     acquired.resize(count + 1);
     VkSemaphoreCreateInfo sem{};

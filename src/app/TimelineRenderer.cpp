@@ -206,7 +206,7 @@ std::expected<bool, std::string_view> TimelineRenderer::beginFrame() {
     retainedFrame_ = false;
     relayout_ = false;
     layer_->clear();
-    charts_.beginFrame(target_.pass);
+    charts_.beginFrame(target_.pass, indirect_ && target_.gridPass);
     ImGui_ImplVulkan_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
@@ -222,7 +222,7 @@ bool TimelineRenderer::beginMotion() {
     if (!layer_->attached() || relayout_ || rebuild_ || !data || !SDL_GetWindowSizeInPixels(window_, &width, &height) ||
         width != static_cast<int>(target_.extent.width) || height != static_cast<int>(target_.extent.height))
         return false;
-    charts_.beginFrame(target_.pass);
+    charts_.beginFrame(target_.pass, indirect_ && target_.gridPass);
     retainedFrame_ = true;
     return true;
 }
@@ -262,7 +262,7 @@ bool TimelineRenderer::present(DisplayFrameClock* clock) {
     const auto canvas = ImGui::GetColorU32(ImGuiCol_WindowBg);
     VkCommandBuffer drawing{};
     if (indirect_ && ui_->describe(plan_, packet))
-        drawing = cached_.prepare(frame, target_.pass, target_.extent, plan_, canvas);
+        drawing = cached_.prepare(frame, target_, plan_, canvas);
     const bool fresh = !drawing || uploadCharts || ui_->needsUpload();
     if (fresh) {
         if (!drawing && !charts_.prepareFallback())

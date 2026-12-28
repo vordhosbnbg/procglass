@@ -1,6 +1,6 @@
 # Vulkan on Intel HD Graphics 4600
 
-**The six-row live timeline sustained 60 frames/s at 2× scale.** With 30 seconds in view, the median GPU draw took 6.37 ms of the 16.67 ms refresh interval. Moving the pointer across the plots raised it to 6.69 ms. Pausing or hiding the timeline stopped submissions while capture continued. The clearest opportunity to save GPU work is to avoid drawing twice for a single sampling interval when animation is off.
+**The six-row live timeline sustained 60 frames/s at 2× scale.** In the original profile with 30 seconds in view, the median GPU draw took 6.37 ms of the 16.67 ms refresh interval. Moving the pointer across the plots raised it to 6.69 ms. Pausing or hiding the timeline stopped submissions while capture continued. The [background change in 0.18.54](#avoiding-duplicate-background-fills) reduced median draw time by 20% in a paired 2× replay.
 
 ## Live timeline
 
@@ -68,4 +68,31 @@ The diagnostic used [the existing render-pass timing method](monitor-cost.md#ren
 
 The [sampled engine counter](intel-haswell.md#idle-i915-timer-interrupts) can miss short frames. During seconds 5–15 of the 1× run, render busy advanced in only nine of 99 intervals and averaged 0.66%. Vulkan timestamps covered 116 ms of draw time per second in the same window. Use the timestamps for this application and treat the device counters as context.
 
-The first experiment worth trying is to combine closely spaced hardware and workload paints when animation is disabled. Preserve both observation times, bound the wait for a late reply, and keep pointer input responsive. For smooth scrolling, measure the benefit of redrawing fewer static pixels against the memory and synchronization cost of retaining them. Physical scan-out, higher refresh rates and other Intel GPUs remain untested. This investigation changes no shipping renderer or collector code.
+Combining closely spaced hardware and workload paints when animation is disabled remains a separate opportunity. Preserve both observation times, bound the wait for a late reply, and keep pointer input responsive.
+
+## Avoiding duplicate background fills
+
+On the 1800 × 1200 replay, the old pass cleared 2,160,000 pixels to the canvas color, then shaded 901,538 of them again with opaque grid backgrounds. The six visible rectangles were 946 pixels wide. Five were 165 pixels tall and the last was clipped to 128 pixels.
+
+In 0.18.54 the [cached drawing commands](../../src/app/CachedDrawing.cpp) clear the gaps around those rectangles to the canvas color. Each plot gets a solid clear at its original place in the draw order. A [one-unit mesh border](../../src/app/VulkanGrid.cpp) preserves fractional edges. At 2× the border covers 24,536 pixels, leaving **877,002 fewer background pixel writes per frame** or 28.6% of the previous background work. These are geometric counts for the canvas and plot backgrounds. They exclude series, grid lines, labels and other UI, and do not measure memory traffic. Every frame still initializes the entire window at native resolution without reading a previous frame.
+
+The [alternate render pass](../../src/app/Swapchain.cpp) is enabled for integrated Intel devices with an eight-bit RGBA or BGRA UNORM surface. Changing the attachment load operation keeps the existing [framebuffers and pipelines compatible](https://docs.vulkan.org/spec/latest/chapters/renderpass.html#renderpass-compatibility). The draw plan records at most 35 plot rectangles. Changes to bounds, color or draw position invalidate the recorded commands for that image. Translucent, overlapping or out-of-order plots can keep their complete mesh. The ordinary ImGui path still clears the full canvas. The split adds four small quads per eligible grid on rebuild, one canvas clear command and one clear per eligible row. It needs no additional image.
+
+### Paired replay measurements
+
+On 2026-12-28 we compared 0.18.53 at `7c6b8d3` and 0.18.54 on the same HD 4600, using `linux-clang-release`, the timestamp diagnostic above and the same two private KWin output sizes. Each scale ran in old, new, new, old order with a prefilled 30-second history and a stationary pointer. Each run warmed for three seconds before seven measured seconds. The table pools the two windows per version and scale. The timestamps are grouped by paint start. Presentation feedback is grouped by display time.
+
+| Scale | Version | Timed passes | Median GPU draw | p95 GPU draw | Mean draw time per second |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1× | 0.18.53 | 840 | 2.04 ms | 2.36 ms | 124 ms |
+| 1× | 0.18.54 | 840 | 1.90 ms | 2.20 ms | 116 ms |
+| 2× | 0.18.53 | 840 | 5.59 ms | 6.49 ms | 345 ms |
+| 2× | 0.18.54 | 838 | 4.48 ms | 5.22 ms | 276 ms |
+
+Both versions presented 420 frames in each seven-second window with no intervals over 25 ms. Median GPU draw fell 6.7% at 1× and 19.8% at 2×. At 2× the old run medians were 5.58 and 5.59 ms, and the new ones were 4.47 and 4.50 ms. The grid uploads in the first 2× layout grew from 5,520 to 7,728 bytes across two layout passes. Steady scrolling reused the grid meshes.
+
+An unrelated compile overlapped these runs. At 2× the median host interval for preparing a submission after the image fence was 15–16 µs before and 18–22 µs after. Traced application CPU was 41–45 ms/s before and 35–46 ms/s after. The last resident set sample in each window was 27.6–27.7 MiB before and 28.0–28.3 MiB after. These short intervals leave the CPU and memory differences uncertain.
+
+For image checks we held replay at 32.1 seconds and compared the full RGB swapchain captures of frames 16 and 31. Dark, light, pointer inspection and a wider 1129 × 752 window matched byte for byte at 1×, 1.25× and 2×, including the 1411-pixel-wide fractional surface. The Khronos layer with synchronization validation reported no errors in separate stock and instrumented Release runs.
+
+The first 2× live comparison exposed a fallback. The baseline reused all 660 commands in seconds 34–45. In 0.18.54 the renderer stayed on the full ImGui pass for 2,777 consecutive submissions until pointer movement caused a layout. We excluded this comparison from the speedup estimate. After reopening, the app reused all 300 commands in seconds 83–88 and drew in 5.22 ms at the median. Both paused and hidden windows submitted zero frames. In three of four more short launches an old font texture was waiting for destruction with its unused frame count stuck at one.

@@ -1,4 +1,5 @@
 #include "app/ChartPipeline.hpp"
+#include "app/VulkanGrid.hpp"
 #include "app/VulkanMarks.hpp"
 #include <cmath>
 #include <cstring>
@@ -40,6 +41,42 @@ bool matchesImGui(const DrawPlan::Params& p, ImDrawList& list, const OverlayMark
             return false;
     }
     return true;
+}
+
+bool gridReplay() {
+    VulkanGrid grid;
+    DrawPlan plan;
+    ImDrawData data;
+    data.DisplaySize = {640, 480};
+    data.FramebufferScale = {2, 2};
+    ImDrawList list(ImGui::GetDrawListSharedData());
+    GridStyle style{{16, 20.5f}, {420, 120}, 100, IM_COL32_WHITE, IM_COL32_BLACK};
+    const auto frame = [&](bool split) {
+        grid.beginFrame(split);
+        plan.begin(data);
+        list._ResetForNewFrame();
+        list.PushTexture(ImGui::GetIO().Fonts->TexRef);
+        list.PushClipRect({0, 0}, data.DisplaySize);
+        if (!grid.queue({}, {}, 0, list, style, {Milliseconds{0}, Milliseconds{30000}}))
+            return false;
+        const auto& cmd = list.CmdBuffer.front();
+        return plan.clip(cmd.ClipRect) && VulkanGrid::describe(plan, cmd) && plan.valid() && plan.params.size() == 2;
+    };
+    if (!frame(false) || !plan.grids.empty())
+        return false;
+    const auto normal = plan.params.front().draws.front().indexCount;
+    if (!frame(true) || plan.grids.size() != 1 || plan.grids.front().top != 41 ||
+        plan.params.front().draws.front().indexCount != normal - 6 + 4 * 6)
+        return false;
+    grid.upload({});
+    const auto clears = plan.grids;
+    if (!frame(true) || grid.needsUpload() || plan.grids != clears)
+        return false;
+    style.background = IM_COL32_BLACK;
+    if (!frame(true) || plan.grids == clears)
+        return false;
+    style.background = IM_COL32(0, 0, 0, 127);
+    return frame(true) && plan.grids.empty() && plan.params.front().draws.front().indexCount == normal;
 }
 
 bool replay() {
@@ -112,7 +149,7 @@ int main() {
     io.Fonts->SetTexID(1);
     ImGui::GetPlatformIO().DrawCallback_ResetRenderState = [](const ImDrawList*, const ImDrawCmd*) {};
     ImGui::NewFrame();
-    const auto ok = replay();
+    const auto ok = replay() && gridReplay();
     ImGui::EndFrame();
     ImGui::DestroyContext();
     return ok ? 0 : 1;
