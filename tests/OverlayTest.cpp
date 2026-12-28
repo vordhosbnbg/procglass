@@ -1,6 +1,7 @@
 #include "app/ChartPipeline.hpp"
 #include "app/VulkanGrid.hpp"
 #include "app/VulkanMarks.hpp"
+#include "app/VulkanUi.hpp"
 #include <cmath>
 #include <cstring>
 #include <imgui_internal.h>
@@ -41,6 +42,33 @@ bool matchesImGui(const DrawPlan::Params& p, ImDrawList& list, const OverlayMark
             return false;
     }
     return true;
+}
+
+bool textureRetirement() {
+    ImGui::CreateContext();
+    auto& io = ImGui::GetIO();
+    io.DisplaySize = {640, 480};
+    io.IniFilename = nullptr;
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    const auto frame = [] {
+        ImGui::NewFrame();
+        ImGui::Render();
+        return VulkanUi::retiringTextures(*ImGui::GetDrawData());
+    };
+    bool ok = !frame();
+    auto* old = io.Fonts->TexData;
+    old->SetTexID(1);
+    old->SetStatus(ImTextureStatus_OK);
+    // Force atlas growth after the first texture has reached the backend.
+    io.Fonts->AddCustomRect(old->Width + 1, 16);
+    ok &= io.Fonts->TexData != old;
+    for (int age = 1; age <= 3; ++age)
+        ok &= frame() && old->Status == ImTextureStatus_WantDestroy && old->UnusedFrames == age;
+    old->SetTexID(ImTextureID_Invalid);
+    old->SetStatus(ImTextureStatus_Destroyed);
+    ok &= VulkanUi::retiringTextures(*ImGui::GetDrawData()) && !frame();
+    ImGui::DestroyContext();
+    return ok;
 }
 
 bool gridReplay() {
@@ -152,5 +180,5 @@ int main() {
     const auto ok = replay() && gridReplay();
     ImGui::EndFrame();
     ImGui::DestroyContext();
-    return ok ? 0 : 1;
+    return ok && textureRetirement() ? 0 : 1;
 }

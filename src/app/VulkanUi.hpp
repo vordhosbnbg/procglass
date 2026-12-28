@@ -1,6 +1,7 @@
 #pragma once
 #include "app/ChartLayer.hpp"
 #include "app/DeviceBuffer.hpp"
+#include <algorithm>
 #include <array>
 #include <span>
 #include <vector>
@@ -19,6 +20,12 @@ class VulkanUi {
     void placeTooltip(ImDrawData& data, const ChartLayer& layers);
     void restoreTooltip();
     void prepareFallback(const ImDrawData& packet);
+    static bool retiringTextures(const ImDrawData& packet) {
+        return packet.Textures && std::ranges::any_of(*packet.Textures, [](const auto* texture) {
+                   return texture->Status == ImTextureStatus_WantDestroy ||
+                          texture->Status == ImTextureStatus_Destroyed;
+               });
+    }
     bool describe(DrawPlan& plan, const ImDrawData& packet) const;
     bool needsUpload() const {
         return window_.dirtyEnd || numbers_.dirtyEnd;

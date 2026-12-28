@@ -293,6 +293,9 @@ bool TimelineRenderer::present(DisplayFrameClock* clock) {
             vkCmdBeginRenderPass(frame.command, &pass, VK_SUBPASS_CONTENTS_INLINE);
             ImGui_ImplVulkan_RenderDrawData(&packet, frame.command);
             vkCmdEndRenderPass(frame.command);
+            // Only ImGui::NewFrame ages retired atlas textures and removes destroyed ones.
+            // Replaying the same layout would keep every scroll on the full pass until input.
+            relayout_ = VulkanUi::retiringTextures(packet);
         }
         if (!checked(vkEndCommandBuffer(frame.command), "end frame"))
             return false;
