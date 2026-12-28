@@ -98,6 +98,29 @@ Separate temporary Release probes placed thread CPU clocks around the [helper](.
 
 There was also a **kernel timer effect**. A standalone probe opened each event set, read it once to verify access, then held it open without further reads for two seconds. It used the same 100 ms sleep loop with no counters. Across four interleaved windows per condition, median local timer interrupt rates on CPU 0 from `/proc/interrupts` were 1,021/s with no counters, 1,018/s with traffic and power only, 1,237/s with render busy alone and 1,279/s with all four busy events. Build load changed during the first control window. These system-wide counts on CPU 0 show that the engine subscription itself matters even between reads. They cannot be converted into process CPU time or idle wakeups. The [current subscription](../../src/collect/linux/IntelFeed.hpp) keeps the events open between samples, even at a slower read cadence.
 
+### Idle i915 timer interrupts
+
+On this HD 4600, **opening engine counters while the GPU was already idle started a 200 Hz timer**. The first graphics workload stopped the extra idle interrupts when it finished. Later workloads restarted sampling while active and stopped it again on idle. Opening another independent set of counters while idle could restart the problem.
+
+We ran the 0.18.53 `linux-clang-release` tray and socket-activated helper on Linux 7.3.11-zen1-2-zen, with the display asleep and the main window unopened. Two runs opened six performance events, waited 14 seconds, ran three seconds of blitter copies and kept the events open for another 15 seconds. Temporary BPF probes counted `i915_sample` calls on all CPUs. One run traced graphics unit (GT) park and unpark transitions. The other matched calls to CPU 0 local timer interrupts and counted high-resolution timer expirations inside each interrupt.
+
+| Full idle windows in the interrupt trace | Before the copies | After the copies |
+| --- | ---: | ---: |
+| Seconds observed | 13 | 14 |
+| i915 timer callbacks, all CPUs | 2,600 | 0 |
+| CPU 0 local timer interrupts containing i915 sampling | 2,600 | 0 |
+| Of those, i915 was the only high-resolution timer to expire | 2,595 | 0 |
+
+Both runs gave the same idle callback rates. The table excludes startup and the transition back to idle, when a final callback can still fire. Under load the timer could move to another CPU. The interrupt counts establish how often sampling ran, without measuring exact sleep exits or energy use.
+
+In separate controls, holding just render busy or all four engine events produced the same 200 callbacks/s. Holding only graphics traffic and power produced none. At both 100 ms and 500 ms read intervals, the Release sampler saw the initial 200 Hz timer and then zero callbacks between two copy workloads. All six events remained readable. A live recorder switched twice from the default layout to GPU RAM alone. Each switch closed all six helper events, stopped the timer and preserved the two-second memory observations for three clients.
+
+**What to change.** Keep one shared subscription for continuous engine coverage. Slowing reads leaves the timer unchanged. Closing between reads would miss work and could restart the timer on every subscription. To avoid the cost when engine readings are unnecessary, [remove the GPU activity row](../USER-GUIDE.md#choose-graphs-and-appearance) and keep GPU RAM.
+
+The [matching i915 driver](https://raw.githubusercontent.com/zen-kernel/zen-kernel/v7.3.11-zen1/drivers/gpu/drm/i915/i915_pmu.c) starts the timer in `i915_pmu_enable()` even when every GT is parked. The callback then skips every GT and reschedules itself. The last park normally clears `timer_enabled`, but that transition already happened before the subscription. A candidate kernel fix guards the call to `__i915_pmu_maybe_start_timer(pmu)` in `i915_pmu_enable()` with `if (pmu->unparked)` under the existing lock. Keep the guard at that call site. The first unpark calls the same function **before** setting its bit.
+
+The original and patched `i915_pmu.o` compiled with the matching Arch Linux Zen headers and GCC 16.2.1. A separate C harness exercised the extracted timer logic with simulated hardware and locks. Across 16,848 single transitions covering two GTs, repeated subscribers, frequency, engine and RC6 events, and software busy accounting, the guard removed 1,606 unnecessary starts and preserved all expected starts and stops. These are test cases, not observed frequencies. The patch was neither installed nor tested on a running kernel. A native retest should check idle subscription, first and repeated bursts, a second subscription while parked, and final release.
+
 ### Finding DRM clients
 
 On this HD 4600, a temporary Clang `-O3` probe rotated five stopping points through 28 passes, discarding the first two per condition. A parallel build occupied the eight logical CPUs. Median thread CPU time per scan was 1.56 ms through opening accessible descriptor directories, 4.07 ms through listing descriptors, 12.28 ms through resolving links, 12.80 ms through reading fdinfo and 13.09 ms for the full scan. Of 3,534 descriptors across 92 accessible directories, only 18 links led to DRM devices, yielding three visible process totals. Most of the work went into finding the handles.

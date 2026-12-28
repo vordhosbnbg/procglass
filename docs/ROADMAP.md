@@ -128,6 +128,8 @@ A diagnostic build logging the same recorder inputs confirmed both displayed max
 
 **2026-12-28 · GPU RAM scan cost, 0.18.53** [HD 4600 Release measurements](performance/intel-haswell.md#gpu-ram-scan-cost-with-the-helper) found identical client totals in 80 paired scans, with median CPU time down 74–77% including helper discovery. Across four unopened Plasma tray pairs the helper used more CPU, while combined CPU fell from 19.08 to 16.09 ms/s. Linux Clang Debug and Release with the helper enabled passed 35/35 each. Native checks covered a new Vulkan client, removal, memory-only and CPU-only layouts, missing hints, timeout, recovery and an older helper. Exact wakeups, other Intel generations, mixed GPUs, suspend and the full R-005 matrix remain unverified. R-012 stays open.
 
+**2026-12-28 · Intel timer interrupts, 0.18.53** [HD 4600 traces](performance/intel-haswell.md#idle-i915-timer-interrupts) with `linux-clang-release` on 7.3.11-zen1-2-zen matched 2,600 idle i915 callbacks to 2,600 CPU 0 local timer interrupts in 13 seconds. After a copy workload, 14 idle seconds had none with all six events still open. Removing the GPU activity row stopped sampling while GPU RAM continued. A candidate i915 guard compiled and passed simulated transitions. Live patched-kernel behavior, other GPUs, exact wakeups and energy savings remain unverified. R-012 stays open.
+
 ### R-013 · Follow application events through a scene load or build
 
 **Depends on** R-011, R-012. **Area** Instrumentation and UX.
