@@ -1,4 +1,5 @@
 #include "collect/linux/GpuSampler.hpp"
+#include "collect/linux/IntelGpu.hpp"
 #include "collect/linux/NvmlLibrary.hpp"
 #include "collect/linux/ProcFiles.hpp"
 #include "collect/linux/ThermalSampler.hpp"
@@ -86,9 +87,10 @@ struct GpuSampler::Device {
     unsigned long long cursor{};
     Microseconds lastWall{}, lastBoot{};
     bool legacyTemperature{};
+    std::unique_ptr<IntelGpu> intel{};
 };
 
-GpuSampler::GpuSampler(std::vector<GpuAdapter>& adapters, const fs::path& pciDevices) {
+GpuSampler::GpuSampler(std::vector<GpuAdapter>& adapters, const fs::path& pciDevices, const fs::path& events) {
     adapters.clear();
     std::array<char, 256> buf;
     std::error_code error;
@@ -109,6 +111,7 @@ GpuSampler::GpuSampler(std::vector<GpuAdapter>& adapters, const fs::path& pciDev
         auto source = Device::Source::unavailable;
         Nvidia::DeviceHandle* handle{};
         const auto vendor = attribute(dir.fd, "vendor", buf);
+        const bool intel = vendor == "0x8086";
         const bool amd = vendor == "0x1002";
         const char* maker = vendor == "0x10de"   ? "NVIDIA"
                             : vendor == "0x1002" ? "AMD"
@@ -137,6 +140,11 @@ GpuSampler::GpuSampler(std::vector<GpuAdapter>& adapters, const fs::path& pciDev
         adapters.push_back({model + " · " + bus,
                             source == Device::Source::sysfs || (source == Device::Source::nvml && nvidia_->rates),
                             bus});
+        if (intel && source == Device::Source::unavailable) {
+            devices_.back().intel = IntelGpu::discover(path, adapters.back(), events);
+            if (devices_.back().intel && attribute(devices_.back().directory.fd, "device", buf) == "0x0412")
+                adapters.back().label = "Intel HD Graphics 4600 · " + bus;
+        }
     }
 }
 GpuSampler::~GpuSampler() = default;
@@ -290,14 +298,29 @@ void GpuSampler::readClientMemory(const TrackingSources& sources, GpuMemorySnaps
     }
 }
 
-GpuPercentages GpuSampler::read(VramReadings& vram, const TrackingSources& sources, Temperatures* temperatures) {
+void GpuSampler::retainSources(const TrackingSources& sources) {
+    for (std::size_t i = 0; i < devices_.size(); ++i)
+        if (devices_[i].intel && !sources.gpuBusy[i])
+            devices_[i].intel->stop();
+}
+void GpuSampler::read(HardwareReading& reading, const TrackingSources& sources, Temperatures* temperatures) {
+    auto& vram = reading.vram;
     vram.fill({});
-    GpuPercentages result;
+    auto& result = reading.gpu;
+    result = {};
+    reading.activity.fill(std::nullopt);
+    retainSources(sources);
     std::array<char, 32> buf;
     for (std::size_t i = 0; i < devices_.size(); ++i) {
         auto& d = devices_[i];
         if (!sources.gpuBusy[i] && !sources.vram[i])
             continue;
+        if (d.intel && sources.gpuBusy[i]) {
+            if (faccessat(d.directory.fd, "class", F_OK, 0) == 0)
+                reading.activity[i] = d.intel->read(asleep(d.directory.fd));
+            else
+                d.intel->stop();
+        }
         const bool thermal = temperatures && sources.gpuBusy[i];
         if ((d.source == Device::Source::unavailable && !d.sysfsUsed && !d.sysfsTotal &&
              !(thermal && !d.temperatureInput.empty())) ||
@@ -333,7 +356,6 @@ GpuPercentages GpuSampler::read(VramReadings& vram, const TrackingSources& sourc
         if (thermal)
             temperatures->gpus[i] = readTemperature(d);
     }
-    return result;
 }
 
 float GpuSampler::readTemperature(Device& device) {

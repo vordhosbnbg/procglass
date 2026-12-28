@@ -39,6 +39,14 @@ enum class Metric : unsigned {
     gpuTemperature,
     diskTemperature,
     readyThreads,
+    gpuRender,
+    gpuCopy,
+    gpuVideo,
+    gpuEnhance,
+    gpuClock,
+    gpuSleep,
+    gpuTraffic,
+    gpuPower,
     count
 };
 constexpr bool isTemperature(Metric metric) {
@@ -120,10 +128,58 @@ struct VramInterval {
     }
 };
 
+constexpr bool isEngineMetric(Metric metric) {
+    return metric >= Metric::gpuRender && metric <= Metric::gpuPower;
+}
+// Engine fractions, deep sleep, bytes/s and W cover the interval ending at this read.
+// Only the clock is a point observation.
+struct GpuActivity {
+    static constexpr float missing = std::numeric_limits<float>::quiet_NaN();
+    std::array<float, 4> engines{missing, missing, missing, missing};
+    float clockMHz{missing}, sleep{missing}, bytesPerSecond{missing}, watts{missing};
+    [[nodiscard]] double value(Metric metric) const {
+        switch (metric) {
+        case Metric::gpuBusy:
+            return std::fmax(std::fmax(engines[0], engines[1]), std::fmax(engines[2], engines[3]));
+        case Metric::gpuRender:
+            return engines[0];
+        case Metric::gpuCopy:
+            return engines[1];
+        case Metric::gpuVideo:
+            return engines[2];
+        case Metric::gpuEnhance:
+            return engines[3];
+        case Metric::gpuClock:
+            return clockMHz;
+        case Metric::gpuSleep:
+            return sleep;
+        case Metric::gpuTraffic:
+            return bytesPerSecond;
+        case Metric::gpuPower:
+            return watts;
+        default:
+            return noReading;
+        }
+    }
+};
+struct GpuActivityInterval {
+    Milliseconds begin, end;
+    GpuActivity activity;
+    float clockAtEnd;
+    [[nodiscard]] double value(Metric metric, std::size_t) const {
+        return activity.value(metric);
+    }
+    [[nodiscard]] double endValue(Metric metric, std::size_t slot) const {
+        return metric == Metric::gpuClock ? clockAtEnd : value(metric, slot);
+    }
+};
+enum class GpuMonitor { standard, engines, clock };
 struct GpuAdapter {
     std::string label; // Includes the PCI address to distinguish identical models.
     bool hasUtilization{};
     std::string id{};
+    GpuMonitor monitor{};
+    unsigned maxClockMHz{};
     bool operator==(const GpuAdapter&) const = default;
 };
 enum class DeviceKind { disk, partition, virtualDisk, interface, virtualInterface };
@@ -198,6 +254,24 @@ struct IoInterval {
 class HardwareHistory : public IntervalRing<HardwareInterval> {
   public:
     explicit HardwareHistory(std::size_t capacity) : IntervalRing(capacity), capacity_(capacity) {}
+    void observeActivity(std::size_t slot, Milliseconds begin, Milliseconds end, const GpuActivity& first,
+                         GpuActivity last) {
+        if (slot >= activity_.size())
+            return;
+        auto& ring = activity_[slot];
+        if (!ring)
+            ring.emplace(capacity_);
+        const bool paired = std::isfinite(first.clockMHz) && std::isfinite(last.clockMHz);
+        const float clock = paired ? last.clockMHz : GpuActivity::missing;
+        last.clockMHz = paired ? first.clockMHz : GpuActivity::missing;
+        (void)ring->append({begin, end, last, clock});
+    }
+    [[nodiscard]] bool hasActivity(std::size_t slot) const {
+        return slot < activity_.size() && activity_[slot].has_value();
+    }
+    [[nodiscard]] const GpuActivityInterval* activityAt(std::size_t slot, Milliseconds time) const {
+        return hasActivity(slot) ? activity_[slot]->at(time) : nullptr;
+    }
     // A buffered driver can supply several completed busy windows at once.
     // Once selected, gaps in that stream cannot fall back to a polled gauge.
     void observeBusy(std::size_t slot, std::span<const GaugeInterval> readings) {
@@ -277,6 +351,7 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
         destination.setPrimaryIoDevices(diskSlot_, networkSlot_);
         destination.io_ = io_;
         destination.busy_ = busy_;
+        destination.activity_ = activity_;
         destination.vram_ = vram_;
         destination.counterSlot_ = counterSlot_;
         destination.activeCounterSlot_ = activeCounterSlot_;
@@ -354,6 +429,11 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
                     visit(*ring);
             return;
         }
+        if (isEngineMetric(metric) || (metric == Metric::gpuBusy && hasActivity(slot))) {
+            if (hasActivity(slot))
+                visit(*activity_[slot]);
+            return;
+        }
         if (metric == Metric::gpuBusy && timedBusy(slot)) {
             visit(*busy_[slot]);
             return;
@@ -429,6 +509,9 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
     template <class Visit> void visitDeviceRings(Visit visit) {
         if (counters_)
             visit(*counters_);
+        for (auto& ring : activity_)
+            if (ring)
+                visit(*ring);
         for (auto& ring : busy_)
             if (ring)
                 visit(*ring);
@@ -444,6 +527,7 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
     std::size_t counterSlot_{GpuPercentages::capacity}, activeCounterSlot_{GpuPercentages::capacity};
     std::optional<IntervalRing<GpuCounterInterval>> counters_;
     std::size_t capacity_;
+    std::array<std::optional<IntervalRing<GpuActivityInterval>>, GpuPercentages::capacity> activity_;
     std::array<std::optional<IntervalRing<GaugeInterval>>, GpuPercentages::capacity> busy_;
     std::array<std::optional<IntervalRing<VramInterval>>, GpuPercentages::capacity> vram_;
     std::optional<IntervalRing<GaugeInterval>> ready_;

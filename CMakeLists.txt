@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(ProcGlass VERSION 0.18.46 LANGUAGES C CXX)
+project(ProcGlass VERSION 0.18.47 LANGUAGES C CXX)
 
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 option(PROCGLASS_BUILD_APP "Build the executable and its desktop dependencies" ON)
@@ -126,7 +126,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(Threads REQUIRED)
     add_library(procglass_linux STATIC src/collect/linux/SystemCpu.cpp src/collect/linux/CpuRecorder.cpp
         src/collect/linux/HardwareCounters.cpp src/collect/linux/DeviceDiscovery.cpp src/collect/linux/IoSampler.cpp src/collect/linux/GpuSampler.cpp src/collect/linux/HardwareSampler.cpp src/collect/linux/ThermalSampler.cpp
-        src/collect/linux/ProcessScan.cpp src/collect/linux/CgroupScan.cpp
+        src/collect/linux/IntelGpu.cpp src/collect/linux/ProcessScan.cpp src/collect/linux/CgroupScan.cpp
         src/collect/linux/CollectorProtocol.cpp src/collect/linux/CollectorClient.cpp)
     target_link_libraries(procglass_linux PUBLIC procglass_capture Threads::Threads PRIVATE ${CMAKE_DL_LIBS})
     target_include_directories(procglass_linux PUBLIC src)
@@ -578,6 +578,10 @@ if(BUILD_TESTING)
         target_link_libraries(procglass_gpu_sampler_test PRIVATE procglass_linux)
         configureProcGlassTarget(procglass_gpu_sampler_test)
         add_test(NAME linux.gpu-sampler COMMAND procglass_gpu_sampler_test)
+        add_executable(procglass_intel_gpu_test tests/IntelGpuTest.cpp)
+        target_link_libraries(procglass_intel_gpu_test PRIVATE procglass_linux)
+        configureProcGlassTarget(procglass_intel_gpu_test)
+        add_test(NAME linux.intel-gpu COMMAND procglass_intel_gpu_test)
         add_executable(procglass_nvidia_program_test tests/NvidiaProgramTest.cpp)
         target_include_directories(procglass_nvidia_program_test PRIVATE src src/collect/nvidia/ampere)
         configureProcGlassTarget(procglass_nvidia_program_test)

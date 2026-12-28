@@ -2,7 +2,7 @@
 
 On 2026-12-28 we tested the integrated GPU in a Core i7-4790S (Haswell GT2, PCI ID `8086:0412`) for [R-012](../ROADMAP.md#r-012--establish-which-allocation-dram-and-gpu-tracks-are-defensible). **The most useful combination for continuous capture was per-engine busy time and graphics memory-controller traffic at 100 ms.** Both required performance-monitoring permission on this host. The desktop user could read clocks, sleep residency and per-client system memory.
 
-The host ran Arch Linux with kernel 7.3.11-zen1-2-zen, i915, Mesa 26.3.3 and intel-gpu-tools 2.6. ProcGlass 0.18.46 (`linux-clang-release`) rendered through Intel HasVK on Plasma Wayland. The [Linux sampler](../../src/collect/linux/GpuSampler.cpp) found the PCI adapter but its usual utilization and VRAM files were absent. The two live graphs stayed empty. The measurements below used standalone probes with the display asleep. ProcGlass does not yet collect these Intel counters.
+The host ran Arch Linux with kernel 7.3.11-zen1-2-zen, i915, Mesa 26.3.3 and intel-gpu-tools 2.6. ProcGlass 0.18.46 (`linux-clang-release`) rendered through Intel HasVK on Plasma Wayland. The [Linux sampler](../../src/collect/linux/GpuSampler.cpp) found the PCI adapter but its usual utilization and VRAM files were absent. The two live graphs stayed empty. The measurements below used standalone probes with the display asleep. The [recorder follow-up](#recorder-follow-up) uses the same sources in ProcGlass.
 
 ## Ordinary user
 
@@ -44,3 +44,9 @@ These counters separate compute from stalls even when both saturate the render e
 **Validate each signal independently.** All 810 scheduled 100 ms PMU reads across the three workload runs returned counts without multiplexing. In both runs without profiling, the RC6 counter jumped by more than the elapsed time in the interval containing Vulkan startup (208% and 117% of a tick). Keep such intervals as gaps and re-establish the baseline. Even ordinary sysfs RC6 deltas occasionally exceeded elapsed time by about 1% at 100 ms.
 
 Median elapsed time to read 18 open event descriptors was 21–28 µs per tick across runs, excluding kernel sampling, setup, client scans and presentation. A full desktop and tray cost comparison, process churn, device loss, suspend, other Intel generations and the Xe driver remain untested. R-012 stays open.
+
+## Recorder follow-up
+
+ProcGlass 0.18.47 adds an [i915 reader](../../src/collect/linux/IntelGpu.cpp) for the single-GT integrated adapter at `0000:00:02.0`. It discovers the DRM card under that PCI device, reads the actual MHz and RC6 counters while runtime-active, and opens supported system-wide events with the existing process permissions. It reads event IDs, CPU bindings, units and scale factors from sysfs. It skips ambiguous CPU bindings and drops multiplexed, reset or invalid intervals. Removing GPU tracking closes the events. The collector leaves the detailed profiler closed.
+
+On the same HD 4600, two simultaneous 13-second Linux Clang Debug recorder runs exercised Vulkan arithmetic, streaming copies, dedicated blits and VA-API deinterlacing. The ordinary account recorded 119 of 130 clock intervals and 112 sleep intervals, including a peak of 1,200 MHz. Runtime suspend and invalid residency deltas left gaps. With process-local `CAP_PERFMON`, render, copy, video, graphics traffic and GPU power covered 130 intervals each. Enhancement covered 129. Neither run changed system permissions. The same collector feeds owned tray and desktop snapshots.

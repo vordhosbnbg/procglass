@@ -35,6 +35,9 @@ class HardwareSampler {
     [[nodiscard]] bool canProfile(std::size_t slot) const {
         return gpus_.canProfile(slot);
     }
+    void retainGpuSources(const TrackingSources& sources) {
+        gpus_.retainSources(sources);
+    }
     void setTracking(const TrackingSources& sources) {
         tracking_ = sources;
     }

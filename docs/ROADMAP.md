@@ -112,6 +112,8 @@ A diagnostic build logging the same recorder inputs confirmed both displayed max
 
 **2026-12-28 · [Intel HD Graphics 4600 on Linux](performance/intel-haswell.md), 0.18.46** Standalone Haswell probes read all four engine classes, GT memory requests and GPU power at 100 ms with process-local `CAP_PERFMON`. Ordinary access provided clocks, RC6 residency and client system memory. Per-client engine time, dedicated VRAM and GPU temperature were unavailable. Detailed profiling distinguished arithmetic from memory stalls but prevented idle RC6. The existing `linux-clang-release` app rendered on Intel and passed 34/34 CTests. The live Plasma check timed out waiting for the two blank GPU and VRAM icons to change and passed with those icons hidden. No Intel collector was added. Other Intel generations, Xe, suspend and desktop monitoring cost remain open.
 
+**2026-12-28 · Intel recorder, 0.18.47** The [HD 4600 recorder check](performance/intel-haswell.md#recorder-follow-up) captured actual frequency and RC6 without extra permission. With process-local `CAP_PERFMON`, the same i915 recorder measured four engines, GT requests and GPU power over 130 hardware intervals. One invalid enhancement interval left a gap. [History ownership](architecture/0001-history-and-presentation.md) covers separate rates and gauge endpoints. Linux Clang Debug and Release passed 35/35 each, including unsupported drivers, partial events, multiplexing, resets, tracking breaks and reader isolation. Presentation and client memory follow separately. Native suspend, other Intel generations and Windows remain unverified.
+
 ### R-013 · Follow application events through a scene load or build
 
 **Depends on** R-011, R-012. **Area** Instrumentation and UX.

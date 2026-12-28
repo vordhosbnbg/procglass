@@ -50,8 +50,10 @@ void HardwareReading::retainSources(const TrackingSources& sources, unsigned pri
     if (primaryInterface >= interfaces.size() || !sources.interfaces[primaryInterface])
         network.reset();
     for (std::size_t i = 0; i < vram.size(); ++i) {
-        if (!sources.gpuBusy[i])
+        if (!sources.gpuBusy[i]) {
             gpu.percent[i] = GpuPercentages::missing;
+            activity[i].reset();
+        }
         if (!sources.vram[i])
             vram[i] = {};
     }

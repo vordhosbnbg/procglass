@@ -54,7 +54,7 @@ int main() {
     all.gpuBusy.set();
     all.vram.set();
     Temperatures initialTemperatures;
-    before.gpu = sampler.read(before.vram, all, &initialTemperatures);
+    sampler.read(before, all, &initialTemperatures);
     if (initialTemperatures.gpus[0] != 43.5 || initialTemperatures.gpus[1] != 62 ||
         std::isfinite(initialTemperatures.gpus[2]))
         return 1;
@@ -73,7 +73,7 @@ int main() {
     std::ofstream(first / "gpu_busy_percent") << "100\n";
     std::ofstream(second / "power/runtime_status") << "suspended\n";
     Temperatures suspendedTemperatures;
-    after.gpu = sampler.read(after.vram, all, &suspendedTemperatures);
+    sampler.read(after, all, &suspendedTemperatures);
     if (suspendedTemperatures.gpus[0] != 43.5 || std::isfinite(suspendedTemperatures.gpus[1]))
         return 1;
     if (after.vram[1].used != VramReading::missing || after.vram[1].total != VramReading::missing)
@@ -84,6 +84,7 @@ int main() {
         return 1;
     std::ofstream(first / "gpu_busy_percent") << "101\n";
     std::ofstream(second / "power/runtime_status") << "active\n";
-    const auto resumed = sampler.read(after.vram, all);
+    sampler.read(after, all);
+    const auto& resumed = after.gpu;
     return std::isfinite(resumed.fraction(0)) || resumed.fraction(1) != .75;
 }

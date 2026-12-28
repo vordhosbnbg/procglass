@@ -91,7 +91,7 @@ std::optional<DeviceCounters> HardwareSampler::readDisk() const {
 
 HardwareReading HardwareSampler::read(Temperatures* temperatures) {
     HardwareReading reading;
-    reading.gpu = gpus_.read(reading.vram, tracking_, temperatures);
+    gpus_.read(reading, tracking_, temperatures);
     if (temperatures && tracking_.cpuDetails)
         temperatures->cpu = thermal_.readCpu();
     if (tracking_.ram) {

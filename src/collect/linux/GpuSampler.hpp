@@ -1,4 +1,5 @@
 #pragma once
+#include "collect/CounterValues.hpp"
 #include "collect/WorkloadValues.hpp"
 #include <filesystem>
 #include <memory>
@@ -7,10 +8,11 @@ namespace procglass {
 class GpuSampler {
   public:
     explicit GpuSampler(std::vector<GpuAdapter>& adapters,
-                        const std::filesystem::path& pciDevices = "/sys/bus/pci/devices");
+                        const std::filesystem::path& pciDevices = "/sys/bus/pci/devices",
+                        const std::filesystem::path& events = "/sys/bus/event_source/devices");
     ~GpuSampler();
-    [[nodiscard]] GpuPercentages read(VramReadings& vram, const TrackingSources& sources,
-                                      Temperatures* temperatures = nullptr);
+    void read(HardwareReading& reading, const TrackingSources& sources, Temperatures* temperatures = nullptr);
+    void retainSources(const TrackingSources& sources);
 
     [[nodiscard]] bool canProfile(std::size_t slot) const;
     void readClientUsage(const TrackingSources& sources, GpuUsageBatches& output);

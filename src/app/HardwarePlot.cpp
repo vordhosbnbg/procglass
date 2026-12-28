@@ -9,7 +9,8 @@
 namespace procglass {
 namespace {
 constexpr bool usesAdapter(Metric metric) {
-    return (metric >= Metric::gpuBusy && metric <= Metric::vramTotal) || metric == Metric::gpuTemperature;
+    return (metric >= Metric::gpuBusy && metric <= Metric::vramTotal) || metric == Metric::gpuTemperature ||
+           isEngineMetric(metric);
 }
 Milliseconds bucketWidth(TimeRange range, int pixels) {
     return std::max(Milliseconds{1}, (range.end - range.begin) / std::clamp(pixels, 1, 2048));

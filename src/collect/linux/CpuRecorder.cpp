@@ -726,6 +726,7 @@ void CpuRecorder::applyLayout(TrackingSources* inFlight) {
 
     capture_.retainSources(retained);
     sampler_.thermals().retainDisks(retained);
+    sampler_.retainGpuSources(retained);
     continuousWorkSources_.intersect(retained);
     continuousServiceSources_.intersect(retained);
     if (inFlight)
