@@ -122,6 +122,8 @@ A diagnostic build logging the same recorder inputs confirmed both displayed max
 
 **2026-12-28 · Intel desktop helper integration, 0.18.51** Automatic and explicit interactive BPF capture now request [Intel readings](USER-GUIDE.md#intel-integrated-graphics-on-linux) at the hardware interval when local engine access is unavailable. Linux Clang Debug and Release with the helper enabled passed 35/35 each. [Native HD 4600 checks](performance/intel-haswell.md#socket-activated-helper) covered concurrent 100 and 500 ms capture, layout changes, older helper fallback, service restart, the Plasma tray tooltip and a virtual KWin window. The short tray comparison measured higher median CPU time with all six performance events enabled. Native suspend, other Intel generations, Xe, multi-GPU hardware, Windows, installation and the full R-005 cost comparison remain untested. R-012 stays open.
 
+**2026-12-28 · Intel CPU cost follow-up, 0.18.51** [HD 4600 tray profiling](performance/intel-haswell.md#where-the-tray-cpu-time-went) with `linux-clang-release` and the collector enabled found a mean increase of 0.98 CPU ms/s across four paired 100 ms sampling trials during a parallel build. The recorder saved CPU time when the helper took over local readings. Separate timing put the six performance reads at 0.17 CPU ms/s. The largest remaining difference was on the desktop main and GDBus threads. Holding engine counters open also increased CPU 0 timer interrupts. The original 6.31 CPU ms/s median increase did not repeat. Uncontended idle cost, exact wakeups, other GPUs and the full R-005 workloads remain unverified. R-012 stays open.
+
 ### R-013 · Follow application events through a scene load or build
 
 **Depends on** R-011, R-012. **Area** Instrumentation and UX.
