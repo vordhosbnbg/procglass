@@ -23,7 +23,7 @@ class PendingFrame {
         if (causes != hardwareChange || !awaitWorkload)
             return displayUs;
         if (!replyDeadlineUs_)
-            replyDeadlineUs_ = nowUs + 5'000;
+            replyDeadlineUs_ = nowUs + 10'000;
         return std::max(displayUs, replyDeadlineUs_);
     }
 
