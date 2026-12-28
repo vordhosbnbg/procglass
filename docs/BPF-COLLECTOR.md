@@ -39,6 +39,12 @@ Each source holds at most 512 process-lifetime and device pairs. The helper pres
 
 To check the manual helper, run `python3 tools/checkDeviceIo.py` from the checkout. The probe uses both IP versions on loopback and a temporary 64 KiB file. Choose a local filesystem with direct I/O support using `--directory PATH`. Use `--socket /run/procglass/collector.sock` for the installed helper.
 
+## Integrated Intel GPU events
+
+On the [supported single-GT i915 adapter](performance/intel-haswell.md), the helper can open four engine busy counters, graphics memory requests and GPU energy with its existing performance permission. Run `procglass-collector --check` with the service privileges to see the opened and readable masks. Bits 0 through 5 mean render/compute, copy, video, enhancement, graphics requests and energy. A mask of `0x3f` covers all six. Unsupported events leave independent gaps. An empty mask leaves the workload collector usable.
+
+An iterator request with `intelGpu` puts a [192-byte sample](../src/collect/linux/IntelSample.hpp) immediately after the snapshot header, before the process records and optional device I/O trailer. The sample contains boot and awake timestamps, cumulative counts, enabled and running times, unit scales and available clock and RC6 readings. Requests with `keepIntelGpu` keep an existing subscription between samples without reading or transmitting GPU data. Omitting both flags or disconnecting releases that client's subscription. The final release closes the events. Requests without either flag keep their original wire format.
+
 ## Systemd deployment
 
 The Arch `procglass` package includes both executables, the system units and the group definition. Installing it enables the system socket. Starting ProcGlass from an active local login activates the helper without additional setup. [Install ProcGlass on Arch](PACKAGING.md#install-on-arch-linux-x86-64)

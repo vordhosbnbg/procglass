@@ -106,6 +106,55 @@ bool ioExtension(int client, int server) {
            receiveSnapshot(client, request, records, &received).error_or(0) == EPROTO;
 }
 
+bool intelExtension(int client, int server) {
+    using procglass::IntelSample;
+    for (auto fields : std::array<unsigned, 4>{cpu | intelGpu | keepIntelGpu, cpu | scheduler | intelGpu,
+                                               cpu | scheduler | keepIntelGpu, unsigned(intelGpu)})
+        if (!sendRequest(client, {.fields = static_cast<std::uint16_t>(fields)}) ||
+            receiveRequest(server).error_or(0) != EPROTO)
+            return false;
+    const Request request{.fields = cpu | intelGpu | deviceIo, .sequence = 51};
+    SnapshotHeader reply{.request = request, .count = 1};
+    ProcessCounters row{.cpuNs = 17, .pid = 25, .available = cpu};
+    IoBatch io{.count = 1, .sources = block, .records = {}};
+    io.records[0] = {1, 2, 3, 4, 5, 25, block};
+    IntelSample gpu{.bootNs = 1000000, .awakeNs = 500000, .joulesPerTick = .5, .opened = 33, .measured = 32};
+    gpu.counters.back() = {12, 1000000, 900000};
+    IntelSample received;
+    if (!sendRequest(client, request) || !receiveRequest(server) || sendSnapshot(server, reply, {&row, 1}, &io) ||
+        !sendSnapshot(server, reply, {&row, 1}, &io, &gpu) ||
+        receiveSnapshot(client, request, {&row, 1}, &io).error_or(0) != EINVAL ||
+        !receiveSnapshot(client, request, {&row, 1}, &io, &received) || received.bootNs != gpu.bootNs ||
+        received.measured != 32 || received.counters.back().value != 12 || row.cpuNs != 17 || io.records[0].output != 5)
+        return false;
+    reply.request.fields = cpu | intelGpu;
+    reply.count = 0;
+    struct Packet {
+        SnapshotHeader header;
+        IntelSample intel;
+    } packet{reply, gpu};
+    const auto rejected = [&](std::size_t length) {
+        return send(server, &packet, length, 0) == static_cast<ssize_t>(length) &&
+               receiveSnapshot(client, reply.request, {}, nullptr, &received).error_or(0) == EPROTO;
+    };
+    if (!rejected(sizeof(packet) - 1))
+        return false;
+    packet.intel.measured |= 2;
+    if (!rejected(sizeof(packet)))
+        return false;
+    packet.intel = gpu;
+    packet.intel.joulesPerTick = 0;
+    if (!rejected(sizeof(packet)))
+        return false;
+    gpu = {};
+    if (!sendSnapshot(server, reply, {}, nullptr, &gpu) ||
+        !receiveSnapshot(client, reply.request, {}, nullptr, &received) || received.opened)
+        return false;
+    reply.request.fields = cpu | keepIntelGpu;
+    return !sendSnapshot(server, reply, {}, nullptr, &gpu) && sendSnapshot(server, reply, {}) &&
+           receiveSnapshot(client, reply.request, {});
+}
+
 bool clientRoundTrip() {
     char directory[] = "/tmp/procglass-client-XXXXXX";
     if (!mkdtemp(directory))
@@ -146,7 +195,8 @@ int main() {
     int sockets[2];
     if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sockets) != 0)
         return 1;
-    const bool ok = protocol(sockets[0], sockets[1]) && ioExtension(sockets[0], sockets[1]);
+    const bool ok = protocol(sockets[0], sockets[1]) && ioExtension(sockets[0], sockets[1]) &&
+                    intelExtension(sockets[0], sockets[1]);
     close(sockets[1]);
     const bool closed = receiveSnapshot(sockets[0], Request{.sequence = 32}, {}).error_or(0) == ECONNRESET;
     close(sockets[0]);

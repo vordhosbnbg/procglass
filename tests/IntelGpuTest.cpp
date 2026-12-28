@@ -89,6 +89,38 @@ bool checkCounters(const fs::path& card, const fs::path& gt) {
            !std::isfinite(reading.watts);
 }
 
+bool independentReaders() {
+    IntelRates fast, slow;
+    IntelSample sample{.awakeNs = 100000000,
+                       .bytesPerRequest = 64,
+                       .joulesPerTick = .25,
+                       .sleepMs = 10,
+                       .clockMHz = 600,
+                       .opened = 49,
+                       .measured = 49};
+    sample.counters[0] = sample.counters[4] = sample.counters[5] = {0, 100000000, 100000000};
+    (void)fast.observe(sample);
+    (void)slow.observe(sample);
+    sample.awakeNs += 100000000;
+    sample.sleepMs += 20;
+    sample.counters[0] = {50000000, 200000000, 200000000};
+    sample.counters[4] = {5, 200000000, 200000000};
+    sample.measured &= ~IntelSample::power;
+    const auto first = fast.observe(sample);
+    if (first.engines[0] != .5 || first.bytesPerSecond != 3200 || first.sleep != .2f || std::isfinite(first.watts))
+        return false;
+    sample.awakeNs += 100000000;
+    sample.sleepMs += 40;
+    sample.counters[0] = {50000000, 300000000, 300000000};
+    sample.counters[4] = {20, 300000000, 300000000};
+    sample.counters[5] = {2, 300000000, 300000000};
+    sample.measured = sample.opened;
+    const auto second = fast.observe(sample);
+    const auto combined = slow.observe(sample);
+    return second.engines[0] == 0 && !std::isfinite(second.watts) && combined.engines[0] == .25 &&
+           combined.bytesPerSecond == 6400 && combined.watts == 2.5 && combined.sleep == .3f;
+}
+
 bool checkClientMemory(const fs::path& root) {
     constexpr auto bus = "0000:00:02.0";
     IntelMemory memory;
@@ -194,7 +226,7 @@ int main() {
             fs::remove_all(root, ec);
         }
     } fixture{dir};
-    if (!checkClientMemory(fixture.root / "proc") || !checkResidentHistory())
+    if (!independentReaders() || !checkClientMemory(fixture.root / "proc") || !checkResidentHistory())
         return 1;
     pmus = fixture.root / "events";
     const auto pci = fixture.root / "pci";

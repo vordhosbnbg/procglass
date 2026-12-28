@@ -1,4 +1,5 @@
 #include "collect/linux/IntelGpu.hpp"
+#include "collect/linux/Clock.hpp"
 #include "collect/linux/ProcFiles.hpp"
 #include <linux/perf_event.h>
 #include <sys/syscall.h>
@@ -71,22 +72,16 @@ void IntelGpu::Event::bind(const fs::path& pmu, const char* event, std::string_v
         scale = 0;
 }
 void IntelGpu::Event::closeEvent() {
-    previous.reset();
     if (fd >= 0)
         close(std::exchange(fd, -1));
 }
-float IntelGpu::Event::readRate(bool busy) {
-    Counts now{};
-    if (fd < 0 || ::read(fd, &now, sizeof(now)) != sizeof(now)) {
-        previous.reset();
+namespace {
+float readRate(const IntelCount& prior, const IntelCount& now, double scale, bool busy) {
+    if (now.value < prior.value || now.enabled <= prior.enabled || now.running <= prior.running)
         return GpuActivity::missing;
-    }
-    const auto prior = std::exchange(previous, now);
-    if (!prior || now.value < prior->value || now.enabled <= prior->enabled || now.running <= prior->running)
-        return GpuActivity::missing;
-    const auto elapsed = now.enabled - prior->enabled;
-    const auto delta = now.value - prior->value;
-    if (now.running - prior->running != elapsed)
+    const auto elapsed = now.enabled - prior.enabled;
+    const auto delta = now.value - prior.value;
+    if (now.running - prior.running != elapsed)
         return GpuActivity::missing;
     if (busy) {
         // i915 estimates busy time on a sampling timer. Allow one 2 ms sampling edge.
@@ -96,6 +91,34 @@ float IntelGpu::Event::readRate(bool busy) {
     }
     const auto rate = static_cast<float>(delta * scale * 1e9 / elapsed);
     return std::isfinite(rate) ? rate : GpuActivity::missing;
+}
+
+} // namespace
+
+GpuActivity IntelRates::observe(const IntelSample& sample) {
+    GpuActivity activity;
+    const auto rate = [&](unsigned i, double scale = 1.) {
+        if (!(sample.measured & previous_.measured & (1u << i)))
+            return GpuActivity::missing;
+        return readRate(previous_.counters[i], sample.counters[i], scale, i < activity.engines.size());
+    };
+    for (unsigned i = 0; i < activity.engines.size(); ++i)
+        activity.engines[i] = rate(i);
+    if (sample.bytesPerRequest == previous_.bytesPerRequest)
+        activity.bytesPerSecond = rate(4, sample.bytesPerRequest);
+    if (sample.joulesPerTick == previous_.joulesPerTick)
+        activity.watts = rate(5, sample.joulesPerTick);
+    if (sample.clockMHz != UINT32_MAX)
+        activity.clockMHz = static_cast<float>(sample.clockMHz);
+    if (sample.sleepMs != UINT64_MAX && sample.sleepMs >= previous_.sleepMs && sample.awakeNs > previous_.awakeNs) {
+        const double elapsed = (sample.awakeNs - previous_.awakeNs) / 1e6;
+        const double delta = sample.sleepMs - previous_.sleepMs;
+        // Allow millisecond quantization, reject discontinuities during power transitions.
+        if (delta <= elapsed + 1.)
+            activity.sleep = static_cast<float>(std::min(1., delta / elapsed));
+    }
+    previous_ = sample;
+    return activity;
 }
 
 IntelGpu::IntelGpu(int directory, OpenEvent openEvent) : directory_(directory), openEvent_(openEvent) {}
@@ -140,41 +163,35 @@ void IntelGpu::stop() {
         return;
     for (auto& event : counters_)
         event.closeEvent();
-    sleep_.reset();
+    rates_ = {};
 }
-GpuActivity IntelGpu::read(bool suspended) {
+IntelSample IntelGpu::sample(bool suspended) {
     if (!std::exchange(running_, true))
         for (auto& event : counters_)
             if (event.scale > 0)
                 event.fd = openEvent_(event.type, event.config, event.cpu);
-    GpuActivity activity;
-    for (std::size_t i = 0; i < activity.engines.size(); ++i)
-        activity.engines[i] = counters_[i].readRate(true);
-    activity.bytesPerSecond = counters_[4].readRate(false);
-    activity.watts = counters_[5].readRate(false);
-
+    IntelSample result;
+    result.bytesPerRequest = counters_[4].scale;
+    result.joulesPerTick = counters_[5].scale;
+    const auto boot = clockTime<nanoseconds>(CLOCK_BOOTTIME);
+    const auto awake = clockTime<nanoseconds>(CLOCK_MONOTONIC);
+    for (unsigned i = 0; i < counters_.size(); ++i) {
+        auto& value = result.counters[i];
+        if (const int fd = counters_[i].fd; fd >= 0) {
+            result.opened |= 1u << i;
+            if (::read(fd, &value, sizeof(value)) == sizeof(value))
+                result.measured |= 1u << i;
+        }
+    }
     // Reading the GT sysfs attributes can wake a runtime-suspended device.
-    if (suspended) {
-        sleep_.reset();
-        return activity;
+    if (!suspended) {
+        result.clockMHz = gauge(directory_, "rps_act_freq_mhz").value_or(UINT32_MAX);
+        std::array<char, 32> buffer;
+        result.sleepMs =
+            proc::number<std::uint64_t>(token(directory_, "rc6_residency_ms", buffer)).value_or(UINT64_MAX);
     }
-    if (const auto frequency = gauge(directory_, "rps_act_freq_mhz"))
-        activity.clockMHz = static_cast<float>(*frequency);
-    std::array<char, 32> buffer;
-    const auto ms = proc::number<std::uint64_t>(token(directory_, "rc6_residency_ms", buffer));
-    if (!ms) {
-        sleep_.reset();
-        return activity;
-    }
-    const auto now = steady_clock::now();
-    const auto prior = std::exchange(sleep_, SleepReading{*ms, now});
-    if (prior && *ms >= prior->ms && now > prior->time) {
-        const double elapsed = duration<double, std::milli>(now - prior->time).count();
-        const double delta = *ms - prior->ms;
-        // Allow millisecond quantization, reject discontinuities during power transitions.
-        if (delta <= elapsed + 1.)
-            activity.sleep = static_cast<float>(std::min(1., delta / elapsed));
-    }
-    return activity;
+    result.awakeNs = (awake + (clockTime<nanoseconds>(CLOCK_MONOTONIC) - awake) / 2).count();
+    result.bootNs = (boot + (clockTime<nanoseconds>(CLOCK_BOOTTIME) - boot) / 2).count();
+    return result;
 }
 } // namespace procglass

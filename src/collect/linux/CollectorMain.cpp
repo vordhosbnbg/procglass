@@ -1,5 +1,7 @@
 #include "collect/linux/CollectorProtocol.hpp"
 #include "collect/linux/DeviceIo.hpp"
+#include "collect/linux/IntelGpu.hpp"
+#include "collect/linux/ProcFiles.hpp"
 #include "collect/linux/SchedulerEvents.hpp"
 #include "collect/linux/TaskIterator.hpp"
 
@@ -56,6 +58,33 @@ class File {
 
   private:
     int fd_{-1};
+};
+
+// Only this server-chosen integrated adapter and its six known events are exposed.
+// A failed discovery is cached for as long as clients keep requesting it.
+class IntegratedGpu {
+  public:
+    IntegratedGpu() {
+        constexpr auto pci = "/sys/bus/pci/devices/0000:00:02.0";
+        directory_ = File{open(pci, O_RDONLY | O_CLOEXEC | O_DIRECTORY)};
+        std::array<char, 32> buffer;
+        const auto vendor = proc::readFile(directory_.get(), "vendor", buffer);
+        if (!vendor || vendor->text != "0x8086\n")
+            return;
+        GpuAdapter adapter;
+        gpu_ = IntelGpu::discover(pci, adapter, "/sys/bus/event_source/devices");
+    }
+    IntelSample sample() {
+        if (!gpu_ || faccessat(directory_.get(), "class", F_OK, 0) != 0)
+            return {};
+        std::array<char, 32> buffer;
+        const auto state = proc::readFile(directory_.get(), "power/runtime_status", buffer);
+        return gpu_->sample(!state || state->text != "active\n");
+    }
+
+  private:
+    File directory_;
+    std::unique_ptr<IntelGpu> gpu_;
 };
 
 int report(const char* operation, int error) {
@@ -189,6 +218,8 @@ int serve(int listener, std::optional<uid_t> uid, auto& backend, int signals) {
     std::array<File, 8> clients;
     std::array<bool, clients.size()> wantsIo{};
     std::optional<DeviceIo> io;
+    std::array<bool, clients.size()> wantsIntel{};
+    std::optional<IntegratedGpu> intel;
     for (;;) {
         std::array<pollfd, clients.size() + 2> pollItems{};
         pollItems[0] = {signals, POLLIN, 0};
@@ -196,10 +227,12 @@ int serve(int listener, std::optional<uid_t> uid, auto& backend, int signals) {
         for (std::size_t i = 0; i < clients.size(); ++i) {
             pollItems[i + 2] = {clients[i].get(), POLLIN, 0};
             if (!clients[i])
-                wantsIo[i] = false;
+                wantsIo[i] = wantsIntel[i] = false;
         }
         if (std::ranges::none_of(wantsIo, std::identity{}))
             io.reset();
+        if (std::ranges::none_of(wantsIntel, std::identity{}))
+            intel.reset();
         const bool idle = std::ranges::none_of(clients, [](const File& client) { return bool(client); });
         if constexpr (requires { backend.quiesce(); })
             if (idle)
@@ -230,13 +263,22 @@ int serve(int listener, std::optional<uid_t> uid, auto& backend, int signals) {
                 wantsIo[i] = request->fields & deviceIo;
                 if (wantsIo[i] && !io)
                     io.emplace();
+                std::optional<IntelSample> gpu;
+                if (request->fields & intelGpu) {
+                    wantsIntel[i] = true;
+                    if (!intel)
+                        intel.emplace();
+                    gpu = intel->sample();
+                } else if (!(request->fields & keepIntelGpu)) {
+                    wantsIntel[i] = false;
+                }
                 const auto result = backend.sample(*request, records);
                 if (!result)
                     report("sample process counters", result.error());
                 const auto reply = result.value_or(SnapshotHeader{.request = *request, .status = Status::unavailable});
                 const auto tasks = std::span(records).first(reply.count);
                 const auto* batch = wantsIo[i] ? &io->sample(reply, tasks) : nullptr;
-                if (!sendSnapshot(client.get(), reply, tasks, batch))
+                if (!sendSnapshot(client.get(), reply, tasks, batch, gpu ? &*gpu : nullptr))
                     client.reset();
             }
         }
@@ -252,6 +294,9 @@ int serve(int listener, std::optional<uid_t> uid, auto& backend, int signals) {
             if (!uid)
                 if (const auto loaded = backend.attach(); !loaded)
                     return report("load the bundled BPF task iterator", loaded.error());
+        // A slot can be reused in the same poll cycle that retired its previous peer.
+        const auto index = slot - clients.begin();
+        wantsIo[index] = wantsIntel[index] = false;
         *slot = std::move(client);
     }
 }
@@ -277,6 +322,9 @@ int main(int argc, char** argv) {
         const auto& activity = io.sample(*result, std::span(records).first(result->count));
         std::printf("Block submissions: %s, TCP/UDP: %s\n", activity.sources & block ? "available" : "unavailable",
                     activity.sources & network ? "available" : "unavailable");
+        const auto gpu = IntegratedGpu{}.sample();
+        std::printf("Intel i915 events (render/copy/video/enhancement/traffic/power): opened 0x%02x, read 0x%02x\n",
+                    gpu.opened, gpu.measured);
         const auto residentCount = std::ranges::count_if(std::span(records).first(result->count),
                                                          [](const auto& row) { return row.available & resident; });
         std::printf("%u process records, %u missing CPU values, %td RSS readings, %u or more omitted\n", result->count,

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "collect/linux/IntelSample.hpp"
 #include <array>
 #include <cstdint>
 #include <expected>
@@ -16,7 +17,16 @@ inline constexpr unsigned recordLimit = 2048;
 
 enum class Status : std::uint32_t { ok, unavailable };
 
-enum Field : std::uint32_t { cpu = 1, resident = 2, storage = 4, cgroup = 8, scheduler = 16, deviceIo = 32 };
+enum Field : std::uint32_t {
+    cpu = 1,
+    resident = 2,
+    storage = 4,
+    cgroup = 8,
+    scheduler = 16,
+    deviceIo = 32,
+    intelGpu = 64,
+    keepIntelGpu = 128
+};
 
 // Host-local Unix socket ABI. These fixed-width layouts have no implicit padding.
 struct Request {
@@ -60,8 +70,9 @@ static_assert(sizeof(SnapshotHeader) == 64);
 [[nodiscard]] std::expected<Request, int> receiveRequest(int socket);
 [[nodiscard]] std::expected<void, int> sendSnapshot(int socket, const SnapshotHeader& header,
                                                     std::span<const ProcessCounters> records,
-                                                    const IoBatch* io = nullptr);
-[[nodiscard]] std::expected<SnapshotHeader, int>
-receiveSnapshot(int socket, const Request& request, std::span<ProcessCounters> storage, IoBatch* io = nullptr);
+                                                    const IoBatch* io = nullptr, const IntelSample* intel = nullptr);
+[[nodiscard]] std::expected<SnapshotHeader, int> receiveSnapshot(int socket, const Request& request,
+                                                                 std::span<ProcessCounters> storage,
+                                                                 IoBatch* io = nullptr, IntelSample* intel = nullptr);
 
 } // namespace procglass::collector
