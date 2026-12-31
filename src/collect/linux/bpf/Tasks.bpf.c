@@ -100,24 +100,27 @@ extern int bpf_iter_task_vma_new(struct bpf_iter_task_vma*, struct task_struct*,
 extern struct vm_area_struct* bpf_iter_task_vma_next(struct bpf_iter_task_vma*) __ksym;
 extern void bpf_iter_task_vma_destroy(struct bpf_iter_task_vma*) __ksym;
 
-static __always_inline unsigned long long readResidentPages(struct task_struct* task) {
+static __always_inline void readMemory(struct task_struct* task, struct ResidentTaskRow* result) {
+    result->swapPages = result->residentPages = noResidentPages;
     // Test for an address space before opening the iterator. Only dereference the address space the iterator pins.
     if (!task->mm)
-        return noResidentPages;
+        return;
     struct bpf_iter_task_vma iter;
-    unsigned long long pages = noResidentPages;
     if (!bpf_iter_task_vma_new(&iter, task, 0)) {
         const struct vm_area_struct* mapping = bpf_iter_task_vma_next(&iter);
         const struct mm_struct* mm = mapping ? mapping->vm_mm : 0;
-        long long file = 0, anon = 0, shared = 0;
+        long long file = 0, anon = 0, shared = 0, swap = 0;
+        // MM_SWAPENTS is independent of the three resident counters.
+        if (mm && !bpf_core_read(&swap, sizeof(swap), &mm->rss_stat[2].count))
+            result->swapPages = swap > 0 ? (__u64)swap : 0;
         // Match /proc/PID/stat: read the positive global counts for file, anonymous and shared pages.
         if (mm && !bpf_core_read(&file, sizeof(file), &mm->rss_stat[0].count) &&
             !bpf_core_read(&anon, sizeof(anon), &mm->rss_stat[1].count) &&
             !bpf_core_read(&shared, sizeof(shared), &mm->rss_stat[3].count))
-            pages = (file > 0 ? (__u64)file : 0) + (anon > 0 ? (__u64)anon : 0) + (shared > 0 ? (__u64)shared : 0);
+            result->residentPages =
+                (file > 0 ? (__u64)file : 0) + (anon > 0 ? (__u64)anon : 0) + (shared > 0 ? (__u64)shared : 0);
     }
     bpf_iter_task_vma_destroy(&iter);
-    return pages;
 }
 #endif
 
@@ -171,7 +174,7 @@ static __always_inline void readTask(struct task_struct* task, struct ResidentTa
     }
 #ifdef PROCGLASS_TASK_RESIDENT
     if (fields & taskResident)
-        result->residentPages = readResidentPages(task);
+        readMemory(task, result);
 #endif
 }
 

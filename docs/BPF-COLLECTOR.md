@@ -80,6 +80,8 @@ Automatic and explicit interactive BPF capture request cumulative device counter
 
 The RSS iterator uses the first available mapping to hold the address space while it reads the same RSS counters as procfs stat. Each process can report unavailable RSS independently. If the kernel rejects the RSS iterator, the helper loads the base CPU and cgroup iterator. If an older helper closes the connection on the RSS request, the desktop retries with CPU and cgroup fields. Both cases retain 100 ms CPU and cgroup capture. Run `procglass-collector --check` with the helper's privileges to see how many processes supplied RSS. [RSS qualification](performance/attribution.md#first-mapping-bpf-rss-at-100-ms)
 
+The resident request also reads the global anonymous swap entry count from the same pinned address space. The helper reports swap availability independently of RSS. These estimates can differ from [Linux process status](https://docs.kernel.org/filesystems/proc.html) because per-CPU updates can still be outstanding. The ordinary four-second scan reads VmSwap directly. Both sources exclude shared-memory swap. Older helpers leave the two previously unused storage words zero, so a newer client can still show RSS and mark process swap unavailable. The fixed 56-byte record and request flags are unchanged.
+
 Use `--workloads-bpf` to select the deployment socket explicitly, or pass a specific socket path.
 
 ```sh

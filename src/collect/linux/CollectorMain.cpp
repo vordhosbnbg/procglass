@@ -333,8 +333,11 @@ int main(int argc, char** argv) {
                     gpu.opened, gpu.measured);
         const auto residentCount = std::ranges::count_if(std::span(records).first(result->count),
                                                          [](const auto& row) { return row.available & resident; });
-        std::printf("%u process records, %u missing CPU values, %td RSS readings, %u or more omitted\n", result->count,
-                    result->unavailable, residentCount, result->omitted);
+        const auto swapCount = std::ranges::count_if(std::span(records).first(result->count),
+                                                     [](const auto& row) { return row.swapAvailable; });
+        std::printf(
+            "%u process records, %u missing CPU values, %td RSS readings, %td swap readings, %u or more omitted\n",
+            result->count, result->unavailable, residentCount, swapCount, result->omitted);
         return 0;
     }
     const bool systemd = argc == 2 && std::string_view(argv[1]) == "--systemd";

@@ -11,6 +11,7 @@ namespace procglass {
 using SubjectSlot = std::uint16_t;
 inline constexpr SubjectSlot noSubject = UINT16_MAX;
 
+enum class WorkloadCounterSource { procfs, bpf, missing, scheduler, windows };
 enum class SubjectKind { process, cgroup };
 enum class LaneBoundary { inherited, terminalSession, processGroup, unit, missingParent, root };
 
@@ -41,9 +42,9 @@ struct WorkSample {
     SubjectSlot subject{noSubject};
 
   private:
-    // Share the six bytes before the first double with an exact interval delta.
-    // The all-ones value represents missing or unrepresentable counts.
-    static constexpr std::uint64_t missingCycles = (std::uint64_t{1} << 48) - 1;
+    // The frame source tags this 48-bit field. Linux stores swap in KiB and Windows
+    // stores a CPU cycle delta. Neither needs another word in every process sample.
+    static constexpr std::uint64_t missingCounter = (std::uint64_t{1} << 48) - 1;
     std::uint16_t high_{UINT16_MAX};
     std::uint32_t low_{UINT32_MAX};
 
@@ -52,16 +53,35 @@ struct WorkSample {
     constexpr WorkSample(SubjectSlot slot = noSubject, double cpu = noReading, double read = noReading,
                          double write = noReading, double resident = noReading)
         : subject(slot), cpuCores(cpu), readRate(read), writeRate(write), residentBytes(resident) {}
-    void setCpuCycles(std::uint64_t delta) {
-        const auto value = std::min(delta, missingCycles);
+
+  private:
+    void setCounter(std::uint64_t count) {
+        const auto value = std::min(count, missingCounter);
         high_ = static_cast<std::uint16_t>(value >> 32);
         low_ = static_cast<std::uint32_t>(value);
     }
-    [[nodiscard]] std::optional<std::uint64_t> cpuCycles() const {
+    [[nodiscard]] std::optional<std::uint64_t> counter() const {
         const auto value = (std::uint64_t{high_} << 32) | low_;
-        if (value == missingCycles)
+        if (value == missingCounter)
             return {};
         return value;
+    }
+
+  public:
+    void setCpuCycles(std::uint64_t delta) {
+        setCounter(delta);
+    }
+    [[nodiscard]] std::optional<std::uint64_t> cpuCycles(WorkloadCounterSource source) const {
+        return source == WorkloadCounterSource::windows ? counter() : std::nullopt;
+    }
+    void setSwapBytes(std::uint64_t bytes) {
+        setCounter(bytes % 1024 ? missingCounter : bytes / 1024);
+    }
+    [[nodiscard]] double swapBytes(WorkloadCounterSource source) const {
+        const auto kib = counter();
+        return source != WorkloadCounterSource::windows && source != WorkloadCounterSource::missing && kib
+                   ? static_cast<double>(*kib * 1024)
+                   : noReading;
     }
 };
 static_assert(sizeof(WorkSample) == 40);
@@ -130,7 +150,6 @@ struct NetworkFrame {
         return denied || missing || omitted || exited;
     }
 };
-enum class WorkloadCounterSource { procfs, bpf, missing, scheduler, windows };
 struct TransferCoverage {
     using Mask = std::bitset<DeviceNames::maxIoDevices>;
     Mask disks{}, interfaces{}, partialDisks{}, partialInterfaces{};

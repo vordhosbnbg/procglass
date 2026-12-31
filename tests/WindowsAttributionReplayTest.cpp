@@ -103,7 +103,8 @@ struct Inspection {
         const auto pid = [&](SubjectSlot slot) { return work.metadata(slot).process.pid; };
         VERIFY(frame->observedPeriod == period);
         for (const auto& sample : frame->samples)
-            VERIFY(sample.cpuCycles() == (pid(sample.subject) == burst.pid ? 5000000000ULL + burst.pid : 0));
+            VERIFY(sample.cpuCycles(WorkloadCounterSource::windows) ==
+                   (pid(sample.subject) == burst.pid ? 5000000000ULL + burst.pid : 0));
         for (auto resource : {Resource::cpu, Resource::memory, Resource::disk, Resource::network}) {
             const auto io = resource == Resource::disk      ? IoScope::allDisks
                             : resource == Resource::network ? IoScope::allInterfaces
@@ -249,7 +250,7 @@ void cycleEdges() {
         capture.observe(end, end, input);
         const auto& work = capture.history();
         const auto& frame = work.frame(work.frameCount() - 1);
-        VERIFY(frame.samples.size() == 1 && frame.samples.front().cpuCycles() == delta);
+        VERIFY(frame.samples.size() == 1 && frame.samples.front().cpuCycles(WorkloadCounterSource::windows) == delta);
         if (delta)
             VERIFY(frame.samples.front().cpuCores == 0);
     };
@@ -270,7 +271,8 @@ void cycleEdges() {
     input.coverage.source = WorkloadCounterSource::procfs;
     read(12, {});
     read(14, {});
-    VERIFY(!capture.history().at(450ms) && saved.at(450ms)->samples.front().cpuCycles() == 15);
+    VERIFY(!capture.history().at(450ms) &&
+           saved.at(450ms)->samples.front().cpuCycles(WorkloadCounterSource::windows) == 15);
     HoverContributors hover;
     WorkloadRanking ranking;
     HardwareHistory hardware(1);

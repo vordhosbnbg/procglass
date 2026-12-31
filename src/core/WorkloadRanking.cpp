@@ -9,11 +9,11 @@ constexpr double windowsTicksPerSecond = 10000000.;
 double scanTicks(const WorkFrame& frame) {
     return frame.observedPeriod.count() * (windowsTicksPerSecond / 1000.);
 }
-double measurement(const WorkSample& sample, Resource resource, CpuMetric cpu) {
+double measurement(const WorkSample& sample, Resource resource, CpuMetric cpu, WorkloadCounterSource source) {
     switch (resource) {
     case Resource::cpu:
         if (cpu == CpuMetric::cycles) {
-            const auto delta = sample.cpuCycles();
+            const auto delta = sample.cpuCycles(source);
             return delta ? static_cast<double>(*delta) : noReading;
         }
         return sample.cpuCores;
@@ -127,7 +127,7 @@ const ContributorList& HoverContributors::prepare(const WorkloadHistory& work, c
     const double fraction = cycles ? double((frame.end - frame.begin).count()) / frame.observedPeriod.count() : 1.;
     const auto amountAt = [&](std::size_t i) {
         return transfers ? frame.transfers[i].rate()
-                         : measurement(frame.samples[i], scope.resource, scope.cpu) * fraction;
+                         : measurement(frame.samples[i], scope.resource, scope.cpu, frame.coverage.source) * fraction;
     };
     const auto count = transfers ? frame.transfers.size() : frame.samples.size();
     for (std::size_t i = 0; i < count; ++i) {
@@ -421,9 +421,9 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
             const auto lane = owners_[sample.subject];
             if (lane == noSubject)
                 continue;
-            if (processMetric && resource == Resource::cpu && !hasCycles_ && sample.cpuCycles())
+            if (processMetric && resource == Resource::cpu && !hasCycles_ && sample.cpuCycles(f.coverage.source))
                 hasCycles_ = true;
-            const auto value = measurement(sample, resource, cpu);
+            const auto value = measurement(sample, resource, cpu, f.coverage.source);
             if (processMetric) {
                 if (std::isfinite(value)) {
                     workerTotals_[sample.subject] += (cpuTime ? std::round(value * ticks) : value) * weight;

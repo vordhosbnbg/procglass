@@ -254,6 +254,8 @@ bool asynchronousWorkloads() {
         const ProcessCounters row{.startTicks = 1,
                                   .cpuNs = sample * 50000000u,
                                   .residentBytes = residentBytes,
+                                  .swapBytes = hasRss ? 8192u : 0u,
+                                  .swapAvailable = hasRss,
                                   .pid = 1,
                                   .available = cpu | (hasRss && sample != 4 ? resident : 0u)};
         IoBatch io{};
@@ -333,6 +335,8 @@ bool asynchronousWorkloads() {
                         std::abs(frame.transfers.front().rate() - expected) > expected * 1e-6)
                         return false;
                     const auto value = frame.samples.front().residentBytes;
+                    if (frame.samples.front().swapBytes(frame.coverage.source) != 8192)
+                        return false;
                     hadResident |= value == residentBytes;
                     missingResident |= !std::isfinite(value);
                 }

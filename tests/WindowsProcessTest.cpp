@@ -373,14 +373,15 @@ bool checkLifetimeEdges() {
     if (!edge || edge->liveSamples().size() != 1 || edge->samples.size() != 2 ||
         saved.metadata(edge->samples.back().subject).process != final.key ||
         saved.metadata(edge->samples.front().subject).process != task.key || edge->samples.front().cpuCores != .5 ||
-        edge->samples.front().cpuCycles() != 9000000 || edge->samples.back().cpuCycles() != 5000000001 ||
+        edge->samples.front().cpuCycles(WorkloadCounterSource::windows) != 9000000 ||
+        edge->samples.back().cpuCycles(WorkloadCounterSource::windows) != 5000000001 ||
         edge->samples.back().cpuCores != .25 || std::isfinite(edge->samples.back().residentBytes))
         return false;
     // Stale final counters cannot add work to another lifetime or bridge a suspend.
     task.cpuFromBirth = false;
     capture.observe(200ms, 200ms, input);
     if (history.at(150ms)->samples.size() != 1 || history.at(150ms)->samples.front().cpuCores != 0 ||
-        history.at(150ms)->samples.front().cpuCycles() != 0)
+        history.at(150ms)->samples.front().cpuCycles(WorkloadCounterSource::windows) != 0)
         return false;
     ProcessExit last{task.key, 499999};
     input.exits = std::span(&last, 1);
@@ -452,9 +453,9 @@ bool checkProcesses(windows::ProcessReader reader) {
         return false;
     for (const auto& sample : frame->samples)
         if (capture.history().metadata(sample.subject).process == key) {
-            if (sample.cpuCycles().has_value() != qualified ||
+            if (sample.cpuCycles(WorkloadCounterSource::windows).has_value() != qualified ||
                 (qualified && (!child->cpuCycles || *child->cpuCycles <= *baseline ||
-                               *child->cpuCycles - *baseline != sample.cpuCycles())))
+                               *child->cpuCycles - *baseline != sample.cpuCycles(WorkloadCounterSource::windows))))
                 return false;
             found = sample.cpuCores > 0 && sample.residentBytes >= 16 * 1024 * 1024 &&
                     std::isfinite(sample.readRate) == charges && std::isfinite(sample.writeRate) == charges;

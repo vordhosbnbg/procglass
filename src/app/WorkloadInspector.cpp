@@ -199,6 +199,10 @@ void WorkloadInspector::draw(const WorkloadHistory& history, TimeRange selection
                 ImGui::SameLine();
                 ImGui::Text("%s  %s", windows ? "Working set" : "Resident",
                             formatValue(row.residentBytes, Unit::bytes).data());
+                if (!windows) {
+                    ImGui::SameLine();
+                    ImGui::Text("Swap  %s", formatValue(row.swapBytes(frame->coverage.source), Unit::bytes).data());
+                }
             }
             ImGui::TextWrapped("%s  read %s  /  write %s",
                                windows   ? "Process charges, all disks"

@@ -58,6 +58,21 @@ std::optional<ProcessIo> parseProcessIo(std::string_view rows) {
         return {};
     return ProcessIo{*reads, *writes};
 }
+static std::optional<std::uint64_t> processSwap(std::string_view status) {
+    while (!status.empty()) {
+        const auto end = status.find('\n');
+        auto line = status.substr(0, end);
+        if (line.starts_with("VmSwap:")) {
+            line.remove_prefix(7);
+            const auto kib = proc::number<std::uint64_t>(proc::field(line));
+            if (kib && *kib <= std::numeric_limits<std::uint64_t>::max() / 1024 && proc::field(line) == "kB")
+                return *kib * 1024;
+            return {};
+        }
+        status.remove_prefix(end == status.npos ? status.size() : end + 1);
+    }
+    return {};
+}
 std::string_view unifiedCgroup(std::string_view rows) {
     while (!rows.empty()) {
         const auto n = rows.find('\n');
@@ -183,6 +198,8 @@ bool ProcessScan::sample(ProcessRead read) {
         if (stat->residentPages >= 0 && pageSize_ > 0 &&
             static_cast<std::uint64_t>(stat->residentPages) <= std::numeric_limits<std::uint64_t>::max() / pageSize_)
             dst.residentBytes = static_cast<std::uint64_t>(stat->residentPages) * pageSize_;
+        const auto status = proc::readFile(task, "status", scratch);
+        dst.swapBytes = status ? processSwap(status->text) : std::nullopt;
         const auto io = proc::readFile(task, "io", std::span(scratch).first(513));
         dst.io = io && !io->clipped ? parseProcessIo(io->text) : std::nullopt;
         if (!dst.io)

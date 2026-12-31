@@ -29,7 +29,7 @@ constexpr unsigned char batchProgramBytes[]{
 constexpr std::uint64_t nsPerSecond = 1000000000;
 static_assert(batchLimit == recordLimit);
 static_assert(sizeof(TaskRow) == 32);
-static_assert(sizeof(ResidentTaskRow) == 40);
+static_assert(sizeof(ResidentTaskRow) == 48);
 
 std::uint64_t now(clockid_t clock) {
     timespec stamp{};
@@ -167,6 +167,11 @@ std::expected<SnapshotHeader, int> TaskIterator::sample(Request request, std::sp
                   .pid = row.pid,
                   .available = (row.cpuAvailable ? cpu : 0u) | (row.cgroupId ? cgroup : 0u)};
         if (includeResident) {
+            if (result.swapPages != noResidentPages &&
+                result.swapPages <= std::numeric_limits<std::uint64_t>::max() / pageSize_) {
+                record.swapBytes = result.swapPages * pageSize_;
+                record.swapAvailable = 1;
+            }
             const auto pages = result.residentPages;
             if (pages != noResidentPages && pages <= std::numeric_limits<std::uint64_t>::max() / pageSize_) {
                 record.residentBytes = pages * pageSize_;

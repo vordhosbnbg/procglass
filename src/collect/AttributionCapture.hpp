@@ -87,7 +87,7 @@ class AttributionCapture {
         std::optional<std::uint64_t> cpu;
         std::optional<ProcessIo> io;
         std::optional<std::uint64_t> resident;
-        std::optional<std::uint64_t> cycles;
+        std::optional<std::uint64_t> cycles, swap;
     };
     struct GroupState {
         std::uint64_t id;

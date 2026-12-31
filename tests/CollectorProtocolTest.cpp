@@ -56,6 +56,10 @@ bool protocol(int client, int server) {
     ++foreign.protocolVersion;
     if (!sendRequest(client, foreign) || receiveRequest(server).error_or(0) != EPROTO)
         return false;
+    records[0].swapAvailable = 1;
+    if (!sendSnapshot(server, reply, records) || receiveSnapshot(client, request, storage).error_or(0) != EPROTO)
+        return false;
+    records[0].swapAvailable = 0;
     if (!sendRequest(client, Request{.fields = cgroup}) || receiveRequest(server).error_or(0) != EPROTO ||
         !sendRequest(client, Request{.fields = cpu | Field::storage}) || receiveRequest(server).error_or(0) != EPROTO)
         return false;
@@ -210,7 +214,7 @@ bool clientRoundTrip() {
         ProcessCounters received{};
         const auto reply = client.receive({&received, 1});
         return sent && reply && reply->count == 1 && received.cgroupId == 40 && received.residentBytes == 8192 &&
-               received.available == (cgroup | resident) && client.pendingFd() < 0;
+               !received.swapAvailable && received.available == (cgroup | resident) && client.pendingFd() < 0;
     };
     const bool ok = listenFd >= 0 &&
                     bind(listenFd, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0 &&

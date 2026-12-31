@@ -39,7 +39,9 @@ struct Request {
 };
 
 struct ProcessCounters {
-    std::uint64_t startTicks{}, cpuNs{}, residentBytes{}, readBytes{}, writtenBytes{}, cgroupId{};
+    // The two unused storage words were zero in older helpers. The resident
+    // request now also returns optional swap, including a measured zero.
+    std::uint64_t startTicks{}, cpuNs{}, residentBytes{}, swapBytes{}, swapAvailable{}, cgroupId{};
     std::uint32_t pid{}, available{};
 };
 

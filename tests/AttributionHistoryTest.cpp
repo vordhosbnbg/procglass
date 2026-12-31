@@ -32,6 +32,33 @@ const WorkSample* find(const WorkloadHistory& h, std::size_t frame, unsigned pid
     }
     return nullptr;
 }
+bool processSwap() {
+    AttributionCapture capture(100, 4);
+    auto task = proc(45, 1, "idle");
+    AttributionInput input{std::span(&task, 1), {.processScan = true}};
+    const auto observe = [&](int tick, std::optional<std::uint64_t> bytes) {
+        task.swapBytes = bytes;
+        capture.observe(tick * 4s, tick * 4s, input);
+        const auto& history = capture.history();
+        const auto& frame = history.frame(history.frameCount() - 1);
+        return frame.samples.front().swapBytes(frame.coverage.source);
+    };
+    if (std::isfinite(observe(0, 0)) || observe(1, 8192) != 0 || observe(2, 4096) != 8192)
+        return false;
+    WorkloadHistory saved;
+    capture.history().publishTo(saved);
+    if (std::isfinite(observe(3, {})) || std::isfinite(observe(4, 1024)))
+        return false;
+    ++task.key.started;
+    if (std::isfinite(observe(5, 2048)) || observe(6, 4096) != 2048)
+        return false;
+    const auto* old = saved.at(5s);
+    WorkSample windows{0};
+    windows.setCpuCycles(1000);
+    return old && old->samples.front().swapBytes(old->coverage.source) == 8192 &&
+           !old->samples.front().cpuCycles(old->coverage.source) &&
+           !std::isfinite(windows.swapBytes(WorkloadCounterSource::windows));
+}
 bool incrementalFrames() {
     WorkloadHistory source(6), reader(6), delayed(2);
     const auto append = [](WorkloadHistory& history, int tick, double value) {
@@ -810,6 +837,8 @@ bool schedulerContinuity() {
 }
 } // namespace
 int main() {
+    if (!processSwap())
+        return 1;
     if (!networkHistory() || !networkWrap() || !networkExit(100ms) || !networkExit(500ms)) {
         std::fputs("Network charges lost their independent timing, scope, coverage, or owner\n", stderr);
         return 1;

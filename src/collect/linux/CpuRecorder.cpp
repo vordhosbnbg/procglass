@@ -412,8 +412,8 @@ struct CpuRecorder::WorkloadSampler {
             out.cpuNanoseconds = row.available & collector::cpu ? std::optional{row.cpuNs} : std::nullopt;
             out.cgroupId = row.available & collector::cgroup ? row.cgroupId : 0;
             out.residentBytes = row.available & collector::resident ? std::optional{row.residentBytes} : std::nullopt;
-            out.io = row.available & collector::storage ? std::optional{ProcessIo{row.readBytes, row.writtenBytes}}
-                                                        : std::nullopt;
+            out.swapBytes = row.swapAvailable ? std::optional{row.swapBytes} : std::nullopt;
+            out.io.reset();
         }
         invocations->submit(elapsed);
         return merged;
@@ -696,6 +696,7 @@ struct CpuRecorder::WorkloadSampler {
                 joinMetadata(out, counters[i].key);
                 out.cpuTicks = counters[i].cpuTicks;
                 out.residentBytes.reset();
+                out.swapBytes.reset();
                 out.io.reset();
             }
             input.processes = merged;

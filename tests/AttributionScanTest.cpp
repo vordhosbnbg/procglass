@@ -106,6 +106,7 @@ int main() {
     fs::create_directories(pid);
     fs::create_directories(tree / "atlas.service/workers");
     write(pid / "stat", row);
+    write(pid / "status", "Name:\tVmSwap:\nVmRSS:\t100 kB\nVmSwap:\t42 kB\n");
     write(pid / "io", "rchar: 55\nread_bytes: 4096\nwrite_bytes: 8192\n");
     write(pid / "cmdline", std::string_view{"unknown\0--copy\0", 15});
     fs::create_symlink("/usr/bin/unfamiliar", pid / "exe");
@@ -114,6 +115,15 @@ int main() {
     if (!scan.sample() || scan.processes().size() != 1)
         return 1;
     const auto original = scan.processes().front();
+    if (original.swapBytes != 42 * 1024)
+        return 1;
+    write(pid / "status", "VmSwap: 0 kB\n");
+    if (!scan.sample() || scan.processes().front().swapBytes != 0)
+        return 1;
+    write(pid / "status", "VmSwap: 12 MB\n");
+    if (!scan.sample() || scan.processes().front().swapBytes)
+        return 1;
+    fs::remove(pid / "status");
     if (original.key != stat->key || !original.io || original.io->readBytes != 4096 ||
         original.executable != "/usr/bin/unfamiliar" || original.arguments.size() != 15 ||
         original.arguments[7] != '\0' || original.cgroup != "/atlas.service/workers" || original.argumentsClipped)
@@ -133,8 +143,8 @@ int main() {
         return 1;
     fs::remove(pid / "io");
     write(pid / "cmdline", std::string(500, 'x'));
-    if (!scan.sample() || scan.processes().front().key == original.key || scan.processes().front().io ||
-        !scan.processes().front().argumentsClipped || scan.coverage().missingIo != 1)
+    if (!scan.sample() || scan.processes().front().swapBytes || scan.processes().front().key == original.key ||
+        scan.processes().front().io || !scan.processes().front().argumentsClipped || scan.coverage().missingIo != 1)
         return 1;
     fs::remove_all(pid);
     if (readProcessInvocation({123, 2000}, false, invocation, proc.c_str()))

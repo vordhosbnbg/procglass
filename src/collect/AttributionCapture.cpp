@@ -163,7 +163,7 @@ void AttributionCapture::processSamples(const AttributionInput& input, double se
     const auto record = [&](const WorkSample& sample) {
         if (windows) {
             timed += std::isfinite(sample.cpuCores);
-            counted += sample.cpuCycles().has_value();
+            counted += sample.cpuCycles(input.coverage.source).has_value();
             resident += std::isfinite(sample.residentBytes);
         }
         history_.record(sample);
@@ -201,6 +201,8 @@ void AttributionCapture::processSamples(const AttributionInput& input, double se
                 }
             } else
                 ioRates(sample, prev->io, p.io, seconds);
+            if (!windows && prev->swap && p.swapBytes)
+                sample.setSwapBytes(*prev->swap);
             if (prev->resident && p.residentBytes)
                 sample.residentBytes = static_cast<double>(*prev->resident);
         } else if ((scheduler || p.cpuFromBirth) && seconds > 0 && ticks > 0 && cpu) {
@@ -211,7 +213,7 @@ void AttributionCapture::processSamples(const AttributionInput& input, double se
                 sample.setCpuCycles(*p.cpuCycles);
         }
         record(sample);
-        currentProcesses_.push_back({p.key, ref, p.cgroupId, cpu, p.io, p.residentBytes, p.cpuCycles});
+        currentProcesses_.push_back({p.key, ref, p.cgroupId, cpu, p.io, p.residentBytes, p.cpuCycles, p.swapBytes});
     }
     if (seconds > 0 && ticks > 0 && !input.exits.empty()) {
         // A final handle supplies CPU work over the full scan interval, including

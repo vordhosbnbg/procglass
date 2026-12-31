@@ -14,6 +14,7 @@ void describe(ProcessObservation& p, unsigned pid, unsigned parent, const char* 
     p.arguments = p.command;
     p.cgroup = path;
     p.io = ProcessIo{};
+    p.swapBytes = 0;
     p.residentBytes = 2 * 1024 * 1024;
 }
 void increment(ProcessIo& target, ProcessIo delta, unsigned percent) {
@@ -70,6 +71,7 @@ void WorkloadReplay::observe(Milliseconds time, std::uint64_t machineBusyTicks, 
         p[2].cpuTicks += ticks * cpuShare - ticks * cpuShare / 2 - extraTicks;
         tasks_.back().cpuTicks += extraTicks;
         increment(*p[0].io, delta, diskShare);
+        p[2].swapBytes = (i == 1 ? (phase % 20s >= 5s && phase % 20s < 18s ? 768 : 128) : 4) * 1024 * 1024;
         p[1].residentBytes = (i == 0 && !diffuse ? 640 : 8) * 1024 * 1024;
     }
     for (unsigned i = 0; i < 2; ++i) {

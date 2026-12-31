@@ -11,7 +11,7 @@ struct TaskRow {
 
 struct ResidentTaskRow {
     struct TaskRow task;
-    unsigned long long residentPages;
+    unsigned long long residentPages, swapPages;
 };
 
 static const unsigned long long noResidentPages = ~0ULL;

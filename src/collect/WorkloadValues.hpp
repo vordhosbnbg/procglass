@@ -49,6 +49,7 @@ struct ProcessObservation {
     // The source verified that this lifetime began strictly between these two scans.
     bool cpuFromBirth{};
     std::optional<std::uint64_t> cpuCycles{};
+    std::optional<std::uint64_t> swapBytes{};
 };
 struct ProcessExit {
     ProcessKey key;

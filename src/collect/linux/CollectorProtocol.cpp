@@ -148,7 +148,8 @@ std::expected<SnapshotHeader, int> receiveSnapshot(int socket, const Request& re
         *size != prefix + header.count * sizeof(ProcessCounters) + (io ? ioBytes(*io) : 0) || (io && !valid(*io)))
         return std::unexpected(EPROTO);
     for (const auto& record : storage.first(header.count))
-        if (!record.pid || (record.available & (~request.fields | intelGpu | keepIntelGpu)))
+        if (!record.pid || record.swapAvailable > 1 || (record.swapAvailable && !(request.fields & resident)) ||
+            (record.available & (~request.fields | intelGpu | keepIntelGpu)))
             return std::unexpected(EPROTO);
     return header;
 }
