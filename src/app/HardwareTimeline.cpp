@@ -377,8 +377,8 @@ bool HardwareTimeline::updateTooltip(ChartLayer& layer, TimeRange range, const H
         return hide();
     TooltipInput input{};
     input.scope = pane ? contributorScope(pane->graph, devices, counterSlot_) : tracks.scope(hover.row);
-    if (pane && pane->overSwap(hover.pointer.y))
-        input.scope.memory = MemoryMetric::swap;
+    if (pane)
+        pane->setMemoryScope(input.scope, hover.pointer.y);
     const auto* entry = activity ? history.activityAt(input.scope.device, time) : nullptr;
     if (entry)
         input.activityEnd = entry->end;
@@ -1237,8 +1237,7 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
             }
             const bool inspectContributors = inspectRow && count && !visible[i].showsActivity();
             auto scope = inspectContributors ? contributorScope(visible[i], devices, counterSlot_) : ContributorScope{};
-            if (pane.overSwap(mouse.y))
-                scope.memory = MemoryMetric::swap;
+            pane.setMemoryScope(scope, mouse.y);
             const bool hasReading = inspectContributors && hasChartReading(visible[i].resource, readings, scope.memory);
             const auto contributors = hoveredContributors(inspectContributors ? workloads : nullptr, scope, time, range,
                                                           hasReading, hoverRanking_);
@@ -1360,7 +1359,7 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
                         view_.pin(cursor_, range.end);
                 }
             } else if (inspection_ == Inspection::observed)
-                workloadInspector_.draw(*workloads, *selected);
+                workloadInspector_.draw(*workloads, *selected, history.hasSwap());
             else
                 inspector_.draw(history, *selected, captured, focus_, visible[focusIndex_].slot, ioSlotAt(focusIndex_));
         }

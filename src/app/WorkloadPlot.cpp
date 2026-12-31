@@ -75,7 +75,8 @@ PlotParts<WorkSpan> WorkloadPlot::prepare(const IntervalRing<WorkSpan>& history,
         visibleFrom_ = visibleTo_ = 0;
     }
     for (unsigned m = 0; m < peaks_.size(); ++m) {
-        if (markPeaks && (showResident || static_cast<WorkMetric>(m) != WorkMetric::resident)) {
+        const auto metric = static_cast<WorkMetric>(m);
+        if (markPeaks && (showResident || (metric != WorkMetric::resident && metric != WorkMetric::swap))) {
             peaks_[m].prepare(history, range, 0, [m](const auto& item) {
                 const auto& reading = item.values[m];
                 const auto value = reading.reported ? reading.sum : noReading;

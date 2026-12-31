@@ -173,7 +173,7 @@ inline void writeContributors(TooltipText& out, const WorkloadHistory* work, Con
                     const auto& m = work->metadata(entry.subject.slot);
                     const auto name = label.format(*work, ranking, entry.subject.slot);
                     const auto value = formatValue(entry.amount, unit);
-                    if (scope.resource == Resource::memory && !work->hasWindowsProcesses() &&
+                    if (scope.resource == Resource::memory && scope.includeSwap && !work->hasWindowsProcesses() &&
                         ranking.memory().observed(MemoryMetric::swap).count()) {
                         const auto rss = ranking.memory().value(m.ref.slot, MemoryMetric::resident);
                         const auto swap = ranking.memory().value(m.ref.slot, MemoryMetric::swap);
@@ -228,7 +228,7 @@ inline void writeContributors(TooltipText& out, const WorkloadHistory* work, Con
                                                            : "Per-process VRAM snapshot");
                 else if (scope.resource == Resource::memory && work->hasWindowsProcesses())
                     out.line(out.muted, "Job working sets · shared pages may repeat");
-                else if (scope.resource == Resource::memory) {
+                else if (scope.resource == Resource::memory && scope.includeSwap) {
                     if (scope.memory == MemoryMetric::swap && !primary.measured) {
                         out.line(out.muted, "Process swap readings unavailable");
                         return;

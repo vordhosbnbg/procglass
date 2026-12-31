@@ -197,6 +197,22 @@ bool swapHistory() {
         return false;
     b.memory->swap = SwapReading{};
     const auto disabled = hardwareInterval(2s, 3s, a, b);
+    HardwareHistory tray(3);
+    if (!history.append(disabled) || !history.hasSwap())
+        return false;
+    history.publishTrayTo(tray);
+    if (!history.append({3s, 4s, {}}) || !history.hasSwap() || !history.append({4s, 5s, {}}) || history.hasSwap() ||
+        !tray.hasSwap())
+        return false;
+    history.publishTrayTo(tray);
+    if (tray.hasSwap())
+        return false;
+    history.clear();
+    if (!history.append(first) || !history.hasSwap())
+        return false;
+    history.clear();
+    if (!history.append({0s, 1s, {}}) || history.hasSwap())
+        return false;
     a.retainSources({}, 0, 0);
     return !a.swapIo && !std::isfinite(disabled.measured[Metric::swapUsed]) && disabled.measured[Metric::usedRam] == 10;
 }

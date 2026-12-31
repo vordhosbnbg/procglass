@@ -16,6 +16,7 @@ struct ContributorScope {
     CpuMetric cpu{CpuMetric::time};
     bool gpuBuffers{};
     MemoryMetric memory{};
+    bool includeSwap{};
     bool operator==(const ContributorScope&) const = default;
 };
 [[nodiscard]] inline bool jobTransfers(const WorkFrame& frame, ContributorScope scope) {

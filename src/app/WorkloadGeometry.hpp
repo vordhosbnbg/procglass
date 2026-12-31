@@ -4,7 +4,7 @@
 #include <bit>
 
 namespace procglass {
-// A workload scan can supply all four series. Keep reported zero distinct from missing
+// A workload scan can supply all five series. Keep reported zero distinct from missing
 // data, and preserve partial coverage independently for each metric.
 struct WorkloadInstance {
     std::uint32_t begin, end;
@@ -15,7 +15,7 @@ struct WorkloadInstance {
 class WorkloadGeometry {
   public:
     static constexpr unsigned capacity = std::bit_ceil(WorkloadHistory::fastFrameLimit);
-    static_assert(sizeof(WorkloadInstance) == 28);
+    static_assert(sizeof(WorkloadInstance) == 32);
 
     // All intervals after a successful publication are immutable except the oldest
     // one's begin time. The draw applies that clipping boundary as a uniform.
@@ -44,7 +44,7 @@ class WorkloadGeometry {
                     if (value.reported)
                         item.coverage |= 1u << m;
                     if (value.reported < value.expected)
-                        item.coverage |= 1u << (m + 4);
+                        item.coverage |= 1u << (m + 8);
                 }
             }
             write(slot, std::span<const WorkloadInstance>(batch).first(count));

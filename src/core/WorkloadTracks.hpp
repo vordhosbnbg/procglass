@@ -2,7 +2,7 @@
 #include "core/WorkloadHistory.hpp"
 
 namespace procglass {
-enum class WorkMetric : unsigned { cpu, resident, reads, writes, count };
+enum class WorkMetric : unsigned { cpu, resident, reads, writes, swap, count };
 struct WorkValue {
     double sum{};
     unsigned reported{}, expected{};

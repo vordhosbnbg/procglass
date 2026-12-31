@@ -1122,11 +1122,15 @@ bool swapInspection() {
     work.record(first);
     work.record(second);
     HoverContributors ranking;
-    const auto rss = contributorTooltip(work, ranking, {Resource::memory}, 500ms);
-    const auto swapped =
-        contributorTooltip(work, ranking, {.resource = Resource::memory, .memory = MemoryMetric::swap}, 500ms);
-    return rss.contains("resident-job") && rss.contains("Swap 0.0 B") && swapped.contains("swapped-job") &&
-           swapped.contains("RSS 2.0 KiB") && swapped.contains("Swap 16.0 KiB") && swapped.contains("estimated swap");
+    ContributorScope scope{Resource::memory};
+    const auto withoutSwap = contributorTooltip(work, ranking, scope, 500ms);
+    scope.includeSwap = true;
+    const auto rss = contributorTooltip(work, ranking, scope, 500ms);
+    scope.memory = MemoryMetric::swap;
+    const auto swapped = contributorTooltip(work, ranking, scope, 500ms);
+    return !withoutSwap.contains("Swap") && withoutSwap.contains("resident-job") && rss.contains("resident-job") &&
+           rss.contains("Swap 0.0 B") && swapped.contains("swapped-job") && swapped.contains("RSS 2.0 KiB") &&
+           swapped.contains("Swap 16.0 KiB") && swapped.contains("estimated swap");
 }
 
 bool gpuInspectionWindows() {
@@ -1970,7 +1974,7 @@ bool retainedPointer() {
     return !publication(400s);
 }
 
-bool retainedDetail() {
+bool retainedDetail(bool swap) {
     using namespace procglass;
     using namespace std::chrono_literals;
     HardwareTimeline timeline;
@@ -1981,6 +1985,11 @@ bool retainedDetail() {
     HardwareInterval machine{0s, 60s, {}};
     machine.measured[Metric::cpu] = .5;
     machine.measured[Metric::cores] = 4;
+    if (swap) {
+        machine.measured[Metric::swapFraction] = .25;
+        machine.measured[Metric::swapUsed] = 4e6;
+        machine.measured[Metric::swapTotal] = 16e6;
+    }
     if (!history.append(machine))
         return false;
     SubjectSlot job = noSubject, worker = noSubject;
@@ -1997,7 +2006,10 @@ bool retainedDetail() {
             work.metadata(worker).command = "compiler";
         }
         work.record({job, .25, 3000. * i, 2000., 2.e6});
-        work.record({worker, double(i + 1), noReading, noReading, 1.e6 * i});
+        WorkSample task{worker, double(i + 1), noReading, noReading, 1.e6 * i};
+        if (swap)
+            task.setSwapBytes(1024 * 1024 * (10 - i));
+        work.record(task);
     }
     DeviceNames devices;
     ChartLayer layer;
@@ -2041,7 +2053,7 @@ bool retainedDetail() {
         return false;
     ImGui::SetScrollY(host, host->ScrollMax.y);
     full(false);
-    const auto running = plottedRow(timeline, 0), storage = plottedRow(timeline, 1);
+    const auto running = plottedRow(timeline, 0), storage = plottedRow(timeline, 1), ram = plottedRow(timeline, 2);
     const auto at = [](ImRect plot, float fraction) {
         return ImTrunc({plot.Min.x + plot.GetWidth() * fraction, plot.GetCenter().y});
     };
@@ -2057,8 +2069,8 @@ bool retainedDetail() {
         FrameWork::current = &counters;
         const bool updated = move(point);
         FrameWork::current = nullptr;
-        if (!updated || before + 4 != painter.workloadDraws || ImGui::GetFrameCount() != frame || !layer.tooltip ||
-            counters.plotScans || counters.tessellations || counters.workloadReadings)
+        if (!updated || before + (swap ? 5 : 4) != painter.workloadDraws || ImGui::GetFrameCount() != frame ||
+            !layer.tooltip || counters.plotScans || counters.tessellations || counters.workloadReadings)
             return false;
         const auto plots = vertices(layer.plots), numbers = vertices(layer.numbers), popup = vertices(layer.inspection);
         const auto pos = layer.tooltipOffset;
@@ -2068,7 +2080,7 @@ bool retainedDetail() {
                sameVertices(layer.plots, plots) && sameVertices(layer.numbers, numbers) &&
                sameVertices(layer.inspection, popup);
     };
-    if (!compare(at(storage, .42f)) || !compare(at(running, .81f)))
+    if ((swap && !compare(at(ram, .34f))) || !compare(at(storage, .42f)) || !compare(at(running, .81f)))
         return false;
     const auto rev = layer.numberRevision();
     if (!move(at(running, .82f)) || rev != layer.numberRevision())
@@ -2717,7 +2729,7 @@ int main() {
                             cpuHoverBand(procglass::WorkloadCounterSource::bpf) &&
                             cpuHoverBand(procglass::WorkloadCounterSource::procfs);
     const bool pointerMatches = retainedPointer();
-    const bool detailMatches = retainedDetail();
+    const bool detailMatches = retainedDetail(false) && retainedDetail(true);
     const bool modalMatches = retainedSettings();
     const bool published = retainedPublication();
     const bool observationsStable = pinnedObservations();

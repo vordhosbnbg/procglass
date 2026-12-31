@@ -356,6 +356,15 @@ bool memoryRanks() {
     if (ranked.count != 1 || ranked.ranked[0].subject.slot != b || ranked.ranked[0].amount != 3072 ||
         hover.memory().value(b, MemoryMetric::resident) != 1536 || hover.memory().value(a, MemoryMetric::swap) != 0)
         return false;
+    WorkloadTracks tracks;
+    tracks.prepare(work, work.metadata(b).ref);
+    if (!tracks.at(1s) || (*tracks.at(1s))[WorkMetric::swap].sum != 3072 ||
+        (*tracks.at(1s))[WorkMetric::swap].reported != 2 || (*tracks.at(2s))[WorkMetric::swap].reported ||
+        !(*tracks.at(5s))[WorkMetric::swap].reported || (*tracks.at(5s))[WorkMetric::swap].sum != 0)
+        return false;
+    tracks.prepare(work, work.metadata(b).ref, work.metadata(child).ref);
+    if (!tracks.at(1s) || (*tracks.at(1s))[WorkMetric::swap].sum != 2048)
+        return false;
     scope.lane = work.metadata(b).ref;
     if (hover.prepare(work, frame, scope).ranked[0].subject.slot != child)
         return false;

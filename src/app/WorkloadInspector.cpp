@@ -97,7 +97,7 @@ void WorkloadInspector::drawIdentity(const WorkloadHistory& history, SubjectSlot
         ImGui::TextDisabled("Cgroup %llu · path unresolved", static_cast<unsigned long long>(identity.groupId));
     }
 }
-void WorkloadInspector::draw(const WorkloadHistory& history, TimeRange selection) {
+void WorkloadInspector::draw(const WorkloadHistory& history, TimeRange selection, bool showSwap) {
     const bool windows = history.hasWindowsProcesses();
     bool changed = false;
     if (windows) {
@@ -199,9 +199,11 @@ void WorkloadInspector::draw(const WorkloadHistory& history, TimeRange selection
                 ImGui::SameLine();
                 ImGui::Text("%s  %s", windows ? "Working set" : "Resident",
                             formatValue(row.residentBytes, Unit::bytes).data());
-                if (!windows) {
+                if (!windows && showSwap) {
                     ImGui::SameLine();
-                    ImGui::Text("Swap  %s", formatValue(row.swapBytes(frame->coverage.source), Unit::bytes).data());
+                    const auto swap = row.swapBytes(frame->coverage.source);
+                    const bool estimate = frame->coverage.source == WorkloadCounterSource::bpf && std::isfinite(swap);
+                    ImGui::Text("Swap  %s%s", formatValue(swap, Unit::bytes).data(), estimate ? " (estimate)" : "");
                 }
             }
             ImGui::TextWrapped("%s  read %s  /  write %s",

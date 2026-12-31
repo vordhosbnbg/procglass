@@ -77,7 +77,8 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
                     ImGui::TextDisabled("The CPU track shows time in cores.");
             }
             return details_.draw(work, viewport, selection, cursor, hover, colors, peakLabels, hoverContributors,
-                                 painter, retain);
+                                 painter, retain, hardware.hasSwap(),
+                                 resource == Resource::memory ? memoryMetric_ : MemoryMetric::resident);
         }
     }
     if (swap) {

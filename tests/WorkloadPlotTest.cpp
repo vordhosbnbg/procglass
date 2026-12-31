@@ -8,7 +8,7 @@ namespace {
 bool matchesBatch(WorkloadPlot& plot, const IntervalRing<WorkSpan>& history, TimeRange range, bool labels,
                   bool resident) {
     auto visible = plot.prepare(history, range, labels, resident);
-    std::array<double, 4> maxima{};
+    std::array<double, static_cast<unsigned>(WorkMetric::count)> maxima{};
     std::size_t n = 0;
     for (auto part : history.intervals())
         for (const auto& frame : part) {
@@ -26,7 +26,7 @@ bool matchesBatch(WorkloadPlot& plot, const IntervalRing<WorkSpan>& history, Tim
         if (plot.maximum(metric) != maxima[m])
             return false;
         ChartPeaks reference;
-        if (labels && (resident || metric != WorkMetric::resident)) {
+        if (labels && (resident || (metric != WorkMetric::resident && metric != WorkMetric::swap))) {
             PeakFinder finder(range, reference);
             for (auto part : history.intervals())
                 for (const auto& frame : part) {
@@ -105,7 +105,7 @@ bool publishedInstances() {
                     const auto& v = observed.values[m];
                     const unsigned bit = 1u << m;
                     if (item.values[m] != v.sum || bool(item.coverage & bit) != bool(v.reported) ||
-                        bool(item.coverage & (bit << 4)) != (v.reported < v.expected))
+                        bool(item.coverage & (bit << 8)) != (v.reported < v.expected))
                         return false;
                 }
             }

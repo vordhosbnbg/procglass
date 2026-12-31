@@ -26,7 +26,9 @@ bool VulkanCharts::makeWorkloadPipeline() {
     VkVertexInputAttributeDescription attributes[]{
         {0, 0, VK_FORMAT_R32G32_UINT, offsetof(WorkloadInstance, begin)},
         {1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(WorkloadInstance, values)},
-        {2, 0, VK_FORMAT_R32_UINT, offsetof(WorkloadInstance, coverage)}};
+        {2, 0, VK_FORMAT_R32_UINT, offsetof(WorkloadInstance, coverage)},
+        {3, 0, VK_FORMAT_R32_SFLOAT, offsetof(WorkloadInstance, values) + 4 * sizeof(float)}};
+    static_assert(static_cast<unsigned>(WorkMetric::swap) == 4);
     VkPipelineVertexInputStateCreateInfo inputs{};
     inputs.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
     inputs.vertexBindingDescriptionCount = 1;

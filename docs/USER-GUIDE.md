@@ -43,6 +43,8 @@ If these counters are unavailable, Disk can still show services and scopes where
 
 On Linux, hover the upper **RAM** plot to rank jobs by resident memory (RSS). Hover the purple **Swap** band just above **System stall** to rank them by swapped memory. The band uses its own swap capacity scale and disappears for periods without configured swap. Selecting either plot opens that ranking in **Contributors**. Switch between **RSS** and **Swap** to compare the same interval. Both columns show means over observed time. The tray ranks by RSS.
 
+Open a job in **Contributors** to see RSS and swap as separate lines on the same byte scale. The headline stays on RSS. Hover over the job's RAM plot for the top members by the selected ranking. Choose a member to see its own history. A gap means the reading was unavailable.
+
 Process swap covers private anonymous pages. Shared memory and unobserved processes can leave a difference from system swap. The updated [BPF helper](BPF-COLLECTOR.md) estimates process swap. Older helpers leave the reading unavailable. Use `--workloads` for the slower procfs readings.
 
 Windows ranks RAM by the sum of observed working sets per job. Both working sets and RSS can count shared pages more than once. On Windows, the [GPU and VRAM tooltips](WINDOWS.md) rank each process's busiest engine and dedicated video memory separately. On supported Linux NVIDIA drivers, GPU uses timestamped per-process utilization and VRAM uses a separate client memory snapshot.

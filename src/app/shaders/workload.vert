@@ -2,6 +2,7 @@
 layout(location = 0) in uvec2 capture;
 layout(location = 1) in vec4 values;
 layout(location = 2) in uint coverage;
+layout(location = 3) in float swapBytes;
 layout(location = 0) out vec4 ink;
 
 layout(push_constant) uniform View {
@@ -15,7 +16,7 @@ void main() {
     int v = gl_VertexIndex;
     uint bit = 1u << view.metric;
     bool marker = v >= 12;
-    if ((coverage & bit) == 0u || (marker && (coverage & (bit << 4u)) == 0u)) {
+    if ((coverage & bit) == 0u || (marker && (coverage & (bit << 8u)) == 0u)) {
         gl_Position = vec4(0, 0, 0, 1);
         ink = vec4(0);
         return;
@@ -30,7 +31,8 @@ void main() {
     precise vec2 residual = fma(-quotient, vec2(duration), product);
     precise vec2 corrected = quotient + residual / duration;
     precise vec2 x = view.origin.x + corrected;
-    precise float y = view.bottom - 1.0 - (values[view.metric] / view.limit) * (view.bottom - view.origin.y - 2.0);
+    float value = view.metric == 4u ? swapBytes : values[view.metric & 3u];
+    precise float y = view.bottom - 1.0 - (value / view.limit) * (view.bottom - view.origin.y - 2.0);
     vec2 p;
     if (v < 4) {
         p = vec2(v == 0 || v == 3 ? x.x : x.y, v < 2 ? y : view.bottom);

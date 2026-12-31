@@ -21,7 +21,8 @@ class WorkloadTrackView {
     [[nodiscard]] std::optional<Milliseconds> draw(const WorkloadHistory& work, TimeRange viewport, TimeRange selection,
                                                    Milliseconds cursor, std::optional<Milliseconds>& hover,
                                                    const PlotPalette& colors, int peakLabels, int hoverContributors,
-                                                   ChartPainter* painter = nullptr, bool retain = false);
+                                                   ChartPainter* painter = nullptr, bool retain = false,
+                                                   bool showSwap = false, MemoryMetric memory = MemoryMetric::resident);
     void releasePeakLabels() {
         peakLabels_ = {};
     }
@@ -82,6 +83,7 @@ class WorkloadTrackView {
     ImU32 muted_{};
     float line_{};
     bool focusMember_{}, retained_{}, hovered_{}, coverageLine_{};
-    bool windows_{};
+    bool windows_{}, showSwap_{};
+    MemoryMetric memoryMetric_{};
 };
 } // namespace procglass

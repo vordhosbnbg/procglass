@@ -112,8 +112,11 @@ unsigned WorkloadTracks::prepare(const WorkloadHistory& work, SubjectRef lane, S
                 continue;
             auto& v = span.values;
             v[static_cast<unsigned>(WorkMetric::cpu)].add(sample.cpuCores);
-            if (processes)
+            if (processes) {
                 v[static_cast<unsigned>(WorkMetric::resident)].add(sample.residentBytes);
+                if (frame.coverage.source != WorkloadCounterSource::windows)
+                    v[static_cast<unsigned>(WorkMetric::swap)].add(sample.swapBytes(frame.coverage.source));
+            }
             // Only Linux task accounting includes waited-for children.
             if (!processes || frame.coverage.diskCharges || member.serial || sample.subject == lane.slot) {
                 v[static_cast<unsigned>(WorkMetric::reads)].add(sample.readRate);

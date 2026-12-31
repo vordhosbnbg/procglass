@@ -55,7 +55,7 @@ void printUsage(std::ostream& out) {
            "  --workloads   Use four-second procfs workload sampling\n"
            "  --workloads-procfs-100ms   Use procfs workload scans every 100 ms\n"
            "  --workloads-procfs-cpu-100ms   Use 100 ms procfs CPU scans and 1 s metadata\n"
-           "  --workloads-bpf [SOCKET]   Request BPF CPU, membership and RSS every 100 ms with procfs fallback\n"
+           "  --workloads-bpf [SOCKET]   Request BPF CPU, membership, RSS and swap every 100 ms with procfs fallback\n"
            "  --workloads-bpf-strict [SOCKET]   Request CPU-only BPF snapshots without procfs fallback\n"
            "  --workloads-bpf-events [SOCKET]   Request experimental scheduler event accounting\n"
 #endif

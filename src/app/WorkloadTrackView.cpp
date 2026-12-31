@@ -159,9 +159,15 @@ ContributorScope WorkloadTrackView::scope(unsigned row) const {
     ContributorScope result{resources[row], lane_, member_};
     if (windows_ && result.resource == Resource::disk)
         result.io = IoScope::allDisks;
+    if (showSwap_ && result.resource == Resource::memory) {
+        result.includeSwap = true;
+        result.memory = memoryMetric_;
+    }
     return result;
 }
 bool WorkloadTrackView::hasReading(unsigned row) const {
+    if (row == 2 && showSwap_ && memoryMetric_ == MemoryMetric::swap)
+        return sample_[WorkMetric::swap].reported;
     return sample_[metrics[row]].reported || (row == 1 && sample_[WorkMetric::writes].reported);
 }
 bool WorkloadTrackView::coverageFits() const {
@@ -181,7 +187,9 @@ bool WorkloadTrackView::refresh(TimeRange viewport, Milliseconds time, int peakL
     plot_.prepare(tracks_.history(), viewport, peakLabels != 0, rowCount_ == 3);
     for (unsigned i = 0; i < rowCount_; ++i) {
         const auto peak = plot_.maximum(metrics[i]);
-        const auto maximum = i == 1 ? std::max(peak, plot_.maximum(WorkMetric::writes)) : peak;
+        const auto maximum = i == 1                ? std::max(peak, plot_.maximum(WorkMetric::writes))
+                             : i == 2 && showSwap_ ? std::max(peak, plot_.maximum(WorkMetric::swap))
+                                                   : peak;
         const auto limit = std::exp2(std::ceil(std::log2(std::max(maximum, 1.))));
         changed |= rows_[i].limit != limit;
         rows_[i].limit = limit;
@@ -193,12 +201,12 @@ void WorkloadTrackView::drawNumbers(ImDrawList& draw) const {
     for (unsigned i = 0; i < rowCount_; ++i) {
         const auto& row = rows_[i];
         const auto value = reading(sample_, metrics[i]);
-        const auto second = reading(sample_, WorkMetric::writes);
+        const auto second = reading(sample_, i == 2 ? WorkMetric::swap : WorkMetric::writes);
         if (row.summary.font)
             row.summary.draw(draw, formatValue(i == 1 ? value + second : value, units[i]));
         row.maximum.draw(draw, formatValue(row.limit, units[i]));
         row.first.draw(draw, formatValue(value, units[i]));
-        if (i == 1)
+        if (i == 1 || (i == 2 && showSwap_))
             row.second.draw(draw, formatValue(second, units[i]));
     }
     if (coverageLine_)
@@ -242,20 +250,26 @@ void WorkloadTrackView::paintRow(ImDrawList& draw, ChartPainter* painter, unsign
                             {{plotMin_.x, top}, width, bottom, row.limit, color, shade, tint(colors.pressure)});
     };
     series(m, tint(ink.primary), true);
-    if (io)
-        series(WorkMetric::writes, tint(ink.secondary), false);
+    const bool swap = index == 2 && showSwap_;
+    const auto secondary = swap ? WorkMetric::swap : WorkMetric::writes;
+    const auto secondaryColor = tint(swap ? colors.series(Resource::disk).primary : ink.secondary);
+    if (io || swap)
+        series(secondary, secondaryColor, false);
     brush.box({xAt(selection.begin), top}, {xAt(selection.end), bottom}, tint(colors.selectionFill));
     brush.line({xAt(cursor), top}, {xAt(cursor), bottom}, tint(colors.selectionEdge));
     if (contributorRange)
         brush.box({xAt(contributorRange->begin), top}, {xAt(contributorRange->end), bottom},
                   tint(colors.contributorFill));
     if (peakLabels) {
-        const std::array labels{PeakSeries{plot_.peaks(m), io ? "Read" : names[index], units[index], row.limit,
-                                           tint(ink.primary), top, bottom},
-                                PeakSeries{plot_.peaks(WorkMetric::writes), "Write", units[index], row.limit,
-                                           tint(ink.secondary), top, bottom}};
+        const std::array labels{PeakSeries{plot_.peaks(m),
+                                           io     ? "Read"
+                                           : swap ? "RSS"
+                                                  : names[index],
+                                           units[index], row.limit, tint(ink.primary), top, bottom},
+                                PeakSeries{plot_.peaks(secondary), swap ? "Swap" : "Write", units[index], row.limit,
+                                           secondaryColor, top, bottom}};
         peakLabels_[index].draw(draw, *face_, line_, viewport, {plotMin_.x, top}, {plotMax_.x, bottom},
-                                std::span(labels).first(io ? 2 : 1), {static_cast<unsigned>(peakLabels), 0},
+                                std::span(labels).first(io || swap ? 2 : 1), {static_cast<unsigned>(peakLabels), 0},
                                 hover ? std::optional<float>(xAt(*hover)) : std::nullopt, overlay);
     }
     if (hover && !contributorRange)
@@ -267,7 +281,7 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
                                                     TimeRange selection, Milliseconds cursor,
                                                     std::optional<Milliseconds>& hover, const PlotPalette& palette,
                                                     int peakLabels, int hoverContributors, ChartPainter* painter,
-                                                    bool retain) {
+                                                    bool retain, bool showSwap, MemoryMetric memory) {
     const auto tint = [](ImU32 c) { return ImGui::GetColorU32(c); };
     using namespace std::chrono_literals;
     resetLayout();
@@ -304,13 +318,16 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
     }
     const bool windows = work.hasWindowsProcesses();
     windows_ = windows;
+    showSwap_ = process && !windows && showSwap;
+    memoryMetric_ = memory;
     const char* ioLabel = windows ? "Process charges, all disks"
                           : process
                               ? (member_.serial ? "Task I/O, all devices" : "Job root I/O, all devices")
                               : (member_.serial ? "Cgroup residual I/O, selected disk" : "Unit I/O, selected disk");
     const std::array sources{member_.serial ? "Selected member" : (process ? "Whole job" : "Whole unit"), ioLabel,
-                             windows ? (member_.serial ? "Working set" : "Working set sum")
-                                     : (member_.serial ? "Task RSS" : "Observed task RSS sum")};
+                             windows     ? (member_.serial ? "Working set" : "Working set sum")
+                             : showSwap_ ? (member_.serial ? "Selected member" : "Whole job")
+                                         : (member_.serial ? "Task RSS" : "Observed task RSS sum")};
     rowCount_ = process ? 3 : 2;
     rows_ = {};
     preparedRange_ = {};
@@ -320,7 +337,8 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
     const auto origin = ImGui::GetCursorScreenPos();
     const float width = std::max(1.f, ImGui::GetContentRegionAvail().x), line = ImGui::GetTextLineHeight();
     const ChartReadouts readouts(width, 2);
-    const auto rowHeight = [&](unsigned row) { return readouts.minimumHeight(row == 1 ? 2 : 1, 2.4f); };
+    const auto entries = [&](unsigned row) { return row == 1 || (row == 2 && showSwap_) ? 2 : 1; };
+    const auto rowHeight = [&](unsigned row) { return readouts.minimumHeight(entries(row), 2.4f); };
     float trackHeight = rowHeight(0) + rowHeight(1);
     line_ = line;
     if (rowCount_ == 3)
@@ -361,18 +379,25 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
         const auto& ink = palette.series(resources[row]);
         auto& pane = rows_[row];
         const float legendY = y + (readouts.wide() ? 0 : readouts.headingLines() * line);
-        pane.top = y + readouts.plotTop(io ? 2 : 1);
+        pane.top = y + readouts.plotTop(entries(row));
         pane.bottom = y + rowHeight(row) - (readouts.wide() ? line * .5f : 4);
         const auto value = reading(sample_, m), second = reading(sample_, WorkMetric::writes);
         const auto label = [=](double n) { return retain ? Label{} : formatValue(n, unit); };
         pane.sourceHint =
             readouts.heading({origin.x, y}, names[row], sources[row], label(io ? value + second : value),
                              label(pane.limit), retain ? &pane.summary : nullptr, retain ? &pane.maximum : nullptr);
-        readouts.entry({origin.x, legendY}, 0, io ? "Read" : (m == WorkMetric::cpu ? "Running" : "Resident"),
+        readouts.entry({origin.x, legendY}, 0,
+                       io ? "Read"
+                          : (m == WorkMetric::cpu ? "Running"
+                             : showSwap_          ? "RSS"
+                                                  : "Resident"),
                        label(value), tint(ink.primary), true, retain ? &pane.first : nullptr);
         if (io)
             readouts.entry({origin.x, legendY}, 1, "Write", label(second), tint(ink.secondary), true,
                            retain ? &pane.second : nullptr);
+        if (row == 2 && showSwap_)
+            readouts.entry({origin.x, legendY}, 1, "Swap", label(reading(sample_, WorkMetric::swap)),
+                           tint(palette.series(Resource::disk).primary), true, retain ? &pane.second : nullptr);
         if (readouts.wide())
             draw->AddLine({origin.x, y + rowHeight(row) - 1}, {origin.x + width, y + rowHeight(row) - 1},
                           tint(palette.divider));
@@ -410,6 +435,8 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
               : process
                   ? "Task I/O includes waited-for children. Shared pages can occur in multiple RSS readings."
                   : "Unit storage and CPU exclude separately attributed nested units. Unit RSS was not captured.");
+    if (showSwap_)
+        ImGui::TextWrapped("Swap covers private anonymous pages. BPF readings are estimates.");
     if (hovered && !ImGui::IsMouseDown(ImGuiMouseButton_Middle) && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
         return inspected;
     return {};

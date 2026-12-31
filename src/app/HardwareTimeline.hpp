@@ -143,6 +143,10 @@ class HardwareTimeline {
         std::array<ValueField, 5> legends{};
         ImVec4 sourceHint{};
         float swapHeight{};
+        void setMemoryScope(ContributorScope& scope, float y) const {
+            scope.includeSwap = swapHeight > 0;
+            scope.memory = overSwap(y) ? MemoryMetric::swap : MemoryMetric::resident;
+        }
         [[nodiscard]] bool overSwap(float y) const {
             return swapHeight > 0 && y >= max.y - band - swapHeight && y < max.y - band;
         }

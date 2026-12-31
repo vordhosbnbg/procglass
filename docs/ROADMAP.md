@@ -1,26 +1,12 @@
 # ProcGlass roadmap
 
-Updated 2026-12-31. The Linux and Windows desktops record synchronized CPU, RAM, disk, network and supported GPU and VRAM history for the tray and Vulkan timeline. Linux uses the 100 ms BPF iterator when available and four-second procfs otherwise. Windows samples process CPU, working sets, supported disk and network charges, and dedicated GPU memory every 500 ms by default or every 100 ms from Settings. Both support deterministic replay. [Build and run](../README.md) · [Ownership decision](architecture/0001-history-and-presentation.md)
+Updated 2026-12-31. The Linux and Windows desktops record synchronized CPU, RAM, disk, network and supported GPU and VRAM history for the tray and Vulkan timeline. Linux includes swap in the RAM chart and uses the 100 ms BPF iterator when available and four-second procfs otherwise. Windows samples process CPU, working sets, supported disk and network charges, and dedicated GPU memory every 500 ms by default or every 100 ms from Settings. Both support deterministic replay. [Build and run](../README.md) · [Ownership decision](architecture/0001-history-and-presentation.md)
 
 Stable IDs survive reordering. **Pending** items describe the implementation path. **Exploration** items preserve a question, its prerequisites, and the evidence needed to adopt a solution. Move an item to **In progress** when work begins and to **Done** after its acceptance checks pass. Record the date, preset, checks run, and outstanding platform limits. Keep long results in a linked report when needed. Run `python3 tools/checkRoadmap.py` after moving or adding items.
 
 **Windows** [Five-minute attribution](#r-090--deliver-and-benchmark-continuous-100-ms-windows-monitoring) is complete in 0.17.0 with one-second engine estimates. [NVIDIA history](#r-092--show-precise-windows-nvidia-history-with-independent-contributors) is complete in 0.18.0 for a local MSVC build with CUPTI and a qualified RTX 3080 Ti. [R-095](#r-095--investigate-direct-windows-nvidia-counters-without-cupti) adds a private direct driver build for the same board in 0.18.7. R-093 and R-094 track wider hardware coverage and finer GPU attribution.
 
 ## In progress
-
-### R-096 · Integrate Linux swap into RAM history and contributors
-
-**Depends on** R-021, R-089. **Area** Linux memory capture and presentation.
-
-Keep used physical RAM as the headline. Give swap occupancy a separate capacity scale and show paging rates separately from pressure. Rank the jobs and members by either resident or swapped memory, keeping gaps and independent coverage.
-
-**Accept when** a changing replay and live Linux observations distinguish occupancy, page transfers and stalls. Exercise a disabled swap area, counter resets, incomplete process scans, different rankings and an older helper. Verify interval, tooltip and detail views with Linux Clang Debug and Release. Keep Windows working sets unchanged.
-
-**2026-12-31 · 0.18.61** Added system swap gauges, paging rates, the interval inspector and Plasma tooltip. Linux Clang Debug and Release passed the hardware capture and counter tests, including malformed inputs, a zero reading, capacity changes, clipped intervals and reset. The desktop chart, process attribution and native checks follow.
-
-**2026-12-31 · 0.18.62** Added procfs and BPF process swap to the existing lifetime history and Observed workloads. Linux Clang Debug and Release passed five focused tests each covering procfs, collector protocol, recorder handoff, attribution history and Windows attribution replay. The Release helper built and its privileged check reported 198 RSS and 198 swap readings. Over 20 requests 100 ms apart on Linux 7.3.11-zen, the manual helper returned 183 swap values per request. Against 3,660 matching PID and start-tick status reads, 420 matched exactly. Median absolute difference was 156 KiB, maximum 844 KiB. Treat the fast global counts as estimates. Median helper snapshot times were 721 µs for the development helper and 805 µs for the installed helper without swap in separate short trials. Different builds and changing workloads preclude a speed claim. The installed helper returned no swap flags as expected. No service was replaced. Native Windows and other kernels were not tested.
-
-**2026-12-31 · 0.18.63** Added the capacity-scaled swap band, RSS and swap hover rankings, interval ranking controls and paired tray values. Linux Clang Debug and Release passed 36/36 each, including independent coverage, changing rankings, missing scans and cached chart motion. In a 900 × 600 X11 replay with software Vulkan, RAM led with cmake and swap with asset-reader. Clicking the band selected Swap and switching to RSS reordered the same selection. The new Plasma tooltip checks passed in both builds. The later minimize and restore check timed out restoring the window on Plasma Wayland, also reproduced with the original 0.18.60 binary and script. Job history and native live chart checks follow.
 
 **Implementation goal · Windows workload attribution and diagnostics (R-080 through R-084)**
 
@@ -201,6 +187,24 @@ R-064 covers the native Arch package. R-065 establishes the hosted Release build
 **Deferred 2026-12-16** On build 26200, [running times](performance/windows.md#wddm-command-counts) matched only 49/80 single-worker bursts. Keep the one-second WDDM estimate until a source passes. Device-wide NVIDIA counts cannot establish a process ranking.
 
 ## Done
+
+### R-096 · Integrate Linux swap into RAM history and contributors
+
+**Depends on** R-021, R-089. **Area** Linux memory capture and presentation.
+
+Keep used physical RAM as the headline. Give swap occupancy a separate capacity scale and show paging rates separately from pressure. Rank the jobs and members by either resident or swapped memory, keeping gaps and independent coverage.
+
+**Accept when** a changing replay and live Linux observations distinguish occupancy, page transfers and stalls. Exercise a disabled swap area, counter resets, incomplete process scans, different rankings and an older helper. Verify interval, tooltip and detail views with Linux Clang Debug and Release. Keep Windows working sets unchanged.
+
+**2026-12-31 · 0.18.61** Added system swap gauges, paging rates, the interval inspector and Plasma tooltip. Linux Clang Debug and Release passed the hardware capture and counter tests, including malformed inputs, a zero reading, capacity changes, clipped intervals and reset. The desktop chart, process attribution and native checks follow.
+
+**2026-12-31 · 0.18.62** Added procfs and BPF process swap to the existing lifetime history and Observed workloads. Linux Clang Debug and Release passed five focused tests each covering procfs, collector protocol, recorder handoff, attribution history and Windows attribution replay. The Release helper built and its privileged check reported 198 RSS and 198 swap readings. Over 20 requests 100 ms apart on Linux 7.3.11-zen, the manual helper returned 183 swap values per request. Against 3,660 matching PID and start-tick status reads, 420 matched exactly. Median absolute difference was 156 KiB, maximum 844 KiB. Treat the fast global counts as estimates. Median helper snapshot times were 721 µs for the development helper and 805 µs for the installed helper without swap in separate short trials. Different builds and changing workloads preclude a speed claim. The installed helper returned no swap flags as expected. No service was replaced. Native Windows and other kernels were not tested.
+
+**2026-12-31 · 0.18.63** Added the capacity-scaled swap band, RSS and swap hover rankings, interval ranking controls and paired tray values. Linux Clang Debug and Release passed 36/36 each, including independent coverage, changing rankings, missing scans and cached chart motion. In a 900 × 600 X11 replay with software Vulkan, RAM led with cmake and swap with asset-reader. Clicking the band selected Swap and switching to RSS reordered the same selection. The new Plasma tooltip checks passed in both builds. The later minimize and restore check timed out restoring the window on Plasma Wayland, also reproduced with the original 0.18.60 binary and script. Job history and native live chart checks follow.
+
+**Completed 2026-12-31 · 0.18.64.** [Job and member history](USER-GUIDE.md) draws RSS and swap independently on one byte scale. The optional swap trace adds four bytes per workload instance in the Vulkan buffer. The process sample remains 40 bytes. Linux Clang Debug and Release passed 36/36 each, including wrapped uploads, peak queries, reader snapshots after swap expires, missing readings, Windows replay and cached pointer movement with and without swap. A 900 × 600 Release replay on X11 with software Vulkan showed 12 MiB RSS and 128 MiB swap for the job and 2 MiB RSS and 128 MiB swap for its selected worker.
+
+Live procfs capture showed 3.7 GiB of 8.8 GiB swap, matching the rounded kernel reading. The pinned sample showed zero bytes per second in both directions. The rebuilt helper reported 206 RSS and 206 swap readings in its privileged check. On a temporary development socket, Release displayed paired values and the estimate label for a 100 ms scan in both the tooltip and the pinned ranking. The installed service was left in place. Swap disable and reset were tested with fixtures. Native Windows and a physical swap configuration change were not exercised.
 
 ### R-095 · Investigate direct Windows NVIDIA counters without CUPTI
 
