@@ -22,8 +22,9 @@
 
 ## Verification and commit cadence
 
-- Commit each independently verifiable increment as soon as its focused checks pass. Split longer items at buildable boundaries. For example, history storage with wraparound tests, resident sampling, and publication with a delayed-reader test can each stand on their own. Include the relevant tests and documentation in the commit that changes behavior.
-- Build and run the relevant CTest preset for code changes. For documentation-only changes, check links, roadmap references, and the diff. Record the preset or environment, observed results, and any untested native behavior on the owning roadmap item. Mark it done when its acceptance checks pass. Record settled cross-module decisions in a short ADR.
+- Report local installs, upgrades, configuration changes, and machine-specific troubleshooting in chat only. Do not update the roadmap, edit other tracked files, or create commits for these operations unless the user explicitly requests a repository change. This applies even when a local install follows development work.
+- Commit each independently verifiable project change as soon as its focused checks pass. Split longer items at buildable boundaries. For example, history storage with wraparound tests, resident sampling, and publication with a delayed-reader test can each stand on their own. Include the relevant tests and documentation in the commit that changes behavior.
+- Build and run the relevant CTest preset for code changes. For documentation-only changes, check links, roadmap references, and the diff. Limit roadmap verification notes to evidence relevant to the item's acceptance criteria. Include the preset or relevant environment, observed results, and any untested native behavior. Mark the item done when its acceptance checks pass. Record settled cross-module decisions in a short ADR.
 - Use `linux-clang-debug` and `linux-clang-release` for routine development and verification. Reserve the `linux-clang-package` preset for package validation and release builds.
 - For performance changes, record the workload, preset, before/after measurements, and trade-off. Use deterministic allocation counts for focused regression tests where practical. Keep machine-specific timing thresholds in benchmarks.
 
