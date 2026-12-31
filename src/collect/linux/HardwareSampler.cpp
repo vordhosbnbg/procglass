@@ -96,6 +96,10 @@ HardwareReading HardwareSampler::read(Temperatures* temperatures) {
         temperatures->cpu = thermal_.readCpu();
     if (tracking_.ram) {
         reading.memory = readRows("/proc/meminfo", memoryReading);
+        if (reading.memory && reading.memory->swap && reading.memory->swap->totalBytes) {
+            static const auto pageSize = sysconf(_SC_PAGESIZE);
+            reading.swapIo = readRows("/proc/vmstat", [](Text rows) { return swapCounters(rows, pageSize); });
+        }
         reading.memoryStall = readRows("/proc/pressure/memory", pressureMicros);
     }
     if (tracking_.cpuDetails)

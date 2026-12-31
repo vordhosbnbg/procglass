@@ -174,8 +174,35 @@ bool partialMemory() {
            !std::isfinite(lost.measured[Metric::residentAnon]) && !std::isfinite(lost.residentAtEnd);
 }
 
+bool swapHistory() {
+    HardwareReading a, b;
+    a.memory = MemoryReading{20, 10, 5, SwapReading{8, 0}};
+    b.memory = MemoryReading{20, 9, 6, SwapReading{16, 12}};
+    a.swapIo = DeviceCounters{0, 0, 1024};
+    b.swapIo = DeviceCounters{0, 1024, 1024};
+    HardwareHistory history(3);
+    const auto first = hardwareInterval(0ms, 500ms, a, b);
+    if (!history.append(first) || first.measured[Metric::swapFraction] != 0 ||
+        first.endValue(Metric::swapTotal, 0) != 16 || first.measured[Metric::swapIn] != 2048 ||
+        first.measured[Metric::swapOut] != 0)
+        return false;
+    const auto reset = hardwareInterval(500ms, 2s, b, a);
+    if (!history.append(reset) || reset.measured[Metric::swapFraction] != .75 ||
+        std::isfinite(reset.measured[Metric::swapIn]))
+        return false;
+    const auto used = summarizeHardware(history, Metric::swapUsed, 250ms, 2s);
+    const auto rate = summarizeHardware(history, Metric::swapIn, 250ms, 2s);
+    if (used.start != 0 || used.peak != 12 || used.end != 0 || used.covered != 1750ms || rate.covered != 250ms ||
+        rate.mean != 2048 || rate.integral != 512)
+        return false;
+    b.memory->swap = SwapReading{};
+    const auto disabled = hardwareInterval(2s, 3s, a, b);
+    a.retainSources({}, 0, 0);
+    return !a.swapIo && !std::isfinite(disabled.measured[Metric::swapUsed]) && disabled.measured[Metric::usedRam] == 10;
+}
+
 int main() {
-    if (!partialMemory())
+    if (!swapHistory() || !partialMemory())
         return 1;
     if (!thermalHistory() || !mixedThermalCadence() || !independentDiskClocks())
         return 1;

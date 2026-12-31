@@ -66,6 +66,8 @@ HardwareReading replayHardware(Milliseconds elapsed) {
     if (phase >= 18s)
         h.vram[1].total = VramReading::missing;
     h.memory = MemoryReading{16 * 1024 * mib, (retained ? 7 : 10) * 1024 * mib, 3 * 1024 * mib + retained};
+    h.memory->swap = SwapReading{4096 * mib, 512 * mib + retained};
+    h.swapIo = DeviceCounters{0, timeIn(15s, 18s) * 256 * mib / 1000, timeIn(2s, 5s) * 256 * mib / 1000};
     h.disk = DeviceCounters{1, (ms + 63 * burst + stalled) * (mib / 512) / 1000 * 512,
                             (ms + 3 * stalled) * (mib / 512) / 1000 * 512};
     h.network = DeviceCounters{2, (ms + 7 * burst) * mib / 1000, (ms + 15 * upload) * mib / 1000};

@@ -59,6 +59,7 @@ void HardwareReading::retainSources(const TrackingSources& sources, unsigned pri
     }
     if (!sources.ram) {
         memory.reset();
+        swapIo.reset();
         memoryStall.reset();
         lowMemory.reset();
     }
@@ -90,6 +91,13 @@ HardwareInterval hardwareInterval(Milliseconds begin, Milliseconds end, const Ha
         values[Metric::available] = before.memory->availableBytes;
         values[Metric::ramTotal] = before.memory->totalBytes;
         interval.availableAtEnd = after.memory->availableBytes;
+        if (start.swap && finish.swap && start.swap->totalBytes && finish.swap->totalBytes) {
+            values[Metric::swapUsed] = start.swap->usedBytes;
+            values[Metric::swapTotal] = start.swap->totalBytes;
+            values[Metric::swapFraction] = double(start.swap->usedBytes) / start.swap->totalBytes;
+            interval.swapTotalAtEnd = finish.swap->totalBytes;
+            interval.swapUsedAtEnd = finish.swap->usedBytes;
+        }
         if (start.anonymousResidentBytes && finish.anonymousResidentBytes) {
             values[Metric::residentAnon] = static_cast<double>(*start.anonymousResidentBytes);
             interval.residentAtEnd = static_cast<double>(*finish.anonymousResidentBytes);
@@ -108,6 +116,7 @@ HardwareInterval hardwareInterval(Milliseconds begin, Milliseconds end, const Ha
             }
     };
     rates(before.disk, after.disk, Metric::diskRead, Metric::diskWrite);
+    rates(before.swapIo, after.swapIo, Metric::swapIn, Metric::swapOut);
     rates(before.network, after.network, Metric::receive, Metric::transmit);
     auto pressure = [&](const auto& a, const auto& b, Metric metric) {
         if (a && b)

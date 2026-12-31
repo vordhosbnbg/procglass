@@ -29,6 +29,12 @@ constexpr Measure memory[]{{"Used RAM at start", Metric::usedRam, Unit::bytes, M
                            {"Available peak", Metric::available, Unit::bytes, Measure::peak},
                            {"Available at end", Metric::available, Unit::bytes, Measure::end},
                            {"Available change", Metric::available, Unit::bytes, Measure::change},
+                           {"Swap used at start", Metric::swapUsed, Unit::bytes, Measure::start},
+                           {"Swap used peak", Metric::swapUsed, Unit::bytes, Measure::peak},
+                           {"Swap used at end", Metric::swapUsed, Unit::bytes, Measure::end},
+                           {"Swap used change", Metric::swapUsed, Unit::bytes, Measure::change},
+                           {"Mean swap-in rate", Metric::swapIn, Unit::bytesPerSecond, Measure::mean},
+                           {"Mean swap-out rate", Metric::swapOut, Unit::bytesPerSecond, Measure::mean},
                            {"Low memory signaled", Metric::lowMemory, Unit::yesNo, Measure::peak},
                            {"System memory stall", Metric::memoryStall, Unit::seconds, Measure::integral}};
 constexpr Measure disk[]{{"Bytes read", Metric::diskRead, Unit::bytes, Measure::integral},
@@ -227,6 +233,15 @@ void IntervalInspector::draw(const HardwareHistory& history, TimeRange selection
                     ImGui::Text("%s  %s", label, formatValue(value, measure.unit).data());
                 }
             }
+            if (resource == Resource::memory && observed) {
+                const auto used = history.valueAt(Metric::swapUsed, selection.begin, 0);
+                if (std::isfinite(used))
+                    ImGui::TextWrapped(
+                        "Swap used  %s / %s    In  %s    Out  %s", formatValue(used, Unit::bytes).data(),
+                        formatValue(history.valueAt(Metric::swapTotal, selection.begin, 0), Unit::bytes).data(),
+                        formatValue(history.valueAt(Metric::swapIn, selection.begin, 0), Unit::bytesPerSecond).data(),
+                        formatValue(history.valueAt(Metric::swapOut, selection.begin, 0), Unit::bytesPerSecond).data());
+            }
             if (resource == Resource::vram && observed)
                 ImGui::Text(
                     "Used VRAM  %s    Capacity  %s",
@@ -258,7 +273,8 @@ void IntervalInspector::draw(const HardwareHistory& history, TimeRange selection
     ImGui::PushTextWrapPos(0);
     for (const auto& measure : measures(resource, history.hasActivity(gpuSlot), buffers)) {
         const auto index = static_cast<unsigned>(measure.metric);
-        if ((isGpuCounter(measure.metric) || isEngineMetric(measure.metric) || sampledDiagnostic(measure.metric)) &&
+        if ((isGpuCounter(measure.metric) || isEngineMetric(measure.metric) || sampledDiagnostic(measure.metric) ||
+             (measure.metric >= Metric::swapUsed && measure.metric <= Metric::swapOut)) &&
             selected_[index].covered.count() == 0 && (!comparing_ || previous_[index].covered.count() == 0))
             continue;
         ImGui::TableNextRow();

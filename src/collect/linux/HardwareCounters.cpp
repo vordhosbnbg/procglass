@@ -90,10 +90,16 @@ std::optional<DeviceCounters> networkCounters(std::string_view rows, std::string
 }
 
 std::optional<MemoryReading> memoryReading(std::string_view rows) {
-    std::optional<std::uint64_t> total, available, anon;
+    std::optional<std::uint64_t> total, available, anon, swapTotal, swapFree;
     while (!rows.empty()) {
         auto line = takeLine(rows);
         const auto name = takeField(line);
+        if (name == "SwapTotal:" || name == "SwapFree:") {
+            const auto kib = number(takeField(line));
+            if (kib && *kib <= std::numeric_limits<std::uint64_t>::max() / 1024 && takeField(line) == "kB")
+                (name == "SwapTotal:" ? swapTotal : swapFree) = *kib * 1024;
+            continue;
+        }
         if (name != "MemTotal:" && name != "MemAvailable:" && name != "AnonPages:")
             continue;
         const auto kib = number(takeField(line));
@@ -109,7 +115,29 @@ std::optional<MemoryReading> memoryReading(std::string_view rows) {
     }
     if (!total || !available || !anon || *total == 0 || *available > *total || *anon > *total)
         return {};
-    return MemoryReading{*total, *available, *anon};
+    MemoryReading result{*total, *available, *anon};
+    if (swapTotal && swapFree && *swapFree <= *swapTotal)
+        result.swap = SwapReading{*swapTotal, *swapTotal - *swapFree};
+    return result;
+}
+
+std::optional<DeviceCounters> swapCounters(std::string_view vmstat, long pageSize) {
+    if (pageSize <= 0)
+        return {};
+    std::optional<std::uint64_t> in, out;
+    while (!vmstat.empty()) {
+        auto line = takeLine(vmstat);
+        const auto key = takeField(line);
+        if (key != "pswpin" && key != "pswpout")
+            continue;
+        const auto pages = number(takeField(line));
+        if (!pages || *pages > std::numeric_limits<std::uint64_t>::max() / pageSize)
+            return {};
+        (key == "pswpin" ? in : out) = *pages * pageSize;
+        if (in && out)
+            return DeviceCounters{0, *in, *out};
+    }
+    return {};
 }
 
 std::optional<std::uint64_t> pressureMicros(std::string_view rows) {

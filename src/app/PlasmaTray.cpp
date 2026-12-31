@@ -372,6 +372,14 @@ void PlasmaTray::refreshTooltips(const CpuHistory& cpu, const HardwareHistory& h
                             : counters ? "GPU execution"
                                        : item->row.label();
         std::snprintf(heading.data(), heading.size(), "%s %s", title, formatValue(reading.value, reading.unit).data());
+        if (item->row.resource == Resource::memory) {
+            const auto* sample = hardware.at(end - 1ms);
+            if (sample && sample->end == end && std::isfinite(sample->swapUsedAtEnd))
+                std::snprintf(heading.data(), heading.size(), "RAM %s · Swap %s / %s",
+                              formatValue(reading.value, reading.unit).data(),
+                              formatValue(sample->swapUsedAtEnd, Unit::bytes).data(),
+                              formatValue(sample->swapTotalAtEnd, Unit::bytes).data());
+        }
         ContributorLines details{};
         // Per-process busy time is not a share of the device instruction rate.
         if (activity) {

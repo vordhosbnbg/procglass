@@ -11,11 +11,15 @@ struct CpuCounters {
 
 // Indexed by stable logical CPU position. A disengaged entry is offline.
 using LogicalCpuCounters = std::vector<std::optional<CpuCounters>>;
+struct SwapReading {
+    std::uint64_t totalBytes, usedBytes;
+};
 struct MemoryReading {
     std::uint64_t totalBytes;
     std::uint64_t availableBytes;
     // Optional: Windows physical-memory status has no equivalent anonymous-residency field.
     std::optional<std::uint64_t> anonymousResidentBytes;
+    std::optional<SwapReading> swap{};
 };
 
 // Cumulative transfers are always bytes. Platform readers normalize their native units.
@@ -41,7 +45,7 @@ struct HardwareReading {
     VramReadings vram;
     IoCounters disks, interfaces;
     std::optional<MemoryReading> memory;
-    std::optional<DeviceCounters> disk, network;
+    std::optional<DeviceCounters> disk, network, swapIo;
     std::optional<std::uint64_t> cpuStall, memoryStall, ioStall;
     std::optional<bool> lowMemory{};
 };

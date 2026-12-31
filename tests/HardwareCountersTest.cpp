@@ -36,6 +36,21 @@ int main() {
         memory->anonymousResidentBytes != 358400 || memoryReading("MemTotal: 1000 kB\nMemFree: 600 kB\n") ||
         memoryReading("MemTotal: 1000 B\nMemAvailable: 2 kB\nAnonPages: 1 kB\n"))
         return 1;
+    constexpr auto ram = "MemTotal: 1000 kB\nMemAvailable: 600 kB\nAnonPages: 350 kB\n";
+    const auto swapped = memoryReading(std::string(ram) + "SwapCached: 2 kB\nSwapTotal: 16 kB\nSwapFree: 4 kB\n");
+    const auto disabled = memoryReading(std::string(ram) + "SwapFree: 0 kB\nSwapTotal: 0 kB\n");
+    if (memory->swap || !swapped || !swapped->swap || swapped->swap->usedBytes != 12288 ||
+        swapped->swap->totalBytes != 16384 || !disabled || !disabled->swap || disabled->swap->totalBytes)
+        return 1;
+    for (auto fields : {"SwapTotal: 5 kB\n", "SwapTotal: 1 kB\nSwapFree: 2 kB\n", "SwapTotal: 5 B\nSwapFree: 0 kB\n"}) {
+        const auto invalid = memoryReading(std::string(ram) + fields);
+        if (!invalid || invalid->swap)
+            return 1;
+    }
+    const auto swap = swapCounters("pgpgin 999\npswpout 2\npswpin 0\n", 16384);
+    if (!swap || swap->read || swap->written != 32768 || swapCounters("pswpin 3\n", 4096) ||
+        swapCounters("pswpout 0\npswpin 1", -1) || swapCounters("pswpin 18446744073709551615\npswpout 2", 4096))
+        return 1;
     const auto psi = pressureMicros("full avg10=0 total=300\nsome avg10=9.9 total=123456\n");
     if (psi != 123456 || pressureMicros("full total=500") || pressureMicros("some total=broken") ||
         stallFraction(100, 250100, 500ms) != 0.5 || stallFraction(5, 0, 1s) || stallFraction(0, 5000000, 1s) ||

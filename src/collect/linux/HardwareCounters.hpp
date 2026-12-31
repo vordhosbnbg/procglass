@@ -13,6 +13,7 @@ namespace procglass {
 [[nodiscard]] std::optional<DeviceCounters> networkCounters(std::string_view rows, std::string_view interfaceName,
                                                             std::uint32_t ifindex);
 [[nodiscard]] std::optional<MemoryReading> memoryReading(std::string_view meminfo);
+[[nodiscard]] std::optional<DeviceCounters> swapCounters(std::string_view vmstat, long pageSize);
 [[nodiscard]] std::optional<std::uint64_t> pressureMicros(std::string_view rows);
 
 } // namespace procglass

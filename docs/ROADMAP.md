@@ -1,12 +1,22 @@
 # ProcGlass roadmap
 
-Updated 2026-12-28. The Linux and Windows desktops record synchronized CPU, RAM, disk, network and supported GPU and VRAM history for the tray and Vulkan timeline. Linux uses the 100 ms BPF iterator when available and four-second procfs otherwise. Windows samples process CPU, working sets, supported disk and network charges, and dedicated GPU memory every 500 ms by default or every 100 ms from Settings. Both support deterministic replay. [Build and run](../README.md) · [Ownership decision](architecture/0001-history-and-presentation.md)
+Updated 2026-12-31. The Linux and Windows desktops record synchronized CPU, RAM, disk, network and supported GPU and VRAM history for the tray and Vulkan timeline. Linux uses the 100 ms BPF iterator when available and four-second procfs otherwise. Windows samples process CPU, working sets, supported disk and network charges, and dedicated GPU memory every 500 ms by default or every 100 ms from Settings. Both support deterministic replay. [Build and run](../README.md) · [Ownership decision](architecture/0001-history-and-presentation.md)
 
 Stable IDs survive reordering. **Pending** items describe the implementation path. **Exploration** items preserve a question, its prerequisites, and the evidence needed to adopt a solution. Move an item to **In progress** when work begins and to **Done** after its acceptance checks pass. Record the date, preset, checks run, and outstanding platform limits. Keep long results in a linked report when needed. Run `python3 tools/checkRoadmap.py` after moving or adding items.
 
 **Windows** [Five-minute attribution](#r-090--deliver-and-benchmark-continuous-100-ms-windows-monitoring) is complete in 0.17.0 with one-second engine estimates. [NVIDIA history](#r-092--show-precise-windows-nvidia-history-with-independent-contributors) is complete in 0.18.0 for a local MSVC build with CUPTI and a qualified RTX 3080 Ti. [R-095](#r-095--investigate-direct-windows-nvidia-counters-without-cupti) adds a private direct driver build for the same board in 0.18.7. R-093 and R-094 track wider hardware coverage and finer GPU attribution.
 
 ## In progress
+
+### R-096 · Integrate Linux swap into RAM history and contributors
+
+**Depends on** R-021, R-089. **Area** Linux memory capture and presentation.
+
+Keep used physical RAM as the headline. Give swap occupancy a separate capacity scale and show paging rates separately from pressure. Rank the jobs and members by either resident or swapped memory, keeping gaps and independent coverage.
+
+**Accept when** a changing replay and live Linux observations distinguish occupancy, page transfers and stalls. Exercise a disabled swap area, counter resets, incomplete process scans, different rankings and an older helper. Verify interval, tooltip and detail views with Linux Clang Debug and Release. Keep Windows working sets unchanged.
+
+**2026-12-31 · 0.18.61** Added system swap gauges, paging rates, the interval inspector and Plasma tooltip. Linux Clang Debug and Release passed the hardware capture and counter tests, including malformed inputs, a zero reading, capacity changes, clipped intervals and reset. The desktop chart, process attribution and native checks follow.
 
 **Implementation goal · Windows workload attribution and diagnostics (R-080 through R-084)**
 

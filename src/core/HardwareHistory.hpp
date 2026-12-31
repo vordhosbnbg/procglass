@@ -23,6 +23,11 @@ enum class Metric : unsigned {
     residentAnon,
     ramTotal,
     memoryStall,
+    swapUsed,
+    swapTotal,
+    swapFraction,
+    swapIn,
+    swapOut,
     diskRead,
     diskWrite,
     ioStall,
@@ -86,6 +91,7 @@ struct HardwareInterval {
     double usedRamAtEnd{noReading};
     double availableAtEnd{noReading};
     double residentAtEnd{noReading};
+    double swapUsedAtEnd{noReading}, swapTotalAtEnd{noReading};
     GpuPercentages gpu{};
     float lowMemoryAtEnd{static_cast<float>(noReading)}, outstandingAtEnd{static_cast<float>(noReading)};
     [[nodiscard]] double value(Metric metric, std::size_t gpuSlot = 0) const {
@@ -101,6 +107,10 @@ struct HardwareInterval {
             return usedRamAtEnd;
         case Metric::available:
             return availableAtEnd;
+        case Metric::swapTotal:
+            return swapTotalAtEnd;
+        case Metric::swapUsed:
+            return swapUsedAtEnd;
         case Metric::residentAnon:
             return residentAtEnd;
         default:
