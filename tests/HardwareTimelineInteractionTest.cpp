@@ -1105,6 +1105,30 @@ std::string contributorTooltip(const procglass::WorkloadHistory& work, procglass
     return result;
 }
 
+bool swapInspection() {
+    using namespace procglass;
+    using namespace std::chrono_literals;
+    WorkloadHistory work;
+    work.beginFrame(0s, 1s);
+    work.coverage().processScan = true;
+    work.coverage().source = WorkloadCounterSource::bpf;
+    const auto a = work.create(SubjectKind::process, noSubject, LaneBoundary::root);
+    const auto b = work.create(SubjectKind::process, noSubject, LaneBoundary::root);
+    work.metadata(a).command = "resident-job";
+    work.metadata(b).command = "swapped-job";
+    WorkSample first{a, 0, 0, 0, 8192}, second{b, 0, 0, 0, 2048};
+    first.setSwapBytes(0);
+    second.setSwapBytes(16384);
+    work.record(first);
+    work.record(second);
+    HoverContributors ranking;
+    const auto rss = contributorTooltip(work, ranking, {Resource::memory}, 500ms);
+    const auto swapped =
+        contributorTooltip(work, ranking, {.resource = Resource::memory, .memory = MemoryMetric::swap}, 500ms);
+    return rss.contains("resident-job") && rss.contains("Swap 0.0 B") && swapped.contains("swapped-job") &&
+           swapped.contains("RSS 2.0 KiB") && swapped.contains("Swap 16.0 KiB") && swapped.contains("estimated swap");
+}
+
 bool gpuInspectionWindows() {
     using namespace procglass;
     using namespace std::chrono_literals;
@@ -1306,7 +1330,7 @@ bool transferContributors() {
         !socket.contains("bash → sender") || !socket.contains("5.0 KiB/s") || socket.contains("loader"))
         return false;
     ContributorName name;
-    for (const auto scope : {block, network}) {
+    for (const auto& scope : {block, network}) {
         const auto hover = hoveredContributors(&work, scope, 150ms, {0ms, 1s}, true, ranking);
         if (!hover.highlight || hover.highlight->begin != 100ms || hover.highlight->end != 200ms ||
             hoveredContributors(&work, scope, 220ms, {0ms, 1s}, true, ranking).highlight)
@@ -2697,6 +2721,8 @@ int main() {
     const bool modalMatches = retainedSettings();
     const bool published = retainedPublication();
     const bool observationsStable = pinnedObservations();
+    if (!swapInspection())
+        return 1;
     const bool gpuWindows = gpuInspectionWindows();
     const bool warmed = warmedWindowsTimeline();
     ImGui::DestroyContext();

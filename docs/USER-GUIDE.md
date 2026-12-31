@@ -41,7 +41,11 @@ With the Linux [BPF helper](BPF-COLLECTOR.md#device-io-counters), **Disk** and *
 
 If these counters are unavailable, Disk can still show services and scopes where Linux provides per-device cgroup accounting. Network then shows interface totals alone. **Partial process coverage** means some activity could not be assigned or retained.
 
-Windows ranks RAM by the sum of observed working sets per job. Linux uses observed RSS. Both can count shared pages more than once. On Windows, the [GPU and VRAM tooltips](WINDOWS.md) rank each process's busiest engine and dedicated video memory separately. On supported Linux NVIDIA drivers, GPU uses timestamped per-process utilization and VRAM uses a separate client memory snapshot.
+On Linux, hover the upper **RAM** plot to rank jobs by resident memory (RSS). Hover the purple **Swap** band just above **System stall** to rank them by swapped memory. The band uses its own swap capacity scale and disappears for periods without configured swap. Selecting either plot opens that ranking in **Contributors**. Switch between **RSS** and **Swap** to compare the same interval. Both columns show means over observed time. The tray ranks by RSS.
+
+Process swap covers private anonymous pages. Shared memory and unobserved processes can leave a difference from system swap. The updated [BPF helper](BPF-COLLECTOR.md) estimates process swap. Older helpers leave the reading unavailable. Use `--workloads` for the slower procfs readings.
+
+Windows ranks RAM by the sum of observed working sets per job. Both working sets and RSS can count shared pages more than once. On Windows, the [GPU and VRAM tooltips](WINDOWS.md) rank each process's busiest engine and dedicated video memory separately. On supported Linux NVIDIA drivers, GPU uses timestamped per-process utilization and VRAM uses a separate client memory snapshot.
 
 The hover overlay marks the observed contributor interval. The latest BPF CPU, GPU, and VRAM contributor readings can extend to the visible edge until another observation or a recorded gap arrives. Missing contributor data leaves gaps unshaded.
 
@@ -104,7 +108,7 @@ On Linux, CPU and GPU temperatures follow the hardware interval. Intel CPU uses 
 
 Windows samples process CPU and working sets every 500 ms by default. Launch with `--workloads-100ms` to see more short bursts at a higher [CPU and memory cost](performance/windows.md#windows-process-cadence). The hardware sampling slider leaves this interval unchanged. A protected process may be inaccessible, and a short-lived worker can finish between observations. Use `--no-workloads` for hardware-only recording. Start a new session to change the capture mode.
 
-On Linux with the BPF helper available, ProcGlass requests process CPU, cgroup membership, and supported RSS counters every 100 ms. Service counters update every 500 ms. Without the helper, process and service scans run every four seconds. Use `--workloads` to force procfs or `--no-workloads` to record hardware alone. **Settings → Workload capture** shows the active source, process sampling interval, and any collector failure. [Collector setup and fallback](BPF-COLLECTOR.md#systemd-deployment)
+On Linux with the BPF helper available, ProcGlass requests process CPU, cgroup membership, and supported RSS and swap counters every 100 ms. Service counters update every 500 ms. Without the helper, process and service scans run every four seconds. Use `--workloads` to force procfs or `--no-workloads` to record hardware alone. **Settings → Workload capture** shows the active source, process sampling interval, and any collector failure. [Collector setup and fallback](BPF-COLLECTOR.md#systemd-deployment)
 
 ## Intel integrated graphics on Linux
 

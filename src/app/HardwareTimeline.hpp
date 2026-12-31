@@ -138,10 +138,14 @@ class HardwareTimeline {
         ImVec2 min{}, max{};
         float band{};
         double axis{};
-        std::array<double, 4> readings{};
+        std::array<double, 5> readings{};
         ValueField summary, maximum;
-        std::array<ValueField, 4> legends{};
+        std::array<ValueField, 5> legends{};
         ImVec4 sourceHint{};
+        float swapHeight{};
+        [[nodiscard]] bool overSwap(float y) const {
+            return swapHeight > 0 && y >= max.y - band - swapHeight && y < max.y - band;
+        }
     };
     struct TooltipInput {
         const WorkloadHistory* workloads{};

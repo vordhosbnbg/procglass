@@ -119,6 +119,9 @@ def exerciseTray(executable, live, trace, config):
                 title, lines = tooltip(own[f"procglass-{label}"])
                 assert title.startswith(f"{label} ") and title.endswith(unit)
                 assert len(lines) <= 3 and all(line.endswith(unit) for line in lines)
+                if label == "RAM":
+                    assert " · Swap " in title and " / " in title
+                    assert lines and all("RSS " in line and "Swap " in line for line in lines)
                 if label == "Network":
                     assert not lines
 

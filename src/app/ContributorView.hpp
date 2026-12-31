@@ -10,6 +10,9 @@ class ContributorView {
          TimeRange viewport, Milliseconds cursor, Resource resource, bool dragging, std::optional<Milliseconds>& hover,
          const PlotPalette& colors, int peakLabels, int hoverContributors, ChartPainter* painter = nullptr,
          bool retain = false, std::size_t device = primaryIoDevice);
+    void rankMemoryBy(MemoryMetric metric) {
+        memoryMetric_ = metric;
+    }
     WorkloadTrackView& tracks() {
         return details_;
     }
@@ -34,6 +37,7 @@ class ContributorView {
 
   private:
     WorkloadRanking ranking_, charges_;
+    MemoryMetric memoryMetric_{};
     bool showAllDisks_{}, showAllInterfaces_{}, detailCharges_{}, rankByCycles_{};
     std::optional<TimeRange> rankedRange_;
     SubjectRef selected_;

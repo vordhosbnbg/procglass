@@ -321,7 +321,59 @@ bool incrementalTracks() {
     return tail && (*tail)[WorkMetric::cpu].sum == 3.5 && sameSpans(live, reference);
 }
 
+bool memoryRanks() {
+    WorkloadHistory work;
+    HardwareHistory hardware(8);
+    work.beginFrame(0s, 2s);
+    work.coverage().processScan = true;
+    const auto a = work.create(SubjectKind::process, noSubject, LaneBoundary::root);
+    const auto b = work.create(SubjectKind::process, noSubject, LaneBoundary::root);
+    const auto child = work.create(SubjectKind::process, b, LaneBoundary::inherited);
+    const auto record = [&](SubjectSlot slot, double rss, unsigned swap) {
+        WorkSample sample{slot, noReading, noReading, noReading, rss};
+        sample.setSwapBytes(swap);
+        work.record(sample);
+    };
+    record(a, 4096, 0);
+    record(b, 1024, 1024);
+    record(child, 512, 2048);
+    work.beginFrame(2s, 3s);
+    work.coverage().processScan = true;
+    work.record({a, noReading, noReading, noReading, 2048});
+    work.record({b, noReading, noReading, noReading, 4096});
+    work.beginFrame(4s, 6s);
+    work.coverage().processScan = true;
+    work.coverage().source = WorkloadCounterSource::bpf;
+    record(a, 2048, 1024);
+    record(b, 1024, 0);
+    HoverContributors hover;
+    const auto& frame = work.frame(0);
+    ContributorScope scope{Resource::memory};
+    if (hover.prepare(work, frame, scope).ranked[0].subject.slot != a)
+        return false;
+    scope.memory = MemoryMetric::swap;
+    const auto& ranked = hover.prepare(work, frame, scope);
+    if (ranked.count != 1 || ranked.ranked[0].subject.slot != b || ranked.ranked[0].amount != 3072 ||
+        hover.memory().value(b, MemoryMetric::resident) != 1536 || hover.memory().value(a, MemoryMetric::swap) != 0)
+        return false;
+    scope.lane = work.metadata(b).ref;
+    if (hover.prepare(work, frame, scope).ranked[0].subject.slot != child)
+        return false;
+    WorkloadRanking selection;
+    selection.prepare(work, hardware, 6s, 1s, 6s, Resource::memory, primaryIoDevice, IoScope::device, CpuMetric::time,
+                      MemoryMetric::swap);
+    if (!selection.partial() || selection.observed() != 3s || !selection.memory().estimated() ||
+        selection.rows().size() != 2 || selection.rows().front().subject.slot != b ||
+        selection.rows().front().amount != 1024 || selection.memory().value(b, MemoryMetric::resident) != 1920)
+        return false;
+    selection.prepare(work, hardware, 6s, 1s, 6s, Resource::memory);
+    return selection.observed() == 4s && selection.rows().front().subject.slot == a &&
+           selection.rows().front().amount == 2560;
+}
+
 int main() {
+    if (!memoryRanks())
+        return 1;
     const bool fast = windowsClientBudget<19>(100ms) && windowsClientBudget<32>(100ms);
     const bool normal = windowsClientBudget<19>(500ms) && windowsClientBudget<32>(500ms);
     if (!fast || !normal || !deviceGenerations() || !expandProcessHistory())

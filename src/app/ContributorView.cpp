@@ -18,10 +18,13 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
     const bool network = resource == Resource::network;
     const bool point = rankedRange_->begin == rankedRange_->end;
     const auto chargeScope = network ? IoScope::allInterfaces : IoScope::allDisks;
+    const bool linuxMemory = resource == Resource::memory && !work.hasWindowsProcesses();
+    const bool swap = linuxMemory && hardware.hasSwap();
     const bool windowsCpu = resource == Resource::cpu && work.hasWindowsProcesses();
     const auto prepareRanking = [&] {
         ranking_.prepare(work, hardware, latest, rankedRange_->begin, rankedRange_->end, resource, device,
-                         IoScope::device, windowsCpu && rankByCycles_ ? CpuMetric::cycles : CpuMetric::time);
+                         IoScope::device, windowsCpu && rankByCycles_ ? CpuMetric::cycles : CpuMetric::time,
+                         swap ? memoryMetric_ : MemoryMetric::resident);
     };
     if (detailOpen_) {
         if (ImGui::SmallButton("Back to contributors") ||
@@ -76,6 +79,15 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
             return details_.draw(work, viewport, selection, cursor, hover, colors, peakLabels, hoverContributors,
                                  painter, retain);
         }
+    }
+    if (swap) {
+        ImGui::TextUnformatted("Rank by");
+        ImGui::SameLine();
+        if (ImGui::RadioButton("RSS", memoryMetric_ == MemoryMetric::resident))
+            memoryMetric_ = MemoryMetric::resident;
+        ImGui::SameLine();
+        if (ImGui::RadioButton("Swap", memoryMetric_ == MemoryMetric::swap))
+            memoryMetric_ = MemoryMetric::swap;
     }
     prepareRanking();
     if (windowsCpu && (ranking_.hasCpuCycles() || rankByCycles_) &&
@@ -142,6 +154,15 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
             ImGui::TextDisabled("CPU cycles unavailable for this selection.");
             return {};
         }
+    } else if (swap) {
+        ImGui::TextWrapped("Mean per job over observed scans. RSS can include shared pages more than once. "
+                           "Swap covers private anonymous pages.");
+        if (!ranking.memory().observed(MemoryMetric::swap).count()) {
+            ImGui::TextDisabled("No process swap readings in this selection.");
+            if (memoryMetric_ == MemoryMetric::swap)
+                return {};
+        } else if (ranking.memory().estimated())
+            ImGui::TextDisabled("BPF swap readings are estimates.");
     } else if (resource == Resource::memory)
         ImGui::TextWrapped("Mean sum of %s per job during observed time. Shared pages can count more than once.",
                            work.hasWindowsProcesses() ? "working sets" : "process RSS values");
@@ -201,7 +222,12 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
                         details_.open(selected_);
                     }
                     ImGui::SameLine();
-                    if (m.kind == SubjectKind::process)
+                    if (swap) {
+                        const auto rss = ranking.memory().value(row.subject.slot, MemoryMetric::resident);
+                        const auto swapped = ranking.memory().value(row.subject.slot, MemoryMetric::swap);
+                        ImGui::Text("RSS %10s   Swap %10s   %.*s   PID %u", formatValue(rss, unit).data(),
+                                    formatValue(swapped, unit).data(), int(name.size()), name.data(), m.process.pid);
+                    } else if (m.kind == SubjectKind::process)
                         ImGui::Text("%5.1f%%   %s   %.*s   PID %u", 100 * row.amount / total, formatted.data(),
                                     int(name.size()), name.data(), m.process.pid);
                     else

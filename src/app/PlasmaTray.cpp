@@ -43,7 +43,7 @@ constexpr auto contributorNameLimit = ContributorName::capacity;
 using ContributorLines = std::array<char, 2 * (48 + 3 * (contributorNameLimit + Label{}.size() + 4))>;
 ContributorLines formatContributors(const WorkloadHistory& work, const HoverContributors& ranking,
                                     const ContributorList& ranked, unsigned count, TrayReading reading,
-                                    const ContributorList* memory) {
+                                    const ContributorList* memory, bool showSwap) {
     ContributorLines lines{};
     auto* out = lines.data();
     const auto append = [&](const ContributorList& ranked, const char* heading) {
@@ -64,7 +64,13 @@ ContributorLines formatContributors(const WorkloadHistory& work, const HoverCont
                 *out++ = (static_cast<unsigned char>(ch) < 32 || ch == '<' || ch == '>') ? ' ' : ch;
             const auto formatted =
                 formatValue(reading.cpuCapacity > 0 ? entry.amount / reading.cpuCapacity : entry.amount, reading.unit);
-            const auto len = std::snprintf(out, lines.data() + lines.size() - out, " - %s", formatted.data());
+            const auto len =
+                showSwap ? std::snprintf(
+                               out, lines.data() + lines.size() - out, " - RSS %s · Swap%s %s", formatted.data(),
+                               ranking.memory().estimated() ? " ≈" : "",
+                               formatValue(ranking.memory().value(entry.subject.slot, MemoryMetric::swap), Unit::bytes)
+                                   .data())
+                         : std::snprintf(out, lines.data() + lines.size() - out, " - %s", formatted.data());
             out += std::min<std::ptrdiff_t>(len, lines.data() + lines.size() - out - 1);
         }
     };
@@ -400,7 +406,9 @@ void PlasmaTray::refreshTooltips(const CpuHistory& cpu, const HardwareHistory& h
                 const auto* memory = counters ? trayContributors(item->ranking, *workloads, item->scope, end,
                                                                  ClientMetric::memoryActivity)
                                               : nullptr;
-                details = formatContributors(*workloads, item->ranking, *ranked, count, reading, memory);
+                details = formatContributors(*workloads, item->ranking, *ranked, count, reading, memory,
+                                             item->row.resource == Resource::memory && hardware.hasSwap() &&
+                                                 item->ranking.memory().observed(MemoryMetric::swap).count());
                 if (ranked->partial &&
                     (item->row.resource == Resource::disk || item->row.resource == Resource::network)) {
                     const auto used = std::strlen(details.data());

@@ -173,7 +173,13 @@ inline void writeContributors(TooltipText& out, const WorkloadHistory* work, Con
                     const auto& m = work->metadata(entry.subject.slot);
                     const auto name = label.format(*work, ranking, entry.subject.slot);
                     const auto value = formatValue(entry.amount, unit);
-                    if (m.kind == SubjectKind::process) {
+                    if (scope.resource == Resource::memory && !work->hasWindowsProcesses() &&
+                        ranking.memory().observed(MemoryMetric::swap).count()) {
+                        const auto rss = ranking.memory().value(m.ref.slot, MemoryMetric::resident);
+                        const auto swap = ranking.memory().value(m.ref.slot, MemoryMetric::swap);
+                        out.line(out.normal, "%.*s  PID %u   RSS %s   Swap %s", int(name.size()), name.data(),
+                                 m.process.pid, formatValue(rss, unit).data(), formatValue(swap, unit).data());
+                    } else if (m.kind == SubjectKind::process) {
                         const auto pidLabel = ranking.busiestMember(m.ref.slot) == m.ref.slot ? "PID" : "Job PID";
                         out.line(out.normal, "%.*s  %s %u   %s%s", int(name.size()), name.data(), pidLabel,
                                  m.process.pid, value.data(),
@@ -190,7 +196,8 @@ inline void writeContributors(TooltipText& out, const WorkloadHistory* work, Con
                 }
                 if (list.partial)
                     out.line(out.muted, "%s",
-                             !device && (transfers || scope.io != IoScope::device || work->hasWindowsProcesses())
+                             !device && (transfers || scope.resource == Resource::memory ||
+                                         scope.io != IoScope::device || work->hasWindowsProcesses())
                                  ? "Partial process coverage"
                                  : "Partial client measurement");
                 if (list.unresolved)
@@ -221,6 +228,14 @@ inline void writeContributors(TooltipText& out, const WorkloadHistory* work, Con
                                                            : "Per-process VRAM snapshot");
                 else if (scope.resource == Resource::memory && work->hasWindowsProcesses())
                     out.line(out.muted, "Job working sets · shared pages may repeat");
+                else if (scope.resource == Resource::memory) {
+                    if (scope.memory == MemoryMetric::swap && !primary.measured) {
+                        out.line(out.muted, "Process swap readings unavailable");
+                        return;
+                    }
+                    out.line(out.muted, "Ranked by %s%s", scope.memory == MemoryMetric::swap ? "swap" : "RSS",
+                             ranking.memory().estimated() ? " · estimated swap" : "");
+                }
                 if (frame && frame->coverage.source == WorkloadCounterSource::windows &&
                     scope.resource == Resource::cpu && !scope.lane.serial && primary.tiedForFirst())
                     out.line(out.muted, "Tied jobs by CPU time");

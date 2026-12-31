@@ -72,7 +72,8 @@ class ChartReadouts {
     }
     // A retained compact row also records where a clipped device name needs a native tooltip.
     ImVec4 heading(ImVec2 pos, const char* title, const char* source, const Label& current, const Label& maximum,
-                   ValueField* summary = nullptr, ValueField* axis = nullptr, int scaleRow = 3) const {
+                   ValueField* summary = nullptr, ValueField* axis = nullptr, int scaleRow = 3,
+                   bool ramWithSwap = false) const {
         const auto ink = ImGui::GetColorU32(ImGuiCol_Text), muted = ImGui::GetColorU32(ImGuiCol_TextDisabled);
         if (wide_) {
             const float right = pos.x + identityWidth_;
@@ -90,7 +91,7 @@ class ChartReadouts {
                 reading({pos.x, top + 3.25f * line_}, right, current, ink, summary, numberWidth_ * 1.12f);
                 ImGui::PopFont();
             }
-            entry(pos, scaleRow, "Scale max", maximum, muted, false, axis);
+            entry(pos, scaleRow, ramWithSwap ? "RAM total" : "Scale max", maximum, muted, false, axis, ramWithSwap);
             return {};
         }
         char text[384];
@@ -115,10 +116,10 @@ class ChartReadouts {
         return sourceHint;
     }
     void entry(ImVec2 origin, int index, const char* labelText, const Label& value, ImU32 color, bool series = true,
-               ValueField* field = nullptr) const {
+               ValueField* field = nullptr, bool dense = false) const {
         if (wide_) {
             const float left = origin.x + width_ - legendWidth_, right = origin.x + width_;
-            const float y = origin.y + (.5f + 1.18f * index) * line_;
+            const float y = origin.y + (dense ? .25f + index : .5f + 1.18f * index) * line_;
             const float label = left + line_;
             if (series)
                 ImGui::GetWindowDrawList()->AddRectFilled({left, y + .36f * line_},

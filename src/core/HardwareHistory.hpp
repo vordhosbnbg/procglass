@@ -265,6 +265,21 @@ struct IoInterval {
 class HardwareHistory : public IntervalRing<HardwareInterval> {
   public:
     explicit HardwareHistory(std::size_t capacity) : IntervalRing(capacity), capacity_(capacity) {}
+    [[nodiscard]] bool append(const HardwareInterval& interval) {
+        if (!IntervalRing::append(interval))
+            return false;
+        if (std::isfinite(interval.measured[Metric::swapFraction]))
+            lastSwapEnd_ = interval.end;
+        return true;
+    }
+    [[nodiscard]] bool hasSwap() const {
+        const auto parts = intervals();
+        return !parts.front().empty() && parts.front().front().begin < lastSwapEnd_;
+    }
+    void clear() {
+        IntervalRing::clear();
+        lastSwapEnd_ = {};
+    }
     void observeActivity(std::size_t slot, Milliseconds begin, Milliseconds end, const GpuActivity& first,
                          GpuActivity last) {
         if (slot >= activity_.size())
@@ -382,6 +397,7 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
     void publishTrayTo(HardwareHistory& destination) const {
         // The tray only reads aggregate hardware series. Keep stack and thermal history out of this publication.
         static_cast<IntervalRing&>(destination) = *this;
+        destination.lastSwapEnd_ = lastSwapEnd_;
         destination.setPrimaryIoDevices(diskSlot_, networkSlot_);
         destination.io_ = io_;
         destination.busy_ = busy_;
@@ -580,6 +596,7 @@ class HardwareHistory : public IntervalRing<HardwareInterval> {
     std::size_t timedActivity_{GpuPercentages::capacity};
     std::size_t counterSlot_{GpuPercentages::capacity}, activeCounterSlot_{GpuPercentages::capacity};
     std::optional<IntervalRing<GpuCounterInterval>> counters_;
+    Milliseconds lastSwapEnd_{};
     std::size_t capacity_;
     std::array<std::optional<IntervalRing<GpuActivityInterval>>, GpuPercentages::capacity> activity_;
     std::array<std::optional<IntervalRing<GaugeInterval>>, GpuPercentages::capacity> busy_;

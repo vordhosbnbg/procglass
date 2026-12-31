@@ -68,6 +68,55 @@ SubjectKind contributorKind(const WorkloadHistory& work, ContributorScope scope)
         return work.metadata(scope.lane.slot).kind;
     return scope.resource == Resource::disk && scope.io == IoScope::device ? SubjectKind::cgroup : SubjectKind::process;
 }
+void MemoryContributors::reset(std::size_t slots) {
+    totals_.assign(slots, {});
+    observed_ = {};
+    partial_ = {};
+    estimated_ = false;
+}
+
+void MemoryContributors::add(const WorkloadHistory& work, const WorkFrame& frame, Milliseconds overlap, SubjectRef lane,
+                             SubjectRef member) {
+    if (!frame.coverage.processScan || overlap.count() <= 0)
+        return;
+    std::array<bool, 2> measured{};
+    for (const auto& sample : frame.samples) {
+        const auto& meta = work.metadata(sample.subject);
+        if (meta.kind != SubjectKind::process || meta.lane == noSubject ||
+            (lane.serial && (meta.lane != lane.slot || (member.serial && meta.ref != member))))
+            continue;
+        auto& row = totals_[lane.serial ? sample.subject : meta.lane];
+        const std::array values{sample.residentBytes, sample.swapBytes(frame.coverage.source)};
+        for (unsigned i = 0; i < values.size(); ++i) {
+            if (!std::isfinite(values[i])) {
+                // Kernel threads have no address space.
+                partial_[i] |= !i || sample.residentBytes != 0;
+                continue;
+            }
+            auto& total = row[i];
+            total.byteMs += values[i] * overlap.count();
+            if (total.lastEnd != frame.end) {
+                total.duration += overlap;
+                total.lastEnd = frame.end;
+            }
+            measured[i] = true;
+        }
+    }
+    for (unsigned i = 0; i < measured.size(); ++i) {
+        if (measured[i])
+            observed_[i] += overlap;
+        partial_[i] |= frame.coverage.missedProcesses || frame.coverage.omitted;
+    }
+    estimated_ |= measured[1] && frame.coverage.source == WorkloadCounterSource::bpf;
+}
+
+double MemoryContributors::value(SubjectSlot slot, MemoryMetric metric) const {
+    if (slot >= totals_.size())
+        return noReading;
+    const auto& value = totals_[slot][static_cast<unsigned>(metric)];
+    return value.duration.count() ? value.byteMs / value.duration.count() : noReading;
+}
+
 const ContributorList& HoverContributors::prepare(const WorkloadHistory& work, const WorkFrame& frame,
                                                   ContributorScope scope) {
     if (history_ == &work && revision_ == work.publicationId() && frameId_ == frame.id && scope_ == scope)
@@ -106,6 +155,14 @@ const ContributorList& HoverContributors::prepare(const WorkloadHistory& work, c
     const bool scoped = scope.lane.serial;
     if (scoped && (!work.contains(scope.lane) || (scope.member.serial && !work.contains(scope.member))))
         return list_;
+    if (scope.resource == Resource::memory && frame.coverage.source != WorkloadCounterSource::windows) {
+        memory_.reset(work.slots());
+        memory_.add(work, frame, frame.end - frame.begin, scope.lane, scope.member);
+        for (SubjectSlot slot = 0; slot < work.slots(); ++slot)
+            list_.add({work.metadata(slot).ref, memory_.value(slot, scope.memory)});
+        list_.partial = list_.measured && memory_.partial(scope.memory);
+        return list_;
+    }
     if (!scoped)
         totals_.assign(work.slots(), noReading);
     const bool windows = frame.coverage.source == WorkloadCounterSource::windows;
@@ -277,9 +334,9 @@ const ContributorList& HoverContributors::prepareDevice(const WorkloadHistory& w
 
 void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory& hardware, Milliseconds latest,
                               Milliseconds from, Milliseconds to, Resource resource, std::size_t device, IoScope io,
-                              CpuMetric cpu) {
+                              CpuMetric cpu, MemoryMetric memory) {
     if (revision_ == work.publicationId() && latest_ == latest && requestedFrom_ == from && requestedTo_ == to &&
-        resource_ == resource && device_ == device && io_ == io && cpu_ == cpu)
+        resource_ == resource && device_ == device && io_ == io && cpu_ == cpu && memoryMetric_ == memory)
         return;
     // A selection uses one accounting source. Never add unit and process bytes for the same disk.
     bool transfers = false;
@@ -301,6 +358,7 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
         work.publicationId() != revision_ || resource_ != resource || transfers_ != transfers || io_ != io;
     const bool cycles = cpu == CpuMetric::cycles;
     cpu_ = cpu;
+    memoryMetric_ = memory;
     hasCycles_ = estimatedCycles_ = false;
     io_ = io;
     transfers_ = transfers;
@@ -341,6 +399,28 @@ void WorkloadRanking::prepare(const WorkloadHistory& work, const HardwareHistory
         owners_.assign(work.slots(), noSubject);
         for (SubjectSlot slot = 0; slot < work.slots(); ++slot)
             owners_[slot] = procglass::owner(work, slot, transfers || charges ? Resource::cpu : resource);
+    }
+    if (resource == Resource::memory && !work.hasWindowsProcesses()) {
+        memory_.reset(work.slots());
+        if (to <= from)
+            return;
+        for (auto i = work.firstEndingAfter(from); i < work.frameCount(); ++i) {
+            const auto& frame = work.frame(i);
+            if (frame.begin >= to)
+                break;
+            memory_.add(work, frame, std::min(frame.end, to) - std::max(frame.begin, from));
+        }
+        observed_ = memory_.observed(memory);
+        partial_ = observed_ < to - from || memory_.partial(memory);
+        for (SubjectSlot slot = 0; slot < work.slots(); ++slot) {
+            const auto amount = memory_.value(slot, memory);
+            if (amount > 0) {
+                ranked_.push_back({work.metadata(slot).ref, amount});
+                attributed_ += amount;
+            }
+        }
+        std::ranges::sort(ranked_, ranksBefore);
+        return;
     }
     totals_.assign(work.slots(), 0);
     if (to <= from || usesGpuAdapter(resource) ||

@@ -5,6 +5,7 @@
 namespace procglass {
 enum class ClientMetric { primary, memoryActivity };
 enum class CpuMetric { time, cycles };
+enum class MemoryMetric { resident, swap };
 enum class IoScope { device, allDisks, allInterfaces };
 struct ContributorScope {
     Resource resource{};
@@ -14,6 +15,7 @@ struct ContributorScope {
     IoScope io{IoScope::device};
     CpuMetric cpu{CpuMetric::time};
     bool gpuBuffers{};
+    MemoryMetric memory{};
     bool operator==(const ContributorScope&) const = default;
 };
 [[nodiscard]] inline bool jobTransfers(const WorkFrame& frame, ContributorScope scope) {
@@ -27,6 +29,35 @@ struct JobLeader {
     bool tied{};
 };
 
+// Read both columns in one pass. Each job contributes one duration per
+// observed scan, even if several of its members have readings.
+class MemoryContributors {
+  public:
+    void reset(std::size_t slots);
+    void add(const WorkloadHistory& work, const WorkFrame& frame, Milliseconds overlap, SubjectRef lane = {},
+             SubjectRef member = {});
+    [[nodiscard]] double value(SubjectSlot slot, MemoryMetric metric) const;
+    [[nodiscard]] Milliseconds observed(MemoryMetric metric) const {
+        return observed_[static_cast<unsigned>(metric)];
+    }
+    [[nodiscard]] bool partial(MemoryMetric metric) const {
+        return partial_[static_cast<unsigned>(metric)];
+    }
+    [[nodiscard]] bool estimated() const {
+        return estimated_;
+    }
+
+  private:
+    struct Total {
+        double byteMs{};
+        Milliseconds duration{}, lastEnd{};
+    };
+    std::vector<std::array<Total, 2>> totals_;
+    std::array<Milliseconds, 2> observed_{};
+    std::array<bool, 2> partial_{};
+    bool estimated_{};
+};
+
 // The cache belongs to the displayed history. Pointer motion inside one scan reuses its result.
 class HoverContributors {
   public:
@@ -34,6 +65,9 @@ class HoverContributors {
     const ContributorList& prepareNetwork(const WorkloadHistory& work, const NetworkFrame& frame, SubjectRef lane = {});
     const ContributorList& prepareDevice(const WorkloadHistory& work, const DeviceWorkFrame& frame,
                                          ContributorScope scope, ClientMetric metric = ClientMetric::primary);
+    [[nodiscard]] const MemoryContributors& memory() const {
+        return memory_;
+    }
     // A grouped row can have a distinct busiest member. Individual rows describe themselves.
     [[nodiscard]] SubjectSlot busiestMember(SubjectSlot root) const {
         return root < leaders_.size() && leaders_[root].subject != noSubject ? leaders_[root].subject : root;
@@ -50,6 +84,7 @@ class HoverContributors {
     std::uint64_t frameId_{};
     ContributorScope scope_;
     ContributorList list_, memoryActivity_;
+    MemoryContributors memory_;
     std::vector<double> totals_;
     std::vector<JobLeader> leaders_;
 };
@@ -68,7 +103,10 @@ class WorkloadRanking {
     };
     void prepare(const WorkloadHistory& work, const HardwareHistory& hardware, Milliseconds latest, Milliseconds from,
                  Milliseconds to, Resource resource, std::size_t device = primaryIoDevice, IoScope io = IoScope::device,
-                 CpuMetric cpu = CpuMetric::time);
+                 CpuMetric cpu = CpuMetric::time, MemoryMetric memory = MemoryMetric::resident);
+    [[nodiscard]] const MemoryContributors& memory() const {
+        return memory_;
+    }
     [[nodiscard]] bool hasCpuCycles() const {
         return hasCycles_;
     }
@@ -126,6 +164,8 @@ class WorkloadRanking {
     std::size_t device_{primaryIoDevice};
     IoScope io_{IoScope::device};
     CpuMetric cpu_{CpuMetric::time};
+    MemoryMetric memoryMetric_{};
+    MemoryContributors memory_;
     bool transfers_{}, partial_{}, hasCycles_{}, estimatedCycles_{};
 };
 } // namespace procglass
