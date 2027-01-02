@@ -277,7 +277,7 @@ struct Inspection {
                 !hover.tiedForBusiest(job.root.slot) && leader(point) && leader(range) &&
                 amountFor(point, job.root) == amountFor(range, job.root))
                 leaders |= 32;
-            const auto delta = measured ? pulse->cpuCycles() : std::nullopt;
+            const auto delta = measured ? pulse->cpuCycles(scan.coverage.source) : std::nullopt;
             std::printf(" %.0f %.0f %.0f %.0f %.0f %.0f %.0f %.5f %u %lld %lld %.0f %u %lld %u %.0f %.0f",
                         measured ? pulse->cpuCores * seconds * 10000000 : -1., measured ? pulse->residentBytes : -1.,
                         measured ? pulse->readRate * seconds : -1., measured ? pulse->writeRate * seconds : -1.,
@@ -395,7 +395,8 @@ bool record(unsigned period, unsigned seconds, char** pids) {
         }
         for (std::size_t j = 0; j < old.samples.size(); ++j)
             if (old.samples[j].subject != current->samples[j].subject ||
-                old.samples[j].cpuCycles() != current->samples[j].cpuCycles())
+                old.samples[j].cpuCycles(old.coverage.source) !=
+                    current->samples[j].cpuCycles(current->coverage.source))
                 return mismatch("worker cycles", old.end);
         const auto at = old.end - 1ms;
         const auto* previousNet = view.work.network().at(at);

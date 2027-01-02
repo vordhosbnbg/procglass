@@ -224,8 +224,8 @@ struct Inspector {
         result.ram = check(Resource::memory);
         result.disk = check(Resource::disk);
         result.network = check(Resource::network);
-        result.hasCycles =
-            std::ranges::any_of(scan->samples, [](const auto& sample) { return sample.cpuCycles().has_value(); });
+        result.hasCycles = std::ranges::any_of(
+            scan->samples, [scan](const auto& sample) { return sample.cpuCycles(scan->coverage.source).has_value(); });
         if (result.hasCycles)
             result.cycles = check(Resource::cpu, CpuMetric::cycles);
         const ContributorScope scope{.resource = Resource::vram, .device = 0};

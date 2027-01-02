@@ -128,7 +128,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build --preset windows-msvc-package
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cmake --build --preset windows-msvc-package --target procglass_sampler_probe procglass_windows_scrub_probe
+          cmake --build --preset windows-msvc-package --target procglass_sampler_probe procglass_windows_scrub_probe procglass_windows_history_probe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ctest --preset windows-msvc-package
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
