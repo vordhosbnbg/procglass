@@ -67,13 +67,14 @@ bool cachedPeakLabels() {
                       PeakSeries{stall, "Pressure", Unit::percent, 1, IM_COL32_WHITE, 140, 180}};
     float em = ImGui::GetFontSize();
     ImDrawList draw(ImGui::GetDrawListSharedData());
-    auto paint = [&](PeakLabelCache& labels, Milliseconds begin, unsigned count, std::optional<float> cursor) {
+    auto paint = [&](PeakLabelCache& labels, Milliseconds begin, unsigned count, std::optional<float> cursor,
+                     TextMotion motion = TextMotion::scrolling) {
         draw._ResetForNewFrame();
         draw.PushTexture(ImGui::GetIO().Fonts->TexRef);
         draw.PushClipRect({0, 0}, {640, 220});
         const int first = draw.VtxBuffer.Size;
-        labels.draw(draw, *ImGui::GetFont(), em, {begin, begin + 30s}, {20, 20}, {600, 180}, series, {count, 0},
-                    cursor);
+        labels.draw(draw, *ImGui::GetFont(), em, {begin, begin + 30s}, {20, 20}, {600, 180}, series, {count, 0}, cursor,
+                    nullptr, motion);
         if (draw.VtxBuffer.Size == first)
             return std::vector<ImDrawVert>{};
         return std::vector<ImDrawVert>(draw.VtxBuffer.Data + first, draw.VtxBuffer.end());
@@ -93,6 +94,18 @@ bool cachedPeakLabels() {
     bool ok = check(0ms, 0, {}, 0, 0, 0) && check(0ms, 2, {}, 1, 2, 2) && check(17ms, 2, 270.f, 0, 0, 0);
     em *= 1.25f;
     ok &= check(42ms, 2, {}, 0, 0, 2);
+    // Follow the last glyph of one annotation over a subpixel step. A paused
+    // label and a label held against the right edge both use ImGui's snapped origin.
+    const auto moving = paint(cache, 0ms, 1, {});
+    const auto stepped = paint(cache, 15ms, 1, {});
+    const auto paused = paint(cache, 15ms, 1, {}, TextMotion::fixed);
+    const auto clamped = paint(cache, -17999ms, 1, {});
+    const auto fixed = paint(cache, -17999ms, 1, {}, TextMotion::fixed);
+    if (moving.empty() || stepped.empty() || paused.empty() || clamped.empty() || fixed.empty() ||
+        std::abs(moving.back().pos.x - stepped.back().pos.x - 580.f * 15 / 30000) > .001f ||
+        stepped.back().pos.x <= paused.back().pos.x || stepped.back().pos.y != paused.back().pos.y ||
+        clamped.back().pos.x != fixed.back().pos.x)
+        ok = false;
     series[0].limit = .5;
     ok &= check(83ms, 1, {}, 1, 0, 0);
     series[0].label = "Engine";
@@ -866,6 +879,11 @@ bool middlePan(const procglass::HardwareHistory& history, bool animate) {
 
 struct TestPainter final : procglass::ChartPainter {
     unsigned stacks{}, workloadDraws{};
+    float plotWidth{};
+    bool queueGrid(unsigned, ImDrawList&, const procglass::GridStyle& style, procglass::TimeRange) override {
+        plotWidth = style.max.x - style.min.x;
+        return false;
+    }
     bool queueWorkload(const procglass::IntervalRing<procglass::WorkSpan>&, procglass::PlotParts<procglass::WorkSpan>,
                        procglass::WorkMetric, procglass::TimeRange, procglass::WorkloadStyle, ImDrawList&) override {
         ++workloadDraws;
@@ -2412,9 +2430,19 @@ bool retainedOverview(const procglass::HardwareHistory& history) {
     full(50100ms, 8.1);
     const auto previous = vertices(layer.numbers);
     const int frame = ImGui::GetFrameCount();
+    // The last visible tick stays on screen over these two frames. Its glyphs
+    // should travel the same fraction of a pixel as the 30-second plot.
+    if (!timeline.drawMotion(history, 50100ms, 8.13, painter, layer) || layer.plots.VtxBuffer.empty())
+        return false;
+    const auto tick = layer.plots.VtxBuffer.back();
     if (previous.empty() || !timeline.drawMotion(history, 50100ms, 8.14, painter, layer) ||
         timeline.displayedRange().end != 50040ms || ImGui::GetFrameCount() != frame ||
         sameVertices(layer.numbers, previous))
+        return false;
+    const auto next = layer.plots.VtxBuffer.back();
+    const float travel = painter.plotWidth * 10 / 30000;
+    if (travel <= 0 || travel >= 1 || tick.col != ImGui::GetColorU32(ImGuiCol_TextDisabled) ||
+        tick.pos.y != next.pos.y || std::abs(tick.pos.x - next.pos.x - travel) > .001f)
         return false;
     const auto numbers = vertices(layer.numbers), plots = vertices(layer.plots);
     auto* data = ImGui::GetDrawData();

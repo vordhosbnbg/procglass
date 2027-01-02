@@ -140,7 +140,7 @@ PeakLabelCache::Boxes PeakLabelCache::place(const Layout& layout, Milliseconds b
 
 void PeakLabelCache::draw(ImDrawList& draw, ImFont& font, float em, TimeRange range, ImVec2 min, ImVec2 max,
                           std::span<const PeakSeries> series, PeakLabelCounts counts, std::optional<float> cursor,
-                          ChartOverlay* overlay) {
+                          ChartOverlay* overlay, TextMotion motion) {
     const OverlayBrush brush(draw, overlay);
     if ((!counts.chart && !counts.temperature) || max.x <= min.x || max.y <= min.y || range.end <= range.begin)
         return;
@@ -169,7 +169,7 @@ void PeakLabelCache::draw(ImDrawList& draw, ImFont& font, float em, TimeRange ra
         brush.box(box.min, box.max, background, pad);
         auto& label = labels_[i];
         brush.text(&font, em, {box.min.x + pad, box.min.y + pad}, ImGui::GetColorU32(ImGuiCol_Text), label.text.data(),
-                   &label.glyphs);
+                   box.moves ? motion : TextMotion::fixed, &label.glyphs);
     }
     if (auto* work = FrameWork::current) {
         work->peakCacheBytes += sizeof(*this);

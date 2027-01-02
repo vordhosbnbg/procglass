@@ -124,6 +124,9 @@ class HardwareTimeline {
     }
 
   private:
+    [[nodiscard]] TextMotion labelMotion() const {
+        return view_.following() || view_.zooming() || panning() ? TextMotion::scrolling : TextMotion::fixed;
+    }
     struct TickLabel {
         Milliseconds time{};
         ImFont* face{};

@@ -63,7 +63,7 @@ class PeakLabelCache {
   public:
     void draw(ImDrawList& draw, ImFont& font, float em, TimeRange range, ImVec2 min, ImVec2 max,
               std::span<const PeakSeries> series, PeakLabelCounts counts, std::optional<float> cursor = {},
-              ChartOverlay* overlay = nullptr);
+              ChartOverlay* overlay = nullptr, TextMotion motion = TextMotion::fixed);
 
   private:
     struct Input {

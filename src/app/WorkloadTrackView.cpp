@@ -215,11 +215,12 @@ void WorkloadTrackView::drawNumbers(ImDrawList& draw) const {
 
 void WorkloadTrackView::drawPlots(ImDrawList& draw, ChartPainter& painter, TimeRange viewport, TimeRange selection,
                                   Milliseconds cursor, std::optional<Milliseconds> hover, const PlotPalette& colors,
-                                  int peakLabels, int contributorRow, std::optional<TimeRange> contributorRange) {
+                                  int peakLabels, int contributorRow, std::optional<TimeRange> contributorRange,
+                                  TextMotion motion) {
     const PlotParts visible{tracks_.history().intervals(viewport.begin, viewport.end)};
     for (unsigned i = 0; i < rowCount_; ++i)
         paintRow(draw, &painter, i, visible, viewport, selection, cursor, hover, colors, peakLabels, true,
-                 static_cast<int>(i) == contributorRow ? contributorRange : std::nullopt);
+                 static_cast<int>(i) == contributorRow ? contributorRange : std::nullopt, motion);
     OverlayBrush(draw, painter.overlay())
         .text(face_, line_, footer_, muted_, inspectionLabel(viewport, hover.value_or(cursor)).data());
 }
@@ -227,7 +228,7 @@ void WorkloadTrackView::drawPlots(ImDrawList& draw, ChartPainter& painter, TimeR
 void WorkloadTrackView::paintRow(ImDrawList& draw, ChartPainter* painter, unsigned index, PlotParts<WorkSpan> visible,
                                  TimeRange viewport, TimeRange selection, Milliseconds cursor,
                                  std::optional<Milliseconds> hover, const PlotPalette& colors, int peakLabels,
-                                 bool retained, std::optional<TimeRange> contributorRange) {
+                                 bool retained, std::optional<TimeRange> contributorRange, TextMotion motion) {
     const auto& row = rows_[index];
     const auto m = metrics[index];
     const auto& ink = colors.series(resources[index]);
@@ -270,7 +271,7 @@ void WorkloadTrackView::paintRow(ImDrawList& draw, ChartPainter* painter, unsign
                                            secondaryColor, top, bottom}};
         peakLabels_[index].draw(draw, *face_, line_, viewport, {plotMin_.x, top}, {plotMax_.x, bottom},
                                 std::span(labels).first(io || swap ? 2 : 1), {static_cast<unsigned>(peakLabels), 0},
-                                hover ? std::optional<float>(xAt(*hover)) : std::nullopt, overlay);
+                                hover ? std::optional<float>(xAt(*hover)) : std::nullopt, overlay, motion);
     }
     if (hover && !contributorRange)
         brush.line({xAt(*hover), top}, {xAt(*hover), bottom}, ImGui::GetColorU32(ImGuiCol_Text));
@@ -281,7 +282,8 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
                                                     TimeRange selection, Milliseconds cursor,
                                                     std::optional<Milliseconds>& hover, const PlotPalette& palette,
                                                     int peakLabels, int hoverContributors, ChartPainter* painter,
-                                                    bool retain, bool showSwap, MemoryMetric memory) {
+                                                    bool retain, bool showSwap, MemoryMetric memory,
+                                                    TextMotion motion) {
     const auto tint = [](ImU32 c) { return ImGui::GetColorU32(c); };
     using namespace std::chrono_literals;
     resetLayout();
@@ -409,7 +411,7 @@ std::optional<Milliseconds> WorkloadTrackView::draw(const WorkloadHistory& work,
             const auto observation =
                 hoveredContributors(&work, contributorScope, inspected, viewport, hasMeasurement, hoverRanking_);
             paintRow(*draw, painter, row, visible, viewport, selection, cursor, hover, palette, peakLabels, false,
-                     observation.highlight);
+                     observation.highlight, motion);
             if (inspectContributors)
                 drawContributorTooltip(&work, contributorScope, hoverRanking_, hoverContributors, hasMeasurement,
                                        nullptr, observation);

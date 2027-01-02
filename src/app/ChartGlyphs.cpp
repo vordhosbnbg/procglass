@@ -33,10 +33,13 @@ void ChartGlyphs::shape(ImFont& font, ImFontBaked& baked, float em, std::string_
         ++work->glyphRuns;
 }
 
-void ChartGlyphs::draw(ImDrawList& list, ImFont& font, float em, ImVec2 position, ImU32 color, std::string_view text) {
-    // Match ImFont::RenderText's origin, line culling and horizontal glyph clipping.
+void ChartGlyphs::draw(ImDrawList& list, ImFont& font, float em, ImVec2 position, ImU32 color, std::string_view text,
+                       TextMotion motion) {
+    // Clip at the displayed origin, including any fractional horizontal travel.
     const auto min = list.GetClipRectMin(), max = list.GetClipRectMax();
-    position = {std::trunc(position.x), std::trunc(position.y)};
+    if (motion == TextMotion::fixed)
+        position.x = std::trunc(position.x);
+    position.y = std::trunc(position.y);
     if (!(color & IM_COL32_A_MASK) || position.y > max.y || position.y + em < min.y)
         return;
     auto* baked = font.GetFontBaked(em);

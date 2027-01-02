@@ -10,7 +10,7 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
                                                   Milliseconds cursor, Resource resource, bool dragging,
                                                   std::optional<Milliseconds>& hover, const PlotPalette& colors,
                                                   int peakLabels, int hoverContributors, ChartPainter* painter,
-                                                  bool retain, std::size_t device) {
+                                                  bool retain, std::size_t device, TextMotion motion) {
     if (detailResource_ != resource || detailDevice_ != device)
         detailOpen_ = false;
     if (!dragging || !rankedRange_)
@@ -78,7 +78,7 @@ std::optional<Milliseconds> ContributorView::draw(const WorkloadHistory& work, c
             }
             return details_.draw(work, viewport, selection, cursor, hover, colors, peakLabels, hoverContributors,
                                  painter, retain, hardware.hasSwap(),
-                                 resource == Resource::memory ? memoryMetric_ : MemoryMetric::resident);
+                                 resource == Resource::memory ? memoryMetric_ : MemoryMetric::resident, motion);
         }
     }
     if (swap) {

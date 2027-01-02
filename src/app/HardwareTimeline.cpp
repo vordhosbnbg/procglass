@@ -266,7 +266,7 @@ void HardwareTimeline::drawRuler(ImDrawList& draw, TimeRange range, std::optiona
         const float w = label.width;
         const auto left = x + width * (tick - range.begin).count() / duration.count() - w / 2;
         if (left >= x && left + w <= right && left >= lastRight + line) {
-            brush.text(&face, line, {left, y}, motion_.muted, label.text.data());
+            brush.text(&face, line, {left, y}, motion_.muted, label.text.data(), labelMotion());
             lastRight = left + w;
         }
     }
@@ -330,7 +330,8 @@ void HardwareTimeline::paintPlot(ImDrawList& draw, unsigned i, const PlotRow& pa
         const auto peaks =
             peakSeries(plot, row, limit, colors, pane.graph.resource, plotTop, plotEnd, band, pane.swapHeight);
         peakLabels_[i].draw(draw, *motion_.face, motion_.line, range, {plotX, plotTop}, {plotX + plotWidth, plotEnd},
-                            peaks, counts, hover ? std::optional<float>(xAt(*hover)) : std::nullopt, overlay);
+                            peaks, counts, hover ? std::optional<float>(xAt(*hover)) : std::nullopt, overlay,
+                            labelMotion());
     }
     if (hover && !contributorRange)
         brush.line({xAt(*hover), plotTop}, {xAt(*hover), plotEnd}, ImGui::GetColorU32(ImGuiCol_Text));
@@ -478,7 +479,8 @@ void HardwareTimeline::drawLayer(TimeRange range, ChartPainter& painter, ChartLa
     drawRuler(layer.plots, range, tracks.hovered() ? std::nullopt : hover, observed, painter.overlay());
     if (tracks.retained() && selection)
         tracks.drawPlots(layer.plots, painter, range, *selection, cursor_, hover, appearance_.palette(),
-                         settings_.preferences.peakLabels, tracks.hovered() ? pointedRow : -1, pointedRange);
+                         settings_.preferences.peakLabels, tracks.hovered() ? pointedRow : -1, pointedRange,
+                         labelMotion());
     layer.end(layer.plots);
 }
 
@@ -1347,11 +1349,11 @@ WindowAction HardwareTimeline::draw(const HardwareHistory& history, Milliseconds
             if (ImGui::RadioButton("Observed workloads", inspection_ == Inspection::observed))
                 inspection_ = Inspection::observed;
             if (inspection_ == Inspection::contributors) {
-                if (const auto time =
-                        contributors_.draw(*workloads, history, captured, *selected, range, cursor_, focus_, dragging_,
-                                           hover, colors, settings_.preferences.peakLabels,
-                                           settings_.preferences.hoverContributors, painter, retain && opacity == 1.,
-                                           contributorScope(visible[focusIndex_], devices, counterSlot_).device)) {
+                if (const auto time = contributors_.draw(
+                        *workloads, history, captured, *selected, range, cursor_, focus_, dragging_, hover, colors,
+                        settings_.preferences.peakLabels, settings_.preferences.hoverContributors, painter,
+                        retain && opacity == 1., contributorScope(visible[focusIndex_], devices, counterSlot_).device,
+                        labelMotion())) {
                     cursor_ = *time;
                     if (ImGui::GetIO().KeyShift)
                         view_.extend(cursor_);

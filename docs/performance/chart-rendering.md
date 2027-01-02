@@ -723,3 +723,9 @@ the Vulkan opt-in property present. The separate Plasma tray smoke
 test timed out waiting for restoration by tray activation in 0.12.17
 and in both 0.12.18 modes. Native KWin minimize and restore and
 ProcGlass's sampling and presentation behavior were verified separately.
+
+## Scrolling text
+
+In 0.18.65, time ticks and moving peak labels keep their fractional horizontal positions during live following, panning and zooming. Vulkan translates the existing glyph mesh, including on its first frame. Linear filtering can soften the text between pixels. Vertical positions, fixed readouts, edge-clamped labels and labels on a paused timeline keep ImGui’s whole-pixel alignment.
+
+On 2027-01-02, a Linux Clang Release replay used Xvfb and Vulkan lavapipe at 1×, a 1200 × 820 window, a 30-second viewport and 100 ms samples. In consecutive captures where the grid moved, the −15.0 s tick stayed pixel-identical in 103 of 183 comparisons with 0.18.64 and zero of 179 with 0.18.65. The fixed GPU adapter caption stayed identical in both runs. After pausing, the tick matched the snapped glyphs from 0.18.64 pixel for pixel. Physical display pacing was not measured.

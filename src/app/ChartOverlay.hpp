@@ -1,5 +1,6 @@
 #pragma once
 #include "app/ChartGlyphs.hpp"
+#include <cmath>
 
 namespace procglass {
 struct OverlayMark {
@@ -10,6 +11,7 @@ struct OverlayMark {
     float radius{};
     ImFont* font{};
     const char* text{};
+    TextMotion motion{TextMotion::fixed};
     void paint(ImDrawList& list) const {
         switch (kind) {
         case Kind::line:
@@ -21,9 +23,17 @@ struct OverlayMark {
         case Kind::dot:
             list.AddCircleFilled(origin, radius, color, 8);
             break;
-        case Kind::text:
+        case Kind::text: {
+            const int start = list.VtxBuffer.Size;
             list.AddText(font, radius, origin, color, text);
+            // Restore the fraction dropped by AddText on immediate ruler ticks.
+            // Vulkan builds at an integer origin and shifts at draw time.
+            const float dx = motion == TextMotion::scrolling ? origin.x - std::trunc(origin.x) : 0.f;
+            if (dx != 0)
+                for (int i = start; i < list.VtxBuffer.Size; ++i)
+                    list.VtxBuffer[i].pos.x += dx;
             break;
+        }
         }
     }
 };
@@ -45,12 +55,12 @@ class OverlayBrush {
         paint({OverlayMark::Kind::dot, center, {}, color, radius});
     }
     void text(ImFont* font, float size, ImVec2 position, ImU32 color, const char* value,
-              ChartGlyphs* glyphs = nullptr) const {
-        OverlayMark mark{OverlayMark::Kind::text, position, {}, color, size, font, value};
+              TextMotion motion = TextMotion::fixed, ChartGlyphs* glyphs = nullptr) const {
+        OverlayMark mark{OverlayMark::Kind::text, position, {}, color, size, font, value, motion};
         if (cache_ && cache_->queue(list_, mark))
             return;
         if (glyphs)
-            glyphs->draw(list_, *font, size, position, color, value);
+            glyphs->draw(list_, *font, size, position, color, value, motion);
         else
             mark.paint(list_);
     }

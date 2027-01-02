@@ -22,7 +22,8 @@ class WorkloadTrackView {
                                                    Milliseconds cursor, std::optional<Milliseconds>& hover,
                                                    const PlotPalette& colors, int peakLabels, int hoverContributors,
                                                    ChartPainter* painter = nullptr, bool retain = false,
-                                                   bool showSwap = false, MemoryMetric memory = MemoryMetric::resident);
+                                                   bool showSwap = false, MemoryMetric memory = MemoryMetric::resident,
+                                                   TextMotion motion = TextMotion::fixed);
     void releasePeakLabels() {
         peakLabels_ = {};
     }
@@ -47,7 +48,7 @@ class WorkloadTrackView {
     void drawNumbers(ImDrawList& draw) const;
     void drawPlots(ImDrawList& draw, ChartPainter& painter, TimeRange viewport, TimeRange selection,
                    Milliseconds cursor, std::optional<Milliseconds> hover, const PlotPalette& colors, int peakLabels,
-                   int contributorRow, std::optional<TimeRange> contributorRange);
+                   int contributorRow, std::optional<TimeRange> contributorRange, TextMotion motion);
     [[nodiscard]] SubjectRef expandedMember() const {
         return expanded_;
     }
@@ -64,8 +65,8 @@ class WorkloadTrackView {
     };
     void paintRow(ImDrawList& draw, ChartPainter* painter, unsigned index, PlotParts<WorkSpan> visible,
                   TimeRange viewport, TimeRange selection, Milliseconds cursor, std::optional<Milliseconds> hover,
-                  const PlotPalette& colors, int peakLabels, bool retained = false,
-                  std::optional<TimeRange> contributorRange = {});
+                  const PlotPalette& colors, int peakLabels, bool retained, std::optional<TimeRange> contributorRange,
+                  TextMotion motion);
     void chooseMember(const WorkloadHistory& work);
     WorkloadTracks tracks_;
     WorkloadPlot plot_;

@@ -141,7 +141,10 @@ bool VulkanMarks::queue(ImDrawList& list, const OverlayMark& source) {
         if (!build(slot, mark, shape, offset))
             return false;
     }
-    slot.shift = slot.line ? ImVec2{} : ImVec2{mark.origin.x - slot.base.x, mark.origin.y - slot.base.y};
+    // ImGui builds the mesh at a whole-pixel origin. Keep the fractional part in
+    // the draw translation, including on the frame that first builds the label.
+    const float x = mark.motion == TextMotion::scrolling ? source.origin.x : mark.origin.x;
+    slot.shift = slot.line ? ImVec2{} : ImVec2{x - slot.base.x, mark.origin.y - slot.base.y};
     dirty_ |= slot.dirty && slot.bytes;
     used_ = offset + slot.bytes;
     ++count_;

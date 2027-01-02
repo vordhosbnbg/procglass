@@ -107,6 +107,45 @@ bool gridReplay() {
     return frame(true) && plan.grids.empty() && plan.params.front().draws.front().indexCount == normal;
 }
 
+bool textReplay() {
+    VulkanMarks marks;
+    DrawPlan plan;
+    ImDrawData data;
+    data.DisplaySize = {640, 480};
+    data.FramebufferScale = {1.5f, 1.5f};
+    ImDrawList list(ImGui::GetDrawListSharedData());
+    OverlayMark label{OverlayMark::Kind::text, {80.75f, 32.5f}, {}, IM_COL32_WHITE, 13, ImGui::GetFont(), "5.0 s"};
+    const auto frame = [&](float shiftX) {
+        marks.beginFrame();
+        plan.begin(data);
+        list._ResetForNewFrame();
+        list.PushTexture(ImGui::GetIO().Fonts->TexRef);
+        list.PushClipRect({0, 0}, data.DisplaySize);
+        if (!marks.queue(list, label) || !plan.clip({0, 0, 640, 480}) ||
+            !VulkanMarks::describe(plan, list.CmdBuffer.front()) || !plan.valid() || plan.params.size() != 1)
+            return false;
+        const auto expected = plan.translation({shiftX, 0});
+        return std::memcmp(plan.params.front().view.data() + 2, &expected, sizeof(expected)) == 0;
+    };
+    // Include the first fractional position, crossing a pixel, and stopping at a fixed anchor.
+    label.motion = TextMotion::scrolling;
+    if (!frame(.75f) || !marks.needsUpload())
+        return false;
+    marks.upload({});
+    const auto bindings = plan.bindings;
+    for (int step = 1; step <= 6; ++step) {
+        label.origin.x -= .25f;
+        if (!frame(.75f - .25f * step) || marks.needsUpload() || plan.bindings != bindings)
+            return false;
+    }
+    label.motion = TextMotion::fixed;
+    if (!frame(-1) || marks.needsUpload())
+        return false;
+    label.motion = TextMotion::scrolling;
+    label.text = "10.0 s";
+    return frame(.25f) && marks.needsUpload();
+}
+
 bool replay() {
     VulkanMarks marks;
     DrawPlan plan;
@@ -177,7 +216,7 @@ int main() {
     io.Fonts->SetTexID(1);
     ImGui::GetPlatformIO().DrawCallback_ResetRenderState = [](const ImDrawList*, const ImDrawCmd*) {};
     ImGui::NewFrame();
-    const auto ok = replay() && gridReplay();
+    const auto ok = replay() && gridReplay() && textReplay();
     ImGui::EndFrame();
     ImGui::DestroyContext();
     return ok && textureRetirement() ? 0 : 1;
